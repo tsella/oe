@@ -2,21 +2,23 @@
 
 **Ultra-optimized bare-metal ESP-IDF v5.5+ 60 FPS driver SDK, retained-mode UI library, and stripe-streamed shader engine for the Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C.**
 
-Zero LVGL. Zero `Arduino_GFX`. Zero Waveshare BSP. Every `oe_*` driver is written directly against ESP-IDF hardware peripherals (`spi_master`, `i2c_master`, `i2s_std`, `esp_wifi`, `esp_sleep`), tuned for `< 16.00 ms` deterministic 60 FPS rendering (**`1,765 / 1,765` live silicon frames `< 16.00 ms`, `0` slow frames across 17 demos + swipes**), 0-frame idle power savings, and formally audited state machines with **34/34 passing host regression tests**.
+Zero LVGL. Zero `Arduino_GFX`. Zero Waveshare BSP. Every `oe_*` driver is written directly against ESP-IDF hardware peripherals (`spi_master`, `i2c_master`, `i2s_std`, `esp_wifi`, `esp_pm`, `esp_sleep`), tuned for `< 16.00 ms` deterministic 60 FPS rendering (**`1,743 / 1,743` live silicon frames `< 16.00 ms`, `0` slow frames across 17 demos + swipes, `7.79 ms` active mean, 10 of 17 demos `< 8 ms`**), PIE 128-bit SIMD, IRAM hot kernels, `240↔80 MHz` DFS + IRQ-driven 0-frame idle, and **36/36 passing host regression tests**.
 
-## Measured Hardware Performance (ESP32-S3R8 @ 240 MHz, 80 MHz QSPI)
+## Measured Hardware Performance (ESP32-S3R8 @ 240 MHz Active / 80 MHz Idle DFS, 80 MHz QSPI)
 
 | Operation | Render + DMA Total (Avg / Max) | Notes |
 | :--- | :---: | :--- |
-| Idle (`oe_ui` settled) | **`0.00 ms`** | **0 frames, 0 SPI bytes, 0 I²C polls** |
-| Rolling odometer digit (`numberflow-voyager`) | **`0.57 ms` / `1.05 ms`** | Dirty-rect mechanical roll |
-| Turbulent Smoke 2D Fluid (`smoke-imu`) | **`7.79 ms` / `8.24 ms`** | `44×44` Q8.8 Internal-SRAM fluid + 360° QMI8658 gravity |
-| 3D Bayer Engine (`3d-imu-engine`) | **`9.63 ms` / `10.51 ms`** | 3D Lambert/Bayer rasterizer + 6-axis IMU tilt & gyro |
-| Full-screen 16-band circle push / swipe (`oe_co5300`) | **`10.34 ms` / `10.62 ms`** | Zero-copy 2-screen horizontal composite |
-| Full-screen `466×466` Shaders (`oe_shader`: Tunnel, Metaballs, Plasma, Voronoi) | **`11.02–12.10 ms`** | Zero-PSRAM stripe-streamed ping-pong DMA |
-| 3D Dot-Cube Infinite Zoom & Burst (`dot-cube-zoom`) | **`12.21 ms` / `14.17 ms`** | 4,056-dot L1-SRAM strip-bucketed streaming (`0` slow frames) |
-| Spaceballs Silhouette Trails + Amiga Synth (`spaceballs-sota`) | **`12.95 ms` / `14.94 ms`** | 156×156 1-bit mask ring + 134 BPM 4-ch ES8311 rave synth |
-| Total `oe_*` SDK Footprint (10 libraries, 15 widgets, 8 fonts) | **`97.62 KB` Flash** | **`3.07 KB` static DRAM** (`5.1×` smaller than Stock BSP + LVGL) |
+| Idle (`oe_ui` settled) | **`0.00 ms`** | **0 SPI bytes, `10 Hz` IRQ wake (`-92%`), `80 MHz` DFS** |
+| Rolling odometer digit (`numberflow-voyager`) | **`0.57 ms` / `1.47 ms`** | Dirty-rect mechanical roll |
+| 3D Bayer Engine (`3d-imu-engine`) | **`4.47 ms` / `5.38 ms`** | Zero-PSRAM `280×280` rect-stream + PIE SIMD (`2.15×` faster) |
+| Dithered Bayer Globe (`dithercn-bayer-globe`) | **`6.13 ms` / `7.04 ms`** | Zero-PSRAM `320×320` rect-stream + PIE SIMD (`2.24×` faster) |
+| Verlet Spider Web (`verlet-spider-web`) | **`6.27 ms` / `6.76 ms`** | Zero-PSRAM `330×322` rect-stream + PIE SIMD (`1.92×` faster) |
+| Turbulent Smoke 2D Fluid (`smoke-imu`) | **`7.84 ms` / `8.32 ms`** | `44×44` Q8.8 Internal-SRAM fluid + 360° QMI8658 gravity |
+| Full-screen 16-band circle push / swipe (`oe_co5300`) | **`10.43 ms` / `10.69 ms`** | Zero-copy 2-screen horizontal composite |
+| Full-screen `466×466` Shaders (`oe_shader`: Tunnel, Metaballs, Plasma, Voronoi) | **`11.09–12.16 ms`** | Zero-PSRAM IRAM circle-streamed ping-pong DMA |
+| 3D Dot-Cube Infinite Zoom & Burst (`dot-cube-zoom`) | **`12.54 ms` / `13.94 ms`** | 4,056-dot shared L1-SRAM strip-bucketed streaming |
+| Spaceballs Silhouette Trails + Amiga Synth (`spaceballs-sota`) | **`13.05 ms` / `14.56 ms`** | **Native `466×466` smooth vector poses** + 134 BPM 4-ch ES8311 synth |
+| Total `oe_*` SDK Footprint (10 libraries, 15 widgets, 8 fonts) | **`100.14 KB` Flash** | **`3.08 KB` static DRAM** (`4.9×` smaller than Stock BSP + LVGL) |
 
 ## Demo Gallery & Provenance (Inspirations)
 
@@ -24,24 +26,24 @@ All 17 interactive demos are clean-room bare-metal C++20 implementations written
 
 | # | Demo ID | Hardware Timing (Avg / Max) | Provenance & Inspiration |
 | :-: | :--- | :---: | :--- |
-| **1** | `dithercn-bayer-globe` | `13.76 / 14.67 ms` | Adapted from [Uncommon Web (`webdev.teknium.io`)](https://webdev.teknium.io): `dithercn` & *Paper Shaders* (Family 01), `Cobe` Fibonacci dot globe (Family 05), and `Globe.gl` orbital flight arcs (Family 10). |
-| **2** | `matrix-digital-rain` | `6.91 / 7.62 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 02 (*Text-mode & Braille*: `matrix-digital-rain` & `dotmax`), inspired by the classic *Matrix* phosphor rain. |
-| **3** | `numberflow-voyager` | `0.57 / 1.05 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 04 (`NumberFlow`) & Family 17 (mechanical `Odometer` / Solari split-flap displays), showing live Voyager 1 distance telemetry. |
-| **4** | `verlet-spider-web` | `12.01 / 12.92 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` spider-web mesh), based on Thomas Jakobsen's Verlet constraint relaxation physics. |
-| **5** | `sandspiel-falling-sand` | `2.28 / 3.23 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 23, inspired by Max Bittker's *Sandspiel* cellular-automaton falling-sand sandbox. |
-| **6** | `animejs-spring-ripple` | `3.89 / 7.01 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 14 (`anime.js` stagger-ripple & `motion` spring-mass fields). |
-| **7** | `lcars-arwes-hud` | `6.19 / 6.47 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 13 (`lcars-ops-console` & `Arwes` HUD), inspired by *Star Trek* LCARS consoles with live AXP2101 PMIC & Wi-Fi telemetry. |
-| **8** | `bytebeat-phosphor-scope` | `7.52 / 8.00 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Families 08, 21 & 22 (*Elementary* live-patch oscilloscope & Viznut-era *Bytebeat* integer bit-math synthesis). |
+| **1** | `dithercn-bayer-globe` | `6.13 / 7.04 ms` | Adapted from [Uncommon Web (`webdev.teknium.io`)](https://webdev.teknium.io): `dithercn` & *Paper Shaders* (Family 01), `Cobe` Fibonacci dot globe (Family 05), and `Globe.gl` orbital flight arcs (Family 10). |
+| **2** | `matrix-digital-rain` | `6.95 / 7.91 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 02 (*Text-mode & Braille*: `matrix-digital-rain` & `dotmax`), inspired by the classic *Matrix* phosphor rain. |
+| **3** | `numberflow-voyager` | `0.57 / 1.47 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 04 (`NumberFlow`) & Family 17 (mechanical `Odometer` / Solari split-flap displays), showing live Voyager 1 distance telemetry. |
+| **4** | `verlet-spider-web` | `6.27 / 6.76 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` spider-web mesh), based on Thomas Jakobsen's Verlet constraint relaxation physics. |
+| **5** | `sandspiel-falling-sand` | `2.30 / 3.25 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 23, inspired by Max Bittker's *Sandspiel* cellular-automaton falling-sand sandbox. |
+| **6** | `animejs-spring-ripple` | `4.10 / 7.28 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 14 (`anime.js` stagger-ripple & `motion` spring-mass fields). |
+| **7** | `lcars-arwes-hud` | `6.75 / 6.82 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 13 (`lcars-ops-console` & `Arwes` HUD), inspired by *Star Trek* LCARS consoles with live AXP2101 PMIC & Wi-Fi telemetry. |
+| **8** | `bytebeat-phosphor-scope` | `7.56 / 8.47 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Families 08, 21 & 22 (*Elementary* live-patch oscilloscope & Viznut-era *Bytebeat* integer bit-math synthesis). |
 | **9** | `oe-ui-kit` | `0.00 ms` (idle) | Original `optimi_embedded` retained-mode UI showcase (15 widgets, QWERTY keyboard, live font switcher, Battery Saver profile control), inspired by LVGL widget galleries & classic ordered Bayer dithering. |
-| **10** | `plasma-imu` | `11.77 / 14.20 ms` | Inspired by 1990s Amiga/DOS demoscene trigonometric plasma shaders, ported to zero-PSRAM stripe DMA with QMI8658 tilt steering. |
-| **11** | `smoke-imu` | `7.79 / 8.24 ms` | Inspired by Jos Stam's *Real-Time Fluid Dynamics for Games* (2003) Eulerian Navier-Stokes solver, re-engineered in `44×44` Internal-SRAM Q8.8 fixed-point with 360° QMI8658 gravity. |
-| **12** | `3d-imu-engine` | `9.63 / 10.51 ms` | Inspired by classic Atari ST / Amiga flat-shaded & ordered-dither 3D demoscene polyhedra, driven by 6-axis QMI8658 tilt and gyro spin. |
-| **13** | `shader-tunnel` | `11.07 / 13.56 ms` | Inspired by classic demoscene 2D polar-LUT warp tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine color palettes. |
-| **14** | `shader-metaballs` | `11.02 / 13.55 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D signed-distance metaballs, using division-free `1/r²` LUTs. |
-| **15** | `shader-voronoi` | `12.10 / 14.71 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
-| **16** | `spaceballs-sota` | `12.95 / 14.94 ms` | Inspired by the landmark Amiga 500 demo ***State of the Art*** by **Spaceballs** (1992, 1st place at *The Party 1992*; original soundtrack *"Condom Corruption"* by **Travolta**) and Tom Sella's **RetroSilhouetteKit** (MIT) — recreating the dancing silhouette echo trails, HEATWAVE / CYBER ICE / MONO ASH / ACID LIME beat-synced jump cuts, and a real-time 4-channel 134 BPM ProTracker-style ES8311 rave soundtrack. |
-| **17** | `dot-cube-zoom` | `12.21 / 14.17 ms` | Inspired by Tom Sella's **dot-cube** (MIT) and its original 3D dot-lattice optical-zoom source animation — includes **Infinite Zoom** (Mode 0: exponential 6-face dot-lattice zoom fusing into a Lambert-shaded magenta/mint cube and fracturing into an ice-white waffle grid) and **Burst Sphere** (Mode 1: deterministic `mulberry32(20261018)` 4-second seamless dot-sphere burst loop). |
-| — | `zero-copy-circle-swipe` | `10.34 / 10.62 ms` | Gallery horizontal swipe transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) Family 15). |
+| **10** | `plasma-imu` | `11.70 / 14.26 ms` | Inspired by 1990s Amiga/DOS demoscene trigonometric plasma shaders, ported to zero-PSRAM stripe DMA with QMI8658 tilt steering. |
+| **11** | `smoke-imu` | `7.84 / 8.32 ms` | Inspired by Jos Stam's *Real-Time Fluid Dynamics for Games* (2003) Eulerian Navier-Stokes solver, re-engineered in `44×44` Internal-SRAM Q8.8 fixed-point with 360° QMI8658 gravity. |
+| **12** | `3d-imu-engine` | `4.47 / 5.38 ms` | Inspired by classic Atari ST / Amiga flat-shaded & ordered-dither 3D demoscene polyhedra, driven by 6-axis QMI8658 tilt and gyro spin. |
+| **13** | `shader-tunnel` | `11.15 / 13.66 ms` | Inspired by classic demoscene 2D polar-LUT warp tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine color palettes. |
+| **14** | `shader-metaballs` | `11.09 / 13.63 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D signed-distance metaballs, using division-free `1/r²` LUTs. |
+| **15** | `shader-voronoi` | `12.16 / 14.79 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
+| **16** | `spaceballs-sota` | `13.05 / 14.56 ms` | Inspired by the landmark Amiga 500 demo ***State of the Art*** by **Spaceballs** (1992, 1st place at *The Party 1992*; original soundtrack *"Condom Corruption"* by **Travolta**) and Tom Sella's **RetroSilhouetteKit** (MIT) — recreating the dancing silhouette echo trails at native `466×466` smooth vector resolution, HEATWAVE / CYBER ICE / MONO ASH / ACID LIME beat-synced jump cuts, and a real-time 4-channel 134 BPM ProTracker-style ES8311 rave soundtrack. |
+| **17** | `dot-cube-zoom` | `12.54 / 13.94 ms` | Inspired by Tom Sella's **dot-cube** (MIT) and its original 3D dot-lattice optical-zoom source animation — includes **Infinite Zoom** (Mode 0: exponential 6-face dot-lattice zoom fusing into a Lambert-shaded magenta/mint cube and fracturing into an ice-white waffle grid) and **Burst Sphere** (Mode 1: deterministic `mulberry32(20261018)` 4-second seamless dot-sphere burst loop). |
+| — | `zero-copy-circle-swipe` | `10.43 / 10.69 ms` | Gallery horizontal swipe transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) Family 15). |
 
 ## Key Engineering Docs
 

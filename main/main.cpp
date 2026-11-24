@@ -107,6 +107,7 @@ extern "C" void app_main(void) {
 
     oe_cst9217_info_t tp_info = {};
     ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));
+    oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());
     bool imu_ok = false;
     oe_qmi8658_init(&imu_ok);
     ESP_ERROR_CHECK(oe_power_init());
@@ -249,7 +250,9 @@ extern "C" void app_main(void) {
             oe_gfx_clear_dirty(&s_fb_cur);
         }
         if (oe_power_is_sleeping()) {
-            vTaskDelay(pdMS_TO_TICKS(40));
+            oe_power_set_cpu_boost(false); // 80 MHz eco clock while display asleep
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+            oe_power_set_cpu_boost(true);
             continue; // 0 CPU render, 0 SPI bytes while asleep!
         }
         if (woke_from_touch) {
@@ -363,10 +366,13 @@ extern "C" void app_main(void) {
                      avg, s_cur_perf.max_ms, (unsigned long)s_cur_perf.slow_frames);
         }
 
-        // Frame pacing: 60 Hz (Performance), 30 Hz (Battery Saver), 20 Hz (Dimmed), 8 ms idle
+        // Frame pacing: 60 Hz (Performance), 30 Hz (Battery Saver), 20 Hz (Dimmed),
+        // or Roadmap 2.1 + 2.2: Drop CPU 240 MHz -> 80 MHz DFS & sleep until TP_INT IRQ (<15 us wake)!
         int64_t elapsed_us = esp_timer_get_time() - f_start;
         if (!drew) {
-            vTaskDelay(pdMS_TO_TICKS(8));
+            oe_power_set_cpu_boost(false);
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+            oe_power_set_cpu_boost(true);
         } else if (elapsed_us < (int64_t)frame_budget_us - 500LL) {
             int ms_left = (int)(((int64_t)frame_budget_us - elapsed_us) / 1000LL);
             if (ms_left >= 2) vTaskDelay(pdMS_TO_TICKS(ms_left - 1));

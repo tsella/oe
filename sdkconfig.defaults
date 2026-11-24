@@ -42,6 +42,10 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
 CONFIG_SPI_MASTER_IN_IRAM=y
 CONFIG_SPI_MASTER_ISR_IN_IRAM=y
 
+# Dynamic Frequency Scaling (240 MHz <-> 80 MHz DFS on idle, keeps 80 MHz APB/QSPI/USB intact)
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+
 # Optimi Embedded Battery Saver Profile Flags (override via idf.py menuconfig or here)
 # 0=Performance (60 FPS), 1=Balanced (auto-dim/sleep), 2=Battery Saver (30 FPS, dimmed, IMU/Wi-Fi gated)
 CONFIG_OE_POWER_PROFILE_DEFAULT=0

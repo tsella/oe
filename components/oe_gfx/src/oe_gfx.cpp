@@ -12,7 +12,7 @@ static inline int min_i(int a, int b) { return a < b ? a : b; }
 static inline int max_i(int a, int b) { return a > b ? a : b; }
 static inline float clamp_f(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-static inline uint16_t blend_be(uint16_t bg_be, uint8_t fr, uint8_t fg, uint8_t fb, uint8_t a) {
+static inline IRAM_ATTR uint16_t blend_be(uint16_t bg_be, uint8_t fr, uint8_t fg, uint8_t fb, uint8_t a) {
     if (a == 0) return bg_be;
     if (a >= 252) return oe_rgb565_be(fr, fg, fb);
     if (bg_be == 0) {
@@ -42,24 +42,11 @@ static inline void blend_px_h(uint16_t *fb, int surf_h, int x, int y, oe_rgb_t c
 }
 #define blend_px(fb, x, y, c, a) blend_px_h((fb), s->height, (x), (y), (c), (a))
 
-static inline void fill_span(uint16_t *row, int x0, int x1, uint16_t c_be) {
+static inline IRAM_ATTR void fill_span(uint16_t *row, int x0, int x1, uint16_t c_be) {
     if (x0 < 0) x0 = 0;
     if (x1 >= OE_DISP_W) x1 = OE_DISP_W - 1;
     if (x0 > x1) return;
-    int x = x0;
-    if ((x & 1) && x <= x1) {
-        row[x++] = c_be;
-    }
-    uint32_t pair = ((uint32_t)c_be << 16) | (uint32_t)c_be;
-    uint32_t *p32 = (uint32_t *)(row + x);
-    int pairs = (x1 - x + 1) >> 1;
-    for (int i = 0; i < pairs; i++) {
-        p32[i] = pair;
-    }
-    x += pairs << 1;
-    if (x <= x1) {
-        row[x] = c_be;
-    }
+    oe_simd_fill_u16(row + x0, c_be, (size_t)(x1 - x0 + 1));
 }
 
 // ============================================================================
@@ -172,12 +159,9 @@ void oe_gfx_clear(oe_gfx_surface_t *s, oe_rgb_t col) {
     uint16_t c_be = oe_rgb_to_be(col);
     const size_t total = (size_t)OE_DISP_W * (size_t)s->height;
     if (c_be == 0) {
-        memset(s->px, 0, total * sizeof(uint16_t));
+        oe_simd_zero_bytes(s->px, total * sizeof(uint16_t));
     } else {
-        uint32_t pair = ((uint32_t)c_be << 16) | (uint32_t)c_be;
-        uint32_t *p = (uint32_t *)s->px;
-        const size_t n32 = total >> 1;
-        for (size_t i = 0; i < n32; i++) p[i] = pair;
+        oe_simd_fill_u16(s->px, c_be, total);
     }
     oe_gfx_mark_full(s);
 }
@@ -253,7 +237,7 @@ void oe_gfx_fill_circle_aa(oe_gfx_surface_t *s, float cx, float cy, float r, oe_
     oe_gfx_mark_dirty(s, x0_b, y0, x1_b, y1);
 }
 
-void oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness, oe_rgb_t col) {
+void IRAM_ATTR oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness, oe_rgb_t col) {
     if (!s || !s->px) return;
     float half_t = thickness * 0.5f;
     float r_outer = r_mid + half_t;
@@ -266,21 +250,33 @@ void oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, f
     if (x0_b > x1_b || y0 > y1) return;
 
     uint16_t solid_be = oe_rgb_to_be(col);
-    float ro_aa  = r_outer + 0.6f;
-    float ri_aa  = (r_inner > 0.6f) ? (r_inner - 0.6f) : 0.0f;
-    float ro_aa2 = ro_aa * ro_aa;
-    float ri_aa2 = ri_aa * ri_aa;
+    float ro_aa   = r_outer + 0.6f;
+    float ri_aa   = (r_inner > 0.6f) ? (r_inner - 0.6f) : 0.0f;
+    float ro_aa2  = ro_aa * ro_aa;
+    float ri_aa2  = ri_aa * ri_aa;
+    // Roadmap 3.5: Zero-sqrtf solid-interior band & first-order annular SDF
+    float ro_sol  = (r_outer > 0.5f) ? (r_outer - 0.5f) : 0.0f;
+    float ri_sol  = r_inner + 0.5f;
+    float ro_sol2 = ro_sol * ro_sol;
+    float ri_sol2 = ri_sol * ri_sol;
+    float r_mid2  = r_mid * r_mid;
+    float inv_2rm = (r_mid > 1.0f) ? (0.5f / r_mid) : 0.5f;
 
     auto draw_span_ring = [&](int y, int sx0, int sx1, float dy2) {
         uint16_t *row_ptr = &s->px[y * OE_DISP_W];
         for (int x = sx0; x <= sx1; x++) {
             float dx = (float)x - cx;
-            float d = fabsf(sqrtf(dx * dx + dy2) - r_mid) - half_t;
-            if (d <= -0.5f) {
+            float r2 = dx * dx + dy2;
+            if (r2 >= ri_sol2 && r2 <= ro_sol2) {
                 row_ptr[x] = solid_be;
-            } else if (d < 0.5f) {
-                uint8_t a = (uint8_t)((0.5f - d) * 255.0f);
-                row_ptr[x] = blend_be(row_ptr[x], col.r, col.g, col.b, a);
+            } else if (r2 <= ro_aa2 && r2 >= ri_aa2) {
+                float d = fabsf((r2 - r_mid2) * inv_2rm) - half_t;
+                if (d <= -0.5f) {
+                    row_ptr[x] = solid_be;
+                } else if (d < 0.5f) {
+                    uint8_t a = (uint8_t)((0.5f - d) * 255.0f);
+                    row_ptr[x] = blend_be(row_ptr[x], col.r, col.g, col.b, a);
+                }
             }
         }
     };
@@ -307,7 +303,7 @@ void oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, f
     oe_gfx_mark_dirty(s, x0_b, y0, x1_b, y1);
 }
 
-void oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness,
+void IRAM_ATTR oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness,
                         float start_deg, float end_deg, oe_rgb_t col, bool rounded_caps) {
     if (!s || !s->px) return;
     float sweep = end_deg - start_deg;
@@ -363,10 +359,17 @@ void oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, fl
     float cap_y = sc_y * r_mid;
 
     uint16_t solid_be = oe_rgb_to_be(col);
-    float ro_aa  = r_outer + 0.8f;
-    float ri_aa  = (r_inner > 0.8f) ? (r_inner - 0.8f) : 0.0f;
-    float ro_aa2 = ro_aa * ro_aa;
-    float ri_aa2 = ri_aa * ri_aa;
+    float ro_aa   = r_outer + 0.8f;
+    float ri_aa   = (r_inner > 0.8f) ? (r_inner - 0.8f) : 0.0f;
+    float ro_aa2  = ro_aa * ro_aa;
+    float ri_aa2  = ri_aa * ri_aa;
+    float ro_sol  = (r_outer > 0.5f) ? (r_outer - 0.5f) : 0.0f;
+    float ri_sol  = r_inner + 0.5f;
+    float ro_sol2 = ro_sol * ro_sol;
+    float ri_sol2 = ri_sol * ri_sol;
+    float r_mid2  = r_mid * r_mid;
+    float inv_2rm = (r_mid > 1.0f) ? (0.5f / r_mid) : 0.5f;
+    float cap_r2  = (half_t + 0.6f) * (half_t + 0.6f);
 
     auto draw_span_arc = [&](int y, int x_start, int x_end, float dy, float dy2) {
         if (x_start > x_end) return;
@@ -379,21 +382,30 @@ void oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, fl
             float lx = fabsf(dx * (-my) + dy * mx);
             float ly = dx * mx + dy * my;
 
-            float d;
             if (sc_y * lx > sc_x * ly) {
                 if (!rounded_caps) continue;
                 float ex_l = lx - cap_x;
                 float ey_l = ly - cap_y;
-                d = sqrtf(ex_l * ex_l + ey_l * ey_l) - half_t;
+                float c2 = ex_l * ex_l + ey_l * ey_l;
+                if (c2 > cap_r2) continue;
+                float d = sqrtf(c2) - half_t;
+                if (d <= -0.5f) row_ptr[x] = solid_be;
+                else if (d < 0.5f) {
+                    uint8_t a = (uint8_t)((0.5f - d) * 255.0f);
+                    row_ptr[x] = blend_be(row_ptr[x], col.r, col.g, col.b, a);
+                }
             } else {
-                d = fabsf(sqrtf(r2) - r_mid) - half_t;
-            }
-
-            if (d <= -0.5f) {
-                row_ptr[x] = solid_be;
-            } else if (d < 0.5f) {
-                uint8_t a = (uint8_t)((0.5f - d) * 255.0f);
-                row_ptr[x] = blend_be(row_ptr[x], col.r, col.g, col.b, a);
+                // Zero-sqrtf solid interior + first-order annular SDF (Roadmap 3.5)
+                if (r2 >= ri_sol2 && r2 <= ro_sol2) {
+                    row_ptr[x] = solid_be;
+                } else {
+                    float d = fabsf((r2 - r_mid2) * inv_2rm) - half_t;
+                    if (d <= -0.5f) row_ptr[x] = solid_be;
+                    else if (d < 0.5f) {
+                        uint8_t a = (uint8_t)((0.5f - d) * 255.0f);
+                        row_ptr[x] = blend_be(row_ptr[x], col.r, col.g, col.b, a);
+                    }
+                }
             }
         }
     };
@@ -590,7 +602,7 @@ static const oe_bm_glyph_t *find_glyph(const oe_bm_font_t *font, uint8_t code) {
     return NULL;
 }
 
-static void blit_glyph_4bit(oe_gfx_surface_t *s, const oe_bm_font_t *font, const oe_bm_glyph_t *g,
+static void IRAM_ATTR blit_glyph_4bit(oe_gfx_surface_t *s, const oe_bm_font_t *font, const oe_bm_glyph_t *g,
                             int gx, int gy, oe_rgb_t col, uint8_t opacity, const oe_gfx_rect_t *clip) {
     if (!g || g->w == 0 || g->h == 0 || opacity == 0) return;
 

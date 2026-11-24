@@ -19,6 +19,12 @@ int oe_co5300_get_actual_clock_hz(void);
 void oe_co5300_set_brightness(uint8_t level);
 void oe_co5300_set_sleep(bool sleep);
 
+// Roadmap 2.4: CO5300 Always-On Display 8-color idle mode (0x39 IDMON / 0x38 IDMOFF)
+// and partial active row window (0x30 PTLAR + 0x12 PTLON / 0x13 NORON) for ~60-70% panel power drop.
+void oe_co5300_set_idle_mode(bool enabled);
+void oe_co5300_set_partial_rows(int y0, int y1);
+void oe_co5300_set_normal_mode(void);
+
 // Push a single dirty rectangle (returns 0 immediately if SLEEPING or UNINIT).
 uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int y1);
 
@@ -26,9 +32,15 @@ uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int 
 uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be);
 
 // Zero-PSRAM stripe-streamed callback: synthesizes each circular band directly into
-// Internal SRAM ping-pong DMA buffers while the previous band transmits over QSPI (~10.4 ms)!
+// Internal SRAM ping-pong DMA buffers while the previous band transmits over QSPI (~10.3 ms)!
+// Runs dual-core (Core 0 + Core 1 split) automatically when h >= 8 for ~1.8x CPU headroom.
 typedef void (*oe_co5300_stream_cb_t)(uint16_t *dst_be, int x0, int y0, int w, int h, void *user_ctx);
 uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx);
+
+// Roadmap 1.1: Zero-PSRAM ping-pong DMA streaming over ANY dirty rectangle (x0..x1, y0..y1).
+// Eliminates PSRAM clear & pixel writes for viewport demos (e.g. 320x320 Globe/Web -> ~5.6 ms!).
+uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1,
+                                    oe_co5300_stream_cb_t cb, void *user_ctx);
 
 // Zero-copy horizontal swipe composite (~10.35 ms @ 80 MHz).
 uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be,

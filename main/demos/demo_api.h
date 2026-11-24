@@ -55,39 +55,38 @@ typedef struct {
 extern int16_t g_demo_cx0[OE_DISP_H];
 extern int16_t g_demo_cx1[OE_DISP_H];
 
+// Shared 32 KB 16-byte-aligned Internal SRAM scratch arena for the active demo
+// (eliminates ~60 KB of duplicate per-demo static .bss, preserving >160 KB internal DMA SRAM).
+static constexpr size_t OE_DEMO_SRAM_ARENA_BYTES = 32768;
+extern uint8_t g_demo_sram_arena[OE_DEMO_SRAM_ARENA_BYTES];
+
 void demo_helpers_init(void);
 
-// Clear ONLY the visible circular region to pure OLED black (~1.1 ms vs 1.8 ms full square)
+// Clear ONLY the visible circular region to pure OLED black (~0.6 ms PIE SIMD vs 1.8 ms square)
 static inline void demo_clear_circle_black(oe_gfx_surface_t *s) {
     uint16_t *fb = s->px;
     for (int y = 0; y < OE_DISP_H; y++) {
         int x0 = g_demo_cx0[y];
         int x1 = g_demo_cx1[y];
         if (x0 <= x1) {
-            memset(&fb[y * OE_DISP_W + x0], 0, (size_t)(x1 - x0 + 1) * sizeof(uint16_t));
+            oe_simd_zero_bytes(&fb[y * OE_DISP_W + x0], (size_t)(x1 - x0 + 1) * sizeof(uint16_t));
         }
     }
 }
 
-// Clear circular region to any big-endian RGB565 color using 32-bit stores
+// Clear circular region to any big-endian RGB565 color using ESP32-S3 PIE 128-bit SIMD
 static inline void demo_clear_circle_be(oe_gfx_surface_t *s, uint16_t c_be) {
     if (c_be == 0) {
         demo_clear_circle_black(s);
         return;
     }
-    uint32_t pair = ((uint32_t)c_be << 16) | (uint32_t)c_be;
     uint16_t *fb = s->px;
     for (int y = 0; y < OE_DISP_H; y++) {
         int x0 = g_demo_cx0[y];
         int x1 = g_demo_cx1[y];
-        uint16_t *row = &fb[y * OE_DISP_W];
-        int x = x0;
-        if ((x & 1) && x <= x1) row[x++] = c_be;
-        uint32_t *p32 = (uint32_t *)(row + x);
-        int pairs = (x1 - x + 1) >> 1;
-        for (int i = 0; i < pairs; i++) p32[i] = pair;
-        x += pairs << 1;
-        if (x <= x1) row[x] = c_be;
+        if (x0 <= x1) {
+            oe_simd_fill_u16(&fb[y * OE_DISP_W + x0], c_be, (size_t)(x1 - x0 + 1));
+        }
     }
 }
 
@@ -102,15 +101,7 @@ static inline void demo_hline_be(uint16_t *fb, int x0, int x1, int y, uint16_t c
     if (x0 < 0) x0 = 0;
     if (x1 >= OE_DISP_W) x1 = OE_DISP_W - 1;
     if (x0 > x1) return;
-    uint16_t *row = &fb[y * OE_DISP_W];
-    int x = x0;
-    if ((x & 1) && x <= x1) row[x++] = c_be;
-    uint32_t pair = ((uint32_t)c_be << 16) | (uint32_t)c_be;
-    uint32_t *p32 = (uint32_t *)(row + x);
-    int pairs = (x1 - x + 1) >> 1;
-    for (int i = 0; i < pairs; i++) p32[i] = pair;
-    x += pairs << 1;
-    if (x <= x1) row[x] = c_be;
+    oe_simd_fill_u16(&fb[y * OE_DISP_W + x0], c_be, (size_t)(x1 - x0 + 1));
 }
 
 // Fast integer Bresenham line (zero sqrtf, ideal for 150+ dynamic strands/frame)

@@ -227,21 +227,24 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T32` | `oe_lvgl_ext` | Grid layout (`LV_LAYOUT_GRID`, fixed + `LV_GRID_FR(x)` tracks, spans, alignment) |
 | `T33` | `oe_lvgl_ext` | Multiple simultaneous event callbacks per widget + selective `lv_obj_remove_event_cb` |
 | `T34` | `oe_lvgl_ext` | Canvas draw primitives, 24-bit BMP RGB565-BE decoder, and compact SVG path rasterizer |
+| `T35` | `oe_simd` | ESP32-S3 PIE 128-bit fill / zero / aligned memcpy boundary guards on odd/unaligned spans |
+| `T36` | `oe_gfx` | Zero-`sqrtf` first-order annular SDF accuracy bound (`< 0.12 px` across AA band) |
 
 ---
 
 ## Verification Record
 
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 4 opt-in extensions), `oe_shader_math`, and `oe_power_fsm` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 4 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T34) ===
+=== ws-optimi State Machine Regression Suite (T01..T36) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
 [PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
 [PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
 [PASS] T29..T30 (oe_power Battery Saver FSM, USB guard & IMU gating)
 [PASS] T31..T34 (oe_lvgl_compat extensions: CSS styles, Grid, Multi-CB, Canvas/BMP/SVG)
-=== Summary: 34 PASSED, 0 FAILED ===
+[PASS] T35..T36 (oe_simd 128-bit fill/zero/memcpy + zero-sqrtf annular SDF accuracy)
+=== Summary: 36 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)

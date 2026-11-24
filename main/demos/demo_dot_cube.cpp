@@ -33,11 +33,11 @@ static constexpr float TWO_PI       = 6.28318530718f;
 
 static uint16_t s_bg_be = 0;
 
-// Ultra-compact 4-byte packed dot in Internal SRAM (0 PSRAM reads during QSPI DMA!)
+// Ultra-compact 4-byte packed dot in shared 32 KB Internal SRAM arena (0 extra static .bss!)
 // Bits: [0..8] x (0..465), [9..17] y (0..465), [18..22] pal_idx (0..31), [23..24] sz (1..3)
-static uint32_t s_pool[MAX_POOL];      // 19.3 KB Internal SRAM
-static int16_t  s_next[MAX_POOL];      //  9.6 KB Internal SRAM
-static uint16_t s_frame_pal[32];       // Per-frame quantized color palette (L1 cache!)
+static uint32_t * const s_pool = (uint32_t *)g_demo_sram_arena;                           // 19.3 KB
+static int16_t  * const s_next = (int16_t *)(g_demo_sram_arena + MAX_POOL * sizeof(uint32_t)); // 9.6 KB
+static uint16_t s_frame_pal[32];
 static int16_t  s_head[NUM_STRIPS];
 static int16_t  s_tail[NUM_STRIPS];
 static int      s_pool_cnt = 0;
@@ -387,13 +387,10 @@ typedef struct {
     const uint16_t *chrome_fb;
 } dotcube_stream_ctx_t;
 
-static void dotcube_fill_band(uint16_t *dst, int x0, int y0, int w, int h, void *vctx) {
+static void IRAM_ATTR dotcube_fill_band(uint16_t *dst, int x0, int y0, int w, int h, void *vctx) {
     const dotcube_stream_ctx_t *ctx = (const dotcube_stream_ctx_t *)vctx;
 
-    uint32_t bg_pair = ((uint32_t)s_bg_be << 16) | (uint32_t)s_bg_be;
-    uint32_t *p32    = (uint32_t *)dst;
-    int pairs        = (w * h) >> 1;
-    for (int i = 0; i < pairs; i++) p32[i] = bg_pair;
+    oe_simd_fill_u16(dst, s_bg_be, (size_t)w * (size_t)h);
 
     int st0 = y0 >> 5;
     int st1 = (y0 + h - 1) >> 5;

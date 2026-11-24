@@ -4,6 +4,7 @@
 
 int16_t g_demo_cx0[OE_DISP_H];
 int16_t g_demo_cx1[OE_DISP_H];
+alignas(16) uint8_t g_demo_sram_arena[OE_DEMO_SRAM_ARENA_BYTES];
 
 const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
     &g_demo_bayer_globe,

@@ -1,5 +1,6 @@
 #include "oe_shader.h"
 #include "oe_co5300.h"
+#include "oe_gfx_simd.h"
 
 #include <string.h>
 
@@ -9,7 +10,7 @@ typedef struct {
     const uint16_t             *chrome_fb;
 } stream_wrap_t;
 
-static void shader_fill_band(uint16_t *dst, int x0, int y0, int w, int h, void *vctx) {
+static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int h, void *vctx) {
     const stream_wrap_t *wctx = (const stream_wrap_t *)vctx;
     const int scale = (wctx->sh->scale == 4) ? 4 : 2;
 

@@ -30,13 +30,24 @@ static oe_touch_fsm_t          s_fsm           = {};
 static int64_t                 s_last_poll_us  = 0;
 
 // INV-T4: Atomic ISR flags prevent edge loss across dual-core Xtensa LX7.
-static std::atomic<bool> s_tp_irq_flag{false};
-static std::atomic<bool> s_irq_ever_fired{false};
+static std::atomic<bool>         s_tp_irq_flag{false};
+static std::atomic<bool>         s_irq_ever_fired{false};
+static std::atomic<TaskHandle_t> s_notify_task{NULL};
 
 static void IRAM_ATTR tp_int_isr_handler(void *arg) {
     (void)arg;
     s_tp_irq_flag.store(true, std::memory_order_release);
     s_irq_ever_fired.store(true, std::memory_order_relaxed);
+    TaskHandle_t t = s_notify_task.load(std::memory_order_relaxed);
+    if (t) {
+        BaseType_t hpw = pdFALSE;
+        vTaskNotifyGiveFromISR(t, &hpw);
+        if (hpw) portYIELD_FROM_ISR();
+    }
+}
+
+void oe_cst9217_set_notify_task(void *freertos_task_handle) {
+    s_notify_task.store((TaskHandle_t)freertos_task_handle, std::memory_order_release);
 }
 
 static esp_err_t cst_read_reg(uint16_t reg, uint8_t *out, size_t len) {

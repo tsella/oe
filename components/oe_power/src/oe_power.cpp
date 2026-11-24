@@ -5,6 +5,7 @@
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_pm.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
@@ -15,6 +16,10 @@ static oe_pwr_fsm_t s_fsm             = {};
 static bool         s_inited          = false;
 static bool         s_user_br_set     = false;
 static uint8_t      s_user_br         = 215;
+#ifdef CONFIG_PM_ENABLE
+static esp_pm_lock_handle_t s_cpu_lock = NULL;
+static bool                 s_cpu_hi   = false;
+#endif
 
 // Hardware wake GPIOs on Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C
 static constexpr gpio_num_t WAKE_TP_INT_GPIO = GPIO_NUM_11; // Active Low
@@ -77,12 +82,35 @@ esp_err_t oe_power_init(void) {
     s_user_br = cfg.active_brightness;
     s_inited  = true;
 
+#ifdef CONFIG_PM_ENABLE
+    // Roadmap 2.1: Auto DFS 240 MHz <-> 80 MHz on idle (APB stays 80 MHz -> QSPI & USB-JTAG rock-solid)
+    esp_pm_config_t pm_cfg = {};
+    pm_cfg.max_freq_mhz       = 240;
+    pm_cfg.min_freq_mhz       = 80;
+    pm_cfg.light_sleep_enable = false; // Battery light sleep handled explicitly by INV-P3
+    esp_err_t pm_err = esp_pm_configure(&pm_cfg);
+    if (pm_err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_pm_configure DFS skipped: %s", esp_err_to_name(pm_err));
+    }
+    if (!s_cpu_lock) {
+        if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "oe_render", &s_cpu_lock) == ESP_OK) {
+            oe_power_set_cpu_boost(true);
+        }
+    }
+#endif
+
     oe_co5300_set_brightness(s_fsm.target_brightness);
-    ESP_LOGI(TAG, "Power Manager ready: profile=%s active_br=%u saver_br=%u dim=%lus sleep=%lus cap=%uHz imu_gate=%d",
+    ESP_LOGI(TAG, "Power Manager ready: profile=%s active_br=%u saver_br=%u dim=%lus sleep=%lus cap=%uHz imu_gate=%d dfs=%d",
              oe_pwr_profile_name(s_fsm.profile),
              cfg.active_brightness, cfg.saver_brightness,
              (unsigned long)cfg.dim_timeout_s, (unsigned long)cfg.sleep_timeout_s,
-             cfg.saver_fps_cap, (int)cfg.gate_imu_idle);
+             cfg.saver_fps_cap, (int)cfg.gate_imu_idle,
+#ifdef CONFIG_PM_ENABLE
+             1
+#else
+             0
+#endif
+             );
     return ESP_OK;
 }
 
@@ -132,6 +160,17 @@ bool oe_power_is_imu_enabled(void) {
     return s_inited ? s_fsm.want_imu_active : true;
 }
 
+void oe_power_set_cpu_boost(bool high_240mhz) {
+#ifdef CONFIG_PM_ENABLE
+    if (!s_cpu_lock || high_240mhz == s_cpu_hi) return;
+    if (high_240mhz) esp_pm_lock_acquire(s_cpu_lock);
+    else             esp_pm_lock_release(s_cpu_lock);
+    s_cpu_hi = high_240mhz;
+#else
+    (void)high_240mhz;
+#endif
+}
+
 bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_budget_us) {
     if (!s_inited) oe_power_init();
 
@@ -166,8 +205,16 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
         oe_co5300_set_brightness(s_fsm.target_brightness);
     }
 
-    if (act.state_changed && s_fsm.state == OE_PWR_ST_DIMMED) {
-        ESP_LOGI(TAG, "Inactivity -> DIMMED (brightness=%u, 20 Hz)", s_fsm.target_brightness);
+    if (act.state_changed) {
+        if (s_fsm.state == OE_PWR_ST_DIMMED) {
+            if (s_fsm.profile == OE_PWR_PROFILE_SAVER) {
+                oe_co5300_set_idle_mode(true); // Roadmap 2.4: CO5300 0x39 IDMON low-power AOD
+            }
+            ESP_LOGI(TAG, "Inactivity -> DIMMED (brightness=%u, 20 Hz, aod=%d)",
+                     s_fsm.target_brightness, (int)(s_fsm.profile == OE_PWR_PROFILE_SAVER));
+        } else if (s_fsm.state == OE_PWR_ST_ACTIVE) {
+            oe_co5300_set_idle_mode(false); // Restore full 16.7M color immediately on wake
+        }
     }
 
     // Battery-only ESP32-S3 Light Sleep (~1.5-3 mA) with instant Touch/BOOT wake (INV-P3)

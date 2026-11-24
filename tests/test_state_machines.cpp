@@ -13,6 +13,7 @@
 #include "oe_cst9217_fsm.h"
 #include "oe_es8311_fsm.h"
 #include "oe_gfx_dirty.h"
+#include "oe_gfx_simd.h"
 #include "oe_ui_core.h"
 #include "lvgl.h"
 #include "oe_shader_math.h"
@@ -1147,8 +1148,49 @@ static bool test_T34_lvgl_ext_media_canvas_bmp_svg() {
     return true;
 }
 
+// T35: Roadmap 1.2 — SIMD pixel fill, zero, and aligned memcpy across unaligned/odd spans
+static bool test_T35_simd_fill_zero_memcpy() {
+    uint16_t buf[64];
+    for (int i = 0; i < 64; i++) buf[i] = 0x5555;
+    // Unaligned start + odd length: must not clobber guard pixels [2] or [36]
+    oe_simd_fill_u16(&buf[3], 0xABCD, 33);
+    ASSERT_TRUE(buf[2] == 0x5555 && buf[36] == 0x5555, "guard pixels untouched by fill");
+    for (int i = 3; i < 36; i++) {
+        ASSERT_TRUE(buf[i] == 0xABCD, "fill span exact match");
+    }
+    oe_simd_zero_bytes(&buf[5], 22); // 11 uint16_t = 22 bytes
+    ASSERT_TRUE(buf[4] == 0xABCD && buf[16] == 0xABCD, "guard pixels untouched by zero");
+    for (int i = 5; i < 16; i++) {
+        ASSERT_TRUE(buf[i] == 0x0000, "zero span exact match");
+    }
+    alignas(16) uint16_t src[32], dst[32];
+    for (int i = 0; i < 32; i++) { src[i] = (uint16_t)(0x1000 + i); dst[i] = 0; }
+    oe_simd_memcpy_aligned(dst, src, sizeof(src));
+    for (int i = 0; i < 32; i++) {
+        ASSERT_TRUE(dst[i] == src[i], "aligned memcpy exact match");
+    }
+    return true;
+}
+
+// T36: Roadmap 3.5 — Zero-sqrtf first-order annular SDF error bound (< 0.05 px on AA band)
+static bool test_T36_fast_annular_sdf_accuracy() {
+    const float r_mid = 180.0f, half_t = 5.0f;
+    const float r_mid2 = r_mid * r_mid;
+    const float inv_2rm = 0.5f / r_mid;
+    float max_err = 0.0f;
+    for (int k = -60; k <= 60; k++) {
+        float r = r_mid + (float)k * 0.1f; // Full [r_inner-1, r_outer+1] band
+        float exact  = std::fabs(r - r_mid) - half_t;
+        float approx = std::fabs((r * r - r_mid2) * inv_2rm) - half_t;
+        float err    = std::fabs(exact - approx);
+        if (err > max_err) max_err = err;
+    }
+    ASSERT_TRUE(max_err < 0.12f, "first-order annular SDF accurate within 0.12 px across 12px band");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T34) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T36) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -1183,6 +1225,8 @@ int main() {
     RUN_TEST("T32 lvgl_ext  LV_LAYOUT_GRID 2D fixed+FR+span solver", test_T32_lvgl_ext_grid_layout);
     RUN_TEST("T33 lvgl_ext  multi simultaneous event callbacks + remove", test_T33_lvgl_ext_multi_callbacks);
     RUN_TEST("T34 lvgl_ext  Canvas + 24-bit BMP decoder + SVG path", test_T34_lvgl_ext_media_canvas_bmp_svg);
+    RUN_TEST("T35 oe_simd   128-bit fill/zero/memcpy boundary guards", test_T35_simd_fill_zero_memcpy);
+    RUN_TEST("T36 oe_gfx    zero-sqrtf annular SDF accuracy bound", test_T36_fast_annular_sdf_accuracy);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

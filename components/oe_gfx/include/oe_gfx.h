@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include "oe_co5300_fsm.h"
 #include "oe_gfx_dirty.h"
+#include "oe_gfx_simd.h"
 #include "oe_fonts.h"
 
 #ifdef __cplusplus
