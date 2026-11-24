@@ -32,6 +32,7 @@ static float s_filt_ax   = 0.0f;
 static float s_filt_ay   = 0.0f;
 static float s_filt_az   = 1.0f;
 static bool  s_has_filt  = false;
+static bool  s_probed    = false; // Code Review P1-9: set only once a probe completed (present or absent)
 
 static esp_err_t write_reg(uint8_t reg, uint8_t val) {
     uint8_t buf[2] = { reg, val };
@@ -43,10 +44,17 @@ static esp_err_t read_regs(uint8_t reg, uint8_t *dst, size_t len) {
 }
 
 esp_err_t oe_qmi8658_init(bool *out_present) {
-    if (s_dev != NULL) {
+    if (s_probed) {
         if (out_present) *out_present = s_present;
         return ESP_OK;
     }
+    // Transient failures below detach the device again so a later call can retry cleanly
+    auto detach = [&]() {
+        if (s_dev) {
+            i2c_master_bus_rm_device(s_dev);
+            s_dev = NULL;
+        }
+    };
 
     i2c_master_bus_handle_t bus = oe_i2c_get_bus();
     if (!bus) {
@@ -66,6 +74,7 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
     }
 
     if (!oe_i2c_lock(50)) {
+        detach();
         if (out_present) *out_present = false;
         return ESP_ERR_TIMEOUT;
     }
@@ -76,6 +85,8 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
         oe_i2c_unlock();
         ESP_LOGW(TAG, "QMI8658 not detected (err=%d, WHO_AM_I=0x%02X)", (int)err, who);
         s_present = false;
+        s_probed  = true;
+        detach();
         if (out_present) *out_present = false;
         return ESP_OK;
     }
@@ -86,15 +97,24 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
     vTaskDelay(pdMS_TO_TICKS(15));
 
     if (!oe_i2c_lock(50)) {
+        detach();
         if (out_present) *out_present = false;
         return ESP_ERR_TIMEOUT;
     }
-    write_reg(REG_CTRL1, 0x60); // ADDR_AI=1, little-endian
-    write_reg(REG_CTRL2, 0x15); // Accel ±4g, 250 Hz
-    write_reg(REG_CTRL3, 0x55); // Gyro ±512 dps, 250 Hz
-    write_reg(REG_CTRL5, 0x11); // Accel + Gyro hardware LPF enabled
-    write_reg(REG_CTRL7, 0x03); // Enable Accel + Gyro
+    err = write_reg(REG_CTRL1, 0x60);                  // ADDR_AI=1, little-endian
+    if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x15); // Accel ±4g, 250 Hz
+    if (err == ESP_OK) err = write_reg(REG_CTRL3, 0x55); // Gyro ±512 dps, 250 Hz
+    if (err == ESP_OK) err = write_reg(REG_CTRL5, 0x11); // Accel + Gyro hardware LPF enabled
+    if (err == ESP_OK) err = write_reg(REG_CTRL7, 0x03); // Enable Accel + Gyro
     oe_i2c_unlock();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "QMI8658 config write failed: %s", esp_err_to_name(err));
+        detach();
+        if (out_present) *out_present = false;
+        return err;
+    }
+    s_probed = true;
+    s_active = true;
 
     s_present  = true;
     s_has_filt = false;
@@ -172,11 +192,16 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     return true;
 }
 
+bool oe_qmi8658_is_active(void) {
+    return s_present && s_active;
+}
+
 void oe_qmi8658_set_active(bool active) {
     if (!s_present || !s_dev || s_active == active) return;
-    if (!oe_i2c_lock(20)) return;
-    write_reg(REG_CTRL7, active ? 0x03 : 0x00);
+    if (!oe_i2c_lock(20)) return;  // State unchanged -> oe_power_tick() retries next tick
+    esp_err_t err = write_reg(REG_CTRL7, active ? 0x03 : 0x00);
     oe_i2c_unlock();
+    if (err != ESP_OK) return;     // Code Review P1-9: only commit s_active once the chip accepted it
     s_active = active;
     if (active) s_has_filt = false;
     ESP_LOGI(TAG, "QMI8658 IMU -> %s", active ? "ACTIVE (250Hz)" : "STANDBY (<15uA)");

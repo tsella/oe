@@ -181,7 +181,9 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
 
     if (out_frame_budget_us) *out_frame_budget_us = s_fsm.target_frame_us;
 
-    if (act.imu_gate_changed) {
+    // Re-assert the IMU gate until the chip actually acknowledges it (a failed CTRL7 write under
+    // I2C contention leaves oe_qmi8658's state unchanged, so this retries on the next tick).
+    if (act.imu_gate_changed || oe_qmi8658_is_active() != s_fsm.want_imu_active) {
         oe_qmi8658_set_active(s_fsm.want_imu_active);
     }
 

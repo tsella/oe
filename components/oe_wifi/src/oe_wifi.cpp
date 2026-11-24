@@ -460,55 +460,79 @@ esp_err_t oe_wifi_init(const oe_wifi_init_cfg_t *cfg) {
         s_user_ctx     = cfg->user_ctx;
     }
 
+    // Code Review P1-5: a reusable library must never abort(). Every step propagates its error
+    // and rolls back what it created, leaving the FSM in UNINIT so init can be retried.
+    esp_err_t err = ESP_OK;
+    esp_netif_t *sta_netif = NULL;
+    bool wifi_inited = false;
+    esp_event_handler_instance_t h_wifi = NULL, h_ip = NULL;
+
     const esp_timer_create_args_t backoff_args = {
         .callback = &backoff_timer_cb, .arg = NULL,
         .dispatch_method = ESP_TIMER_TASK, .name = "oe_wifi_boff",
         .skip_unhandled_events = true,
     };
-    ESP_ERROR_CHECK(esp_timer_create(&backoff_args, &s_backoff_timer));
-
     const esp_timer_create_args_t sleep_args = {
         .callback = &enter_wifi_sleep_cb, .arg = NULL,
         .dispatch_method = ESP_TIMER_TASK, .name = "oe_wifi_slp",
         .skip_unhandled_events = true,
     };
-    ESP_ERROR_CHECK(esp_timer_create(&sleep_args, &s_sleep_hold_timer));
-
     const esp_timer_create_args_t wake_args = {
         .callback = &wakeup_wifi_cb, .arg = NULL,
         .dispatch_method = ESP_TIMER_TASK, .name = "oe_wifi_wake",
         .skip_unhandled_events = true,
     };
-    ESP_ERROR_CHECK(esp_timer_create(&wake_args, &s_wakeup_timer));
-
-    ESP_ERROR_CHECK(esp_netif_init());
-    esp_err_t loop_err = esp_event_loop_create_default();
-    if (loop_err != ESP_OK && loop_err != ESP_ERR_INVALID_STATE) {
-        return loop_err;
-    }
-    esp_netif_create_default_wifi_sta();
-
     wifi_init_config_t wcfg = WIFI_INIT_CONFIG_DEFAULT();
     // Force pure WPA2-PSK negotiation on WPA2/WPA3-transitional APs (prevents reason=15 EAPOL timeout)
     wcfg.feature_caps &= ~CONFIG_FEATURE_WPA3_SAE_BIT;
-    ESP_ERROR_CHECK(esp_wifi_init(&wcfg));
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
 
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, NULL));
+    if ((err = esp_timer_create(&backoff_args, &s_backoff_timer)) != ESP_OK) goto fail;
+    if ((err = esp_timer_create(&sleep_args, &s_sleep_hold_timer)) != ESP_OK) goto fail;
+    if ((err = esp_timer_create(&wake_args, &s_wakeup_timer)) != ESP_OK) goto fail;
 
-    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(0, ntp0);
-    esp_sntp_setservername(1, ntp1);
-    esp_sntp_set_time_sync_notification_cb(sntp_sync_cb);
-    esp_sntp_init();
+    err = esp_netif_init();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) goto fail;
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) goto fail;
+    sta_netif = esp_netif_create_default_wifi_sta();
+    if (!sta_netif) { err = ESP_ERR_NO_MEM; goto fail; }
 
-    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_INIT_OK, NULL);
-    xSemaphoreGive(s_wifi_mutex);
+    if ((err = esp_wifi_init(&wcfg)) != ESP_OK) goto fail;
+    wifi_inited = true;
+    if ((err = esp_wifi_set_storage(WIFI_STORAGE_RAM)) != ESP_OK) goto fail;
+    if ((err = esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
+                                                   &wifi_event_handler, NULL, &h_wifi)) != ESP_OK) goto fail;
+    if ((err = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                                   &wifi_event_handler, NULL, &h_ip)) != ESP_OK) goto fail;
 
-    execute_actions(res);
-    return ESP_OK;
+    {
+        esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+        esp_sntp_setservername(0, ntp0);
+        esp_sntp_setservername(1, ntp1);
+        esp_sntp_set_time_sync_notification_cb(sntp_sync_cb);
+        esp_sntp_init();
+
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_INIT_OK, NULL);
+        xSemaphoreGive(s_wifi_mutex);
+
+        execute_actions(res);
+        return ESP_OK;
+    }
+
+fail:
+    ESP_LOGE(TAG, "oe_wifi_init failed: %s (rolled back)", esp_err_to_name(err));
+    if (h_ip) esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, h_ip);
+    if (h_wifi) esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, h_wifi);
+    if (wifi_inited) esp_wifi_deinit();
+    if (sta_netif) esp_netif_destroy_default_wifi(sta_netif);
+    if (s_wakeup_timer)     { esp_timer_delete(s_wakeup_timer);     s_wakeup_timer = NULL; }
+    if (s_sleep_hold_timer) { esp_timer_delete(s_sleep_hold_timer); s_sleep_hold_timer = NULL; }
+    if (s_backoff_timer)    { esp_timer_delete(s_backoff_timer);    s_backoff_timer = NULL; }
+    vSemaphoreDelete(s_wifi_mutex);
+    s_wifi_mutex = NULL;
+    s_fsm.state  = OE_WIFI_ST_UNINIT;
+    return err;
 }
 
 void oe_wifi_remember_network(const char *ssid, const char *pass) {

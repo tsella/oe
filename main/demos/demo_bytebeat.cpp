@@ -26,7 +26,9 @@ static std::atomic<uint8_t>  s_mod_shift{0};
 
 static uint32_t s_vis_t_q8 = 0;
 static uint8_t  s_scope_ring[SCOPE_SAMPLES];
-static int      s_scope_wr = 0;
+// Code Review P1-9: written by the Core 0 audio task, read by the Core 1 render loop.
+// Writers publish with release; the renderer snapshots once per frame with acquire.
+static std::atomic<int> s_scope_wr{0};
 static bool     s_ui_dirty = true;
 
 static const char *k_formula_names[4] = { "SIERPINSKI", "VISY CLASSIC", "CYBER ARP", "NEBULA DRONE" };
@@ -60,14 +62,16 @@ static size_t bytebeat_audio_cb(int16_t *out_mono, size_t max_samples, void *ctx
     uint32_t step_q8 = rq >> 1;
     if (step_q8 < 32) step_q8 = 32;
 
+    int wr = s_scope_wr.load(std::memory_order_relaxed);
     for (size_t i = 0; i < max_samples; i++) {
         uint32_t t = s_aud_t_q8 >> 8;
         s_aud_t_q8 += step_q8;
         uint8_t b = eval_bytebeat(t, f, mod);
-        s_scope_ring[s_scope_wr] = b;
-        s_scope_wr = (s_scope_wr + 1) & (SCOPE_SAMPLES - 1);
+        s_scope_ring[wr] = b;
+        wr = (wr + 1) & (SCOPE_SAMPLES - 1);
         out_mono[i] = (int16_t)(((int)b - 128) * 140);
     }
+    s_scope_wr.store(wr, std::memory_order_release);
     return max_samples;
 }
 
@@ -174,13 +178,16 @@ static bool bytebeat_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
         int n = (int)(sys->dt_s * 8000.0f);
         if (n < 64) n = 64;
         if (n > 256) n = 256;
+        int wr = s_scope_wr.load(std::memory_order_relaxed);
         for (int i = 0; i < n; i++) {
             uint32_t t = s_vis_t_q8 >> 8;
             s_vis_t_q8 += rq;
-            s_scope_ring[s_scope_wr] = eval_bytebeat(t, f, mod);
-            s_scope_wr = (s_scope_wr + 1) & (SCOPE_SAMPLES - 1);
+            s_scope_ring[wr] = eval_bytebeat(t, f, mod);
+            wr = (wr + 1) & (SCOPE_SAMPLES - 1);
         }
+        s_scope_wr.store(wr, std::memory_order_release);
     }
+    const int scope_wr = s_scope_wr.load(std::memory_order_acquire); // One consistent snapshot
 
     // Clear ONLY the 342x208 phosphor scope box (~0.9 ms PSRAM memset!)
     uint16_t *fb = s->px;
@@ -199,7 +206,7 @@ static bool bytebeat_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     // Lissajous X-Y phase cloud
     uint16_t liss_be = oe_rgb565_be(16, 118, 92);
     for (int i = 0; i < SCOPE_SAMPLES; i += 2) {
-        int idx0 = (s_scope_wr + i) & (SCOPE_SAMPLES - 1);
+        int idx0 = (scope_wr + i) & (SCOPE_SAMPLES - 1);
         int idx1 = (idx0 - 16) & (SCOPE_SAMPLES - 1);
         int lx = 233 + (((int)s_scope_ring[idx0] - 128) * 92) / 128;
         int ly = SC_CY + (((int)s_scope_ring[idx1] - 128) * 92) / 128;
@@ -212,9 +219,9 @@ static bool bytebeat_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     uint16_t core_be = oe_rgb565_be(224, 255, 244);
 
     int prev_x = SC_X0 + 2;
-    int prev_y = SC_CY - (((int)s_scope_ring[s_scope_wr] - 128) * 82) / 128;
+    int prev_y = SC_CY - (((int)s_scope_ring[scope_wr] - 128) * 82) / 128;
     for (int i = 1; i < 168; i++) {
-        int idx = (s_scope_wr + i) & (SCOPE_SAMPLES - 1);
+        int idx = (scope_wr + i) & (SCOPE_SAMPLES - 1);
         int sx  = SC_X0 + 2 + i * 2;
         int sy  = SC_CY - (((int)s_scope_ring[idx] - 128) * 82) / 128;
         demo_line_be(fb, prev_x, prev_y + 1, sx, sy + 1, glow_be, false);

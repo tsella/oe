@@ -131,7 +131,7 @@ static void draw_palette_bar(oe_gfx_surface_t *s) {
 static void sand_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     sand_init();
     demo_clear_circle_black(s);
-    memset(s_prev_col, 0, sizeof(s_prev_col));
+    if (s_st) memset(s_prev_col, 0, sizeof(s_prev_col)); // Code Review P1-9: PSRAM alloc may fail
     char badge[32];
     snprintf(badge, sizeof(badge), "POURING: %s  (BOOT=CLEAR)", k_el_names[s_brush - EL_SAND]);
     demo_draw_chrome(s, &g_demo_sandspiel, sys->demo_index, sys->demo_count, badge);
@@ -152,6 +152,7 @@ static inline void swap_cells(int x0, int y0, int x1, int y1, uint8_t sid) {
 static bool sand_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                       bool touch_for_demo, const demo_sys_ctx_t *sys) {
     (void)sys;
+    if (!s_st) return false; // PSRAM allocation failed in sand_init(): render nothing safely
     if (s_reset_req) {
         sand_reset_bowl();
         s_reset_req = false;

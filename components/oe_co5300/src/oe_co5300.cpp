@@ -68,6 +68,15 @@ static esp_err_t IRAM_ATTR tx_cmd(uint8_t dcs_cmd, const uint8_t *params, size_t
     return spi_device_polling_transmit(s_spi, &t);
 }
 
+// Code Review P1-9: chunks before a failed spi_device_queue_trans() were queued with
+// SPI_TRANS_CS_KEEP_ACTIVE, leaving CS asserted. Once drained, a 1-wire DCS NOP (0x00, no
+// CS_KEEP flag) terminates the RAMWR burst and releases CS before the bus is released.
+static inline void release_cs_after_abort(const oe_dma_run_result_t &res) {
+    if (res.aborted_on_error && res.chunks_queued > 0) {
+        tx_cmd(0x00, NULL, 0);
+    }
+}
+
 static inline void IRAM_ATTR set_window(int x0, int y0, int x1, int y1) {
     int cx0 = x0 + OE_DISP_X_GAP;
     int cx1 = x1 + OE_DISP_X_GAP;
@@ -208,9 +217,9 @@ void oe_co5300_set_sleep(bool sleep) {
 }
 
 void oe_co5300_set_idle_mode(bool enabled) {
-    if (enabled == s_idle_mode) return;
     if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
-    if (s_state == OE_DISP_ST_ACTIVE) {
+    // Code Review P1-9: s_idle_mode is only ever read/written under s_disp_mutex
+    if (s_state == OE_DISP_ST_ACTIVE && enabled != s_idle_mode) {
         spi_device_acquire_bus(s_spi, portMAX_DELAY);
         tx_cmd(enabled ? 0x39 : 0x38, NULL, 0); // IDMON (8-color low-power AOD) / IDMOFF
         spi_device_release_bus(s_spi);
@@ -329,7 +338,7 @@ uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int 
 
     spi_device_acquire_bus(s_spi, portMAX_DELAY);
     set_window(r.x0, r.y0, r.x1, r.y1);
-    oe_co5300_run_pingpong_dma(num_chunks, rect_dma_queue_cb, rect_dma_wait_cb, &ctx);
+    release_cs_after_abort(oe_co5300_run_pingpong_dma(num_chunks, rect_dma_queue_cb, rect_dma_wait_cb, &ctx));
     spi_device_release_bus(s_spi);
 
     xSemaphoreGive(s_disp_mutex);
@@ -400,7 +409,7 @@ uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1,
 
     spi_device_acquire_bus(s_spi, portMAX_DELAY);
     set_window(r.x0, r.y0, r.x1, r.y1);
-    oe_co5300_run_pingpong_dma(num_chunks, rect_stream_queue_cb, rect_dma_wait_cb, &ctx);
+    release_cs_after_abort(oe_co5300_run_pingpong_dma(num_chunks, rect_stream_queue_cb, rect_dma_wait_cb, &ctx));
     spi_device_release_bus(s_spi);
 
     xSemaphoreGive(s_disp_mutex);

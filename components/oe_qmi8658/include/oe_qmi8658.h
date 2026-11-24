@@ -30,7 +30,10 @@ esp_err_t oe_qmi8658_init(bool *out_present);
 bool oe_qmi8658_read(oe_imu_sample_t *out);
 
 // Power-gate QMI8658 between active (CTRL7=0x03, ~650 uA) and standby (CTRL7=0x00, <15 uA).
+// State only changes once the CTRL7 write succeeds (retry by calling again).
 void oe_qmi8658_set_active(bool active);
+// True if present and currently powered (CTRL7 acknowledged as active)
+bool oe_qmi8658_is_active(void);
 
 #ifdef __cplusplus
 }
