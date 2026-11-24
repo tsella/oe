@@ -1,0 +1,116 @@
+#include "oe_lvgl_compat.h"
+
+#if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
+
+#include <string.h>
+
+typedef struct {
+    lv_event_cb_t   cb;
+    lv_event_code_t filter;
+    void           *user_data;
+} multi_cb_slot_t;
+
+typedef struct {
+    multi_cb_slot_t slots[OE_LVGL_MAX_CBS_PER_OBJ];
+    uint8_t         count;
+} multi_cb_list_t;
+
+static multi_cb_list_t s_multi_cbs[OE_UI_MAX_OBJECTS];
+
+void oe_lvgl_multicb_reset(void) {
+    memset(s_multi_cbs, 0, sizeof(s_multi_cbs));
+}
+
+static lv_event_code_t map_ev_code(oe_ui_event_code_t c) {
+    switch (c) {
+        case OE_UI_EV_PRESSED:       return LV_EVENT_PRESSED;
+        case OE_UI_EV_RELEASED:      return LV_EVENT_RELEASED;
+        case OE_UI_EV_CLICKED:       return LV_EVENT_CLICKED;
+        case OE_UI_EV_LONG_PRESSED:  return LV_EVENT_LONG_PRESSED;
+        case OE_UI_EV_VALUE_CHANGED: return LV_EVENT_VALUE_CHANGED;
+        case OE_UI_EV_SCROLL:        return LV_EVENT_SCROLL;
+        default:                     return LV_EVENT_ALL;
+    }
+}
+
+void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ev || !ev->target || !ctx) return;
+    ptrdiff_t idx = ev->target - ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
+
+    const multi_cb_list_t *list = &s_multi_cbs[idx];
+    lv_event_code_t code = map_ev_code(ev->code);
+
+    for (uint8_t i = 0; i < list->count; i++) {
+        const multi_cb_slot_t *s = &list->slots[i];
+        if (!s->cb) continue;
+        if (s->filter != LV_EVENT_ALL && s->filter != code) continue;
+        lv_event_t lve = {};
+        lve.code      = code;
+        lve.target    = ev->target;
+        lve.user_data = s->user_data;
+        lve.value     = ev->value;
+        s->cb(&lve);
+    }
+}
+
+void oe_lvgl_multicb_add(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !obj || !cb) return;
+    ptrdiff_t idx = obj - ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
+
+    multi_cb_list_t *list = &s_multi_cbs[idx];
+    if (list->count < OE_LVGL_MAX_CBS_PER_OBJ) {
+        list->slots[list->count].cb        = cb;
+        list->slots[list->count].filter    = filter;
+        list->slots[list->count].user_data = user_data;
+        list->count++;
+    }
+    oe_ui_set_event_cb(obj, oe_lvgl_multicb_dispatch, user_data);
+}
+
+uint32_t lv_obj_remove_event_cb_with_user_data(lv_obj_t *obj, lv_event_cb_t cb, void *user_data) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !obj) return 0;
+    ptrdiff_t idx = obj - ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return 0;
+
+    multi_cb_list_t *list = &s_multi_cbs[idx];
+    uint32_t removed = 0;
+    uint8_t out = 0;
+    for (uint8_t i = 0; i < list->count; i++) {
+        bool match_cb = (!cb || list->slots[i].cb == cb);
+        bool match_ud = (list->slots[i].user_data == user_data);
+        if (match_cb && match_ud) {
+            removed++;
+        } else {
+            list->slots[out++] = list->slots[i];
+        }
+    }
+    list->count = out;
+    return removed;
+}
+
+uint32_t lv_obj_remove_event_cb(lv_obj_t *obj, lv_event_cb_t cb) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !obj) return 0;
+    ptrdiff_t idx = obj - ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return 0;
+
+    multi_cb_list_t *list = &s_multi_cbs[idx];
+    uint32_t removed = 0;
+    uint8_t out = 0;
+    for (uint8_t i = 0; i < list->count; i++) {
+        if (!cb || list->slots[i].cb == cb) {
+            removed++;
+        } else {
+            list->slots[out++] = list->slots[i];
+        }
+    }
+    list->count = out;
+    return removed;
+}
+
+#endif // OE_LVGL_EXT_MULTI_CB

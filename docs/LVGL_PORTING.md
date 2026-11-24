@@ -58,11 +58,64 @@ if (oe_ui_step_and_render(ui, &fb, &touch, now_us, dt_s)) {
 
 ---
 
-## 3. Honest Boundaries (Intentionally Omitted to Stay `< 28 KB` Flash)
-To preserve `~24 KB` flash footprint, `0 B` internal DMA SRAM, and `< 16 ms` deterministic 60 FPS, `oe_lvgl_compat` intentionally does **not** emulate:
-* Multi-part CSS style cascades (`lv_style_t` shared style sheets — use local `lv_obj_set_style_*` or `oe_ui_set_theme()`).
-* SVG / Lottie / Canvas / Image decoders (PNG/JPEG/BMP).
-* Grid layout (`LV_LAYOUT_GRID` — use `LV_FLEX_FLOW_ROW` / `LV_FLEX_FLOW_COLUMN`).
-* Multiple simultaneous event callbacks per single widget (1 callback slot per widget via `s_lv_cbs[OE_UI_MAX_OBJECTS]`, matching `LV_EVENT_ALL` or a specific code).
+## 3. Opt-In Modular Extensions & Exact ESP32-S3 Footprint
 
-Verified by host regression tests **`T25`–`T26`** in [tests/test_state_machines.cpp](../tests/test_state_machines.cpp) (`./tests/run_tests.sh`).
+All four advanced LVGL features are implemented as **independent, opt-in compilation units** inside `components/oe_lvgl_compat/`. Each extension is gated by its own Kconfig flag (`idf.py menuconfig` → `Optimi Embedded LVGL Compatibility Extensions`) and standalone preprocessor flag (`-DOE_LVGL_EXT_*=0|1`). Disabled extensions are excluded from `CMakeLists.txt` and cost **`0 B` Flash and `0 B` RAM**.
+
+### Measured ESP32-S3 Xtensa ELF Footprint (`xtensa-esp32s3-elf-g++ 14.2.0`, `-O2`)
+
+Measured directly via `xtensa-esp32s3-elf-size -t build/esp-idf/oe_lvgl_compat/liboe_lvgl_compat.a`:
+
+| Module / Extension | Kconfig Flag | Object File | Flash (`.text`+`.rodata`) | Static DRAM (`.bss`) | Net Delta vs. Baseline | What It Adds |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| **Core Shim (Baseline, all ext OFF)** | *(always on)* | `oe_lvgl_compat.cpp.obj` | `1,244 B` (`1.21 KB`) | `772 B` (`0.75 KB`) | — | Core widgets, flex, single event slot (`s_lv_cbs[64]`) |
+| **1. Multi-Part CSS Style Cascades** | `CONFIG_OE_LVGL_EXT_STYLES` | `oe_lvgl_ext_styles.cpp.obj` | **`1,438 B`** (`1.40 KB`) | **`2,304 B`** (`2.25 KB`) | `+1,438 B` / `+2,304 B` | `lv_style_t` shared style sheets (up to 4/obj), bitmask cascade, `LV_PART_* \| LV_STATE_*` selectors, `lv_obj_add_style`, `lv_obj_remove_style`, `lv_obj_refresh_style` |
+| **2. Grid Layout (`LV_LAYOUT_GRID`)** | `CONFIG_OE_LVGL_EXT_GRID` | `oe_lvgl_ext_grid.cpp.obj` | **`1,315 B`** (`1.28 KB`) | **`3,328 B`** (`3.25 KB`) | `+1,315 B` / `+3,328 B` | `lv_obj_set_grid_dsc_array`, `lv_obj_set_grid_cell`, `lv_obj_update_grid_layout`, fixed px + `LV_GRID_FR(x)` fractional tracks, multi-cell spans, `START`/`CENTER`/`END`/`STRETCH` |
+| **3. Multi-Event Callbacks (4/widget)** | `CONFIG_OE_LVGL_EXT_MULTI_CB` | `oe_lvgl_ext_multicb.cpp.obj` | **`732 B`** (`0.71 KB`) | **`3,328 B`** (`3.25 KB`) | **`+462 B`** / **`+2,560 B`**\* | Up to 4 simultaneous filtered callbacks per widget + `lv_obj_remove_event_cb` / `lv_obj_remove_event_cb_with_user_data` |
+| **4. Media (Canvas + Img + BMP + SVG)** | `CONFIG_OE_LVGL_EXT_MEDIA` | `oe_lvgl_ext_media.cpp.obj` | **`2,715 B`** (`2.65 KB`) | **`49 B`** (`0.05 KB`) | `+2,715 B` / `+49 B` | `oe_lv_canvas_*` (bind/fill/px/rect/line), `oe_lv_img_blit_buf`, zero-dep 24/32-bit Windows BMP decoder (`oe_bmp_decode_rgb565_be`), compact SVG `M/m/L/l/H/h/V/v/Z/z` vector path rasterizer (`oe_svg_draw_path_buf`) |
+| **Total (`liboe_lvgl_compat.a`, all 4 ON)** | All 4 `=y` | All 5 `.obj` files | **`7,174 B` (`7.01 KB`)** | **`9,013 B` (`8.80 KB`)** | **`+5.79 KB` / `+8.05 KB`** | Full LVGL v8/v9 compat + all 4 extensions (`oe_ui` + compat = `34.18 KB` total, **> 11× smaller** than LVGL v8.4) |
+
+\* *Enabling `CONFIG_OE_LVGL_EXT_MULTI_CB` compiles out the baseline single-slot `s_lv_cbs[64]` (`270 B` Flash, `768 B` DRAM) inside `oe_lvgl_compat.cpp.obj` (`1,244 B → 974 B` Flash; `772 B → 4 B` DRAM), so the true net cost is only `+462 B` Flash and `+2,560 B` DRAM.*
+
+> **Note on Heavy External Media Codecs (PNG / JPEG / Lottie)**:
+> `oe_lvgl_ext_media.cpp` intentionally keeps media decoding lightweight (`2.65 KB` Flash, `49 B` DRAM) by covering Canvas, raw RGB565-BE images, uncompressed 24/32-bit BMP, and compact SVG path rendering directly. If your app also requires compressed PNG, JPEG, or full After Effects Lottie playback, pair the `oe_lv_canvas_bind()` / `oe_lv_img_blit_buf()` output target with a standard standalone C/ESP-IDF codec — note their much larger footprint:
+>
+> | Optional External Decoder | Recommended Component / Library | Typical ESP32-S3 Flash | Typical Working RAM |
+> | :--- | :--- | :---: | :---: |
+> | **JPEG** | `espressif/esp_new_jpeg` (ESP-IDF Component Registry) | `~32–45 KB` | `~18–32 KB` (decode scratch) |
+> | **PNG** | `pngle` (streaming) or `lodepng` | `~14–30 KB` | `~36 KB` (zlib inflate window) |
+> | **Lottie (JSON Vector Anim)** | `rlottie` / `thorvg` | `~180–280 KB` | `~64–128 KB` (exceeds entire `oe_*` SDK!) |
+
+### Quick Usage Snippets
+
+```cpp
+// 1. Shared CSS style sheet cascade (CONFIG_OE_LVGL_EXT_STYLES=y)
+static lv_style_t s_card, s_checked;
+lv_style_init(&s_card);
+lv_style_set_bg_color(&s_card, lv_color_hex(0x162230));
+lv_style_set_radius(&s_card, 14);
+lv_style_init(&s_checked);
+lv_style_set_bg_color(&s_checked, lv_color_hex(0x00D1B2));
+lv_obj_add_style(btn, &s_card, LV_PART_MAIN);
+lv_obj_add_style(btn, &s_checked, LV_PART_MAIN | LV_STATE_CHECKED);
+
+// 2. Grid layout (CONFIG_OE_LVGL_EXT_GRID=y)
+static const int32_t cols[] = { LV_GRID_FR(1), LV_GRID_FR(2), LV_GRID_TEMPLATE_LAST };
+static const int32_t rows[] = { 48, LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
+lv_obj_set_grid_dsc_array(grid, cols, rows);
+lv_obj_set_grid_cell(cell, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_CENTER, 0, 1);
+lv_obj_update_grid_layout(grid);
+
+// 3. Multiple simultaneous callbacks per widget (CONFIG_OE_LVGL_EXT_MULTI_CB=y)
+lv_obj_add_event_cb(btn, on_analytics_cb, LV_EVENT_ALL, &stats);
+lv_obj_add_event_cb(btn, on_action_cb,    LV_EVENT_CLICKED, &ctx);
+lv_obj_remove_event_cb(btn, on_analytics_cb);
+
+// 4. Canvas, BMP & compact SVG path rasterizer (CONFIG_OE_LVGL_EXT_MEDIA=y)
+oe_lv_canvas_t cv;
+oe_lv_canvas_bind(&cv, rgb565_be_buf, 128, 128);
+oe_lv_canvas_fill_bg(&cv, lv_color_hex(0x0A0F18));
+oe_svg_draw_path_buf(rgb565_be_buf, 128, 128, "M16 64 L64 16 L112 64 L64 112 Z", 0, 0, 1.0f, lv_color_hex(0x38BDF8), 2);
+```
+
+Verified by host regression tests **`T25`–`T26`** (core shim) and **`T31`–`T34`** (all 4 opt-in extensions) in [tests/test_state_machines.cpp](../tests/test_state_machines.cpp) (`./tests/run_tests.sh`).

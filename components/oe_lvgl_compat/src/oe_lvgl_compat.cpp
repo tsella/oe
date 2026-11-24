@@ -6,6 +6,7 @@
 
 static oe_ui_ctx_t *s_lv_ctx = NULL;
 
+#if !defined(OE_LVGL_EXT_MULTI_CB) || !OE_LVGL_EXT_MULTI_CB
 typedef struct {
     lv_event_cb_t   cb;
     lv_event_code_t filter;
@@ -13,10 +14,24 @@ typedef struct {
 } lv_cb_slot_t;
 
 static lv_cb_slot_t s_lv_cbs[OE_UI_MAX_OBJECTS];
+#endif
 
 void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
     s_lv_ctx = ctx;
+#if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
+    oe_lvgl_multicb_reset();
+#else
     memset(s_lv_cbs, 0, sizeof(s_lv_cbs));
+#endif
+#if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
+    oe_lvgl_ext_styles_reset();
+#endif
+#if defined(OE_LVGL_EXT_GRID) && OE_LVGL_EXT_GRID
+    oe_lvgl_ext_grid_reset();
+#endif
+#if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
+    oe_lvgl_ext_media_reset();
+#endif
 }
 
 oe_ui_ctx_t *oe_lvgl_get_ctx(void) {
@@ -25,10 +40,11 @@ oe_ui_ctx_t *oe_lvgl_get_ctx(void) {
 
 void lv_init(void) {
     if (s_lv_ctx) {
-        memset(s_lv_cbs, 0, sizeof(s_lv_cbs));
+        oe_lvgl_bind_ctx(s_lv_ctx);
     }
 }
 
+#if !defined(OE_LVGL_EXT_MULTI_CB) || !OE_LVGL_EXT_MULTI_CB
 static lv_event_code_t map_oe_ev(oe_ui_event_code_t c) {
     switch (c) {
         case OE_UI_EV_PRESSED:       return LV_EVENT_PRESSED;
@@ -59,8 +75,12 @@ static void lv_event_trampoline(const oe_ui_event_t *ev) {
     lve.value     = ev->value;
     slot->cb(&lve);
 }
+#endif
 
 void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data) {
+#if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
+    oe_lvgl_multicb_add(obj, cb, filter, user_data);
+#else
     if (!obj || !cb || !s_lv_ctx) return;
     ptrdiff_t idx = obj - s_lv_ctx->pool;
     if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
@@ -69,6 +89,7 @@ void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter
     s_lv_cbs[idx].filter    = filter;
     s_lv_cbs[idx].user_data = user_data;
     oe_ui_set_event_cb(obj, lv_event_trampoline, user_data);
+#endif
 }
 
 void lv_obj_align(lv_obj_t *o, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs) {

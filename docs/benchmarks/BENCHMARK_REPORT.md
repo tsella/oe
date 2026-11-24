@@ -19,7 +19,7 @@ An apples-to-apples systems engineering evaluation comparing the **Stock Wavesha
 | **60 FPS Compliance (15 Demos + Swipe)** | Fails 60 FPS on full-screen motion | **`1,516 / 1,516` frames `< 16.00 ms` (`0` slow)** | **100.0% 60 FPS pass rate** |
 | **Total SDK Flash Footprint** | `~495 KB` (BSP + LVGL + Codec) | **`97.6 KB` exact ELF** (10 `oe_*` libs, 15 widgets, Bayer dither, 8 fonts, shaders, IMU, power) | **5.1× smaller stack (`14×` smaller UI lib)** |
 | **Static Internal DRAM (10 `oe_*` libs)** | `~48–75 KB` (LVGL strips + tasks) | **`3.07 KB`** (`0 B` for `oe_ui` & `oe_gfx`) | **> 15× lower static DRAM** |
-| **State-Machine Regression Suite** | None | **`30 / 30` host tests PASS** (`T01`–`T30`) | **Zero known races/deadlocks** |
+| **State-Machine Regression Suite** | None | **`34 / 34` host tests PASS** (`T01`–`T34`) | **Zero known races/deadlocks** |
 
 ---
 
@@ -107,7 +107,8 @@ Exact measurements from `python -m esp_idf_size --archives build/oe_optimi.map`:
 | `liboe_shader.a` | Zero-PSRAM stripe-streamed fragment shader engine + LUTs | `1,542 B` | `0 B` | **`1.51 KB`** | `1,537 B` (L1 LUTs) |
 | `liboe_qmi8658.a` | 6-axis IMU 12-byte burst driver + standby + `-1.75C` axis map | `1,127 B` | `0 B` | **`1.11 KB`** | `19 B` |
 | **Total `oe_*` SDK (10 libs)** | **8 Drivers + Shader Engine + 15-Widget Dithered UI + 8 Fonts** | **`58,481 B`** | **`41,398 B`** | **`97.62 KB`** | **`3.07 KB`** |
-| *`liboe_lvgl_compat.a` (optional)* | *Zero-refactor drop-in LVGL v8/v9 shim (`#include "lvgl.h"`)* | *`< 1.5 KB`* | *`0 B`* | *`< 1.5 KB`* | *`768 B`* |
+| *`liboe_lvgl_compat.a` (core, ext OFF)* | *Zero-refactor drop-in LVGL v8/v9 shim (`#include "lvgl.h"`)* | *`1,244 B`* | *`0 B`* | *`1.21 KB`* | *`772 B`* |
+| *`liboe_lvgl_compat.a` (all 4 ext ON)* | *Core + CSS Styles (`1.40 KB`) + Grid (`1.28 KB`) + Multi-CB (`+0.45 KB` net) + Canvas/BMP/SVG (`2.65 KB`)* | *`7,174 B`* | *`0 B`* | *`7.01 KB`* | *`8.80 KB`* |
 | *Stock Baseline Stack* | *Waveshare BSP + LVGL v8.4 + `lvgl_port` + `codec_dev`* | — | — | *`~495 KB`* | *`~48–75 KB`* |
 
 * **`oe_ui` vs LVGL v8.4**: **`27.17 KB`** (with 15 widgets, built-in QWERTY keyboard, dropdowns, text input, and 4×4 Bayer dithering) vs **`~380 KB`** (**`14.0×` smaller UI framework**), consuming **`0 bytes` of internal DRAM** (`oe_ui_ctx_t` = `46.1 KB` lives cleanly in 8 MB Octal PSRAM).
@@ -133,13 +134,13 @@ Reproducible output from [`tests/bench_micro.cpp`](../../tests/bench_micro.cpp) 
 
 ## 8. Reliability & Correctness Improvements Over Stock
 
-Beyond raw speed, `optimi_embedded` (`oe_*`) eliminates critical hardware & concurrency failures confirmed in the stock stack—guarded by **`30/30` host regression tests (`T01`–`T30`)** in [`tests/test_state_machines.cpp`](../../tests/test_state_machines.cpp):
+Beyond raw speed, `optimi_embedded` (`oe_*`) eliminates critical hardware & concurrency failures confirmed in the stock stack—guarded by **`34/34` host regression tests (`T01`–`T34`)** in [`tests/test_state_machines.cpp`](../../tests/test_state_machines.cpp):
 
 1. **Display DMA Deadlocks & Sleep Races (`SM-2`, `T05`–`T07`)**: `oe_co5300` queue-error drain guard (`INV-D2`), mutex-locked sleep gate (`INV-D1`), and `+6` X-gap + 2px alignment enforcement (`INV-D3`).
 2. **Audio Silence & PA Pops (`SM-4`, `T11`–`T12`)**: Boot-time `-1.75C` variant detection (`GPIO 16` MCLK vs `GPIO 42`) + `oe_es8311` pop-free `mute → silence → PA LOW` teardown (`INV-A1..A4`).
 3. **Wi-Fi State Races (`SM-1`, `T01`–`T04`)**: Pure WPA2-PSK (no-PMF) + atomic 8-state `oe_wifi_fsm_t` (`INV-W1..W5`).
 4. **Touch Stalls & Ghost Velocity (`SM-3`, `T08`–`T10`)**: Atomic IRQ, 45 ms contention debounce hold, 5-NACK ESD hardware reset, and single-frame velocity clearing.
-5. **UI Pointer Traps, LVGL Compat & Shaders (`SM-7`, `T15`–`T28`)**: Drag-to-scroll handoff, modal/dropdown/keyboard hit trapping, zero-refactor `oe_lvgl_compat`, and fixed-point shader LUT verification.
+5. **UI Pointer Traps, LVGL Compat + 4 Extensions & Shaders (`SM-7`, `T15`–`T28`, `T31`–`T34`)**: Drag-to-scroll handoff, modal/dropdown/keyboard hit trapping, zero-refactor `oe_lvgl_compat` + opt-in CSS styles, Grid layout, Multi-CB, and Canvas/BMP/SVG extensions, plus fixed-point shader LUT verification.
 6. **Battery Saver & USB Safety (`SM-9`, `T29`–`T30`)**: `oe_power` inactivity dimming/sleep, on-demand QMI8658 standby gating (`< 15 µA`), and USB light-sleep suppression so USB-Serial/JTAG never disconnects.
 
 ---
@@ -147,7 +148,7 @@ Beyond raw speed, `optimi_embedded` (`oe_*`) eliminates critical hardware & conc
 ## 9. How to Reproduce
 
 ```bash
-# 1. Run 30-test state machine, oe_ui, oe_lvgl_compat, oe_shader & oe_power suite
+# 1. Run 34-test state machine, oe_ui, oe_lvgl_compat (+ 4 ext), oe_shader & oe_power suite
 ./tests/run_tests.sh
 
 # 2. Run C++20 algorithmic micro-benchmarks

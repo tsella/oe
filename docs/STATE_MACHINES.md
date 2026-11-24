@@ -223,20 +223,25 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T28` | `oe_shader` | Inigo Quilez cosine palette RGB565-BE 32-bit pair packing |
 | `T29` | `oe_power` | Battery Saver FSM `ACTIVE → DIMMED → SLEEPING → ACTIVE` + `PERFORMANCE` guard (`INV-P1/P2`) |
 | `T30` | `oe_power` | USB light-sleep safety guard (`INV-P3`) + on-demand QMI8658 IMU standby gating (`INV-P4`) |
+| `T31` | `oe_lvgl_ext` | Multi-part CSS style sheet cascade (`lv_style_t`, part/state selectors, add/remove/refresh) |
+| `T32` | `oe_lvgl_ext` | Grid layout (`LV_LAYOUT_GRID`, fixed + `LV_GRID_FR(x)` tracks, spans, alignment) |
+| `T33` | `oe_lvgl_ext` | Multiple simultaneous event callbacks per widget + selective `lv_obj_remove_event_cb` |
+| `T34` | `oe_lvgl_ext` | Canvas draw primitives, 24-bit BMP RGB565-BE decoder, and compact SVG path rasterizer |
 
 ---
 
 ## Verification Record
 
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat`, `oe_shader_math`, and `oe_power_fsm` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 4 opt-in extensions), `oe_shader_math`, and `oe_power_fsm` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T30) ===
+=== ws-optimi State Machine Regression Suite (T01..T34) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
 [PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
 [PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
 [PASS] T29..T30 (oe_power Battery Saver FSM, USB guard & IMU gating)
-=== Summary: 30 PASSED, 0 FAILED ===
+[PASS] T31..T34 (oe_lvgl_compat extensions: CSS styles, Grid, Multi-CB, Canvas/BMP/SVG)
+=== Summary: 34 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)

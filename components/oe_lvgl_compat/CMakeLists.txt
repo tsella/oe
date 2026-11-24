@@ -1,5 +1,20 @@
+set(OE_LVGL_SRCS "src/oe_lvgl_compat.cpp")
+
+if(CONFIG_OE_LVGL_EXT_STYLES)
+    list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_styles.cpp")
+endif()
+if(CONFIG_OE_LVGL_EXT_GRID)
+    list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_grid.cpp")
+endif()
+if(CONFIG_OE_LVGL_EXT_MULTI_CB)
+    list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_multicb.cpp")
+endif()
+if(CONFIG_OE_LVGL_EXT_MEDIA)
+    list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_media.cpp")
+endif()
+
 idf_component_register(
-    SRCS "src/oe_lvgl_compat.cpp"
+    SRCS ${OE_LVGL_SRCS}
     INCLUDE_DIRS "include"
     REQUIRES oe_ui oe_gfx
 )

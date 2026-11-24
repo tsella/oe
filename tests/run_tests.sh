@@ -6,6 +6,7 @@ OUT_BIN="/tmp/oe_optimi_test_sm"
 
 CXX="${CXX:-clang++}"
 "$CXX" -std=c++20 -O2 -Wall -Wextra -Werror \
+  -DOE_LVGL_EXT_STYLES=1 -DOE_LVGL_EXT_GRID=1 -DOE_LVGL_EXT_MULTI_CB=1 -DOE_LVGL_EXT_MEDIA=1 \
   -I"$ROOT_DIR/components/oe_wifi/include" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
@@ -18,6 +19,10 @@ CXX="${CXX:-clang++}"
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_styles.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_grid.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_multicb.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_media.cpp" \
   "$ROOT_DIR/components/oe_shader/src/oe_shader_math.cpp" \
   "$ROOT_DIR/tests/test_state_machines.cpp" \
   -o "$OUT_BIN"

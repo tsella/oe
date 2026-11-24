@@ -1000,8 +1000,155 @@ static bool test_T30_power_usb_guard_and_imu_gating() {
     return true;
 }
 
+// ============================================================================
+// oe_lvgl_compat Opt-In Extensions Tests (T31..T34)
+// ============================================================================
+
+// T31: Extension 1 — lv_style_t shared CSS style sheets & multi-part/state cascade
+static bool test_T31_lvgl_ext_css_style_cascade() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+
+    lv_style_t base_st, accent_st, checked_st;
+    lv_style_init(&base_st);
+    lv_style_set_bg_color(&base_st, lv_color_hex(0x112233));
+    lv_style_set_radius(&base_st, 14);
+    lv_style_set_border_width(&base_st, 2);
+
+    lv_style_init(&accent_st);
+    lv_style_set_bg_color(&accent_st, lv_color_hex(0x00FFAA)); // indicator part only
+
+    lv_style_init(&checked_st);
+    lv_style_set_border_color(&checked_st, lv_color_hex(0xFF8800));
+
+    lv_obj_t *scr = lv_obj_create(NULL);
+    lv_obj_t *btn = lv_btn_create(scr);
+    lv_obj_add_style(btn, &base_st, LV_PART_MAIN);
+    lv_obj_add_style(btn, &accent_st, LV_PART_INDICATOR);
+    lv_obj_add_style(btn, &checked_st, LV_PART_MAIN | LV_STATE_CHECKED);
+
+    ASSERT_TRUE(btn->style.bg_color.r == 0x11 && btn->style.bg_color.g == 0x22 && btn->style.radius == 14,
+                "base style applied to MAIN");
+    ASSERT_TRUE(btn->style.accent_color.g == 0xFF && btn->style.accent_color.b == 0xAA,
+                "indicator style applied to accent_color");
+    ASSERT_TRUE(btn->style.border_color.r != 0xFF, "CHECKED style gated until state set");
+
+    lv_obj_add_state(btn, LV_STATE_CHECKED);
+    lv_obj_refresh_style(btn);
+    ASSERT_TRUE(btn->style.border_color.r == 0xFF && btn->style.border_color.g == 0x88,
+                "CHECKED cascade style activates on state match");
+    return true;
+}
+
+// T32: Extension 2 — LV_LAYOUT_GRID 2D track solver (fixed + LV_GRID_FR + col_span + STRETCH)
+static bool test_T32_lvgl_ext_grid_layout() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+
+    lv_obj_t *scr  = lv_obj_create(NULL);
+    lv_obj_t *grid = lv_obj_create(scr);
+    lv_obj_set_pos(grid, 33, 83);
+    lv_obj_set_size(grid, 400, 200);
+    lv_obj_set_style_pad_all(grid, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(grid, 10, LV_PART_MAIN);
+
+    // Inner width = 380; gaps = 20 -> 360 px split into [80, 1fr, 2fr] = [80, 93, 186]
+    static const lv_coord_t cols[] = { 80, LV_GRID_FR(1), LV_GRID_FR(2), LV_GRID_TEMPLATE_LAST };
+    // Inner height = 180; gap = 10 -> 170 px split into [50, 1fr] = [50, 120]
+    static const lv_coord_t rows[] = { 50, LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
+    lv_obj_set_grid_dsc_array(grid, cols, rows);
+
+    lv_obj_t *a = lv_btn_create(grid);
+    lv_obj_t *b = lv_btn_create(grid);
+    lv_obj_set_grid_cell(a, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
+    lv_obj_set_grid_cell(b, LV_GRID_ALIGN_STRETCH, 1, 2, LV_GRID_ALIGN_STRETCH, 1, 1);
+    lv_scr_load(scr);
+
+    ASSERT_TRUE(a->x == 10 && a->y == 10 && a->w == 80 && a->h == 50, "cell (0,0) fixed 80x50 stretch");
+    ASSERT_TRUE(b->x == 100 && b->y == 70 && b->w >= 285 && b->h == 120, "cell (1..2, 1) spans 1fr+2fr + gap");
+    return true;
+}
+
+// T33: Extension 3 — Multiple simultaneous event callbacks per widget + remove_event_cb
+static void multicb_inc_a(lv_event_t *e) { int *c = (int *)lv_event_get_user_data(e); if (c) (*c) += 1; }
+static void multicb_inc_b(lv_event_t *e) { int *c = (int *)lv_event_get_user_data(e); if (c) (*c) += 10; }
+
+static bool test_T33_lvgl_ext_multi_callbacks() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+
+    lv_obj_t *scr = lv_obj_create(NULL);
+    lv_obj_t *btn = lv_btn_create(scr);
+    lv_obj_set_pos(btn, 100, 100);
+    lv_obj_set_size(btn, 120, 44);
+    int total = 0;
+    lv_obj_add_event_cb(btn, multicb_inc_a, LV_EVENT_CLICKED, &total);
+    lv_obj_add_event_cb(btn, multicb_inc_b, LV_EVENT_CLICKED, &total);
+    lv_scr_load(scr);
+
+    oe_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 150; tp.y = 120;
+    oe_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.just_released = true; tp.x = 150; tp.y = 120;
+    oe_ui_process_input(&ui, &tp, 140000);
+    ASSERT_TRUE(total == 11, "BOTH simultaneous CLICKED callbacks fired (+1 and +10)");
+
+    uint32_t rm = lv_obj_remove_event_cb(btn, multicb_inc_a);
+    ASSERT_TRUE(rm == 1, "removed exactly 1 callback");
+    tp = {}; tp.pressed = true; tp.just_pressed = true; tp.x = 150; tp.y = 120;
+    oe_ui_process_input(&ui, &tp, 200000);
+    tp = {}; tp.just_released = true; tp.x = 150; tp.y = 120;
+    oe_ui_process_input(&ui, &tp, 240000);
+    ASSERT_TRUE(total == 21, "only remaining callback fired (+10)");
+    return true;
+}
+
+// T34: Extension 4 — Canvas, BMP 24-bit decoder & compact SVG path rasterizer
+static bool test_T34_lvgl_ext_media_canvas_bmp_svg() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+
+    // 1. Canvas draw + SVG vector path ("M 2 2 H 14 V 14 H 2 Z")
+    uint16_t buf[16 * 16];
+    lv_obj_t *scr = lv_obj_create(NULL);
+    oe_lv_canvas_t *cv = oe_lv_canvas_bind(scr, buf, 16, 16);
+    ASSERT_TRUE(cv != NULL, "canvas bound cleanly");
+    oe_lv_canvas_fill_bg(cv, lv_color_black());
+    int segs = oe_svg_draw_path_buf(buf, 16, 16, "M 2 2 H 14 V 14 H 2 Z", 1.0f, 0.0f, 0.0f, lv_color_white());
+    ASSERT_TRUE(segs == 4, "SVG closed square path drew 4 segments");
+    ASSERT_TRUE(buf[2 * 16 + 8] == 0xFFFF && buf[8 * 16 + 8] == 0x0000, "SVG stroke pixels lit, interior black");
+
+    // 2. Construct minimal valid 2x2 24-bit uncompressed BMP in memory (54-byte header + 2 rows * 8 B padded)
+    uint8_t bmp[54 + 16] = {};
+    bmp[0] = 'B'; bmp[1] = 'M';
+    bmp[10] = 54; // pixel offset
+    bmp[14] = 40; // DIB header size
+    bmp[18] = 2;  // width = 2
+    bmp[22] = 2;  // height = 2 (bottom-up)
+    bmp[26] = 1;  // planes
+    bmp[28] = 24; // 24 bpp
+    // Bottom row (y=1): px(0,1) = pure red (BGR: 0,0,255), px(1,1) = pure green (0,255,0)
+    bmp[54 + 0] = 0; bmp[54 + 1] = 0;   bmp[54 + 2] = 255;
+    bmp[54 + 3] = 0; bmp[54 + 4] = 255; bmp[54 + 5] = 0;
+    // Top row (y=0): px(0,0) = pure blue (255,0,0), px(1,0) = white (255,255,255)
+    bmp[62 + 0] = 255; bmp[62 + 1] = 0;   bmp[62 + 2] = 0;
+    bmp[62 + 3] = 255; bmp[62 + 4] = 255; bmp[62 + 5] = 255;
+
+    uint16_t dec[4] = {};
+    uint16_t dw = 0, dh = 0;
+    ASSERT_TRUE(oe_bmp_decode_rgb565_be(bmp, sizeof(bmp), dec, 4, &dw, &dh), "24-bit BMP decoded cleanly");
+    ASSERT_TRUE(dw == 2 && dh == 2, "decoded BMP dimensions 2x2");
+    ASSERT_TRUE(dec[1] == 0xFFFF, "top-right white pixel == 0xFFFF");
+    ASSERT_TRUE(dec[0] == 0x1F00, "top-left pure blue RGB565-BE == 0x1F00");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T30) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T34) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -1032,6 +1179,10 @@ int main() {
     RUN_TEST("T28 oe_shader IQ cosine palette RGB565-BE pair pack", test_T28_shader_cosine_palette);
     RUN_TEST("T29 oe_power  Battery Saver FSM + PERF guard (INV-P1/P2)", test_T29_power_fsm_lifecycle_and_perf_guard);
     RUN_TEST("T30 oe_power  USB sleep guard + IMU gating (INV-P3/P4)", test_T30_power_usb_guard_and_imu_gating);
+    RUN_TEST("T31 lvgl_ext  CSS lv_style_t cascade (part+state)", test_T31_lvgl_ext_css_style_cascade);
+    RUN_TEST("T32 lvgl_ext  LV_LAYOUT_GRID 2D fixed+FR+span solver", test_T32_lvgl_ext_grid_layout);
+    RUN_TEST("T33 lvgl_ext  multi simultaneous event callbacks + remove", test_T33_lvgl_ext_multi_callbacks);
+    RUN_TEST("T34 lvgl_ext  Canvas + 24-bit BMP decoder + SVG path", test_T34_lvgl_ext_media_canvas_bmp_svg);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

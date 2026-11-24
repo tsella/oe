@@ -1,0 +1,217 @@
+#include "oe_lvgl_compat.h"
+
+#if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
+
+#include <ctype.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define OE_LVGL_MAX_CANVASES 4
+static oe_lv_canvas_t s_canvases[OE_LVGL_MAX_CANVASES];
+static uint8_t        s_canvas_cnt = 0;
+
+void oe_lvgl_ext_media_reset(void) {
+    memset(s_canvases, 0, sizeof(s_canvases));
+    s_canvas_cnt = 0;
+}
+
+static inline uint16_t col_to_rgb565_be(lv_color_t c) {
+    uint16_t v = (uint16_t)(((c.r & 0xF8) << 8) | ((c.g & 0xFC) << 3) | (c.b >> 3));
+    return (uint16_t)((v >> 8) | (v << 8));
+}
+
+oe_lv_canvas_t *oe_lv_canvas_bind(lv_obj_t *parent, uint16_t *buf_rgb565_be, int16_t w, int16_t h) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !buf_rgb565_be || w <= 0 || h <= 0 || s_canvas_cnt >= OE_LVGL_MAX_CANVASES) return NULL;
+    oe_lv_canvas_t *c = &s_canvases[s_canvas_cnt++];
+    c->obj    = oe_ui_card_create(ctx, parent, w, h);
+    c->buf_be = buf_rgb565_be;
+    c->w      = w;
+    c->h      = h;
+    return c;
+}
+
+void oe_lv_canvas_fill_bg(oe_lv_canvas_t *c, lv_color_t col) {
+    if (!c || !c->buf_be) return;
+    uint16_t be = col_to_rgb565_be(col);
+    size_t n = (size_t)c->w * (size_t)c->h;
+    for (size_t i = 0; i < n; i++) c->buf_be[i] = be;
+}
+
+void oe_lv_canvas_set_px(oe_lv_canvas_t *c, int16_t x, int16_t y, lv_color_t col) {
+    if (!c || !c->buf_be || x < 0 || y < 0 || x >= c->w || y >= c->h) return;
+    c->buf_be[y * c->w + x] = col_to_rgb565_be(col);
+}
+
+void oe_lv_canvas_draw_rect(oe_lv_canvas_t *c, int16_t x, int16_t y, int16_t w, int16_t h, lv_color_t col) {
+    if (!c || !c->buf_be || w <= 0 || h <= 0) return;
+    uint16_t be = col_to_rgb565_be(col);
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = (x + w > c->w) ? c->w : (x + w);
+    int y1 = (y + h > c->h) ? c->h : (y + h);
+    for (int yy = y0; yy < y1; yy++) {
+        uint16_t *row = &c->buf_be[yy * c->w];
+        for (int xx = x0; xx < x1; xx++) row[xx] = be;
+    }
+}
+
+static void draw_line_buf(uint16_t *buf, int16_t bw, int16_t bh,
+                          int x0, int y0, int x1, int y1, uint16_t be) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        if ((unsigned)x0 < (unsigned)bw && (unsigned)y0 < (unsigned)bh) {
+            buf[y0 * bw + x0] = be;
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = err << 1;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void oe_lv_canvas_draw_line(oe_lv_canvas_t *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1, lv_color_t col) {
+    if (!c || !c->buf_be) return;
+    draw_line_buf(c->buf_be, c->w, c->h, x0, y0, x1, y1, col_to_rgb565_be(col));
+}
+
+void oe_lv_img_blit_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
+                        int16_t x, int16_t y, const lv_img_dsc_t *img) {
+    if (!dst_be || !img || !img->data_rgb565_be) return;
+    for (int sy = 0; sy < (int)img->h; sy++) {
+        int dy = y + sy;
+        if (dy < 0 || dy >= dst_h) continue;
+        const uint16_t *src = &img->data_rgb565_be[sy * img->w];
+        uint16_t *dst = &dst_be[dy * dst_w];
+        for (int sx = 0; sx < (int)img->w; sx++) {
+            int dx = x + sx;
+            if (dx < 0 || dx >= dst_w) continue;
+            uint16_t px = src[sx];
+            if (img->color_key_black && px == 0) continue;
+            dst[dx] = px;
+        }
+    }
+}
+
+static inline uint16_t rd_u16_le(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static inline uint32_t rd_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+// Zero-dependency 24-bit & 32-bit uncompressed Windows BMP decoder -> RGB565-BE
+bool oe_bmp_decode_rgb565_be(const uint8_t *bmp, size_t len,
+                             uint16_t *out_be, size_t max_pixels,
+                             uint16_t *out_w, uint16_t *out_h) {
+    if (!bmp || !out_be || len < 54 || bmp[0] != 'B' || bmp[1] != 'M') return false;
+    uint32_t pix_off = rd_u32_le(bmp + 10);
+    int32_t  w       = (int32_t)rd_u32_le(bmp + 18);
+    int32_t  h_raw   = (int32_t)rd_u32_le(bmp + 22);
+    uint16_t bpp     = rd_u16_le(bmp + 28);
+    uint32_t comp    = rd_u32_le(bmp + 30);
+
+    bool top_down = (h_raw < 0);
+    int32_t h = top_down ? -h_raw : h_raw;
+    if (w <= 0 || h <= 0 || (bpp != 24 && bpp != 32) || comp != 0) return false;
+    if ((size_t)w * (size_t)h > max_pixels) return false;
+
+    size_t bpp_bytes  = bpp / 8u;
+    size_t row_stride = ((size_t)w * bpp_bytes + 3u) & ~3u;
+    if (pix_off + row_stride * (size_t)h > len) return false;
+
+    for (int32_t y = 0; y < h; y++) {
+        int32_t src_y = top_down ? y : (h - 1 - y);
+        const uint8_t *src = bmp + pix_off + (size_t)src_y * row_stride;
+        uint16_t *dst = out_be + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            uint8_t b = src[x * bpp_bytes + 0];
+            uint8_t g = src[x * bpp_bytes + 1];
+            uint8_t r = src[x * bpp_bytes + 2];
+            uint16_t v = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            dst[x] = (uint16_t)((v >> 8) | (v << 8));
+        }
+    }
+    if (out_w) *out_w = (uint16_t)w;
+    if (out_h) *out_h = (uint16_t)h;
+    return true;
+}
+
+static bool parse_svg_num(const char **pp, float *out) {
+    const char *p = *pp;
+    while (*p && (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n')) p++;
+    if (!*p || (!isdigit((unsigned char)*p) && *p != '-' && *p != '+' && *p != '.')) return false;
+    char *end = NULL;
+    *out = strtof(p, &end);
+    if (end == p) return false;
+    *pp = end;
+    return true;
+}
+
+// Compact SVG vector path rasterizer (M/m, L/l, H/h, V/v, Z/z) -> returns segments drawn
+int oe_svg_draw_path_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
+                         const char *svg_d, float scale, float off_x, float off_y,
+                         lv_color_t stroke_col) {
+    if (!dst_be || !svg_d) return 0;
+    uint16_t be = col_to_rgb565_be(stroke_col);
+    float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f;
+    char cmd = 0;
+    int segs = 0;
+    const char *p = svg_d;
+
+    while (*p) {
+        while (*p && (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n')) p++;
+        if (!*p) break;
+        if (isalpha((unsigned char)*p)) {
+            cmd = *p++;
+        }
+        if (cmd == 'Z' || cmd == 'z') {
+            draw_line_buf(dst_be, dst_w, dst_h,
+                          (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
+                          (int)roundf(sx * scale + off_x), (int)roundf(sy * scale + off_y), be);
+            cx = sx; cy = sy;
+            segs++;
+            cmd = 0;
+        } else if (cmd == 'M' || cmd == 'm' || cmd == 'L' || cmd == 'l') {
+            float x = 0.0f, y = 0.0f;
+            if (!parse_svg_num(&p, &x) || !parse_svg_num(&p, &y)) break;
+            float nx = (cmd == 'm' || cmd == 'l') ? (cx + x) : x;
+            float ny = (cmd == 'm' || cmd == 'l') ? (cy + y) : y;
+            if (cmd == 'M' || cmd == 'm') {
+                sx = nx; sy = ny;
+                cmd = (cmd == 'm') ? 'l' : 'L';
+            } else {
+                draw_line_buf(dst_be, dst_w, dst_h,
+                              (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
+                              (int)roundf(nx * scale + off_x), (int)roundf(ny * scale + off_y), be);
+                segs++;
+            }
+            cx = nx; cy = ny;
+        } else if (cmd == 'H' || cmd == 'h') {
+            float x = 0.0f;
+            if (!parse_svg_num(&p, &x)) break;
+            float nx = (cmd == 'h') ? (cx + x) : x;
+            draw_line_buf(dst_be, dst_w, dst_h,
+                          (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
+                          (int)roundf(nx * scale + off_x), (int)roundf(cy * scale + off_y), be);
+            cx = nx;
+            segs++;
+        } else if (cmd == 'V' || cmd == 'v') {
+            float y = 0.0f;
+            if (!parse_svg_num(&p, &y)) break;
+            float ny = (cmd == 'v') ? (cy + y) : y;
+            draw_line_buf(dst_be, dst_w, dst_h,
+                          (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
+                          (int)roundf(cx * scale + off_x), (int)roundf(ny * scale + off_y), be);
+            cy = ny;
+            segs++;
+        } else {
+            // Skip unknown command character cleanly
+            p++;
+        }
+    }
+    return segs;
+}
+
+#endif // OE_LVGL_EXT_MEDIA

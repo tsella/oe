@@ -66,21 +66,17 @@ typedef enum {
     LV_ANIM_ON  = 1,
 } lv_anim_enable_t;
 
-enum {
-    LV_STATE_DEFAULT  = OE_UI_STATE_DEFAULT,
-    LV_STATE_PRESSED  = OE_UI_STATE_PRESSED,
-    LV_STATE_CHECKED  = OE_UI_STATE_CHECKED,
-    LV_STATE_DISABLED = OE_UI_STATE_DISABLED,
-    LV_STATE_FOCUSED  = OE_UI_STATE_FOCUSED,
-};
+#define LV_STATE_DEFAULT  ((uint32_t)OE_UI_STATE_DEFAULT)
+#define LV_STATE_PRESSED  ((uint32_t)OE_UI_STATE_PRESSED)
+#define LV_STATE_CHECKED  ((uint32_t)OE_UI_STATE_CHECKED)
+#define LV_STATE_DISABLED ((uint32_t)OE_UI_STATE_DISABLED)
+#define LV_STATE_FOCUSED  ((uint32_t)OE_UI_STATE_FOCUSED)
 
-enum {
-    LV_PART_MAIN      = 0x000000,
-    LV_PART_INDICATOR = 0x020000,
-    LV_PART_KNOB      = 0x030000,
-    LV_PART_SELECTED  = 0x040000,
-    LV_PART_ITEMS     = 0x050000,
-};
+#define LV_PART_MAIN      0x000000u
+#define LV_PART_INDICATOR 0x020000u
+#define LV_PART_KNOB      0x030000u
+#define LV_PART_SELECTED  0x040000u
+#define LV_PART_ITEMS     0x050000u
 
 enum {
     LV_OBJ_FLAG_HIDDEN     = OE_UI_FLAG_HIDDEN,
@@ -503,3 +499,6 @@ static inline void lv_oe_set_default_font(const lv_font_t *font) {
 #ifdef __cplusplus
 }
 #endif
+
+// Opt-in modular extensions (controlled via Kconfig CONFIG_OE_LVGL_EXT_* or -DOE_LVGL_EXT_*)
+#include "oe_lvgl_ext.h"
