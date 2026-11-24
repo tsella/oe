@@ -1,29 +1,31 @@
 menu "Optimi Embedded LVGL Compatibility Extensions (oe_lvgl_compat)"
+    # All extensions are opt-in (0 B by default). The ws-optimi showcase enables them in
+    # sdkconfig.defaults; external consumers turn on only what they use.
 
     config OE_LVGL_EXT_STYLES
         bool "Enable lv_style_t shared CSS-like style sheets & cascades"
-        default y
+        default n
         help
             Adds lv_style_init/set_*/lv_obj_add_style/lv_obj_remove_style with up to
             4 cascaded style sheets per widget (part & state aware).
 
     config OE_LVGL_EXT_GRID
         bool "Enable LV_LAYOUT_GRID 2D grid layout engine (fixed + LV_GRID_FR)"
-        default y
+        default n
         help
             Adds lv_obj_set_grid_dsc_array() and lv_obj_set_grid_cell() with column/row
             spans, fractional LV_GRID_FR(x) tracks, and START/CENTER/END/STRETCH alignment.
 
     config OE_LVGL_EXT_MULTI_CB
         bool "Enable multiple simultaneous event callbacks per widget (4 slots/obj)"
-        default y
+        default n
         help
             Expands event dispatching from 1 callback per widget to 4 concurrent filtered
             callbacks per widget with lv_obj_remove_event_cb() support.
 
     config OE_LVGL_EXT_MEDIA
         bool "Enable lv_canvas, lv_img, built-in BMP decoder & compact SVG path engine"
-        default y
+        default n
         help
             Adds RGB565-BE lv_canvas drawing surface, lv_img_dsc_t blitter, zero-dependency
             24/32-bit BMP decoder, and compact SVG M/L/H/V/Z vector path rasterizer.

@@ -1,3 +1,4 @@
+# Lives with the component so external consumers copying components/oe_power keep menuconfig.
 menu "Optimi Embedded (oe_power) Battery Saver Profile"
 
     config OE_POWER_PROFILE_DEFAULT
