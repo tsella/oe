@@ -218,47 +218,62 @@ typedef enum {
 // Widget-specific compact union payload (zero extra heap allocations)
 typedef struct {
     char    text[OE_UI_TEXT_MAX];
-    char    prev_text[OE_UI_TEXT_MAX]; // For OE_UI_TYPE_ROLLER mechanical roll
-    float   roll_progress;             // 0..1
-    // Optional RGB565-BE image bound to a CARD (oe_ui_card_set_image / oe_lv_canvas)
-    const uint16_t *img_be;
-    int16_t         img_w;
-    int16_t         img_h;
     int32_t value;
     int32_t min_val;
     int32_t max_val;
     float   anim_val;                  // Smoothed spring/tween display value (switch thumb, bar fill)
     float   anim_vel;                  // Spring velocity
-    // Arc geometry
-    int16_t arc_start_deg;
-    int16_t arc_end_deg;
-    uint8_t arc_thickness;
-    // Scroll state
-    float   scroll_y;
-    float   scroll_vy;
-    int16_t content_h;
-    // Chart ring buffer
-    float   chart_pts[OE_UI_CHART_MAX_PTS];
-    uint8_t chart_count;
-    uint8_t chart_head;
-    float   chart_min;
-    float   chart_max;
-    float   chart_warn_val;
-    // Toast auto-hide deadline
-    int64_t expire_us;
-    // Dropdown options (compact inline table)
-    char    dd_options[OE_UI_DROPDOWN_MAX_OPT][OE_UI_DROPDOWN_OPT_LEN];
-    uint8_t dd_count;
-    uint8_t dd_selected;
-    bool    dd_open;
-    // Text input & multi-language RTL keyboard fields
-    char                     placeholder[OE_UI_TEXT_MAX];
-    bool                     is_password;
-    bool                     kb_symbols;      // false = alphabet, true = 0-9 & symbols/accents
-    oe_ui_kb_lang_t          kb_lang;         // Active built-in language (EN/HE/AR/ES/RU)
-    uint8_t                  kb_lang_mask;    // Enabled language bitmask (default: all 5)
-    const oe_ui_kb_layout_t *kb_custom;       // Optional user-supplied custom layout
-    oe_ui_obj_t             *kb_target;
+    int64_t expire_us;                 // Toast auto-hide deadline
+
+    // Code Review P2-1: widget-specific payloads overlap in one anonymous union keyed by the
+    // owning object's `type` (field names unchanged). Only touch the member set that matches
+    // obj->type; every public setter checks the type before writing.
+    union {
+        struct {                       // OE_UI_TYPE_ROLLER
+            char  prev_text[OE_UI_TEXT_MAX];
+            float roll_progress;       // 0..1
+        };
+        struct {                       // OE_UI_TYPE_CARD / MODAL: optional RGB565-BE image
+            const uint16_t *img_be;
+            int16_t         img_w;
+            int16_t         img_h;
+        };
+        struct {                       // OE_UI_TYPE_ARC
+            int16_t arc_start_deg;
+            int16_t arc_end_deg;
+            uint8_t arc_thickness;
+        };
+        struct {                       // OE_UI_TYPE_SCROLL
+            float   scroll_y;
+            float   scroll_vy;
+            int16_t content_h;
+        };
+        struct {                       // OE_UI_TYPE_CHART ring buffer
+            float   chart_pts[OE_UI_CHART_MAX_PTS];
+            uint8_t chart_count;
+            uint8_t chart_head;
+            float   chart_min;
+            float   chart_max;
+            float   chart_warn_val;
+        };
+        struct {                       // OE_UI_TYPE_DROPDOWN (compact inline option table)
+            char    dd_options[OE_UI_DROPDOWN_MAX_OPT][OE_UI_DROPDOWN_OPT_LEN];
+            uint8_t dd_count;
+            uint8_t dd_selected;
+            bool    dd_open;
+        };
+        struct {                       // OE_UI_TYPE_TEXT_INPUT
+            char placeholder[OE_UI_TEXT_MAX];
+            bool is_password;
+        };
+        struct {                       // OE_UI_TYPE_KEYBOARD (multi-language RTL)
+            bool                     kb_symbols;   // false = alphabet, true = 0-9 & symbols/accents
+            oe_ui_kb_lang_t          kb_lang;      // Active built-in language (EN/HE/AR/ES/RU)
+            uint8_t                  kb_lang_mask; // Enabled language bitmask (default: all 5)
+            const oe_ui_kb_layout_t *kb_custom;    // Optional user-supplied custom layout
+            oe_ui_obj_t             *kb_target;
+        };
+    };
 } oe_ui_data_t;
 
 // Retained-mode UI object node

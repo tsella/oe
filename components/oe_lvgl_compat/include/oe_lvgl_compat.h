@@ -445,7 +445,7 @@ static inline const char *lv_textarea_get_text(const lv_obj_t *o) {
 }
 static inline void lv_textarea_set_placeholder_text(lv_obj_t *o, const char *txt) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
+    if (!ctx || !o || o->type != OE_UI_TYPE_TEXT_INPUT) return;
     snprintf(o->data.placeholder, sizeof(o->data.placeholder), "%s", txt ? txt : "");
     oe_ui_invalidate(ctx, o);
 }
@@ -475,7 +475,7 @@ static inline lv_obj_t *lv_chart_create(lv_obj_t *parent) {
 static inline void lv_chart_set_range(lv_obj_t *o, int axis, int32_t min_v, int32_t max_v) {
     (void)axis;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || max_v <= min_v) return;
+    if (!ctx || !o || o->type != OE_UI_TYPE_CHART || max_v <= min_v) return;
     o->data.chart_min = (float)min_v;
     o->data.chart_max = (float)max_v;
     oe_ui_invalidate(ctx, o);

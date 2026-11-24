@@ -308,7 +308,7 @@ void oe_ui_arc_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t val) {
 }
 
 void oe_ui_arc_set_angles(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t start_deg, int16_t end_deg, uint8_t thickness) {
-    if (!ctx || !obj) return;
+    if (!ctx || !obj || obj->type != OE_UI_TYPE_ARC) return; // P2-1: union payload is per-type
     obj->data.arc_start_deg = start_deg;
     obj->data.arc_end_deg   = end_deg;
     obj->data.arc_thickness = thickness;
@@ -329,7 +329,7 @@ void oe_ui_bar_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t val, bool a
 }
 
 void oe_ui_roller_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *text, int64_t now_us) {
-    if (!ctx || !obj || !text) return;
+    if (!ctx || !obj || !text || obj->type != OE_UI_TYPE_ROLLER) return;
     if (strcmp(obj->data.text, text) == 0) return;
     safe_copy(obj->data.prev_text, sizeof(obj->data.prev_text), obj->data.text);
     safe_copy(obj->data.text, sizeof(obj->data.text), text);
@@ -337,7 +337,7 @@ void oe_ui_roller_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *text,
 }
 
 void oe_ui_chart_push(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float val) {
-    if (!ctx || !obj) return;
+    if (!ctx || !obj || obj->type != OE_UI_TYPE_CHART) return;
     obj->data.chart_pts[obj->data.chart_head] = val;
     obj->data.chart_head = (uint8_t)((obj->data.chart_head + 1) % OE_UI_CHART_MAX_PTS);
     if (obj->data.chart_count < OE_UI_CHART_MAX_PTS) obj->data.chart_count++;
@@ -345,7 +345,7 @@ void oe_ui_chart_push(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float val) {
 }
 
 void oe_ui_chart_set_warn(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float warn_val) {
-    if (!ctx || !obj) return;
+    if (!ctx || !obj || obj->type != OE_UI_TYPE_CHART) return;
     obj->data.chart_warn_val = warn_val;
     oe_ui_invalidate(ctx, obj);
 }
@@ -398,7 +398,7 @@ oe_ui_obj_t *oe_ui_dropdown_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_
 }
 
 void oe_ui_dropdown_set_selected(oe_ui_ctx_t *ctx, oe_ui_obj_t *dd, uint8_t index) {
-    if (!ctx || !dd || dd->data.dd_count == 0) return;
+    if (!ctx || !dd || dd->type != OE_UI_TYPE_DROPDOWN || dd->data.dd_count == 0) return;
     if (index >= dd->data.dd_count) index = (uint8_t)(dd->data.dd_count - 1);
     if (dd->data.dd_selected == index) return;
     dd->data.dd_selected = index;
@@ -407,11 +407,11 @@ void oe_ui_dropdown_set_selected(oe_ui_ctx_t *ctx, oe_ui_obj_t *dd, uint8_t inde
 }
 
 uint8_t oe_ui_dropdown_get_selected(const oe_ui_obj_t *dd) {
-    return dd ? dd->data.dd_selected : 0;
+    return (dd && dd->type == OE_UI_TYPE_DROPDOWN) ? dd->data.dd_selected : 0;
 }
 
 const char *oe_ui_dropdown_get_selected_str(const oe_ui_obj_t *dd) {
-    if (!dd || dd->data.dd_count == 0) return "";
+    if (!dd || dd->type != OE_UI_TYPE_DROPDOWN || dd->data.dd_count == 0) return "";
     return dd->data.dd_options[dd->data.dd_selected];
 }
 
@@ -445,13 +445,13 @@ const char *oe_ui_text_input_get_text(const oe_ui_obj_t *inp) {
 }
 
 void oe_ui_text_input_set_password(oe_ui_ctx_t *ctx, oe_ui_obj_t *inp, bool is_password) {
-    if (!ctx || !inp) return;
+    if (!ctx || !inp || inp->type != OE_UI_TYPE_TEXT_INPUT) return;
     inp->data.is_password = is_password;
     oe_ui_invalidate(ctx, inp);
 }
 
 void oe_ui_card_set_image(oe_ui_ctx_t *ctx, oe_ui_obj_t *card, const uint16_t *buf_be, int16_t img_w, int16_t img_h) {
-    if (!ctx || !card) return;
+    if (!ctx || !card || (card->type != OE_UI_TYPE_CARD && card->type != OE_UI_TYPE_MODAL)) return;
     card->data.img_be = buf_be;
     card->data.img_w  = (buf_be && img_w > 0) ? img_w : 0;
     card->data.img_h  = (buf_be && img_h > 0) ? img_h : 0;
@@ -536,7 +536,8 @@ void oe_ui_keyboard_set_custom_layout(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, const o
 }
 
 void oe_ui_keyboard_open(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_obj_t *target_input) {
-    if (!ctx || !kb || !target_input) return;
+    if (!ctx || !kb || !target_input || kb->type != OE_UI_TYPE_KEYBOARD ||
+        target_input->type != OE_UI_TYPE_TEXT_INPUT) return;
     kb->data.kb_target  = target_input;
     kb->data.kb_symbols = false;
     target_input->state |= OE_UI_STATE_FOCUSED;
@@ -547,7 +548,7 @@ void oe_ui_keyboard_open(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_obj_t *target_
 }
 
 void oe_ui_keyboard_close(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb) {
-    if (!ctx || !kb) return;
+    if (!ctx || !kb || kb->type != OE_UI_TYPE_KEYBOARD) return;
     if (kb->data.kb_target) {
         kb->data.kb_target->state &= (uint16_t)~OE_UI_STATE_FOCUSED;
         oe_ui_notify_state(ctx, kb->data.kb_target);
