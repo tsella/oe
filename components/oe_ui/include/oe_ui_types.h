@@ -220,6 +220,10 @@ typedef struct {
     char    text[OE_UI_TEXT_MAX];
     char    prev_text[OE_UI_TEXT_MAX]; // For OE_UI_TYPE_ROLLER mechanical roll
     float   roll_progress;             // 0..1
+    // Optional RGB565-BE image bound to a CARD (oe_ui_card_set_image / oe_lv_canvas)
+    const uint16_t *img_be;
+    int16_t         img_w;
+    int16_t         img_h;
     int32_t value;
     int32_t min_val;
     int32_t max_val;
@@ -309,6 +313,13 @@ typedef struct {
     oe_ui_anim_ease_t ease;
 } oe_ui_anim_t;
 
+// Optional per-object delete hook (Code Review P1-2): lets side-table owners such as
+// oe_lvgl_compat clear metadata keyed by pool index before the slot is recycled.
+typedef void (*oe_ui_delete_hook_t)(oe_ui_obj_t *obj, uint16_t pool_idx, void *hook_ctx);
+// Optional state-change hook (PRESSED/CHECKED/FOCUSED/DISABLED) used to re-cascade
+// state-scoped styles (Code Review P1-9). Must not mutate widget state itself.
+typedef void (*oe_ui_state_hook_t)(oe_ui_obj_t *obj, void *hook_ctx);
+
 // Main UI context (holds pool, input FSM, dirty tracker, theme, active screen)
 typedef struct {
     oe_ui_obj_t        pool[OE_UI_MAX_OBJECTS];
@@ -334,6 +345,12 @@ typedef struct {
     // Layout & dirty tracking
     bool               layout_dirty;
     oe_dirty_tracker_t dirty; // Portable dirty-rect tracker (mirrored to oe_gfx_surface_t)
+
+    // Delete hook (called once per deleted object, children first)
+    oe_ui_delete_hook_t on_delete;
+    void               *on_delete_ctx;
+    oe_ui_state_hook_t  on_state_change;
+    void               *on_state_change_ctx;
 } oe_ui_ctx_t;
 
 #ifdef __cplusplus

@@ -21,6 +21,10 @@ void oe_lvgl_multicb_reset(void) {
     memset(s_multi_cbs, 0, sizeof(s_multi_cbs));
 }
 
+void oe_lvgl_multicb_clear_idx(uint16_t pool_idx) {
+    if (pool_idx < OE_UI_MAX_OBJECTS) memset(&s_multi_cbs[pool_idx], 0, sizeof(s_multi_cbs[0]));
+}
+
 static lv_event_code_t map_ev_code(oe_ui_event_code_t c) {
     switch (c) {
         case OE_UI_EV_PRESSED:       return LV_EVENT_PRESSED;

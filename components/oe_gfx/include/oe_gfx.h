@@ -78,6 +78,10 @@ void oe_gfx_fill_circle_aa(oe_gfx_surface_t *s, float cx, float cy, float r, oe_
 void oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness, oe_rgb_t col);
 void oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness,
                         float start_deg, float end_deg, oe_rgb_t col, bool rounded_caps);
+// Clipped variant: never writes (or marks dirty) outside `clip` (NULL = whole surface)
+void oe_gfx_draw_arc_aa_clipped(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness,
+                                float start_deg, float end_deg, oe_rgb_t col, bool rounded_caps,
+                                const oe_gfx_rect_t *clip);
 void oe_gfx_fill_rounded_rect_aa(oe_gfx_surface_t *s, int x, int y, int w, int h, int radius,
                                  oe_rgb_t fill, oe_rgb_t border, bool has_border);
 void oe_gfx_fill_rounded_rect_vgrad_aa(oe_gfx_surface_t *s, int x, int y, int w, int h, int radius,
@@ -85,6 +89,8 @@ void oe_gfx_fill_rounded_rect_vgrad_aa(oe_gfx_surface_t *s, int x, int y, int w,
                                        oe_rgb_t border, bool has_border);
 void oe_gfx_draw_line_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                          float thickness, oe_rgb_t col);
+void oe_gfx_draw_line_aa_clipped(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
+                                 float thickness, oe_rgb_t col, const oe_gfx_rect_t *clip);
 void oe_gfx_fill_triangle_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                              float x2, float y2, oe_rgb_t col);
 
@@ -107,6 +113,10 @@ void oe_gfx_draw_rolling_digits_vgrad(oe_gfx_surface_t *s, const oe_bm_font_t *f
                                       const char *prev_str, const char *curr_str, float progress,
                                       oe_rgb_t col, oe_rgb_t top_bg, oe_rgb_t bot_bg,
                                       int grad_y0, int grad_h, bool redraw_unchanged);
+void oe_gfx_draw_rolling_digits_clipped(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                                        const char *prev_str, const char *curr_str, float progress,
+                                        oe_rgb_t col, oe_rgb_t bg_col, bool redraw_unchanged,
+                                        const oe_gfx_rect_t *clip);
 
 #ifdef __cplusplus
 }

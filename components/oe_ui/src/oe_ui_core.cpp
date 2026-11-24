@@ -267,6 +267,12 @@ bool oe_ui_resolve_is_rtl(const oe_ui_obj_t *obj, const oe_ui_obj_t *kb) {
     return kb_rtl;
 }
 
+void oe_ui_notify_state(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
+    if (ctx && obj && obj->in_use && ctx->on_state_change) {
+        ctx->on_state_change(obj, ctx->on_state_change_ctx);
+    }
+}
+
 static bool is_obj_visible(const oe_ui_obj_t *obj) {
     return obj && obj->in_use && (obj->flags & OE_UI_FLAG_VISIBLE) && !(obj->flags & OE_UI_FLAG_HIDDEN);
 }
@@ -329,6 +335,8 @@ oe_ui_obj_t *oe_ui_obj_alloc(oe_ui_ctx_t *ctx, oe_ui_type_t type, oe_ui_obj_t *p
         }
     }
     if (!slot) return NULL;
+    // Code Review P1-8: never allocate a zombie slot that cannot be attached to a full parent
+    if (parent && parent->child_count >= OE_UI_MAX_CHILDREN) return NULL;
 
     memset(slot, 0, sizeof(*slot));
     slot->in_use        = true;
@@ -344,9 +352,7 @@ oe_ui_obj_t *oe_ui_obj_alloc(oe_ui_ctx_t *ctx, oe_ui_type_t type, oe_ui_obj_t *p
     slot->dirty         = true;
 
     if (parent) {
-        if (parent->child_count < OE_UI_MAX_CHILDREN) {
-            parent->children[parent->child_count++] = slot;
-        }
+        parent->children[parent->child_count++] = slot;
         ctx->layout_dirty = true;
     }
     return slot;
@@ -369,6 +375,21 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
     if (ctx->scroll_obj == obj) ctx->scroll_obj = NULL;
     if (ctx->last_click_obj == obj) ctx->last_click_obj = NULL;
 
+    // Code Review P0-7: never leave dangling overlay / keyboard-target pointers behind
+    if (ctx->active_dropdown == obj) ctx->active_dropdown = NULL;
+    if (ctx->active_keyboard == obj) ctx->active_keyboard = NULL;
+    if (obj->type == OE_UI_TYPE_KEYBOARD && obj->data.kb_target) {
+        obj->data.kb_target->state &= (uint16_t)~OE_UI_STATE_FOCUSED;
+        oe_ui_notify_state(ctx, obj->data.kb_target);
+        obj->data.kb_target = NULL;
+    }
+    for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) {
+        oe_ui_obj_t *o = &ctx->pool[i];
+        if (o->in_use && o->type == OE_UI_TYPE_KEYBOARD && o->data.kb_target == obj) {
+            o->data.kb_target = NULL;
+        }
+    }
+
     // Delete children recursively
     while (obj->child_count > 0) {
         oe_ui_obj_delete(ctx, obj->children[obj->child_count - 1]);
@@ -389,11 +410,28 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
         ctx->layout_dirty = true;
     }
     if (ctx->active_screen == obj) ctx->active_screen = NULL;
+    if (ctx->on_delete) ctx->on_delete(obj, (uint16_t)(obj - ctx->pool), ctx->on_delete_ctx);
     obj->in_use = false;
 }
 
 void oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
     if (!ctx || !screen) return;
+    // Code Review P0-7: close overlays owned by the outgoing screen so they cannot trap input
+    if (ctx->active_dropdown) {
+        ctx->active_dropdown->data.dd_open = false;
+        ctx->active_dropdown = NULL;
+    }
+    if (ctx->active_keyboard) {
+        oe_ui_obj_t *kb = ctx->active_keyboard;
+        if (kb->data.kb_target) {
+            kb->data.kb_target->state &= (uint16_t)~OE_UI_STATE_FOCUSED;
+            oe_ui_notify_state(ctx, kb->data.kb_target);
+            kb->data.kb_target = NULL;
+        }
+        kb->flags &= (uint16_t)~OE_UI_FLAG_VISIBLE;
+        ctx->active_keyboard = NULL;
+    }
+    ctx->last_click_obj = NULL;
     ctx->active_screen = screen;
     ctx->captured_obj  = NULL;
     ctx->scroll_obj    = NULL;
@@ -434,6 +472,7 @@ void oe_ui_set_visible(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, bool visible) {
         obj->flags &= (uint16_t)~OE_UI_FLAG_VISIBLE;
         if (ctx->captured_obj == obj) {
             obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+            oe_ui_notify_state(ctx, obj);
             ctx->captured_obj = NULL;
             ctx->ptr_state    = OE_UI_PTR_IDLE;
         }
@@ -448,6 +487,7 @@ void oe_ui_set_enabled(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, bool enabled) {
     if (cur == enabled) return;
     if (enabled) obj->state &= (uint16_t)~OE_UI_STATE_DISABLED;
     else obj->state |= OE_UI_STATE_DISABLED;
+    oe_ui_notify_state(ctx, obj);
     oe_ui_invalidate(ctx, obj);
 }
 
@@ -834,10 +874,16 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
 
         if (hit) {
             hit->state |= OE_UI_STATE_PRESSED;
+            oe_ui_notify_state(ctx, hit);
             if (!is_overlay_trap) {
                 oe_ui_invalidate(ctx, hit);
             }
             dispatch_ev(hit, OE_UI_EV_PRESSED, hit->data.value, tp->x, tp->y);
+            // Code Review P1-8: callback may have deleted `hit` (delete clears captured_obj)
+            if (!hit->in_use || ctx->captured_obj != hit) {
+                ctx->ptr_state = OE_UI_PTR_IDLE;
+                return oe_dirty_is_dirty(&ctx->dirty);
+            }
 
             if (hit->type == OE_UI_TYPE_SLIDER) {
                 ctx->ptr_state = OE_UI_PTR_DRAGGING;
@@ -868,6 +914,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             // INV-U2: Hand off vertical drag (> 10 px) to enclosing scroll container cleanly!
             if (ddy > DRAG_THRESH_PX && ctx->scroll_obj) {
                 ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+                oe_ui_notify_state(ctx, ctx->captured_obj);
                 oe_ui_invalidate(ctx, ctx->captured_obj);
                 ctx->captured_obj          = NULL;
                 ctx->ptr_state             = OE_UI_PTR_SCROLLING;
@@ -881,6 +928,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 if (inside != was_p) {
                     if (inside) ctx->captured_obj->state |= OE_UI_STATE_PRESSED;
                     else ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+                    oe_ui_notify_state(ctx, ctx->captured_obj);
                     oe_ui_invalidate(ctx, ctx->captured_obj);
                 }
             } else if (!ctx->long_press_fired && (now_us - ctx->press_t_us >= LONG_PRESS_US)) {
@@ -922,9 +970,11 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             // INV-U1: Always clear PRESSED on captured target!
             if (obj->state & OE_UI_STATE_PRESSED) {
                 obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+                oe_ui_notify_state(ctx, obj);
                 if (!is_overlay_trap) oe_ui_invalidate(ctx, obj);
             }
             dispatch_ev(obj, OE_UI_EV_RELEASED, obj->data.value, tp->x, tp->y);
+            if (!obj->in_use) goto release_done; // Code Review P1-8: deleted inside callback
 
             bool inside = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);
             if (obj->type == OE_UI_TYPE_KEYBOARD && ctx->active_keyboard == obj) {
@@ -937,6 +987,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                     bool next = !(obj->state & OE_UI_STATE_CHECKED);
                     oe_ui_switch_set_checked(ctx, obj, next, true);
                     dispatch_ev(obj, OE_UI_EV_VALUE_CHANGED, next ? 1 : 0, tp->x, tp->y);
+                    if (!obj->in_use) goto release_done;
                 } else if (obj->type == OE_UI_TYPE_DROPDOWN && obj->data.dd_count > 0) {
                     obj->data.dd_open    = true;
                     ctx->active_dropdown = obj;
@@ -950,6 +1001,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 if (ctx->last_click_obj == obj && (now_us - ctx->last_click_us) <= DOUBLE_CLICK_US) {
                     dispatch_ev(obj, OE_UI_EV_DOUBLE_CLICKED, obj->data.value, tp->x, tp->y);
                     ctx->last_click_obj = NULL;
+                    if (!obj->in_use) goto release_done;
                 } else {
                     ctx->last_click_obj = obj;
                     ctx->last_click_us  = now_us;
@@ -958,6 +1010,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             }
         }
 
+    release_done:
         ctx->captured_obj = NULL;
         ctx->scroll_obj   = NULL;
         ctx->ptr_state    = OE_UI_PTR_IDLE;

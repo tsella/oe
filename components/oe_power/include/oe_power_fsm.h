@@ -41,6 +41,8 @@ typedef struct {
     oe_pwr_profile_t profile;
     oe_pwr_state_t   state;
     int64_t          last_activity_us;
+    bool             user_brightness_set;
+    uint8_t          user_brightness;
     uint8_t          target_brightness;
     uint32_t         target_frame_us;   // 16000 (60 Hz), 33333 (30 Hz), 50000 (20 Hz dimmed)
     bool             want_display_sleep;
@@ -58,17 +60,19 @@ typedef struct {
 
 static inline void oe_pwr_fsm_init(oe_pwr_fsm_t *f, const oe_pwr_cfg_t *cfg, int64_t now_us) {
     if (!f || !cfg) return;
-    f->cfg                = *cfg;
-    f->profile            = cfg->default_profile;
-    f->state              = OE_PWR_ST_ACTIVE;
-    f->last_activity_us   = now_us;
-    f->target_brightness  = (f->profile == OE_PWR_PROFILE_SAVER) ? cfg->saver_brightness : cfg->active_brightness;
-    f->target_frame_us    = (f->profile == OE_PWR_PROFILE_SAVER && cfg->saver_fps_cap > 0)
-                                ? (1000000u / cfg->saver_fps_cap) : 16000u;
-    f->want_display_sleep = false;
-    f->want_imu_active    = true;
+    f->cfg                 = *cfg;
+    f->profile             = cfg->default_profile;
+    f->state               = OE_PWR_ST_ACTIVE;
+    f->last_activity_us    = now_us;
+    f->user_brightness_set = false;
+    f->user_brightness     = cfg->active_brightness;
+    f->target_brightness   = (f->profile == OE_PWR_PROFILE_SAVER) ? cfg->saver_brightness : cfg->active_brightness;
+    f->target_frame_us     = (f->profile == OE_PWR_PROFILE_SAVER && cfg->saver_fps_cap > 0)
+                                 ? (1000000u / cfg->saver_fps_cap) : 16000u;
+    f->want_display_sleep  = false;
+    f->want_imu_active     = true;
     f->allow_cpu_light_sleep = false;
-    f->force_wifi_sleep   = (f->profile == OE_PWR_PROFILE_SAVER);
+    f->force_wifi_sleep    = (f->profile == OE_PWR_PROFILE_SAVER);
 }
 
 static inline void oe_pwr_fsm_activity(oe_pwr_fsm_t *f, int64_t now_us) {
@@ -76,11 +80,18 @@ static inline void oe_pwr_fsm_activity(oe_pwr_fsm_t *f, int64_t now_us) {
     f->last_activity_us = now_us;
 }
 
+static inline void oe_pwr_fsm_set_user_brightness(oe_pwr_fsm_t *f, uint8_t level) {
+    if (!f) return;
+    f->user_brightness     = level;
+    f->user_brightness_set = true;
+}
+
 static inline void oe_pwr_fsm_set_profile(oe_pwr_fsm_t *f, oe_pwr_profile_t p, int64_t now_us) {
     if (!f) return;
     if (p > OE_PWR_PROFILE_SAVER) p = OE_PWR_PROFILE_PERFORMANCE;
-    f->profile          = p;
-    f->last_activity_us = now_us;
+    f->profile             = p;
+    f->user_brightness_set = false;
+    f->last_activity_us    = now_us;
 }
 
 static inline void oe_pwr_fsm_force_sleep(oe_pwr_fsm_t *f, int64_t now_us) {
@@ -153,6 +164,11 @@ static inline oe_pwr_actions_t oe_pwr_fsm_step(oe_pwr_fsm_t *f,
         } else {
             f->target_brightness = f->cfg.active_brightness;
             f->target_frame_us   = 16000u;
+        }
+        // Respect manual user brightness slider override inside FSM so brightness_changed
+        // fires ONCE on change rather than every frame (Code Review P0-1).
+        if (f->user_brightness_set) {
+            f->target_brightness = f->user_brightness;
         }
         // INV-P4: On-demand IMU gating when profile != PERFORMANCE and gate_imu_idle is enabled
         bool gate = (f->profile != OE_PWR_PROFILE_PERFORMANCE) && f->cfg.gate_imu_idle;

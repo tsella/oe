@@ -96,6 +96,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-T2`: Transient I²C lock contention (`ESP_ERR_TIMEOUT`) during `PRESSED` holds state cleanly (`DEBOUNCE_HOLD` up to `45 ms`) without incrementing hardware fault counter or emitting spurious release/press edges.
   * `INV-T3`: `5` consecutive genuine I²C NACK/transfer failures (`err != ESP_OK`; never idle `ESP_OK` polls with `data[6] == 0x00`) transition to `RECOVERING` → hardware reset (`TP_RST` low 10 ms → high 60 ms) → `IDLE` (releasing any stuck press cleanly).
   * `INV-T4`: IRQ flag uses atomic `exchange(false)` so an edge arriving *during* an I²C read is never lost.
+  * `INV-T5`: A clean `ESP_OK` read with no new report (`data[6] != 0xAB`, `OE_TP_READ_NO_PACKET`) while a finger is down is a **stationary hold**, not contention: the FSM stays `PRESSED` at the last position with zero motion (so `550 ms` long-press still fires) until the explicit `points == 0` release frame, with a `5 s` safety release.
 
 ### Transition Table
 
@@ -164,6 +165,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `oe_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `OE_DIRTY_CLEAN` (**0-frame idle**).
   * `INV-U5`: Any visible `OE_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
   * `INV-U6`: An open `OE_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `OE_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
+  * `INV-U8`: `oe_ui_obj_delete()` clears every reference to the deleted node (`active_dropdown`, `active_keyboard`, any `kb_target`, capture/scroll/last-click) and fires `ctx->on_delete` so side tables are zeroed before slot reuse; `oe_ui_screen_load()` closes open dropdown/keyboard overlays; a full parent (`16` children) rejects allocation without leaking a slot; a widget deleted inside its own event callback ends input processing safely.
   * `INV-U7`: An open `OE_UI_TYPE_KEYBOARD` overlay (`ctx->active_keyboard`) traps all pointer hits, renders opaquely on top (skipping occluded background widget repaints), clears `OE_UI_STATE_FOCUSED` on `OK`, and emits `OE_UI_EV_VALUE_CHANGED`.
 
 ---
@@ -183,6 +185,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-P1`: Any touch, button edge, or serial activity transitions `DIMMED`/`SLEEPING` → `ACTIVE` immediately and restores display & IMU state.
   * `INV-P2`: `OE_PWR_PROFILE_PERFORMANCE` never auto-dims or sleeps.
   * `INV-P3`: While USB is plugged (`usb_plugged == true`), `SLEEPING` sleeps CO5300 + QMI8658 without invoking `esp_light_sleep_start()` so USB-Serial/JTAG stays connected; on battery, `esp_light_sleep_start()` drops standby draw to `~1.5–3 mA` with GPIO wake (`TP_INT` / `BOOT`).
+  * `INV-P5`: The manual brightness override (`user_brightness`) lives inside `oe_pwr_fsm_t`, so `brightness_changed` fires once per actual change (never a `60 Hz` DCS `0x51` write storm) and is cleared by a profile change. A failed `esp_light_sleep_start()` is not treated as a GPIO wake, and `TP_INT` is restored to `NEGEDGE` after every light-sleep attempt.
   * `INV-P4`: On-demand IMU gating puts QMI8658 into standby (`CTRL7 = 0x00`, `< 15 µA`) on non-IMU demos when `profile != PERFORMANCE`.
 
 ---
@@ -229,22 +232,35 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T34` | `oe_lvgl_ext` | Canvas draw primitives, 24-bit BMP RGB565-BE decoder, and compact SVG path rasterizer |
 | `T35` | `oe_simd` | ESP32-S3 PIE 128-bit fill / zero / aligned memcpy boundary guards on odd/unaligned spans |
 | `T36` | `oe_gfx` | Zero-`sqrtf` first-order annular SDF accuracy bound (`< 0.12 px` across AA band) |
+| `T37` | `oe_bidi` | UTF-8 multi-byte append / pop-back / codepoint count with partial-append overflow guard |
+| `T38` | `oe_bidi` | UAX #9 RTL visual reordering (pure Hebrew, RTL + digits, LTR + embedded RTL, mirrored brackets) |
+| `T39` | `oe_bidi` | Arabic contextual shaping (initial/medial/final forms + Lam-Alef ligature) |
+| `T40` | `oe_ui` | 5-language keyboard switching (`EN/HE/AR/ES/RU`), UTF-8 typing/`DEL`, custom layout hook |
+| `T41` | `oe_ui` | Text direction resolution (`AUTO` follows content, explicit `LTR`/`RTL` override) |
+| `T42` | `oe_power` | Manual brightness override changes once, no per-frame rewrite storm (`INV-P5`, Code Review P0-1) |
+| `T43` | `oe_cst9217` | Stationary held finger (`NO_PACKET`) stays `PRESSED` past debounce; release frame ends it (`INV-T5`, P1-3) |
+| `T44` | `oe_ui` | Deleting kb target / active keyboard and switching screens clears overlay pointers (`INV-U8`, P0-7) |
+| `T45` | `oe_ui` | Full-parent allocation guard (no zombie slot) + self-delete inside `PRESSED` callback (`INV-U8`, P1-8) |
+| `T46` | `oe_lvgl` | `lv_obj_del` zeroes pool-index side tables; recycled slot inherits no callbacks (P1-2) |
+| `T47` | `oe_lvgl_ext` | BMP decoder rejects `INT32_MIN` height, 32-bit-wrapping dimensions, and truncated pixel data (P0-6) |
 
 ---
 
 ## Verification Record
 
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 4 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 4 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` (and clean under `OE_SANITIZE=1 ./tests/run_tests.sh` → ASan + UBSan):
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T36) ===
+=== ws-optimi State Machine Regression Suite (T01..T47) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
 [PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
 [PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
 [PASS] T29..T30 (oe_power Battery Saver FSM, USB guard & IMU gating)
 [PASS] T31..T34 (oe_lvgl_compat extensions: CSS styles, Grid, Multi-CB, Canvas/BMP/SVG)
 [PASS] T35..T36 (oe_simd 128-bit fill/zero/memcpy + zero-sqrtf annular SDF accuracy)
-=== Summary: 36 PASSED, 0 FAILED ===
+[PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
+[PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
+=== Summary: 47 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0`)

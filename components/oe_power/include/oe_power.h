@@ -24,6 +24,7 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
 
 bool oe_power_is_sleeping(void);
 bool oe_power_is_imu_enabled(void);
+bool oe_power_wants_wifi_sleep(void);
 
 // Roadmap 2.1: Explicit DFS CPU boost lock (true = 240 MHz turbo for active frames;
 // false = release to 80 MHz eco clock during 0-frame idle or display sleep).

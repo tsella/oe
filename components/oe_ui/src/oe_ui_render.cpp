@@ -208,6 +208,14 @@ static void draw_disc_clipped(oe_gfx_surface_t *s, int cx, int cy, int r, uint16
     }
 }
 
+// Code Review P1-8: max == min (or inverted range) must yield 0, never NaN/Inf that bypasses clamps
+static inline float range_frac(float v, int32_t min_v, int32_t max_v) {
+    float span = (float)max_v - (float)min_v;
+    if (!(span > 0.0f)) return 0.0f;
+    float f = (v - (float)min_v) / span;
+    return (f < 0.0f) ? 0.0f : (f > 1.0f ? 1.0f : f);
+}
+
 static void draw_aligned_text_dir(oe_gfx_surface_t *s, const oe_bm_font_t *font,
                                   int rx, int ry, int rw, int rh,
                                   const char *str, oe_rgb_t col, oe_ui_text_align_t align,
@@ -505,6 +513,23 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                 draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
                                   bg, bd, o->style.border_width > 0, dither, &eff_clip);
             }
+            if (o->data.img_be && o->data.img_w > 0 && o->data.img_h > 0) {
+                // Code Review P1-9: blit bound canvas / image buffer (clipped, row memcpy)
+                int ix0 = max_i(o->abs_x, eff_clip.x0);
+                int ix1 = min_i(o->abs_x + min_i(o->w, o->data.img_w) - 1, eff_clip.x1);
+                int iy0 = max_i(o->abs_y, eff_clip.y0);
+                int iy1 = min_i(o->abs_y + min_i(o->h, o->data.img_h) - 1, eff_clip.y1);
+                if (ix0 < 0) ix0 = 0;
+                if (ix1 >= OE_DISP_W) ix1 = OE_DISP_W - 1;
+                if (iy0 < 0) iy0 = 0;
+                if (iy1 >= s->height) iy1 = s->height - 1;
+                if (ix0 <= ix1) {
+                    for (int yy = iy0; yy <= iy1; yy++) {
+                        const uint16_t *src = &o->data.img_be[(yy - o->abs_y) * o->data.img_w + (ix0 - o->abs_x)];
+                        memcpy(&s->px[yy * OE_DISP_W + ix0], src, (size_t)(ix1 - ix0 + 1) * sizeof(uint16_t));
+                    }
+                }
+            }
             if (o->type == OE_UI_TYPE_MODAL && o->data.text[0]) {
                 draw_aligned_text(s, &oe_font_ui_20, o->abs_x + 10, o->abs_y + 12,
                                   o->w - 20, 26, o->data.text, to_rgb(ctx->theme.text_primary),
@@ -563,10 +588,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                               checked ? o->style.accent_color : o->style.border_color,
                               true, dither, &eff_clip);
             if (checked) {
-                oe_gfx_draw_line_aa(s, (float)(bx + 5), (float)(by + 12),
-                                    (float)(bx + 10), (float)(by + 18), 2.5f, oe_rgb(0, 0, 0));
-                oe_gfx_draw_line_aa(s, (float)(bx + 10), (float)(by + 18),
-                                    (float)(bx + 19), (float)(by + 7), 2.5f, oe_rgb(0, 0, 0));
+                oe_gfx_draw_line_aa_clipped(s, (float)(bx + 5), (float)(by + 12),
+                                            (float)(bx + 10), (float)(by + 18), 2.5f, oe_rgb(0, 0, 0),
+                                            &eff_clip);
+                oe_gfx_draw_line_aa_clipped(s, (float)(bx + 10), (float)(by + 18),
+                                            (float)(bx + 19), (float)(by + 7), 2.5f, oe_rgb(0, 0, 0),
+                                            &eff_clip);
             }
             draw_aligned_text(s, font, bx + box + 10, o->abs_y, o->w - box - 10, o->h,
                               o->data.text, to_rgb(o->style.text_color), OE_UI_TEXT_LEFT, &eff_clip);
@@ -587,8 +614,8 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             float cy = (float)(o->abs_y + o->h / 2);
             float dy = o->data.dd_open ? -3.5f : 3.5f;
             oe_rgb_t ac = to_rgb(o->style.accent_color);
-            oe_gfx_draw_line_aa(s, cx - 5.0f, cy - dy, cx, cy + dy, 2.0f, ac);
-            oe_gfx_draw_line_aa(s, cx, cy + dy, cx + 5.0f, cy - dy, 2.0f, ac);
+            oe_gfx_draw_line_aa_clipped(s, cx - 5.0f, cy - dy, cx, cy + dy, 2.0f, ac, &eff_clip);
+            oe_gfx_draw_line_aa_clipped(s, cx, cy + dy, cx + 5.0f, cy - dy, 2.0f, ac, &eff_clip);
             break;
         }
 
@@ -633,8 +660,7 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             int ty = o->abs_y + (o->h - track_h) / 2;
             int span = o->w - 2 * pad;
             if (span < 4) span = 4;
-            float frac = (float)(o->data.value - o->data.min_val) /
-                         (float)(o->data.max_val - o->data.min_val);
+            float frac = range_frac((float)o->data.value, o->data.min_val, o->data.max_val);
             if (frac < 0.0f) frac = 0.0f;
             if (frac > 1.0f) frac = 1.0f;
             int fill_w = (int)roundf((float)span * frac);
@@ -658,17 +684,16 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             float r_mid = (float)(min_i(o->w, o->h) / 2) - (float)o->data.arc_thickness * 0.6f - 4.0f;
             float s_deg = (float)o->data.arc_start_deg;
             float e_deg = (float)o->data.arc_end_deg;
-            float frac = (float)(o->data.value - o->data.min_val) /
-                         (float)(o->data.max_val - o->data.min_val);
+            float frac = range_frac((float)o->data.value, o->data.min_val, o->data.max_val);
             if (frac < 0.0f) frac = 0.0f;
             if (frac > 1.0f) frac = 1.0f;
             float cur_deg = s_deg + (e_deg - s_deg) * frac;
 
-            oe_gfx_draw_arc_aa(s, cx, cy, r_mid, (float)o->data.arc_thickness,
-                               s_deg, e_deg, to_rgb(o->style.track_color), true);
+            oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, (float)o->data.arc_thickness,
+                                       s_deg, e_deg, to_rgb(o->style.track_color), true, &eff_clip);
             if (cur_deg - s_deg > 1.0f) {
-                oe_gfx_draw_arc_aa(s, cx, cy, r_mid, (float)o->data.arc_thickness,
-                                   s_deg, cur_deg, to_rgb(o->style.accent_color), true);
+                oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, (float)o->data.arc_thickness,
+                                           s_deg, cur_deg, to_rgb(o->style.accent_color), true, &eff_clip);
             }
             // Apply Bayer halftone over arc pixels BEFORE drawing crisp white tip + center number
             if (dither != OE_UI_DITHER_NONE) {
@@ -688,8 +713,7 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
         }
 
         case OE_UI_TYPE_BAR: {
-            float frac = (o->data.anim_val - (float)o->data.min_val) /
-                         (float)(o->data.max_val - o->data.min_val);
+            float frac = range_frac(o->data.anim_val, o->data.min_val, o->data.max_val);
             if (frac < 0.0f) frac = 0.0f;
             if (frac > 1.0f) frac = 1.0f;
             int fill_w = (int)roundf((float)o->w * frac);
@@ -710,9 +734,10 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             int tw = oe_gfx_text_width(rf, o->data.text);
             int tx = o->abs_x + (o->w - tw) / 2;
             int ty = o->abs_y + (o->h - (int)rf->line_height) / 2;
-            oe_gfx_draw_rolling_digits(s, rf, tx, ty,
-                                       o->data.prev_text, o->data.text, o->data.roll_progress,
-                                       to_rgb(o->style.text_color), to_rgb(o->style.bg_color), true);
+            oe_gfx_draw_rolling_digits_clipped(s, rf, tx, ty,
+                                               o->data.prev_text, o->data.text, o->data.roll_progress,
+                                               to_rgb(o->style.text_color), to_rgb(o->style.bg_color),
+                                               true, &eff_clip);
             break;
         }
 

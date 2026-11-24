@@ -109,9 +109,11 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
         return 0;
     }
 
+    // Code Review P1-6: only clear dirty state when the display actually accepted pixels
+    // (push returns 0 while SLEEPING / on s_disp_mutex timeout -> retry on next flush).
     if (st == OE_DIRTY_FULL) {
         uint32_t px = oe_co5300_push_circle_full(s->px);
-        oe_dirty_clear(&s->dirty);
+        if (px > 0) oe_dirty_clear(&s->dirty);
         if (out_rects) *out_rects = 16;
         return px;
     }
@@ -125,7 +127,7 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
     }
     if (est_px > 140000U) {
         uint32_t px = oe_co5300_push_circle_full(s->px);
-        oe_dirty_clear(&s->dirty);
+        if (px > 0) oe_dirty_clear(&s->dirty);
         if (out_rects) *out_rects = 16;
         return px;
     }
@@ -136,7 +138,7 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
         const oe_gfx_rect_t *r = &s->dirty.rects[i];
         total_px += oe_co5300_push_rect(s->px, r->x0, r->y0, r->x1, r->y1);
     }
-    oe_dirty_clear(&s->dirty);
+    if (total_px > 0) oe_dirty_clear(&s->dirty);
     if (out_rects) *out_rects = n;
     return total_px;
 }
@@ -305,12 +307,21 @@ void IRAM_ATTR oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, floa
 
 void IRAM_ATTR oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness,
                         float start_deg, float end_deg, oe_rgb_t col, bool rounded_caps) {
+    oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, thickness, start_deg, end_deg, col, rounded_caps, NULL);
+}
+
+void IRAM_ATTR oe_gfx_draw_arc_aa_clipped(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float thickness,
+                                          float start_deg, float end_deg, oe_rgb_t col, bool rounded_caps,
+                                          const oe_gfx_rect_t *clip) {
     if (!s || !s->px) return;
     float sweep = end_deg - start_deg;
     if (sweep <= 0.05f) return;
     if (sweep >= 359.95f) {
-        oe_gfx_draw_ring_aa(s, cx, cy, r_mid, thickness, col);
-        return;
+        if (!clip) {
+            oe_gfx_draw_ring_aa(s, cx, cy, r_mid, thickness, col);
+            return;
+        }
+        sweep = 359.9f; // Clipped path: rasterize as a near-full arc through the clipped span walker
     }
 
     const float deg2rad = 0.0174532925f;
@@ -347,6 +358,10 @@ void IRAM_ATTR oe_gfx_draw_arc_aa(oe_gfx_surface_t *s, float cx, float cy, float
     int by0 = max_i(0, (int)floorf(min_y - pad));
     int bx1 = min_i(OE_DISP_W - 1, (int)ceilf(max_x + pad));
     int by1 = min_i(s->height - 1, (int)ceilf(max_y + pad));
+    if (clip) {
+        bx0 = max_i(bx0, clip->x0); by0 = max_i(by0, clip->y0);
+        bx1 = min_i(bx1, clip->x1); by1 = min_i(by1, clip->y1);
+    }
     if (bx0 > bx1 || by0 > by1) return;
 
     float half_sweep_rad = (sweep * 0.5f) * deg2rad;
@@ -514,6 +529,11 @@ void oe_gfx_fill_rounded_rect_aa(oe_gfx_surface_t *s, int x, int y, int w, int h
 
 void oe_gfx_draw_line_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                          float thickness, oe_rgb_t col) {
+    oe_gfx_draw_line_aa_clipped(s, x0, y0, x1, y1, thickness, col, NULL);
+}
+
+void oe_gfx_draw_line_aa_clipped(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
+                                 float thickness, oe_rgb_t col, const oe_gfx_rect_t *clip) {
     if (!s || !s->px) return;
     float half_t = thickness * 0.5f;
     float pad    = half_t + 1.5f;
@@ -521,15 +541,32 @@ void oe_gfx_draw_line_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, floa
     int by0 = max_i(0, (int)floorf(fminf(y0, y1) - pad));
     int bx1 = min_i(OE_DISP_W - 1, (int)ceilf(fmaxf(x0, x1) + pad));
     int by1 = min_i(s->height - 1, (int)ceilf(fmaxf(y0, y1) + pad));
+    if (clip) {
+        bx0 = max_i(bx0, clip->x0); by0 = max_i(by0, clip->y0);
+        bx1 = min_i(bx1, clip->x1); by1 = min_i(by1, clip->y1);
+    }
     if (bx0 > bx1 || by0 > by1) return;
 
     float bax = x1 - x0, bay = y1 - y0;
     float denom = bax * bax + bay * bay;
     float inv_denom = (denom > 1e-6f) ? (1.0f / denom) : 0.0f;
 
+    // Code Review P2-6: scanline-bounded capsule walk. Any pixel within `pad` of the segment is
+    // within `pad` of its infinite line, whose horizontal offset on row y is <= pad*len/|bay|.
+    // This replaces O(W*H) bounding-box evaluation with O(H * thickness) for steep/diagonal lines.
+    bool  row_bound = fabsf(bay) >= 1.0f;
+    float inv_bay   = row_bound ? (1.0f / bay) : 0.0f;
+    float row_hw    = row_bound ? (pad * sqrtf(denom) * fabsf(inv_bay)) : 0.0f;
+
     for (int y = by0; y <= by1; y++) {
         float pay = (float)y - y0;
-        for (int x = bx0; x <= bx1; x++) {
+        int rx0 = bx0, rx1 = bx1;
+        if (row_bound) {
+            float xc = x0 + bax * pay * inv_bay;
+            rx0 = max_i(bx0, (int)floorf(xc - row_hw));
+            rx1 = min_i(bx1, (int)ceilf(xc + row_hw));
+        }
+        for (int x = rx0; x <= rx1; x++) {
             float pax = (float)x - x0;
             float h = clamp_f((pax * bax + pay * bay) * inv_denom, 0.0f, 1.0f);
             float dx = pax - bax * h;
@@ -741,10 +778,11 @@ void oe_gfx_draw_text_centered(oe_gfx_surface_t *s, const oe_bm_font_t *font, in
     oe_gfx_draw_text_clipped(s, font, cx - (w >> 1), y, str, col, 255, NULL);
 }
 
-void oe_gfx_draw_rolling_digits_vgrad(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
-                                      const char *prev_str, const char *curr_str, float progress,
-                                      oe_rgb_t col, oe_rgb_t top_bg, oe_rgb_t bot_bg,
-                                      int grad_y0, int grad_h, bool redraw_unchanged) {
+static void rolling_digits_impl(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                                const char *prev_str, const char *curr_str, float progress,
+                                oe_rgb_t col, oe_rgb_t top_bg, oe_rgb_t bot_bg,
+                                int grad_y0, int grad_h, bool redraw_unchanged,
+                                const oe_gfx_rect_t *outer_clip) {
     if (!s || !s->px || !font || !curr_str) return;
     if (!prev_str) prev_str = curr_str;
 
@@ -793,6 +831,16 @@ void oe_gfx_draw_rolling_digits_vgrad(oe_gfx_surface_t *s, const oe_bm_font_t *f
                 (int16_t)min_i(OE_DISP_W - 1, cur_x + adv),
                 (int16_t)min_i(s->height - 1, slot_bot),
             };
+            if (outer_clip) {
+                clip.x0 = (int16_t)max_i(clip.x0, outer_clip->x0);
+                clip.y0 = (int16_t)max_i(clip.y0, outer_clip->y0);
+                clip.x1 = (int16_t)min_i(clip.x1, outer_clip->x1);
+                clip.y1 = (int16_t)min_i(clip.y1, outer_clip->y1);
+                if (clip.x0 > clip.x1 || clip.y0 > clip.y1) {
+                    cur_x += adv;
+                    continue;
+                }
+            }
             clear_slot(clip);
 
             if (rolling) {
@@ -812,6 +860,22 @@ void oe_gfx_draw_rolling_digits_vgrad(oe_gfx_surface_t *s, const oe_bm_font_t *f
         }
         cur_x += adv;
     }
+}
+
+void oe_gfx_draw_rolling_digits_vgrad(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                                      const char *prev_str, const char *curr_str, float progress,
+                                      oe_rgb_t col, oe_rgb_t top_bg, oe_rgb_t bot_bg,
+                                      int grad_y0, int grad_h, bool redraw_unchanged) {
+    rolling_digits_impl(s, font, x, y, prev_str, curr_str, progress, col, top_bg, bot_bg,
+                        grad_y0, grad_h, redraw_unchanged, NULL);
+}
+
+void oe_gfx_draw_rolling_digits_clipped(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                                        const char *prev_str, const char *curr_str, float progress,
+                                        oe_rgb_t col, oe_rgb_t bg_col, bool redraw_unchanged,
+                                        const oe_gfx_rect_t *clip) {
+    rolling_digits_impl(s, font, x, y, prev_str, curr_str, progress, col, bg_col, bg_col,
+                        0, 0, redraw_unchanged, clip);
 }
 
 void oe_gfx_draw_rolling_digits(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,

@@ -56,6 +56,10 @@ bool oe_ui_anim_start(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float *field_ptr,
 // ============================================================================
 oe_ui_obj_t *oe_ui_screen_create(oe_ui_ctx_t *ctx);
 oe_ui_obj_t *oe_ui_card_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w, int16_t h);
+// Bind a caller-owned RGB565-BE pixel buffer (img_w x img_h) blitted inside a CARD (clipped).
+// Fire ctx->on_state_change (if set) after mutating obj->state directly
+void oe_ui_notify_state(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj);
+void oe_ui_card_set_image(oe_ui_ctx_t *ctx, oe_ui_obj_t *card, const uint16_t *buf_be, int16_t img_w, int16_t img_h);
 oe_ui_obj_t *oe_ui_label_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, const char *text);
 oe_ui_obj_t *oe_ui_button_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, const char *label, int16_t w, int16_t h);
 oe_ui_obj_t *oe_ui_switch_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, bool checked);

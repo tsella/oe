@@ -31,6 +31,11 @@ static uint16_t                    s_voice_num_voices  = 0;
 static uint16_t                    s_voice_num_tokens  = 0;
 static uint32_t                    s_voice_pack_size   = 0;
 
+// Code Review P0-4: shared module-static scratch buffers (serialized by s_audio_mutex) instead of
+// 1-1.5 KB of per-call stack arrays, so small caller tasks (UI click, synth) cannot overflow.
+static int16_t                     s_scratch_stereo[512];
+static int16_t                     s_scratch_mono[256];
+
 typedef struct __attribute__((packed)) {
     uint32_t offset;
     uint32_t length;
@@ -111,12 +116,13 @@ static void hw_set_pa(bool high, void *ctx) {
 static bool hw_write_silence(void *ctx) {
     (void)ctx;
     if (!s_i2s_tx) return false;
-    int16_t zeros[512];
-    memset(zeros, 0, sizeof(zeros));
+    // Always invoked from begin/end_play under s_audio_mutex -> shared scratch is safe.
+    memset(s_scratch_stereo, 0, sizeof(s_scratch_stereo));
     bool ok = true;
     for (int p = 0; p < 6; p++) {
         size_t written = 0;
-        if (i2s_channel_write(s_i2s_tx, zeros, sizeof(zeros), &written, pdMS_TO_TICKS(100)) != ESP_OK) {
+        if (i2s_channel_write(s_i2s_tx, s_scratch_stereo, sizeof(s_scratch_stereo), &written,
+                              pdMS_TO_TICKS(100)) != ESP_OK) {
             ok = false;
         }
     }
@@ -200,8 +206,22 @@ esp_err_t oe_es8311_init(int initial_volume_pct) {
     }
     vTaskDelay(pdMS_TO_TICKS(15));
 
+    // Code Review P1-9: never leak the enabled I2S channel / I2C device on an init failure path
+    auto release_hw = [&]() {
+        if (s_es8311_dev) {
+            i2c_master_bus_rm_device(s_es8311_dev);
+            s_es8311_dev = NULL;
+        }
+        if (s_i2s_tx) {
+            i2s_channel_disable(s_i2s_tx);
+            i2s_del_channel(s_i2s_tx);
+            s_i2s_tx = NULL;
+        }
+    };
+
     // 4. Configure ES8311 DAC over shared I2C (0x18), leaving DAC muted until playback begins
     if (!oe_i2c_lock(500)) {
+        release_hw();
         return ESP_ERR_TIMEOUT;
     }
 
@@ -211,30 +231,30 @@ esp_err_t oe_es8311_init(int initial_volume_pct) {
     es_cfg.scl_speed_hz    = 400000;
     ret = i2c_master_bus_add_device(bus, &es_cfg, &s_es8311_dev);
     if (ret == ESP_OK) {
-        es_write_reg(0x00, 0x1F); // Soft reset
-        vTaskDelay(pdMS_TO_TICKS(15));
-        es_write_reg(0x00, 0x00);
-        es_write_reg(0x00, 0x80); // CSM power on (slave mode)
-        es_write_reg(0x01, 0x3F); // Enable all clocks from external MCLK pin
-        es_write_reg(0x02, 0x00); // pre_div=1, pre_multi=1 (4.096 MHz)
-        es_write_reg(0x03, 0x10); // single speed, adc_osr=64
-        es_write_reg(0x04, 0x10); // dac_osr=64
-        es_write_reg(0x05, 0x00); // adc_div=1, dac_div=1 (16 kHz = MCLK/256)
-        es_write_reg(0x06, 0x03); // bclk_div=4
-        es_write_reg(0x07, 0x00); // lrck_h=0
-        es_write_reg(0x08, 0xFF); // lrck_l=255 (256 cycles/frame)
-        es_write_reg(0x09, 0x0C); // SDP IN: 16-bit Philips I2S
-        es_write_reg(0x0A, 0x0C); // SDP OUT: 16-bit Philips I2S
-        es_write_reg(0x0B, 0x00);
-        es_write_reg(0x0C, 0x00);
-        es_write_reg(0x0D, 0x01); // Power up analog / VMID
-        es_write_reg(0x0E, 0x02); // Enable analog DAC ref
-        es_write_reg(0x12, 0x00); // Power UP DAC
-        es_write_reg(0x13, 0x10); // Enable HP/SPK output drive
-        es_write_reg(0x14, 0x1A);
-        es_write_reg(0x31, 0x60); // Keep DAC muted in IDLE_MUTED (INV-A1)
-        es_write_reg(0x32, es8311_vol_from_percent(initial_volume_pct));
-        es_write_reg(0x37, 0x08); // Soft ramp
+        if (ret == ESP_OK) ret = es_write_reg(0x00, 0x1F); // Soft reset
+        if (ret == ESP_OK) vTaskDelay(pdMS_TO_TICKS(15));
+        if (ret == ESP_OK) ret = es_write_reg(0x00, 0x00);
+        if (ret == ESP_OK) ret = es_write_reg(0x00, 0x80); // CSM power on (slave mode)
+        if (ret == ESP_OK) ret = es_write_reg(0x01, 0x3F); // Enable all clocks from external MCLK pin
+        if (ret == ESP_OK) ret = es_write_reg(0x02, 0x00); // pre_div=1, pre_multi=1 (4.096 MHz)
+        if (ret == ESP_OK) ret = es_write_reg(0x03, 0x10); // single speed, adc_osr=64
+        if (ret == ESP_OK) ret = es_write_reg(0x04, 0x10); // dac_osr=64
+        if (ret == ESP_OK) ret = es_write_reg(0x05, 0x00); // adc_div=1, dac_div=1 (16 kHz = MCLK/256)
+        if (ret == ESP_OK) ret = es_write_reg(0x06, 0x03); // bclk_div=4
+        if (ret == ESP_OK) ret = es_write_reg(0x07, 0x00); // lrck_h=0
+        if (ret == ESP_OK) ret = es_write_reg(0x08, 0xFF); // lrck_l=255 (256 cycles/frame)
+        if (ret == ESP_OK) ret = es_write_reg(0x09, 0x0C); // SDP IN: 16-bit Philips I2S
+        if (ret == ESP_OK) ret = es_write_reg(0x0A, 0x0C); // SDP OUT: 16-bit Philips I2S
+        if (ret == ESP_OK) ret = es_write_reg(0x0B, 0x00);
+        if (ret == ESP_OK) ret = es_write_reg(0x0C, 0x00);
+        if (ret == ESP_OK) ret = es_write_reg(0x0D, 0x01); // Power up analog / VMID
+        if (ret == ESP_OK) ret = es_write_reg(0x0E, 0x02); // Enable analog DAC ref
+        if (ret == ESP_OK) ret = es_write_reg(0x12, 0x00); // Power UP DAC
+        if (ret == ESP_OK) ret = es_write_reg(0x13, 0x10); // Enable HP/SPK output drive
+        if (ret == ESP_OK) ret = es_write_reg(0x14, 0x1A);
+        if (ret == ESP_OK) ret = es_write_reg(0x31, 0x60); // Keep DAC muted in IDLE_MUTED (INV-A1)
+        if (ret == ESP_OK) ret = es_write_reg(0x32, es8311_vol_from_percent(initial_volume_pct));
+        if (ret == ESP_OK) ret = es_write_reg(0x37, 0x08); // Soft ramp
 
         uint8_t r00 = 0, r01 = 0, r31 = 0, r32 = 0, r37 = 0;
         es_read_reg(0x00, &r00);
@@ -242,12 +262,16 @@ esp_err_t oe_es8311_init(int initial_volume_pct) {
         es_read_reg(0x31, &r31);
         es_read_reg(0x32, &r32);
         es_read_reg(0x37, &r37);
-        ESP_LOGI(TAG, "Direct ES8311 ready (MCLK=GPIO%d, 16kHz): 00:%02X 01:%02X 31:%02X 32:%02X 37:%02X",
+        if (ret == ESP_OK) ESP_LOGI(TAG, "Direct ES8311 ready (MCLK=GPIO%d, 16kHz): 00:%02X 01:%02X 31:%02X 32:%02X 37:%02X",
                  (int)mclk_pin, r00, r01, r31, r32, r37);
     }
     oe_i2c_unlock();
 
-    if (ret != ESP_OK) return ret;
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "ES8311 I2C init failed: %s", esp_err_to_name(ret));
+        release_hw();
+        return ret;
+    }
     oe_audio_fsm_mark_ready(&s_fsm);
     return ESP_OK;
 }
@@ -256,8 +280,9 @@ oe_audio_state_t oe_es8311_get_state(void) {
     return s_fsm.state;
 }
 
+// Caller must hold s_audio_mutex (uses shared s_scratch_stereo).
 static bool write_mono_stream(const int16_t *mono, size_t sample_count) {
-    int16_t stereo[512];
+    int16_t *stereo = s_scratch_stereo;
     size_t idx = 0;
     while (idx < sample_count) {
         size_t batch = sample_count - idx;
@@ -311,8 +336,6 @@ esp_err_t oe_es8311_play_voice_tokens(const uint16_t *tokens, int count, int voi
     const voice_entry_t *index_base = (const voice_entry_t *)(s_voice_mmap_ptr + VOICE_HEADER_SIZE);
 
     bool ok = true;
-    int16_t gap[512];
-    memset(gap, 0, sizeof(gap));
 
     for (int i = 0; i < count && ok; i++) {
         uint16_t tok = tokens[i];
@@ -327,8 +350,10 @@ esp_err_t oe_es8311_play_voice_tokens(const uint16_t *tokens, int count, int voi
                 break;
             }
             size_t written = 0;
+            memset(s_scratch_stereo, 0, sizeof(s_scratch_stereo));
             for (int g = 0; g < 2 && ok; g++) {
-                if (i2s_channel_write(s_i2s_tx, gap, sizeof(gap), &written, pdMS_TO_TICKS(100)) != ESP_OK) {
+                if (i2s_channel_write(s_i2s_tx, s_scratch_stereo, sizeof(s_scratch_stereo), &written,
+                                      pdMS_TO_TICKS(100)) != ESP_OK) {
                     ok = false;
                 }
             }
@@ -348,9 +373,14 @@ esp_err_t oe_es8311_play_chime(int volume_pct) {
     static constexpr int CHIME_BELL_SAMPLES  = 56000;
     static constexpr int CHIME_TOTAL_SAMPLES = CHIME_WIND_SAMPLES + CHIME_BELL_SAMPLES;
 
+    // Code Review P1-9: lazy allocation + synthesis under s_audio_mutex (no concurrent double-synth).
+    if (xSemaphoreTake(s_audio_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
     if (!s_chime_pcm) {
-        s_chime_pcm = (int16_t *)heap_caps_calloc(CHIME_TOTAL_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM);
-        if (!s_chime_pcm) return ESP_ERR_NO_MEM;
+        int16_t *pcm = (int16_t *)heap_caps_calloc(CHIME_TOTAL_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        if (!pcm) {
+            xSemaphoreGive(s_audio_mutex);
+            return ESP_ERR_NO_MEM;
+        }
 
         const float sr = 16000.0f;
         const float two_pi = 6.283185307f;
@@ -365,10 +395,10 @@ esp_err_t oe_es8311_play_chime(int volume_pct) {
                 float gear = sinf(two_pi * 2450.0f * t) * 0.60f +
                              sinf(two_pi * 3820.0f * t) * 0.30f +
                              sinf(two_pi * 1180.0f * t) * 0.25f;
-                int32_t v = s_chime_pcm[start + dt] + (int32_t)(env * gear * 22000.0f);
+                int32_t v = pcm[start + dt] + (int32_t)(env * gear * 22000.0f);
                 if (v > 32000) v = 32000;
                 if (v < -32000) v = -32000;
-                s_chime_pcm[start + dt] = (int16_t)v;
+                pcm[start + dt] = (int16_t)v;
             }
         }
 
@@ -382,7 +412,7 @@ esp_err_t oe_es8311_play_chime(int volume_pct) {
         const float ratios[5] = { 1.000f, 2.000f, 2.756f, 4.070f, 5.410f };
         const float decays[5] = { 2.4f,   4.5f,   8.0f,   15.0f,  95.0f  };
         const float amps[5]   = { 0.52f,  0.24f,  0.14f,  0.08f,  0.18f  };
-        int16_t *bell_dst = s_chime_pcm + CHIME_WIND_SAMPLES;
+        int16_t *bell_dst = pcm + CHIME_WIND_SAMPLES;
         for (int b = 0; b < 4; b++) {
             float re[5], im[5], m_re[5], m_im[5];
             for (int p = 0; p < 5; p++) {
@@ -405,8 +435,9 @@ esp_err_t oe_es8311_play_chime(int volume_pct) {
                 bell_dst[notes[b].start_sample + dn] = (int16_t)v;
             }
         }
-        vTaskDelay(1);
+        s_chime_pcm = pcm; // publish only after synthesis completes
     }
+    xSemaphoreGive(s_audio_mutex);
 
     return oe_es8311_play_pcm_mono(s_chime_pcm, CHIME_TOTAL_SAMPLES, volume_pct);
 }
@@ -422,8 +453,8 @@ esp_err_t oe_es8311_stream_run(oe_audio_stream_cb_t fill_cb, void *user_ctx, int
     }
     vTaskDelay(pdMS_TO_TICKS(15));
 
-    int16_t mono[256];
-    int16_t stereo[512];
+    int16_t *mono   = s_scratch_mono;   // Code Review P0-4: no 1.5 KB caller-stack arrays
+    int16_t *stereo = s_scratch_stereo;
     bool ok = true;
 
     while (ok) {

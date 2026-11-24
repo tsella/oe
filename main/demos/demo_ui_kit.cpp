@@ -67,7 +67,7 @@ static void play_ui_click(uint16_t hz) {
     if (!s_cb_audio || !oe_ui_switch_is_checked(s_cb_audio)) return;
     if (s_click_hz != 0) return; // Non-blocking guard: skip overlapping click
     s_click_hz = hz;
-    if (xTaskCreatePinnedToCore(click_audio_task, "ui_clk", 2560,
+    if (xTaskCreatePinnedToCore(click_audio_task, "ui_clk", 4096,
                                 (void *)(uintptr_t)hz, 2, NULL, 1) != pdPASS) {
         s_click_hz = 0;
     }

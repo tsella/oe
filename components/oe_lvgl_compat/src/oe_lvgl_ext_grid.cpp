@@ -26,6 +26,10 @@ void oe_lvgl_ext_grid_reset(void) {
     memset(s_grid, 0, sizeof(s_grid));
 }
 
+void oe_lvgl_ext_grid_clear_idx(uint16_t pool_idx) {
+    if (pool_idx < OE_UI_MAX_OBJECTS) memset(&s_grid[pool_idx], 0, sizeof(s_grid[0]));
+}
+
 static void resolve_tracks(const lv_coord_t *dsc, uint8_t count, int avail, int gap,
                            int *out_pos, int *out_sz) {
     if (count == 0) return;

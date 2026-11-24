@@ -1371,8 +1371,167 @@ static bool test_T41_rtl_direction_resolution() {
     return true;
 }
 
+// ============================================================================
+// Code Review Regression Tests (T42..T47)
+// ============================================================================
+
+// T42: P0-1 user brightness override lives inside the FSM -> brightness_changed fires once, not 60 Hz
+static bool test_T42_power_user_brightness_no_write_storm() {
+    oe_pwr_fsm_t f;
+    auto cfg = make_test_pwr_cfg(OE_PWR_PROFILE_PERFORMANCE);
+    oe_pwr_fsm_init(&f, &cfg, 0);
+    oe_pwr_fsm_step(&f, 1000, false, false);
+    oe_pwr_fsm_set_user_brightness(&f, 90);
+    auto a1 = oe_pwr_fsm_step(&f, 2000, false, false);
+    ASSERT_TRUE(f.target_brightness == 90, "user brightness applied");
+    ASSERT_TRUE(a1.brightness_changed, "first step reports change once");
+    int changes = 0;
+    for (int i = 0; i < 120; i++) {
+        auto a = oe_pwr_fsm_step(&f, 3000 + (int64_t)i * 16000, false, false);
+        if (a.brightness_changed) changes++;
+    }
+    ASSERT_TRUE(changes == 0, "no per-frame brightness rewrites while slider value is stable");
+    oe_pwr_fsm_set_profile(&f, OE_PWR_PROFILE_SAVER, 5000000);
+    oe_pwr_fsm_step(&f, 5000000, false, false);
+    ASSERT_TRUE(f.target_brightness == 145, "profile change drops manual override");
+    return true;
+}
+
+// T43: P1-3 a motionless held finger (no new packet) stays PRESSED past debounce -> long-press works
+static bool test_T43_cst9217_no_packet_hold() {
+    oe_touch_fsm_t fsm;
+    oe_touch_fsm_init(&fsm);
+    oe_touch_sample_t out;
+    bool reset = false;
+    oe_touch_fsm_step(&fsm, OE_TP_READ_PRESSED, 120, 220, 100000, &out, &reset);
+    ASSERT_TRUE(out.just_pressed, "press");
+    for (int64_t t = 110000; t <= 800000; t += 10000) {
+        oe_touch_fsm_step(&fsm, OE_TP_READ_NO_PACKET, 0, 0, t, &out, &reset);
+        ASSERT_TRUE(out.pressed && !out.just_released, "stationary finger must stay pressed");
+        ASSERT_TRUE(out.x == 120 && out.y == 220 && out.dx == 0 && out.dy == 0, "position held, zero motion");
+    }
+    oe_touch_fsm_step(&fsm, OE_TP_READ_RELEASED, 0, 0, 810000, &out, &reset);
+    ASSERT_TRUE(out.just_released && out.vx == 0.0f && out.vy == 0.0f, "explicit release frame ends touch, no flick");
+    oe_touch_fsm_step(&fsm, OE_TP_READ_NO_PACKET, 0, 0, 820000, &out, &reset);
+    ASSERT_TRUE(!out.pressed && !out.just_pressed, "no-packet while idle stays idle");
+    return true;
+}
+
+// T44: P0-7 deleting an open dropdown / keyboard / keyboard target and screen switches clear overlays
+static bool test_T44_ui_overlay_pointers_cleared() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    auto *scr  = oe_ui_screen_create(&ui);
+    auto *scr2 = oe_ui_screen_create(&ui);
+    auto *inp  = oe_ui_text_input_create(&ui, scr, 240, 38, "...");
+    auto *kb   = oe_ui_keyboard_create(&ui, scr);
+    oe_ui_screen_load(&ui, scr);
+
+    oe_ui_keyboard_open(&ui, kb, inp);
+    oe_ui_obj_delete(&ui, inp);
+    ASSERT_TRUE(kb->data.kb_target == NULL, "deleting kb target clears kb_target");
+    oe_ui_obj_delete(&ui, kb);
+    ASSERT_TRUE(ui.active_keyboard == NULL, "deleting active keyboard clears active_keyboard");
+
+    auto *dd = oe_ui_dropdown_create(&ui, scr, 200, 40, "A\nB");
+    dd->data.dd_open = true;
+    ui.active_dropdown = dd;
+    oe_ui_screen_load(&ui, scr2);
+    ASSERT_TRUE(ui.active_dropdown == NULL && !dd->data.dd_open, "screen switch closes dropdown overlay");
+    ASSERT_TRUE(oe_ui_hit_test(&ui, 233, 233) != dd, "old overlay no longer traps input");
+    return true;
+}
+
+// T45: P1-8 full parent refuses zombie slots; deleting a widget inside its own callback is safe
+static int g_t45_deletes = 0;
+static oe_ui_ctx_t *g_t45_ui = NULL;
+static void t45_self_delete_cb(const oe_ui_event_t *ev) {
+    if (ev->code == OE_UI_EV_PRESSED && g_t45_ui) {
+        oe_ui_obj_delete(g_t45_ui, ev->target);
+        g_t45_deletes++;
+    }
+}
+static bool test_T45_ui_alloc_guard_and_reentrant_delete() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *card = oe_ui_card_create(&ui, scr, 400, 400);
+    for (int i = 0; i < OE_UI_MAX_CHILDREN; i++) {
+        ASSERT_TRUE(oe_ui_card_create(&ui, card, 4, 4) != NULL, "fill parent");
+    }
+    int used_before = 0;
+    for (auto &o : ui.pool) used_before += o.in_use ? 1 : 0;
+    ASSERT_TRUE(oe_ui_card_create(&ui, card, 4, 4) == NULL, "17th child rejected");
+    int used_after = 0;
+    for (auto &o : ui.pool) used_after += o.in_use ? 1 : 0;
+    ASSERT_TRUE(used_before == used_after, "no zombie slot leaked");
+
+    oe_ui_obj_delete(&ui, card);
+    auto *btn = oe_ui_button_create(&ui, scr, "X", 160, 60);
+    oe_ui_set_pos(&ui, btn, 150, 200);
+    oe_ui_set_event_cb(btn, t45_self_delete_cb, NULL);
+    oe_ui_screen_load(&ui, scr);
+    g_t45_ui = &ui;
+    oe_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 230; tp.y = 230;
+    oe_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.just_released = true; tp.x = 230; tp.y = 230;
+    oe_ui_process_input(&ui, &tp, 140000);
+    g_t45_ui = NULL;
+    ASSERT_TRUE(g_t45_deletes == 1 && !btn->in_use, "self-delete in PRESSED handled");
+    ASSERT_TRUE(ui.captured_obj == NULL && ui.ptr_state == OE_UI_PTR_IDLE, "pointer FSM back to IDLE");
+    return true;
+}
+
+// T46: P1-2 lv_obj_del clears pool-index side tables before slot reuse
+static bool test_T46_lvgl_side_tables_cleared_on_delete() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    lv_init();
+    lv_obj_t *scr = lv_obj_create(NULL);
+    lv_obj_t *btn = lv_btn_create(scr);
+    LvEvLog log = {};
+    lv_obj_add_event_cb(btn, test_lv_cb, LV_EVENT_CLICKED, &log);
+    ptrdiff_t idx = btn - ui.pool;
+    lv_obj_del(btn);
+
+    lv_obj_t *btn2 = lv_btn_create(scr);
+    ASSERT_TRUE(btn2 - ui.pool == idx, "slot reused");
+    lv_obj_set_size(btn2, 160, 48);
+    lv_obj_align(btn2, LV_ALIGN_TOP_MID, 0, 80);
+    lv_scr_load(scr);
+    oe_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 233; tp.y = 104;
+    oe_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.just_released = true; tp.x = 233; tp.y = 104;
+    oe_ui_process_input(&ui, &tp, 140000);
+    ASSERT_TRUE(log.clicks == 0, "recycled widget must not inherit deleted widget's callback");
+    return true;
+}
+
+// T47: P0-6 malformed BMP headers (INT32_MIN height, 32-bit wrapping dims) are rejected
+static bool test_T47_bmp_overflow_rejected() {
+    uint8_t hdr[64] = {};
+    hdr[0] = 'B'; hdr[1] = 'M';
+    auto put32 = [&](int off, uint32_t v) {
+        hdr[off] = (uint8_t)v; hdr[off + 1] = (uint8_t)(v >> 8);
+        hdr[off + 2] = (uint8_t)(v >> 16); hdr[off + 3] = (uint8_t)(v >> 24);
+    };
+    put32(10, 54); hdr[28] = 24;
+    uint16_t out[16];
+    uint16_t w = 0, h = 0;
+    put32(18, 1); put32(22, 0x80000000u); // INT32_MIN height
+    ASSERT_TRUE(!oe_bmp_decode_rgb565_be(hdr, sizeof(hdr), out, 16, &w, &h), "INT32_MIN height rejected");
+    put32(18, 0x10000u); put32(22, 0x10000u); // 65536 x 65536 wraps 32-bit size_t to 0
+    ASSERT_TRUE(!oe_bmp_decode_rgb565_be(hdr, sizeof(hdr), out, 16, &w, &h), "wrapping dims rejected");
+    put32(18, 2); put32(22, 2); // valid 2x2 but pixel data truncated
+    ASSERT_TRUE(!oe_bmp_decode_rgb565_be(hdr, 60, out, 16, &w, &h), "truncated pixel data rejected");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T41) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -1414,6 +1573,12 @@ int main() {
     RUN_TEST("T39 oe_bidi   Arabic cursive shaping + Lam-Alef", test_T39_arabic_contextual_shaping);
     RUN_TEST("T40 oe_ui     5-lang RTL keyboard + UTF-8 DEL + custom", test_T40_multilang_keyboard_and_custom_layout);
     RUN_TEST("T41 oe_ui     RTL/LTR text direction AUTO & override", test_T41_rtl_direction_resolution);
+    RUN_TEST("T42 oe_power  user brightness no 60 Hz write storm (P0-1)", test_T42_power_user_brightness_no_write_storm);
+    RUN_TEST("T43 oe_cst9217 stationary hold no-packet stays pressed (P1-3)", test_T43_cst9217_no_packet_hold);
+    RUN_TEST("T44 oe_ui     overlay pointers cleared on delete/screen (P0-7)", test_T44_ui_overlay_pointers_cleared);
+    RUN_TEST("T45 oe_ui     full-parent alloc guard + self-delete in cb (P1-8)", test_T45_ui_alloc_guard_and_reentrant_delete);
+    RUN_TEST("T46 lvgl      side tables cleared on lv_obj_del (P1-2)", test_T46_lvgl_side_tables_cleared_on_delete);
+    RUN_TEST("T47 lvgl_ext  BMP INT32_MIN / overflow headers rejected (P0-6)", test_T47_bmp_overflow_rejected);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

@@ -24,6 +24,7 @@ typedef struct {
     int  batt_mv;
     bool usb_plugged;
     bool charging;
+    bool valid;      // False only if no real AXP2101 sample has ever succeeded
 } oe_pmic_status_t;
 
 // Idempotent initialization of I2C_NUM_0 (SDA=15, SCL=14 @ 400kHz), AXP2101 rails,

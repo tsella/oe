@@ -107,8 +107,12 @@ void oe_shader_render_surface(const oe_shader_t *sh,
     if (!sh || !sh->eval_row || !u || !dst || !dst->px) return;
     stream_wrap_t wctx = { sh, u, NULL };
     int step = (sh->scale == 4) ? 4 : 2;
-    for (int y = 0; y < OE_DISP_H; y += step) {
-        int bh = (y + step <= OE_DISP_H) ? step : (OE_DISP_H - y);
+    // Code Review P1-7: never write past a shorter destination surface, and mark it dirty
+    int rows = (dst->height < OE_DISP_H) ? (int)dst->height : OE_DISP_H;
+    if (rows <= 0) return;
+    for (int y = 0; y < rows; y += step) {
+        int bh = (y + step <= rows) ? step : (rows - y);
         shader_fill_band(&dst->px[y * OE_DISP_W], 0, y, OE_DISP_W, bh, &wctx);
     }
+    oe_gfx_mark_dirty(dst, 0, 0, OE_DISP_W - 1, rows - 1);
 }

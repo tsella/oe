@@ -41,9 +41,13 @@ static void              *s_user_ctx         = NULL;
 static void wifi_manual_scan_task(void *arg);
 static void wifi_roam_scan_task(void *arg);
 
+static bool s_waking = false; // Code Review P0-3: serializes concurrent esp_wifi_start() wake attempts
+
+// Code Review P0-3: snapshot shared state UNDER s_wifi_mutex, invoke callback AFTER unlock.
 static void notify_status_unlocked(void) {
-    if (!s_on_status) return;
+    if (!s_on_status || !s_wifi_mutex) return;
     oe_wifi_status_t st = {};
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     st.state      = s_fsm.state;
     st.connected  = oe_wifi_fsm_is_connected(&s_fsm);
     st.sleeping   = oe_wifi_fsm_is_sleeping(&s_fsm);
@@ -51,6 +55,7 @@ static void notify_status_unlocked(void) {
     st.rssi       = s_rssi;
     strlcpy(st.ip_str, s_ip_str, sizeof(st.ip_str));
     strlcpy(st.active_ssid, s_active_cred.ssid, sizeof(st.active_ssid));
+    xSemaphoreGive(s_wifi_mutex);
     s_on_status(&st, s_user_ctx);
 }
 
@@ -61,7 +66,8 @@ static void populate_sta_config_locked(wifi_config_t *wifi_config) {
     wifi_config->sta.scan_method        = WIFI_ALL_CHANNEL_SCAN;
     wifi_config->sta.sort_method        = WIFI_CONNECT_AP_BY_SIGNAL;
     wifi_config->sta.threshold.rssi     = -90;
-    wifi_config->sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    // Code Review P1-5: allow open networks when no passphrase is configured
+    wifi_config->sta.threshold.authmode = s_active_cred.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wifi_config->sta.pmf_cfg.capable    = false;
     wifi_config->sta.pmf_cfg.required   = false;
     wifi_config->sta.failure_retry_cnt  = 2;
@@ -217,9 +223,11 @@ static void backoff_timer_cb(void *arg) {
 }
 
 static void sntp_sync_cb(struct timeval *tv) {
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     s_ntp_synced = true;
-    oe_rtc_save_utc(tv->tv_sec);
     bool ext = s_ext_power;
+    xSemaphoreGive(s_wifi_mutex);
+    oe_rtc_save_utc(tv->tv_sec);
     if (!ext && s_sleep_hold_timer) {
         ESP_LOGI(TAG, "NTP synced on battery -> scheduling Wi-Fi sleep in 8s");
         esp_timer_stop(s_sleep_hold_timer);
@@ -516,7 +524,8 @@ void oe_wifi_connect_credentials(const char *ssid, const char *pass) {
     strlcpy(s_active_cred.ssid, ssid, sizeof(s_active_cred.ssid));
     strlcpy(s_active_cred.pass, pass ? pass : "", sizeof(s_active_cred.pass));
     remember_locked(s_active_cred.ssid, s_active_cred.pass);
-    bool was_sleeping = oe_wifi_fsm_is_sleeping(&s_fsm);
+    bool was_sleeping = oe_wifi_fsm_is_sleeping(&s_fsm) && !s_waking;
+    if (was_sleeping) s_waking = true;
     wifi_config_t wc;
     populate_sta_config_locked(&wc);
     xSemaphoreGive(s_wifi_mutex);
@@ -530,6 +539,7 @@ void oe_wifi_connect_credentials(const char *ssid, const char *pass) {
     }
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (was_sleeping) s_waking = false;
     oe_wifi_ev_params_t p = {};
     p.wake_start_ok = start_ok;
     p.has_ssid      = (s_active_cred.ssid[0] != '\0');
@@ -543,10 +553,13 @@ void oe_wifi_connect_credentials(const char *ssid, const char *pass) {
 void oe_wifi_wake(void) {
     if (!s_wifi_mutex) return;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    if (!oe_wifi_fsm_is_sleeping(&s_fsm)) {
+    // Code Review P0-3: atomically claim the wake so concurrent callers (wake timer +
+    // USB power poll + manual reconnect) never double-call esp_wifi_start().
+    if (!oe_wifi_fsm_is_sleeping(&s_fsm) || s_waking) {
         xSemaphoreGive(s_wifi_mutex);
         return;
     }
+    s_waking = true;
     wifi_config_t wc;
     populate_sta_config_locked(&wc);
     xSemaphoreGive(s_wifi_mutex);
@@ -562,6 +575,7 @@ void oe_wifi_wake(void) {
     if (err == ESP_OK) {
         strlcpy(s_ip_str, "Connecting...", sizeof(s_ip_str));
     }
+    s_waking = false;
     xSemaphoreGive(s_wifi_mutex);
 
     execute_actions(res);
@@ -579,11 +593,12 @@ bool oe_wifi_start_manual_scan(void) {
 }
 
 void oe_wifi_poll_power_and_rssi(bool ext_power_active) {
-    s_ext_power = ext_power_active;
     if (!s_wifi_mutex) return;
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    s_ext_power = ext_power_active;
     oe_wifi_state_t st = s_fsm.state;
+    bool synced = s_ntp_synced;
     xSemaphoreGive(s_wifi_mutex);
 
     if (ext_power_active) {
@@ -592,7 +607,7 @@ void oe_wifi_poll_power_and_rssi(bool ext_power_active) {
             oe_wifi_wake();
             return;
         }
-    } else if (s_ntp_synced && st == OE_WIFI_ST_CONNECTED) {
+    } else if (synced && st == OE_WIFI_ST_CONNECTED) {
         if (s_sleep_hold_timer && !esp_timer_is_active(s_sleep_hold_timer)) {
             esp_timer_start_once(s_sleep_hold_timer, WIFI_SLEEP_HOLD_AFTER_SYNC_US);
         }

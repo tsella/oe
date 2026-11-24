@@ -21,6 +21,8 @@ typedef enum {
     OE_TP_READ_RELEASED,      // Valid 0xAB frame with points == 0 (or non-down status)
     OE_TP_READ_BUS_BUSY,      // Shared I2C mutex timeout (NOT a touch chip fault)
     OE_TP_READ_I2C_ERR,       // Genuine I2C NACK / bus error / invalid frame
+    OE_TP_READ_NO_PACKET,     // Chip ACKed cleanly but has no new report (data[6] != 0xAB):
+                              // a stationary held finger. NOT contention, NOT a release.
 } oe_touch_read_res_t;
 
 typedef struct {
@@ -45,6 +47,7 @@ typedef struct {
 } oe_touch_vel_point_t;
 
 #define OE_TP_DEBOUNCE_US          45000LL   // 45 ms hold across I2C contention
+#define OE_TP_NO_PACKET_STUCK_US   5000000LL // Safety release if no report at all for 5 s while held
 #define OE_TP_LIFT_PAUSE_ZERO_US   70000LL   // Zero flick velocity if paused > 70 ms before lift
 #define OE_TP_ERR_RESET_THRESH     5         // 5 consecutive genuine I2C errors -> TP_RST recovery
 #define OE_TP_VEL_HIST_CAP         5
@@ -189,6 +192,36 @@ static inline void oe_touch_fsm_step(oe_touch_fsm_t *fsm,
         out->start_y = fsm->start_y;
         out->vx      = rel_vx;
         out->vy      = rel_vy;
+        return;
+    }
+
+    if (read_res == OE_TP_READ_NO_PACKET) {
+        // INV-T5 (Code Review P1-3): a motionless held finger produces no new report packets.
+        // Keep PRESSED at the last position (zero motion) so long-press (550 ms) still fires;
+        // the explicit points==0 release frame ends the touch. 5 s safety timeout guards a lost
+        // release frame.
+        fsm->consec_i2c_errors = 0;
+        if (was_down && (now_us - fsm->last_touch_us < OE_TP_NO_PACKET_STUCK_US)) {
+            fsm->state   = OE_TP_ST_PRESSED;
+            fsm->vx      = 0.0f;
+            fsm->vy      = 0.0f;
+            out->pressed = true;
+            out->x       = fsm->cur_x;
+            out->y       = fsm->cur_y;
+            out->start_x = fsm->start_x;
+            out->start_y = fsm->start_y;
+            return;
+        }
+        fsm->state    = OE_TP_ST_IDLE;
+        fsm->vx       = 0.0f;
+        fsm->vy       = 0.0f;
+        fsm->hist_cnt = 0;
+        out->just_released = was_down;
+        out->pressed = false;
+        out->x       = fsm->cur_x;
+        out->y       = fsm->cur_y;
+        out->start_x = fsm->start_x;
+        out->start_y = fsm->start_y;
         return;
     }
 

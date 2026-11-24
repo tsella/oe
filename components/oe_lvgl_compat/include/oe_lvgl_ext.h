@@ -87,6 +87,7 @@ void lv_obj_add_style(lv_obj_t *obj, const lv_style_t *style, lv_style_selector_
 void lv_obj_remove_style(lv_obj_t *obj, const lv_style_t *style, lv_style_selector_t sel);
 void lv_obj_refresh_style(lv_obj_t *obj);
 void oe_lvgl_ext_styles_reset(void);
+void oe_lvgl_ext_styles_clear_idx(uint16_t pool_idx);
 
 #endif // OE_LVGL_EXT_STYLES
 
@@ -115,6 +116,7 @@ void lv_obj_set_grid_cell(lv_obj_t *obj,
                           lv_grid_align_t y_align, uint8_t row_pos, uint8_t row_span);
 void lv_obj_update_grid_layout(lv_obj_t *cont);
 void oe_lvgl_ext_grid_reset(void);
+void oe_lvgl_ext_grid_clear_idx(uint16_t pool_idx);
 
 #endif // OE_LVGL_EXT_GRID
 
@@ -126,6 +128,7 @@ void oe_lvgl_ext_grid_reset(void);
 #define OE_LVGL_MAX_CBS_PER_OBJ 4
 
 void oe_lvgl_multicb_reset(void);
+void oe_lvgl_multicb_clear_idx(uint16_t pool_idx);
 void oe_lvgl_multicb_add(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data);
 uint32_t lv_obj_remove_event_cb(lv_obj_t *obj, lv_event_cb_t cb);
 uint32_t lv_obj_remove_event_cb_with_user_data(lv_obj_t *obj, lv_event_cb_t cb, void *user_data);
@@ -177,6 +180,7 @@ int oe_svg_draw_path_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
                          lv_color_t stroke_col);
 
 void oe_lvgl_ext_media_reset(void);
+void oe_lvgl_ext_media_on_delete(const lv_obj_t *obj);
 
 #endif // OE_LVGL_EXT_MEDIA
 

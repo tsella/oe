@@ -280,6 +280,7 @@ void oe_ui_switch_set_checked(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, bool checked, 
     if (cur == checked && (!animate || obj->data.anim_val == (checked ? 1.0f : 0.0f))) return;
     if (checked) obj->state |= OE_UI_STATE_CHECKED;
     else obj->state &= (uint16_t)~OE_UI_STATE_CHECKED;
+    if (cur != checked) oe_ui_notify_state(ctx, obj);
     obj->data.value = checked ? 1 : 0;
     if (!animate) {
         obj->data.anim_val = checked ? 1.0f : 0.0f;
@@ -449,6 +450,14 @@ void oe_ui_text_input_set_password(oe_ui_ctx_t *ctx, oe_ui_obj_t *inp, bool is_p
     oe_ui_invalidate(ctx, inp);
 }
 
+void oe_ui_card_set_image(oe_ui_ctx_t *ctx, oe_ui_obj_t *card, const uint16_t *buf_be, int16_t img_w, int16_t img_h) {
+    if (!ctx || !card) return;
+    card->data.img_be = buf_be;
+    card->data.img_w  = (buf_be && img_w > 0) ? img_w : 0;
+    card->data.img_h  = (buf_be && img_h > 0) ? img_h : 0;
+    oe_ui_invalidate(ctx, card);
+}
+
 void oe_ui_set_text_dir(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_text_dir_t dir) {
     if (!ctx || !obj) return;
     if (obj->style.text_dir == dir) return;
@@ -531,6 +540,7 @@ void oe_ui_keyboard_open(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_obj_t *target_
     kb->data.kb_target  = target_input;
     kb->data.kb_symbols = false;
     target_input->state |= OE_UI_STATE_FOCUSED;
+    oe_ui_notify_state(ctx, target_input);
     ctx->active_keyboard = kb;
     oe_ui_set_visible(ctx, kb, true);
     oe_ui_invalidate_all(ctx);
@@ -540,6 +550,7 @@ void oe_ui_keyboard_close(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb) {
     if (!ctx || !kb) return;
     if (kb->data.kb_target) {
         kb->data.kb_target->state &= (uint16_t)~OE_UI_STATE_FOCUSED;
+        oe_ui_notify_state(ctx, kb->data.kb_target);
         kb->data.kb_target = NULL;
     }
     if (ctx->active_keyboard == kb) ctx->active_keyboard = NULL;

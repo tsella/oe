@@ -26,6 +26,18 @@ static i2c_master_dev_handle_t s_rtc_dev   = NULL;
 static i2c_master_dev_handle_t s_tca_dev   = NULL;
 static bool                    s_prev_boot = false;
 static bool                    s_prev_pwr  = false;
+static oe_pmic_status_t        s_last_pmic = { 0, 0, false, false, false };
+
+// Howard Hinnant pure-integer UTC epoch conversion (zero global TZ env mutation!)
+static int64_t utc_to_epoch(int y, int m, int d, int hh, int mm, int ss) {
+    y -= (m <= 2);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153u * (unsigned)(m + (m > 2 ? -3 : 9)) + 2u) / 5u + (unsigned)d - 1u;
+    unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    int64_t days = (int64_t)era * 146097LL + (int64_t)doe - 719468LL;
+    return days * 86400LL + (int64_t)hh * 3600LL + (int64_t)mm * 60LL + (int64_t)ss;
+}
 
 static esp_err_t write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val) {
     if (!dev) return ESP_FAIL;
@@ -120,16 +132,7 @@ esp_err_t oe_i2c_bus_init(oe_board_info_t *out_info) {
                 int mon  = bcd(regs[5] & 0x1F) - 1;
                 int year = bcd(regs[6]) + 100;
                 if (year >= 125 && mon >= 0 && mon < 12 && mday >= 1 && mday <= 31) {
-                    struct tm tm_rtc = {};
-                    tm_rtc.tm_sec = sec; tm_rtc.tm_min = min; tm_rtc.tm_hour = hour;
-                    tm_rtc.tm_mday = mday; tm_rtc.tm_mon = mon; tm_rtc.tm_year = year;
-                    char old_tz[64] = "";
-                    const char *cur = getenv("TZ");
-                    if (cur) strlcpy(old_tz, cur, sizeof(old_tz));
-                    setenv("TZ", "UTC0", 1); tzset();
-                    time_t t = mktime(&tm_rtc);
-                    if (old_tz[0]) setenv("TZ", old_tz, 1);
-                    tzset();
+                    time_t t = (time_t)utc_to_epoch(year + 1900, mon + 1, mday, hour, min, sec);
                     struct timeval tv = { .tv_sec = t, .tv_usec = 0 };
                     settimeofday(&tv, NULL);
                 }
@@ -175,24 +178,30 @@ void oe_i2c_unlock(void) {
 
 void oe_pmic_read_status(oe_pmic_status_t *out) {
     if (!out) return;
-    *out = { 85, 4050, true, false };
+    // Code Review P0-5: Retain last known-good PMIC reading on transient I2C contention
+    // instead of fabricating usb_plugged=true / 85%.
+    *out = s_last_pmic;
     if (!s_axp_dev || !oe_i2c_lock(30)) return;
     uint8_t st0 = 0, st1 = 0, soc = 0;
     if (read_regs(s_axp_dev, 0x00, &st0, 1) == ESP_OK &&
         read_regs(s_axp_dev, 0x01, &st1, 1) == ESP_OK &&
         read_regs(s_axp_dev, 0xA4, &soc, 1) == ESP_OK) {
-        out->usb_plugged = ((st0 & 0x20) != 0) || ((st0 & 0x01) != 0);
-        out->charging    = (((st1 >> 5) & 0x03) == 1);
+        oe_pmic_status_t cur = s_last_pmic;
+        cur.usb_plugged = ((st0 & 0x20) != 0) || ((st0 & 0x01) != 0);
+        cur.charging    = (((st1 >> 5) & 0x03) == 1);
         uint8_t vbuf[2] = {0};
         if (read_regs(s_axp_dev, 0x34, vbuf, 2) == ESP_OK) {
-            out->batt_mv = ((vbuf[0] & 0x3F) << 8) | vbuf[1];
+            cur.batt_mv = ((vbuf[0] & 0x3F) << 8) | vbuf[1];
         }
         if (soc <= 100 && (st0 & 0x08)) {
-            out->batt_percent = (int)soc;
-        } else if (out->batt_mv >= 3200 && out->batt_mv <= 4300) {
-            int est = (out->batt_mv - 3300) * 100 / 850;
-            out->batt_percent = est < 0 ? 0 : (est > 100 ? 100 : est);
+            cur.batt_percent = (int)soc;
+        } else if (cur.batt_mv >= 3200 && cur.batt_mv <= 4300) {
+            int est = (cur.batt_mv - 3300) * 100 / 850;
+            cur.batt_percent = est < 0 ? 0 : (est > 100 ? 100 : est);
         }
+        cur.valid   = true;
+        s_last_pmic = cur;
+        *out        = cur;
     }
     oe_i2c_unlock();
 }

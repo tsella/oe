@@ -6,6 +6,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+
+#define OE_BMP_MAX_DIM 4096
 
 #define OE_LVGL_MAX_CANVASES 4
 static oe_lv_canvas_t s_canvases[OE_LVGL_MAX_CANVASES];
@@ -16,6 +19,15 @@ void oe_lvgl_ext_media_reset(void) {
     s_canvas_cnt = 0;
 }
 
+void oe_lvgl_ext_media_on_delete(const lv_obj_t *obj) {
+    for (uint8_t i = 0; i < s_canvas_cnt; i++) {
+        if (s_canvases[i].obj == obj) {
+            s_canvases[i].obj    = NULL;
+            s_canvases[i].buf_be = NULL;
+        }
+    }
+}
+
 static inline uint16_t col_to_rgb565_be(lv_color_t c) {
     uint16_t v = (uint16_t)(((c.r & 0xF8) << 8) | ((c.g & 0xFC) << 3) | (c.b >> 3));
     return (uint16_t)((v >> 8) | (v << 8));
@@ -24,12 +36,21 @@ static inline uint16_t col_to_rgb565_be(lv_color_t c) {
 oe_lv_canvas_t *oe_lv_canvas_bind(lv_obj_t *parent, uint16_t *buf_rgb565_be, int16_t w, int16_t h) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !buf_rgb565_be || w <= 0 || h <= 0 || s_canvas_cnt >= OE_LVGL_MAX_CANVASES) return NULL;
+    oe_ui_obj_t *card = oe_ui_card_create(ctx, parent, w, h);
+    if (!card) return NULL;
     oe_lv_canvas_t *c = &s_canvases[s_canvas_cnt++];
-    c->obj    = oe_ui_card_create(ctx, parent, w, h);
+    c->obj    = card;
     c->buf_be = buf_rgb565_be;
     c->w      = w;
     c->h      = h;
+    // Code Review P1-9: the card now actually renders the canvas pixels
+    oe_ui_card_set_image(ctx, card, buf_rgb565_be, w, h);
     return c;
+}
+
+static inline void canvas_invalidate(oe_lv_canvas_t *c) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && c && c->obj) oe_ui_invalidate(ctx, c->obj);
 }
 
 void oe_lv_canvas_fill_bg(oe_lv_canvas_t *c, lv_color_t col) {
@@ -37,11 +58,13 @@ void oe_lv_canvas_fill_bg(oe_lv_canvas_t *c, lv_color_t col) {
     uint16_t be = col_to_rgb565_be(col);
     size_t n = (size_t)c->w * (size_t)c->h;
     for (size_t i = 0; i < n; i++) c->buf_be[i] = be;
+    canvas_invalidate(c);
 }
 
 void oe_lv_canvas_set_px(oe_lv_canvas_t *c, int16_t x, int16_t y, lv_color_t col) {
     if (!c || !c->buf_be || x < 0 || y < 0 || x >= c->w || y >= c->h) return;
     c->buf_be[y * c->w + x] = col_to_rgb565_be(col);
+    canvas_invalidate(c);
 }
 
 void oe_lv_canvas_draw_rect(oe_lv_canvas_t *c, int16_t x, int16_t y, int16_t w, int16_t h, lv_color_t col) {
@@ -55,6 +78,7 @@ void oe_lv_canvas_draw_rect(oe_lv_canvas_t *c, int16_t x, int16_t y, int16_t w, 
         uint16_t *row = &c->buf_be[yy * c->w];
         for (int xx = x0; xx < x1; xx++) row[xx] = be;
     }
+    canvas_invalidate(c);
 }
 
 static void draw_line_buf(uint16_t *buf, int16_t bw, int16_t bh,
@@ -76,6 +100,7 @@ static void draw_line_buf(uint16_t *buf, int16_t bw, int16_t bh,
 void oe_lv_canvas_draw_line(oe_lv_canvas_t *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1, lv_color_t col) {
     if (!c || !c->buf_be) return;
     draw_line_buf(c->buf_be, c->w, c->h, x0, y0, x1, y1, col_to_rgb565_be(col));
+    canvas_invalidate(c);
 }
 
 void oe_lv_img_blit_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
@@ -112,14 +137,19 @@ bool oe_bmp_decode_rgb565_be(const uint8_t *bmp, size_t len,
     uint16_t bpp     = rd_u16_le(bmp + 28);
     uint32_t comp    = rd_u32_le(bmp + 30);
 
+    // Code Review P0-6: reject INT32_MIN (negation UB), cap dimensions, and do all
+    // size/offset arithmetic in 64-bit so malformed headers cannot wrap on 32-bit size_t.
+    if (h_raw == INT32_MIN) return false;
     bool top_down = (h_raw < 0);
     int32_t h = top_down ? -h_raw : h_raw;
     if (w <= 0 || h <= 0 || (bpp != 24 && bpp != 32) || comp != 0) return false;
-    if ((size_t)w * (size_t)h > max_pixels) return false;
+    if (w > OE_BMP_MAX_DIM || h > OE_BMP_MAX_DIM) return false;
+    if ((uint64_t)w * (uint64_t)h > (uint64_t)max_pixels) return false;
 
-    size_t bpp_bytes  = bpp / 8u;
-    size_t row_stride = ((size_t)w * bpp_bytes + 3u) & ~3u;
-    if (pix_off + row_stride * (size_t)h > len) return false;
+    size_t   bpp_bytes  = bpp / 8u;
+    uint64_t stride64   = ((uint64_t)w * bpp_bytes + 3u) & ~(uint64_t)3u;
+    if ((uint64_t)pix_off + stride64 * (uint64_t)h > (uint64_t)len) return false;
+    size_t   row_stride = (size_t)stride64;
 
     for (int32_t y = 0; y < h; y++) {
         int32_t src_y = top_down ? y : (h - 1 - y);

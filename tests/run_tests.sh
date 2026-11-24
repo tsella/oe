@@ -4,8 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_BIN="/tmp/oe_optimi_test_sm"
 
+# OE_SANITIZE=1 ./tests/run_tests.sh -> ASan + UBSan build (Code Review P3-1)
+SAN_FLAGS=(-O2)
+if [[ "${OE_SANITIZE:-0}" == "1" ]]; then
+  SAN_FLAGS=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+  OUT_BIN="/tmp/oe_optimi_test_sm_san"
+fi
+
 CXX="${CXX:-clang++}"
-"$CXX" -std=c++20 -O2 -Wall -Wextra -Werror \
+"$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror \
   -DOE_LVGL_EXT_STYLES=1 -DOE_LVGL_EXT_GRID=1 -DOE_LVGL_EXT_MULTI_CB=1 -DOE_LVGL_EXT_MEDIA=1 \
   -I"$ROOT_DIR/components/oe_wifi/include" \
   -I"$ROOT_DIR/components/oe_co5300/include" \

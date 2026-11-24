@@ -16,8 +16,46 @@ typedef struct {
 static lv_cb_slot_t s_lv_cbs[OE_UI_MAX_OBJECTS];
 #endif
 
+// Code Review P1-2: zero every pool-index side table when oe_ui recycles a slot so the next
+// widget allocated into pool[idx] never inherits stale callbacks / styles / grid placement.
+static void lv_on_obj_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx) {
+    (void)hook_ctx;
+    (void)obj;
+    if (idx >= OE_UI_MAX_OBJECTS) return;
+#if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
+    oe_lvgl_multicb_clear_idx(idx);
+#else
+    memset(&s_lv_cbs[idx], 0, sizeof(s_lv_cbs[0]));
+#endif
+#if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
+    oe_lvgl_ext_styles_clear_idx(idx);
+#endif
+#if defined(OE_LVGL_EXT_GRID) && OE_LVGL_EXT_GRID
+    oe_lvgl_ext_grid_clear_idx(idx);
+#endif
+#if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
+    oe_lvgl_ext_media_on_delete(obj);
+#endif
+}
+
+#if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
+static void lv_on_obj_state_change(oe_ui_obj_t *obj, void *hook_ctx) {
+    (void)hook_ctx;
+    lv_obj_refresh_style(obj);
+}
+#endif
+
 void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
     s_lv_ctx = ctx;
+    if (ctx) {
+        ctx->on_delete     = lv_on_obj_delete;
+        ctx->on_delete_ctx = NULL;
+#if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
+        // Code Review P1-9: re-cascade LV_STATE_PRESSED/CHECKED/FOCUSED styles on state change
+        ctx->on_state_change     = lv_on_obj_state_change;
+        ctx->on_state_change_ctx = NULL;
+#endif
+    }
 #if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
     oe_lvgl_multicb_reset();
 #else

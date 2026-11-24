@@ -20,6 +20,10 @@ void oe_lvgl_ext_styles_reset(void) {
     memset(s_obj_styles, 0, sizeof(s_obj_styles));
 }
 
+void oe_lvgl_ext_styles_clear_idx(uint16_t pool_idx) {
+    if (pool_idx < OE_UI_MAX_OBJECTS) memset(&s_obj_styles[pool_idx], 0, sizeof(s_obj_styles[0]));
+}
+
 void lv_style_init(lv_style_t *style) {
     if (!style) return;
     memset(style, 0, sizeof(*style));

@@ -217,8 +217,9 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
             }
         } else if (err == ESP_OK) {
             // Controller ACKed on I2C cleanly, simply no new touch packet (data[6] == 0x00).
-            // NOT a hardware ESD fault! Hold briefly if mid-drag, else treat as idle/released.
-            read_res = is_down ? OE_TP_READ_BUS_BUSY : OE_TP_READ_RELEASED;
+            // NOT a hardware ESD fault and NOT bus contention (Code Review P1-3): a stationary
+            // held finger must stay pressed so long-press works.
+            read_res = is_down ? OE_TP_READ_NO_PACKET : OE_TP_READ_RELEASED;
         } else {
             // Genuine I2C NACK / bus error -> counts toward 5-error ESD reset threshold (INV-T3).
             read_res = OE_TP_READ_I2C_ERR;

@@ -14,8 +14,7 @@ static const char *TAG = "oe_power";
 
 static oe_pwr_fsm_t s_fsm             = {};
 static bool         s_inited          = false;
-static bool         s_user_br_set     = false;
-static uint8_t      s_user_br         = 215;
+static bool         s_lsleep_warned   = false;
 #ifdef CONFIG_PM_ENABLE
 static esp_pm_lock_handle_t s_cpu_lock = NULL;
 static bool                 s_cpu_hi   = false;
@@ -79,7 +78,6 @@ esp_err_t oe_power_init(void) {
     if (s_inited) return ESP_OK;
     oe_pwr_cfg_t cfg = default_kconfig_cfg();
     oe_pwr_fsm_init(&s_fsm, &cfg, esp_timer_get_time());
-    s_user_br = cfg.active_brightness;
     s_inited  = true;
 
 #ifdef CONFIG_PM_ENABLE
@@ -117,7 +115,6 @@ esp_err_t oe_power_init(void) {
 void oe_power_set_profile(oe_pwr_profile_t profile) {
     if (!s_inited) oe_power_init();
     oe_pwr_fsm_set_profile(&s_fsm, profile, esp_timer_get_time());
-    s_user_br_set = false;
     ESP_LOGI(TAG, "Runtime power profile -> %s", oe_pwr_profile_name(s_fsm.profile));
 }
 
@@ -130,9 +127,9 @@ oe_pwr_state_t oe_power_get_state(void) {
 }
 
 void oe_power_set_user_brightness(uint8_t level) {
-    s_user_br     = level;
-    s_user_br_set = true;
-    if (s_inited && s_fsm.state == OE_PWR_ST_ACTIVE) {
+    if (!s_inited) oe_power_init();
+    oe_pwr_fsm_set_user_brightness(&s_fsm, level);
+    if (s_fsm.state == OE_PWR_ST_ACTIVE && s_fsm.target_brightness != level) {
         s_fsm.target_brightness = level;
         oe_co5300_set_brightness(level);
     }
@@ -160,6 +157,10 @@ bool oe_power_is_imu_enabled(void) {
     return s_inited ? s_fsm.want_imu_active : true;
 }
 
+bool oe_power_wants_wifi_sleep(void) {
+    return s_inited ? s_fsm.force_wifi_sleep : false;
+}
+
 void oe_power_set_cpu_boost(bool high_240mhz) {
 #ifdef CONFIG_PM_ENABLE
     if (!s_cpu_lock || high_240mhz == s_cpu_hi) return;
@@ -180,17 +181,13 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
 
     if (out_frame_budget_us) *out_frame_budget_us = s_fsm.target_frame_us;
 
-    // Respect slider manual brightness override while ACTIVE
-    if (s_fsm.state == OE_PWR_ST_ACTIVE && s_user_br_set) {
-        s_fsm.target_brightness = s_user_br;
-    }
-
     if (act.imu_gate_changed) {
         oe_qmi8658_set_active(s_fsm.want_imu_active);
     }
 
     if (act.display_sleep_changed) {
         if (s_fsm.want_display_sleep) {
+            s_lsleep_warned = false;
             ESP_LOGI(TAG, "Entering %s (usb=%d, cpu_light_sleep=%d)",
                      oe_pwr_state_name(s_fsm.state), (int)usb_plugged,
                      (int)s_fsm.allow_cpu_light_sleep);
@@ -217,20 +214,31 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
         }
     }
 
-    // Battery-only ESP32-S3 Light Sleep (~1.5-3 mA) with instant Touch/BOOT wake (INV-P3)
+    // Battery-only ESP32-S3 Light Sleep (~1.5-3 mA) with instant Touch/BOOT wake (INV-P3 + Code Review P0-2)
     if (s_fsm.state == OE_PWR_ST_SLEEPING && s_fsm.allow_cpu_light_sleep) {
         gpio_wakeup_enable(WAKE_TP_INT_GPIO, GPIO_INTR_LOW_LEVEL);
         gpio_wakeup_enable(WAKE_BOOT_GPIO, GPIO_INTR_LOW_LEVEL);
         esp_sleep_enable_gpio_wakeup();
-        esp_light_sleep_start();
-        // Woke up from Light Sleep! Immediately mark activity & wake display!
-        oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());
-        oe_pwr_fsm_step(&s_fsm, esp_timer_get_time(), usb_plugged, demo_needs_imu);
-        if (s_fsm.want_imu_active) oe_qmi8658_set_active(true);
-        oe_co5300_set_sleep(false);
-        oe_co5300_set_brightness(s_user_br_set ? s_user_br : s_fsm.target_brightness);
-        ESP_LOGI(TAG, "Woke from Light Sleep via GPIO!");
-        return true;
+        esp_err_t slp_err = esp_light_sleep_start();
+        // Always disable GPIO wakeup and restore TP_INT NEGEDGE ISR before continuing!
+        gpio_wakeup_disable(WAKE_TP_INT_GPIO);
+        gpio_wakeup_disable(WAKE_BOOT_GPIO);
+        gpio_set_intr_type(WAKE_TP_INT_GPIO, GPIO_INTR_NEGEDGE);
+
+        if (slp_err == ESP_OK) {
+            oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());
+            oe_pwr_fsm_step(&s_fsm, esp_timer_get_time(), usb_plugged, demo_needs_imu);
+            if (s_fsm.want_imu_active) oe_qmi8658_set_active(true);
+            oe_co5300_set_sleep(false);
+            oe_co5300_set_brightness(s_fsm.target_brightness);
+            ESP_LOGI(TAG, "Woke from Light Sleep via GPIO!");
+            return true;
+        }
+        if (!s_lsleep_warned) {
+            ESP_LOGW(TAG, "esp_light_sleep_start skipped (%s); staying in 80MHz tickless sleep",
+                     esp_err_to_name(slp_err));
+            s_lsleep_warned = true;
+        }
     }
 
     return (before_st == OE_PWR_ST_SLEEPING && s_fsm.state != OE_PWR_ST_SLEEPING);
