@@ -8,6 +8,14 @@ static inline ws_rgb_t to_rgb(ws_ui_color_t c) { return ws_rgb(c.r, c.g, c.b); }
 static inline int min_i(int a, int b) { return a < b ? a : b; }
 static inline int max_i(int a, int b) { return a > b ? a : b; }
 
+// 4x4 Ordered Bayer threshold matrix (0..15)
+static const uint8_t k_bayer4[4][4] = {
+    {  0,  8,  2, 10 },
+    { 12,  4, 14,  6 },
+    {  3, 11,  1,  9 },
+    { 15,  7, 13,  5 },
+};
+
 static inline bool rect_intersect(const ws_gfx_rect_t *a, const ws_gfx_rect_t *b, ws_gfx_rect_t *out) {
     int16_t x0 = (int16_t)max_i(a->x0, b->x0);
     int16_t y0 = (int16_t)max_i(a->y0, b->y0);
@@ -24,12 +32,33 @@ static inline ws_ui_color_t dim_color(ws_ui_color_t c, int pct) {
                      (uint8_t)((c.b * pct) / 100));
 }
 
+static inline ws_ui_color_t lift_color(ws_ui_color_t c, int add) {
+    int r = (int)c.r + add; if (r > 255) r = 255;
+    int g = (int)c.g + add; if (g > 255) g = 255;
+    int b = (int)c.b + add; if (b > 255) b = 255;
+    return ws_ui_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b);
+}
+
 static inline ws_ui_color_t lerp_uicol(ws_ui_color_t a, ws_ui_color_t b, float t) {
     if (t <= 0.0f) return a;
     if (t >= 1.0f) return b;
     return ws_ui_rgb((uint8_t)(a.r + (b.r - a.r) * t),
                      (uint8_t)(a.g + (b.g - a.g) * t),
                      (uint8_t)(a.b + (b.b - a.b) * t));
+}
+
+// Derive high-contrast ordered-dither tone pair for any fill color on AMOLED
+static inline void dither_pair_for(ws_ui_color_t fill, uint16_t *hi_be, uint16_t *lo_be) {
+    int luma = (int)fill.r + (int)fill.g + (int)fill.b;
+    if (luma < 110) {
+        // Dark surface (cards, inputs, tracks): lift highlights slightly so Bayer stipple pops cleanly
+        *hi_be = ws_rgb_to_be(to_rgb(lift_color(fill, 26)));
+        *lo_be = ws_rgb_to_be(to_rgb(dim_color(fill, 30)));
+    } else {
+        // Bright accent / button / fill: crisp halftone against deep shadow tone
+        *hi_be = ws_rgb_to_be(to_rgb(fill));
+        *lo_be = ws_rgb_to_be(to_rgb(dim_color(fill, 26)));
+    }
 }
 
 static inline void fill_span_clipped(ws_gfx_surface_t *s, int x0, int x1, int y,
@@ -49,10 +78,52 @@ static inline void fill_span_clipped(ws_gfx_surface_t *s, int x0, int x1, int y,
     if (x <= x1) row[x] = c_be;
 }
 
-// Fast clipped rounded rect (zero sqrtf in middle band; exact AA corners clipped to `clip`)
-static void draw_rrect_clipped(ws_gfx_surface_t *s, int x, int y, int w, int h, int radius,
-                               ws_rgb_t fill, ws_rgb_t border, bool has_border,
-                               const ws_gfx_rect_t *clip) {
+// Fast 32-bit aligned 4x4 Bayer ordered-dithered span fill (zero per-pixel branches)
+static inline void fill_span_bayer_clipped(ws_gfx_surface_t *s, int x0, int x1, int y,
+                                           uint16_t hi_be, uint16_t lo_be, int thr,
+                                           const ws_gfx_rect_t *clip) {
+    if (y < clip->y0 || y > clip->y1) return;
+    if (x0 < clip->x0) x0 = clip->x0;
+    if (x1 > clip->x1) x1 = clip->x1;
+    if (x0 > x1) return;
+
+    const uint8_t *brow = k_bayer4[y & 3];
+    uint16_t pat[4] = {
+        (thr > brow[0]) ? hi_be : lo_be,
+        (thr > brow[1]) ? hi_be : lo_be,
+        (thr > brow[2]) ? hi_be : lo_be,
+        (thr > brow[3]) ? hi_be : lo_be,
+    };
+
+    uint16_t *row = &s->px[y * WS_DISP_W];
+    int x = x0;
+    // Align to 4-pixel boundary
+    while ((x & 3) && x <= x1) {
+        row[x] = pat[x & 3];
+        x++;
+    }
+    if (x + 3 <= x1) {
+        uint32_t w01 = ((uint32_t)pat[1] << 16) | pat[0];
+        uint32_t w23 = ((uint32_t)pat[3] << 16) | pat[2];
+        uint32_t *p32 = (uint32_t *)(row + x);
+        int quads = (x1 - x + 1) >> 2;
+        for (int i = 0; i < quads; i++) {
+            p32[0] = w01;
+            p32[1] = w23;
+            p32 += 2;
+        }
+        x += quads << 2;
+    }
+    while (x <= x1) {
+        row[x] = pat[x & 3];
+        x++;
+    }
+}
+
+// Fast clipped rounded rect with optional 4x4 Bayer ordered dithering (solid, flat halftone, or vertical gradient)
+static void draw_rrect_styled(ws_gfx_surface_t *s, int x, int y, int w, int h, int radius,
+                              ws_ui_color_t fill_u, ws_ui_color_t border_u, bool has_border,
+                              ws_ui_dither_t dither, const ws_gfx_rect_t *clip) {
     if (w <= 0 || h <= 0) return;
     int r = min_i(radius, min_i(w / 2, h / 2));
     if (r < 0) r = 0;
@@ -63,22 +134,37 @@ static void draw_rrect_clipped(ws_gfx_surface_t *s, int x, int y, int w, int h, 
     int y1 = min_i(clip->y1, y + h - 1);
     if (x0 > x1 || y0 > y1) return;
 
-    uint16_t fill_be   = ws_rgb_to_be(fill);
-    uint16_t border_be = ws_rgb_to_be(border);
+    uint16_t fill_be   = ws_rgb_to_be(to_rgb(fill_u));
+    uint16_t border_be = ws_rgb_to_be(to_rgb(border_u));
+    uint16_t hi_be = fill_be, lo_be = fill_be;
+    bool use_dither = (dither == WS_UI_DITHER_BAYER4 || dither == WS_UI_DITHER_BAYER4_GRAD);
+    if (use_dither) {
+        dither_pair_for(fill_u, &hi_be, &lo_be);
+    }
+
     int r2 = r * r;
     int ri = (r > 1) ? (r - 1) : 0;
     int ri2 = ri * ri;
+    int h_den = (h > 1) ? (h - 1) : 1;
 
     for (int yy = y0; yy <= y1; yy++) {
+        int thr = 10;
+        if (dither == WS_UI_DITHER_BAYER4_GRAD) {
+            // Top-bright -> bottom-dark Bayer vertical gradient (15 down to 2)
+            thr = 15 - ((yy - y) * 13) / h_den;
+        }
+
         bool in_top = (yy < y + r);
         bool in_bot = (yy > y + h - 1 - r);
         if (!in_top && !in_bot) {
             if (has_border) {
                 if (x >= x0 && x <= x1) s->px[yy * WS_DISP_W + x] = border_be;
                 if (x + w - 1 >= x0 && x + w - 1 <= x1) s->px[yy * WS_DISP_W + x + w - 1] = border_be;
-                fill_span_clipped(s, x + 1, x + w - 2, yy, fill_be, clip);
+                if (use_dither) fill_span_bayer_clipped(s, x + 1, x + w - 2, yy, hi_be, lo_be, thr, clip);
+                else            fill_span_clipped(s, x + 1, x + w - 2, yy, fill_be, clip);
             } else {
-                fill_span_clipped(s, x, x + w - 1, yy, fill_be, clip);
+                if (use_dither) fill_span_bayer_clipped(s, x, x + w - 1, yy, hi_be, lo_be, thr, clip);
+                else            fill_span_clipped(s, x, x + w - 1, yy, fill_be, clip);
             }
         } else {
             int cy = in_top ? (y + r) : (y + h - 1 - r);
@@ -90,7 +176,8 @@ static void draw_rrect_clipped(ws_gfx_surface_t *s, int x, int y, int w, int h, 
             int lx = x + r - dx_out;
             int rx = x + w - 1 - r + dx_out;
             if (!has_border) {
-                fill_span_clipped(s, lx, rx, yy, fill_be, clip);
+                if (use_dither) fill_span_bayer_clipped(s, lx, rx, yy, hi_be, lo_be, thr, clip);
+                else            fill_span_clipped(s, lx, rx, yy, fill_be, clip);
             } else if (yy == y || yy == y + h - 1) {
                 fill_span_clipped(s, lx, rx, yy, border_be, clip);
             } else {
@@ -99,7 +186,8 @@ static void draw_rrect_clipped(ws_gfx_surface_t *s, int x, int y, int w, int h, 
                 int ilx = x + r - dx_in;
                 int irx = x + w - 1 - r + dx_in;
                 fill_span_clipped(s, lx, ilx - 1, yy, border_be, clip);
-                fill_span_clipped(s, ilx, irx, yy, fill_be, clip);
+                if (use_dither) fill_span_bayer_clipped(s, ilx, irx, yy, hi_be, lo_be, thr, clip);
+                else            fill_span_clipped(s, ilx, irx, yy, fill_be, clip);
                 fill_span_clipped(s, irx + 1, rx, yy, border_be, clip);
             }
         }
@@ -148,6 +236,194 @@ static void dim_surface_region(ws_gfx_surface_t *s, const ws_gfx_rect_t *clip) {
     }
 }
 
+// Apply crisp 4x4 Bayer halftone mask over an already-painted region (used for curved arcs)
+static void apply_bayer_mask_region(ws_gfx_surface_t *s, int wy, int wh,
+                                    ws_ui_dither_t dither, const ws_gfx_rect_t *clip) {
+    if (dither != WS_UI_DITHER_BAYER4 && dither != WS_UI_DITHER_BAYER4_GRAD) return;
+    int h_den = (wh > 1) ? (wh - 1) : 1;
+    for (int y = clip->y0; y <= clip->y1; y++) {
+        int thr = (dither == WS_UI_DITHER_BAYER4_GRAD)
+                      ? (15 - ((y - wy) * 12) / h_den)
+                      : 10;
+        const uint8_t *brow = k_bayer4[y & 3];
+        uint16_t *row = &s->px[y * WS_DISP_W];
+        for (int x = clip->x0; x <= clip->x1; x++) {
+            if (thr <= brow[x & 3]) {
+                uint16_t be = row[x];
+                if (be == 0) continue;
+                uint16_t v = (uint16_t)((be >> 8) | (be << 8));
+                v = (uint16_t)((v >> 2) & 0x39E7); // Quarter-brightness shadow dot
+                row[x] = (uint16_t)((v >> 8) | (v << 8));
+            }
+        }
+    }
+}
+
+// Format text or password bullets into `out`
+static void format_input_display(const ws_ui_obj_t *inp, char *out, size_t out_sz) {
+    if (!inp || out_sz == 0) return;
+    if (inp->data.is_password) {
+        size_t n = strlen(inp->data.text);
+        if (n >= out_sz) n = out_sz - 1;
+        for (size_t i = 0; i < n; i++) out[i] = '*';
+        out[n] = '\0';
+    } else {
+        snprintf(out, out_sz, "%s", inp->data.text);
+    }
+}
+
+// ============================================================================
+// Top-Level Overlays (Dropdown Popup & Built-In QWERTY Keyboard)
+// ============================================================================
+static void paint_dropdown_popup(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
+                                 const ws_ui_obj_t *dd, const ws_gfx_rect_t *clip) {
+    if (!dd || !dd->data.dd_open || dd->data.dd_count == 0) return;
+    dim_surface_region(s, clip);
+
+    ws_ui_dither_t dither = ws_ui_resolve_dither(ctx, dd);
+    int count = dd->data.dd_count;
+    int row_h = 44;
+    int pop_w = 276;
+    int pop_h = count * row_h + 16;
+    int pop_x = (WS_DISP_W - pop_w) / 2;
+    int pop_y = (WS_DISP_H - pop_h) / 2;
+
+    draw_rrect_styled(s, pop_x, pop_y, pop_w, pop_h, 16,
+                      ctx->theme.bg_card_elevated, ctx->theme.primary, true,
+                      dither, clip);
+
+    const ws_bm_font_t *pfont = ctx->default_font ? ctx->default_font : &ws_font_ui_15;
+    for (int i = 0; i < count; i++) {
+        int ry = pop_y + 8 + i * row_h;
+        bool sel = (i == (int)dd->data.dd_selected);
+        if (sel) {
+            draw_rrect_styled(s, pop_x + 8, ry + 3, pop_w - 16, row_h - 6, 10,
+                              ctx->theme.primary, ctx->theme.primary, false,
+                              dither, clip);
+            draw_aligned_text(s, pfont, pop_x + 18, ry, pop_w - 36, row_h,
+                              dd->data.dd_options[i], ws_rgb(0, 0, 0),
+                              WS_UI_TEXT_LEFT, clip);
+            // Selected bullet on right
+            draw_disc_clipped(s, pop_x + pop_w - 24, ry + row_h / 2, 4,
+                              ws_rgb565_be(0, 0, 0), clip);
+        } else {
+            draw_aligned_text(s, pfont, pop_x + 18, ry, pop_w - 36, row_h,
+                              dd->data.dd_options[i], to_rgb(ctx->theme.text_primary),
+                              WS_UI_TEXT_LEFT, clip);
+            if (i + 1 < count) {
+                fill_span_clipped(s, pop_x + 16, pop_x + pop_w - 16, ry + row_h - 1,
+                                  ws_rgb_to_be(to_rgb(ctx->theme.border)), clip);
+            }
+        }
+    }
+}
+
+static void paint_keyboard_overlay(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
+                                   const ws_ui_obj_t *kb, const ws_gfx_rect_t *clip) {
+    if (!kb || !kb->in_use || !(kb->flags & WS_UI_FLAG_VISIBLE) || (kb->flags & WS_UI_FLAG_HIDDEN)) {
+        return;
+    }
+
+    // Opaque pure-black AMOLED backdrop inside clip
+    for (int y = clip->y0; y <= clip->y1; y++) {
+        fill_span_clipped(s, clip->x0, clip->x1, y, 0x0000, clip);
+    }
+
+    ws_ui_dither_t dither = ws_ui_resolve_dither(ctx, kb);
+    const ws_ui_obj_t *target = kb->data.kb_target;
+
+    // Header label safely inside circular bezel (y = 52..76)
+    draw_aligned_text(s, &ws_font_ui_15, 110, 52, 246, 24,
+                      kb->data.kb_symbols ? "SYMBOLS & NUMBERS" : "TEXT INPUT",
+                      to_rgb(ctx->theme.text_muted), WS_UI_TEXT_CENTER, clip);
+
+    // Active Text Input Preview Box strictly ABOVE keys (x = 74..392, y = 92..140)
+    int bx = 74, by = 92, bw = 318, bh = 48;
+    ws_gfx_rect_t box_r = { (int16_t)(bx - 2), (int16_t)(by - 2),
+                            (int16_t)(bx + bw + 2), (int16_t)(by + bh + 2) };
+    if (rect_intersect(&box_r, clip, NULL)) {
+        draw_rrect_styled(s, bx, by, bw, bh, 12,
+                          ctx->theme.bg_card, ctx->theme.primary, true,
+                          dither, clip);
+        char disp[WS_UI_TEXT_MAX];
+        disp[0] = '\0';
+        bool has_text = false;
+        if (target && target->data.text[0]) {
+            format_input_display(target, disp, sizeof(disp));
+            has_text = true;
+        }
+        if (has_text) {
+            // Clip text cleanly inside inner padding
+            ws_gfx_rect_t tclip = { (int16_t)(bx + 12), (int16_t)by,
+                                    (int16_t)(bx + bw - 16), (int16_t)(by + bh - 1) };
+            ws_gfx_rect_t eff_t;
+            if (rect_intersect(&tclip, clip, &eff_t)) {
+                int tw = ws_gfx_text_width(&ws_font_ui_20, disp);
+                int tx = bx + 14;
+                if (tw > bw - 34) tx = bx + bw - 20 - tw; // Keep tail + caret visible
+                int ty = by + (bh - (int)ws_font_ui_20.line_height) / 2;
+                ws_gfx_draw_text_clipped(s, &ws_font_ui_20, tx, ty, disp,
+                                         to_rgb(ctx->theme.text_primary), 255, &eff_t);
+                // Crisp vertical caret bar
+                int cx = tx + tw + 3;
+                if (cx >= bx + 12 && cx < bx + bw - 10) {
+                    uint16_t c_be = ws_rgb_to_be(to_rgb(ctx->theme.primary));
+                    for (int cy = by + 11; cy <= by + bh - 11; cy++) {
+                        fill_span_clipped(s, cx, cx + 1, cy, c_be, clip);
+                    }
+                }
+            }
+        } else {
+            const char *ph = (target && target->data.placeholder[0])
+                                 ? target->data.placeholder : "TYPE HERE...";
+            draw_aligned_text(s, &ws_font_ui_15, bx + 14, by, bw - 28, bh,
+                              ph, to_rgb(ctx->theme.text_muted), WS_UI_TEXT_LEFT, clip);
+            // Caret at start
+            uint16_t c_be = ws_rgb_to_be(to_rgb(ctx->theme.primary));
+            for (int cy = by + 11; cy <= by + bh - 11; cy++) {
+                fill_span_clipped(s, bx + 12, bx + 13, cy, c_be, clip);
+            }
+        }
+    }
+
+    // 4 Rows of Keys (y = 164..358)
+    for (int r = 0; r < 4; r++) {
+        int cols = ws_ui_kb_row_len(r);
+        for (int c = 0; c < cols; c++) {
+            int kx, ky, kw, kh;
+            const char *lbl = "";
+            ws_ui_kb_get_key_rect(r, c, kb->data.kb_symbols, &kx, &ky, &kw, &kh, &lbl);
+            ws_gfx_rect_t kr = { (int16_t)kx, (int16_t)ky,
+                                 (int16_t)(kx + kw - 1), (int16_t)(ky + kh - 1) };
+            ws_gfx_rect_t kc;
+            if (!rect_intersect(&kr, clip, &kc)) continue;
+
+            ws_ui_color_t kbg = ctx->theme.bg_card_elevated;
+            ws_ui_color_t kbd = ctx->theme.border;
+            ws_ui_color_t kfg = ctx->theme.text_primary;
+            if (strcmp(lbl, "OK") == 0) {
+                kbg = ctx->theme.success;
+                kbd = ctx->theme.success;
+                kfg = ws_ui_rgb(0, 0, 0);
+            } else if (strcmp(lbl, "DEL") == 0 || strcmp(lbl, "CLR") == 0) {
+                kbg = dim_color(ctx->theme.danger, 45);
+                kbd = ctx->theme.danger;
+            } else if (strcmp(lbl, "123") == 0 || strcmp(lbl, "ABC") == 0) {
+                kbg = dim_color(ctx->theme.secondary, 50);
+                kbd = ctx->theme.secondary;
+            }
+            draw_rrect_styled(s, kx, ky, kw, kh, 8, kbg, kbd, true, dither, &kc);
+            draw_aligned_text(s, &ws_font_ui_15, kx, ky, kw, kh,
+                              lbl, to_rgb(kfg), WS_UI_TEXT_CENTER, &kc);
+        }
+    }
+
+    // Bottom circular bezel hint
+    draw_aligned_text(s, &ws_font_ui_15, 110, 382, 246, 22,
+                      "TAP OK TO APPLY", to_rgb(ctx->theme.text_muted),
+                      WS_UI_TEXT_CENTER, clip);
+}
+
 // ============================================================================
 // Recursive Widget Paint (Strict Dirty-Rect Clipping)
 // ============================================================================
@@ -156,6 +432,8 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
     if (!o || !o->in_use || !(o->flags & WS_UI_FLAG_VISIBLE) || (o->flags & WS_UI_FLAG_HIDDEN)) {
         return;
     }
+    // Keyboard overlay is painted at the top level in ws_ui_render()
+    if (o->type == WS_UI_TYPE_KEYBOARD) return;
 
     // Modal overlay dims the clipped region behind it before rendering its card
     if (o->type == WS_UI_TYPE_MODAL) {
@@ -177,7 +455,10 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
     const bool pressed  = (o->state & WS_UI_STATE_PRESSED) != 0;
     const bool checked  = (o->state & WS_UI_STATE_CHECKED) != 0;
     const bool disabled = (o->state & WS_UI_STATE_DISABLED) != 0;
-    const ws_bm_font_t *font = o->style.font ? o->style.font : &ws_font_ui_15;
+    const bool focused  = (o->state & WS_UI_STATE_FOCUSED) != 0;
+    const ws_bm_font_t *def_font = ctx->default_font ? ctx->default_font : &ws_font_ui_15;
+    const ws_bm_font_t *font = o->style.font ? o->style.font : def_font;
+    const ws_ui_dither_t dither = ws_ui_resolve_dither(ctx, o);
 
     switch (o->type) {
         case WS_UI_TYPE_SCREEN:
@@ -186,10 +467,12 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
 
         case WS_UI_TYPE_CARD:
         case WS_UI_TYPE_MODAL: {
-            ws_ui_color_t bg = o->style.bg_color;
-            ws_ui_color_t bd = o->style.border_color;
-            draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                               to_rgb(bg), to_rgb(bd), o->style.border_width > 0, &eff_clip);
+            if (o->style.has_bg || o->style.border_width > 0) {
+                ws_ui_color_t bg = o->style.bg_color;
+                ws_ui_color_t bd = o->style.border_color;
+                draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                                  bg, bd, o->style.border_width > 0, dither, &eff_clip);
+            }
             if (o->type == WS_UI_TYPE_MODAL && o->data.text[0]) {
                 draw_aligned_text(s, &ws_font_ui_20, o->abs_x + 10, o->abs_y + 12,
                                   o->w - 20, 26, o->data.text, to_rgb(ctx->theme.text_primary),
@@ -211,11 +494,11 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             if (disabled) { bg = dim_color(bg, 35); fg = dim_color(fg, 50); }
             else if (pressed) { bg = dim_color(bg, 72); }
             int inset = pressed ? 1 : 0;
-            draw_rrect_clipped(s, o->abs_x + inset, o->abs_y + inset,
-                               o->w - 2 * inset, o->h - 2 * inset, o->style.radius,
-                               to_rgb(bg), to_rgb(o->style.border_color),
-                               o->style.border_width > 0, &eff_clip);
-            draw_aligned_text(s, o->style.font ? o->style.font : &ws_font_ui_15,
+            draw_rrect_styled(s, o->abs_x + inset, o->abs_y + inset,
+                              o->w - 2 * inset, o->h - 2 * inset, o->style.radius,
+                              bg, o->style.border_color, o->style.border_width > 0,
+                              dither, &eff_clip);
+            draw_aligned_text(s, font,
                               o->abs_x, o->abs_y, o->w, o->h,
                               o->data.text, to_rgb(fg), WS_UI_TEXT_CENTER, &eff_clip);
             break;
@@ -227,8 +510,8 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             if (t > 1.0f) t = 1.0f;
             ws_ui_color_t track = lerp_uicol(o->style.track_color, o->style.accent_color, t);
             if (disabled) track = dim_color(track, 40);
-            draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->h / 2,
-                               to_rgb(track), to_rgb(o->style.border_color), !checked, &eff_clip);
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->h / 2,
+                              track, o->style.border_color, !checked, dither, &eff_clip);
             int r_knob = (o->h / 2) - 4;
             int min_cx = o->abs_x + r_knob + 4;
             int max_cx = o->abs_x + o->w - r_knob - 4;
@@ -243,11 +526,10 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             int bx = o->abs_x;
             int by = o->abs_y + (o->h - box) / 2;
             ws_ui_color_t bg = checked ? o->style.accent_color : o->style.track_color;
-            draw_rrect_clipped(s, bx, by, box, box, 6, to_rgb(bg),
-                               to_rgb(checked ? o->style.accent_color : o->style.border_color),
-                               true, &eff_clip);
+            draw_rrect_styled(s, bx, by, box, box, 6, bg,
+                              checked ? o->style.accent_color : o->style.border_color,
+                              true, dither, &eff_clip);
             if (checked) {
-                // Crisp checkmark tick inside checkbox
                 ws_gfx_draw_line_aa(s, (float)(bx + 5), (float)(by + 12),
                                     (float)(bx + 10), (float)(by + 18), 2.5f, ws_rgb(0, 0, 0));
                 ws_gfx_draw_line_aa(s, (float)(bx + 10), (float)(by + 18),
@@ -258,9 +540,59 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             break;
         }
 
+        case WS_UI_TYPE_DROPDOWN: {
+            ws_ui_color_t bg = pressed ? dim_color(o->style.bg_color, 75) : o->style.bg_color;
+            ws_ui_color_t bd = o->data.dd_open ? o->style.accent_color : o->style.border_color;
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              bg, bd, true, dither, &eff_clip);
+            const char *sel = (o->data.dd_selected < o->data.dd_count)
+                                  ? o->data.dd_options[o->data.dd_selected] : "SELECT...";
+            draw_aligned_text(s, font, o->abs_x + 12, o->abs_y, o->w - 36, o->h,
+                              sel, to_rgb(o->style.text_color), WS_UI_TEXT_LEFT, &eff_clip);
+            // Crisp chevron arrow on right edge
+            float cx = (float)(o->abs_x + o->w - 18);
+            float cy = (float)(o->abs_y + o->h / 2);
+            float dy = o->data.dd_open ? -3.5f : 3.5f;
+            ws_rgb_t ac = to_rgb(o->style.accent_color);
+            ws_gfx_draw_line_aa(s, cx - 5.0f, cy - dy, cx, cy + dy, 2.0f, ac);
+            ws_gfx_draw_line_aa(s, cx, cy + dy, cx + 5.0f, cy - dy, 2.0f, ac);
+            break;
+        }
+
+        case WS_UI_TYPE_TEXT_INPUT: {
+            ws_ui_color_t bg = pressed ? dim_color(o->style.bg_color, 80) : o->style.bg_color;
+            ws_ui_color_t bd = focused ? o->style.accent_color : o->style.border_color;
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              bg, bd, true, dither, &eff_clip);
+            char disp[WS_UI_TEXT_MAX];
+            if (o->data.text[0]) {
+                format_input_display(o, disp, sizeof(disp));
+                ws_gfx_rect_t tclip = {
+                    (int16_t)(o->abs_x + 10), o->abs_y,
+                    (int16_t)(o->abs_x + o->w - 14), (int16_t)(o->abs_y + o->h - 1)
+                };
+                ws_gfx_rect_t eff_t;
+                if (rect_intersect(&tclip, &eff_clip, &eff_t)) {
+                    draw_aligned_text(s, font, o->abs_x + 12, o->abs_y, o->w - 28, o->h,
+                                      disp, to_rgb(o->style.text_color), WS_UI_TEXT_LEFT, &eff_t);
+                }
+            } else {
+                draw_aligned_text(s, font, o->abs_x + 12, o->abs_y, o->w - 28, o->h,
+                                  o->data.placeholder, to_rgb(ctx->theme.text_muted),
+                                  WS_UI_TEXT_LEFT, &eff_clip);
+            }
+            // Subtle edit caret indicator on right edge
+            int cx = o->abs_x + o->w - 14;
+            uint16_t c_be = ws_rgb_to_be(to_rgb(focused ? o->style.accent_color : ctx->theme.text_muted));
+            for (int cy = o->abs_y + 10; cy <= o->abs_y + o->h - 10; cy++) {
+                fill_span_clipped(s, cx, cx + 1, cy, c_be, &eff_clip);
+            }
+            break;
+        }
+
         case WS_UI_TYPE_SLIDER: {
             int pad = 12;
-            int track_h = 8;
+            int track_h = 10;
             int ty = o->abs_y + (o->h - track_h) / 2;
             int span = o->w - 2 * pad;
             if (span < 4) span = 4;
@@ -270,11 +602,11 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             if (frac > 1.0f) frac = 1.0f;
             int fill_w = (int)roundf((float)span * frac);
 
-            draw_rrect_clipped(s, o->abs_x + pad, ty, span, track_h, track_h / 2,
-                               to_rgb(o->style.track_color), to_rgb(o->style.track_color), false, &eff_clip);
+            draw_rrect_styled(s, o->abs_x + pad, ty, span, track_h, track_h / 2,
+                              o->style.track_color, o->style.track_color, false, dither, &eff_clip);
             if (fill_w > 4) {
-                draw_rrect_clipped(s, o->abs_x + pad, ty, fill_w, track_h, track_h / 2,
-                                   to_rgb(o->style.accent_color), to_rgb(o->style.accent_color), false, &eff_clip);
+                draw_rrect_styled(s, o->abs_x + pad, ty, fill_w, track_h, track_h / 2,
+                                  o->style.accent_color, o->style.accent_color, false, dither, &eff_clip);
             }
             int kx = o->abs_x + pad + fill_w;
             int ky = o->abs_y + o->h / 2;
@@ -301,7 +633,10 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
                 ws_gfx_draw_arc_aa(s, cx, cy, r_mid, (float)o->data.arc_thickness,
                                    s_deg, cur_deg, to_rgb(o->style.accent_color), true);
             }
-            // Glowing handle knob at arc tip
+            // Apply Bayer halftone over arc pixels BEFORE drawing crisp white tip + center number
+            if (dither != WS_UI_DITHER_NONE) {
+                apply_bayer_mask_region(s, o->abs_y, o->h, dither, &eff_clip);
+            }
             float rad = cur_deg * 0.0174532925f;
             int kx = (int)roundf(cx + sinf(rad) * r_mid);
             int ky = (int)roundf(cy - cosf(rad) * r_mid);
@@ -321,19 +656,19 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             if (frac < 0.0f) frac = 0.0f;
             if (frac > 1.0f) frac = 1.0f;
             int fill_w = (int)roundf((float)o->w * frac);
-            draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                               to_rgb(o->style.track_color), to_rgb(o->style.track_color), false, &eff_clip);
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              o->style.track_color, o->style.track_color, false, dither, &eff_clip);
             if (fill_w >= 4) {
-                draw_rrect_clipped(s, o->abs_x, o->abs_y, fill_w, o->h, o->style.radius,
-                                   to_rgb(o->style.accent_color), to_rgb(o->style.accent_color), false, &eff_clip);
+                draw_rrect_styled(s, o->abs_x, o->abs_y, fill_w, o->h, o->style.radius,
+                                  o->style.accent_color, o->style.accent_color, false, dither, &eff_clip);
             }
             break;
         }
 
         case WS_UI_TYPE_ROLLER: {
-            draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                               to_rgb(o->style.bg_color), to_rgb(o->style.border_color),
-                               o->style.border_width > 0, &eff_clip);
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              o->style.bg_color, o->style.border_color,
+                              o->style.border_width > 0, dither, &eff_clip);
             const ws_bm_font_t *rf = o->style.font ? o->style.font : &ws_font_num_44;
             int tw = ws_gfx_text_width(rf, o->data.text);
             int tx = o->abs_x + (o->w - tw) / 2;
@@ -345,9 +680,9 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
         }
 
         case WS_UI_TYPE_CHART: {
-            draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                               to_rgb(o->style.bg_color), to_rgb(o->style.border_color),
-                               o->style.border_width > 0, &eff_clip);
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              o->style.bg_color, o->style.border_color,
+                              o->style.border_width > 0, dither, &eff_clip);
             int pad = 10;
             int gx0 = o->abs_x + pad;
             int gy_base = o->abs_y + o->h - pad;
@@ -356,7 +691,6 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
             if (gw > 8 && gh > 8 && o->data.chart_count > 0) {
                 float span = o->data.chart_max - o->data.chart_min;
                 if (span < 1e-4f) span = 1.0f;
-                // Optional warning threshold line
                 if (o->data.chart_warn_val >= o->data.chart_min && o->data.chart_warn_val <= o->data.chart_max) {
                     int wy = gy_base - (int)((o->data.chart_warn_val - o->data.chart_min) / span * (float)gh);
                     fill_span_clipped(s, gx0, gx0 + gw - 1, wy, ws_rgb565_be(185, 28, 28), &eff_clip);
@@ -365,8 +699,13 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
                 int slot_w = gw / WS_UI_CHART_MAX_PTS;
                 if (slot_w < 2) slot_w = 2;
                 int bar_w = (slot_w > 2) ? (slot_w - 2) : 1;
+                uint16_t ok_hi, ok_lo, warn_hi, warn_lo;
+                dither_pair_for(o->style.accent_color, &ok_hi, &ok_lo);
+                dither_pair_for(ctx->theme.danger, &warn_hi, &warn_lo);
                 uint16_t ok_be   = ws_rgb_to_be(to_rgb(o->style.accent_color));
                 uint16_t warn_be = ws_rgb_to_be(to_rgb(ctx->theme.danger));
+                bool use_d = (dither == WS_UI_DITHER_BAYER4 || dither == WS_UI_DITHER_BAYER4_GRAD);
+
                 int start_idx = (o->data.chart_head - n + WS_UI_CHART_MAX_PTS) % WS_UI_CHART_MAX_PTS;
                 for (int i = 0; i < n; i++) {
                     float v = o->data.chart_pts[(start_idx + i) % WS_UI_CHART_MAX_PTS];
@@ -376,9 +715,21 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
                     int bh = (int)(frac * (float)gh);
                     if (bh < 2) bh = 2;
                     int bx = gx0 + i * slot_w;
-                    uint16_t col = (v >= o->data.chart_warn_val) ? warn_be : ok_be;
-                    for (int y = gy_base - bh; y <= gy_base; y++) {
-                        fill_span_clipped(s, bx, bx + bar_w, y, col, &eff_clip);
+                    bool is_warn = (v >= o->data.chart_warn_val);
+                    int y_top = gy_base - bh;
+                    for (int y = y_top; y <= gy_base; y++) {
+                        if (use_d) {
+                            int thr = (dither == WS_UI_DITHER_BAYER4_GRAD)
+                                          ? (15 - ((y - y_top) * 12) / max_i(1, bh))
+                                          : 10;
+                            fill_span_bayer_clipped(s, bx, bx + bar_w, y,
+                                                    is_warn ? warn_hi : ok_hi,
+                                                    is_warn ? warn_lo : ok_lo,
+                                                    thr, &eff_clip);
+                        } else {
+                            fill_span_clipped(s, bx, bx + bar_w, y,
+                                              is_warn ? warn_be : ok_be, &eff_clip);
+                        }
                     }
                 }
             }
@@ -387,19 +738,22 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
 
         case WS_UI_TYPE_SCROLL:
             if (o->style.has_bg) {
-                draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                                   to_rgb(o->style.bg_color), to_rgb(o->style.border_color),
-                                   o->style.border_width > 0, &eff_clip);
+                draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                                  o->style.bg_color, o->style.border_color,
+                                  o->style.border_width > 0, dither, &eff_clip);
             }
             break;
 
         case WS_UI_TYPE_TOAST: {
-            draw_rrect_clipped(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                               to_rgb(o->style.bg_color), to_rgb(o->style.border_color), true, &eff_clip);
-            draw_aligned_text(s, &ws_font_ui_15, o->abs_x + 12, o->abs_y, o->w - 24, o->h,
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              o->style.bg_color, o->style.border_color, true, dither, &eff_clip);
+            draw_aligned_text(s, font, o->abs_x + 12, o->abs_y, o->w - 24, o->h,
                               o->data.text, to_rgb(o->style.text_color), WS_UI_TEXT_CENTER, &eff_clip);
             break;
         }
+
+        case WS_UI_TYPE_KEYBOARD:
+            break;
     }
 
     // Paint children clipped to scroll viewport if WS_UI_FLAG_CLIP_CHILD is set
@@ -415,7 +769,6 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
 
     for (uint8_t i = 0; i < o->child_count; i++) {
         const ws_ui_obj_t *ch = o->children[i];
-        // Modals & toasts are always clipped to full dirty rect, not inner scroll rect
         const ws_gfx_rect_t *cc = (ch->type == WS_UI_TYPE_MODAL || ch->type == WS_UI_TYPE_TOAST)
                                       ? clip : &child_clip;
         paint_widget(ctx, s, ch, cc);
@@ -430,8 +783,9 @@ static void paint_widget(const ws_ui_ctx_t *ctx, ws_gfx_surface_t *s,
         if (frac < 0.0f) frac = 0.0f;
         if (frac > 1.0f) frac = 1.0f;
         int thumb_y = o->abs_y + 8 + (int)((float)(o->h - 16 - thumb_h) * frac);
-        draw_rrect_clipped(s, o->abs_x + o->w - 6, thumb_y, 4, thumb_h, 2,
-                           ws_rgb_hex(0x475569), ws_rgb_hex(0x475569), false, &eff_clip);
+        draw_rrect_styled(s, o->abs_x + o->w - 6, thumb_y, 4, thumb_h, 2,
+                          ws_ui_hex(0x475569), ws_ui_hex(0x475569), false,
+                          WS_UI_DITHER_NONE, &eff_clip);
     }
 }
 
@@ -444,22 +798,38 @@ bool ws_ui_render(ws_ui_ctx_t *ctx, ws_gfx_surface_t *s) {
         return false; // 0-frame idle law! Zero CPU paint, zero SPI push!
     }
 
+    bool kb_open = (ctx->active_keyboard &&
+                    ctx->active_keyboard->in_use &&
+                    (ctx->active_keyboard->flags & WS_UI_FLAG_VISIBLE) &&
+                    !(ctx->active_keyboard->flags & WS_UI_FLAG_HIDDEN));
+    bool dd_open = (ctx->active_dropdown && ctx->active_dropdown->data.dd_open);
+
     ws_rgb_t bg = to_rgb(ctx->active_screen->style.bg_color);
     uint16_t bg_be = ws_rgb_to_be(bg);
 
     if (st == WS_DIRTY_FULL) {
-        ws_gfx_clear(s, bg);
         ws_gfx_rect_t full = { 0, 0, (int16_t)(WS_DISP_W - 1), (int16_t)(s->height - 1) };
-        paint_widget(ctx, s, ctx->active_screen, &full);
+        if (kb_open) {
+            paint_keyboard_overlay(ctx, s, ctx->active_keyboard, &full);
+        } else {
+            ws_gfx_clear(s, bg);
+            paint_widget(ctx, s, ctx->active_screen, &full);
+            if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, &full);
+        }
         ws_gfx_mark_full(s);
     } else {
         // Paint ONLY each dirty rectangle (zero full-frame PSRAM clear!)
         for (int i = 0; i < ctx->dirty.count; i++) {
             ws_gfx_rect_t dr = ctx->dirty.rects[i];
-            for (int y = dr.y0; y <= dr.y1; y++) {
-                fill_span_clipped(s, dr.x0, dr.x1, y, bg_be, &dr);
+            if (kb_open) {
+                paint_keyboard_overlay(ctx, s, ctx->active_keyboard, &dr);
+            } else {
+                for (int y = dr.y0; y <= dr.y1; y++) {
+                    fill_span_clipped(s, dr.x0, dr.x1, y, bg_be, &dr);
+                }
+                paint_widget(ctx, s, ctx->active_screen, &dr);
+                if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, &dr);
             }
-            paint_widget(ctx, s, ctx->active_screen, &dr);
             ws_gfx_mark_dirty(s, dr.x0, dr.y0, dr.x1, dr.y1);
         }
     }

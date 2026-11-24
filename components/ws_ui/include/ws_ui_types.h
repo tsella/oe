@@ -21,6 +21,16 @@ extern "C" {
 #define WS_UI_MAX_ANIMS        16
 #define WS_UI_TEXT_MAX         40
 #define WS_UI_CHART_MAX_PTS    32
+#define WS_UI_DROPDOWN_MAX_OPT 6
+#define WS_UI_DROPDOWN_OPT_LEN 20
+
+// Ordered dithering style option (applicable per-widget or globally via ctx->dither_mode)
+typedef enum {
+    WS_UI_DITHER_INHERIT = 0, // Inherit global ctx->dither_mode
+    WS_UI_DITHER_NONE,        // Force smooth solid fills
+    WS_UI_DITHER_BAYER4,      // 4x4 ordered Bayer halftone pattern
+    WS_UI_DITHER_BAYER4_GRAD, // 4x4 ordered Bayer vertical gradient halftone (dithercn style)
+} ws_ui_dither_t;
 
 // Portable RGB color (identical layout to ws_rgb_t)
 typedef struct {
@@ -57,6 +67,9 @@ typedef enum {
     WS_UI_TYPE_SCROLL,      // Inertial vertical scroll container with rubber-band bounce
     WS_UI_TYPE_TOAST,       // Auto-dismissing floating toast banner
     WS_UI_TYPE_MODAL,       // Centered modal dialog intercepting background input
+    WS_UI_TYPE_DROPDOWN,    // Selectable dropdown pill + elevated popup option list
+    WS_UI_TYPE_TEXT_INPUT,  // Editable text / password input field (opens built-in QWERTY)
+    WS_UI_TYPE_KEYBOARD,    // Built-in round-AMOLED QWERTY + 123 keyboard overlay
 } ws_ui_type_t;
 
 // Widget state flags (LVGL-style bitmask)
@@ -135,6 +148,7 @@ typedef struct {
     int8_t             pad_y;
     int8_t             gap;
     uint8_t            opacity;
+    ws_ui_dither_t     dither;
     const ws_bm_font_t *font;
     ws_ui_text_align_t text_align;
 } ws_ui_style_t;
@@ -203,6 +217,16 @@ typedef struct {
     float   chart_warn_val;
     // Toast auto-hide deadline
     int64_t expire_us;
+    // Dropdown options (compact inline table)
+    char    dd_options[WS_UI_DROPDOWN_MAX_OPT][WS_UI_DROPDOWN_OPT_LEN];
+    uint8_t dd_count;
+    uint8_t dd_selected;
+    bool    dd_open;
+    // Text input & keyboard fields
+    char    placeholder[WS_UI_TEXT_MAX];
+    bool    is_password;
+    bool    kb_symbols; // false = A-Z, true = 0-9 & symbols
+    ws_ui_obj_t *kb_target;
 } ws_ui_data_t;
 
 // Retained-mode UI object node
@@ -262,7 +286,11 @@ typedef struct {
     ws_ui_obj_t        pool[WS_UI_MAX_OBJECTS];
     ws_ui_anim_t       anims[WS_UI_MAX_ANIMS];
     ws_ui_theme_t      theme;
+    ws_ui_dither_t     dither_mode;  // Global default dither mode (NONE / BAYER4 / BAYER4_GRAD)
+    const ws_bm_font_t *default_font; // Global default UI font (NULL -> ws_font_ui_15)
     ws_ui_obj_t       *active_screen;
+    ws_ui_obj_t       *active_dropdown; // Currently open dropdown popup (traps hits)
+    ws_ui_obj_t       *active_keyboard; // Built-in keyboard overlay (if open)
 
     // Pointer capture FSM state (SM-7)
     ws_ui_ptr_state_t  ptr_state;

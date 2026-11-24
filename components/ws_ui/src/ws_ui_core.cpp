@@ -37,7 +37,8 @@ ws_ui_theme_t ws_ui_theme_high_contrast(void) {
 void ws_ui_ctx_init(ws_ui_ctx_t *ctx, int16_t width, int16_t height) {
     if (!ctx) return;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->theme = ws_ui_theme_amoled_dark();
+    ctx->theme       = ws_ui_theme_amoled_dark();
+    ctx->dither_mode = WS_UI_DITHER_NONE;
     ws_dirty_init(&ctx->dirty, width, height);
     ctx->layout_dirty = true;
 }
@@ -46,6 +47,90 @@ void ws_ui_set_theme(ws_ui_ctx_t *ctx, const ws_ui_theme_t *theme) {
     if (!ctx || !theme) return;
     ctx->theme = *theme;
     ws_ui_invalidate_all(ctx);
+}
+
+void ws_ui_set_global_dither(ws_ui_ctx_t *ctx, ws_ui_dither_t mode) {
+    if (!ctx) return;
+    if (mode == WS_UI_DITHER_INHERIT) mode = WS_UI_DITHER_NONE;
+    if (ctx->dither_mode == mode) return;
+    ctx->dither_mode = mode;
+    ws_ui_invalidate_all(ctx);
+}
+
+void ws_ui_set_dither(ws_ui_ctx_t *ctx, ws_ui_obj_t *obj, ws_ui_dither_t mode) {
+    if (!ctx || !obj) return;
+    if (obj->style.dither == mode) return;
+    obj->style.dither = mode;
+    ws_ui_invalidate(ctx, obj);
+}
+
+ws_ui_dither_t ws_ui_resolve_dither(const ws_ui_ctx_t *ctx, const ws_ui_obj_t *obj) {
+    if (obj && obj->style.dither != WS_UI_DITHER_INHERIT) return obj->style.dither;
+    return ctx ? ctx->dither_mode : WS_UI_DITHER_NONE;
+}
+
+void ws_ui_set_default_font(ws_ui_ctx_t *ctx, const ws_bm_font_t *font) {
+    if (!ctx) return;
+    ctx->default_font = font;
+    ws_ui_invalidate_all(ctx);
+}
+
+// Shared compact 4-row QWERTY / 123 keyboard geometry fitting inside 466x466 round AMOLED
+static const char * const k_kb_alpha[4][10] = {
+    { "Q","W","E","R","T","Y","U","I","O","P" },
+    { "A","S","D","F","G","H","J","K","L", NULL },
+    { "123","Z","X","C","V","B","N","M","DEL", NULL },
+    { "CLR","SPACE","OK", NULL, NULL, NULL, NULL, NULL, NULL, NULL },
+};
+
+static const char * const k_kb_sym[4][10] = {
+    { "1","2","3","4","5","6","7","8","9","0" },
+    { "-","_",".",":","/","@","#","!","?", NULL },
+    { "ABC","+","=","(",")","*","&","%","DEL", NULL },
+    { "CLR","SPACE","OK", NULL, NULL, NULL, NULL, NULL, NULL, NULL },
+};
+
+int ws_ui_kb_row_len(int row) {
+    static const int lens[4] = { 10, 9, 9, 3 };
+    return (row >= 0 && row < 4) ? lens[row] : 0;
+}
+
+void ws_ui_kb_get_key_rect(int row, int col, bool symbols, int *x, int *y, int *w, int *h, const char **out_lbl) {
+    const int row_y[4] = { 164, 214, 264, 314 };
+    const int kh = 44;
+    int rx = 0, rw = 36;
+    const char *lbl = "";
+
+    if (row == 0) {
+        rw = 35; int gap = 3; int tot = 10 * rw + 9 * gap; // 377 px -> x0 = 44
+        rx = (466 - tot) / 2 + col * (rw + gap);
+        lbl = symbols ? k_kb_sym[0][col] : k_kb_alpha[0][col];
+    } else if (row == 1) {
+        rw = 38; int gap = 4; int tot = 9 * rw + 8 * gap; // 374 px -> x0 = 46
+        rx = (466 - tot) / 2 + col * (rw + gap);
+        lbl = symbols ? k_kb_sym[1][col] : k_kb_alpha[1][col];
+    } else if (row == 2) {
+        // Wider 123/ABC (50px) and DEL (50px) on ends, 7 letters (36px) in middle
+        const int widths[9] = { 50, 34, 34, 34, 34, 34, 34, 34, 50 };
+        int gap = 3; int tot = 338 + 8 * gap; // 362 px -> x0 = 52
+        rx = (466 - tot) / 2;
+        for (int i = 0; i < col; i++) rx += widths[i] + gap;
+        rw = widths[col];
+        lbl = symbols ? k_kb_sym[2][col] : k_kb_alpha[2][col];
+    } else {
+        // Row 3: CLR (72px), SPACE (140px), OK (82px)
+        const int widths[3] = { 72, 136, 82 };
+        int gap = 8; int tot = 290 + 2 * gap; // 306 px -> x0 = 80
+        rx = (466 - tot) / 2;
+        for (int i = 0; i < col; i++) rx += widths[i] + gap;
+        rw = widths[col];
+        lbl = k_kb_alpha[3][col];
+    }
+    if (x) *x = rx;
+    if (y) *y = row_y[row];
+    if (w) *w = rw;
+    if (h) *h = kh;
+    if (out_lbl) *out_lbl = lbl ? lbl : "";
 }
 
 static bool is_obj_visible(const ws_ui_obj_t *obj) {
@@ -284,7 +369,7 @@ static void layout_node(ws_ui_ctx_t *ctx, ws_ui_obj_t *node, int16_t origin_x, i
     for (uint8_t i = 0; i < node->child_count; i++) {
         ws_ui_obj_t *ch = node->children[i];
         if (!is_obj_visible(ch)) continue;
-        if (ch->type == WS_UI_TYPE_TOAST || ch->type == WS_UI_TYPE_MODAL) continue;
+        if (ch->type == WS_UI_TYPE_TOAST || ch->type == WS_UI_TYPE_MODAL || ch->type == WS_UI_TYPE_KEYBOARD) continue;
         vis_count++;
         total_main += (node->layout == WS_UI_LAYOUT_FLEX_COL) ? ch->h : ch->w;
     }
@@ -306,7 +391,7 @@ static void layout_node(ws_ui_ctx_t *ctx, ws_ui_obj_t *node, int16_t origin_x, i
         for (uint8_t i = 0; i < node->child_count; i++) {
             ws_ui_obj_t *ch = node->children[i];
             if (!is_obj_visible(ch)) continue;
-            if (ch->type == WS_UI_TYPE_TOAST || ch->type == WS_UI_TYPE_MODAL) {
+            if (ch->type == WS_UI_TYPE_TOAST || ch->type == WS_UI_TYPE_MODAL || ch->type == WS_UI_TYPE_KEYBOARD) {
                 layout_node(ctx, ch, node->abs_x, node->abs_y);
                 continue;
             }
@@ -337,7 +422,7 @@ static void layout_node(ws_ui_ctx_t *ctx, ws_ui_obj_t *node, int16_t origin_x, i
         for (uint8_t i = 0; i < node->child_count; i++) {
             ws_ui_obj_t *ch = node->children[i];
             if (!is_obj_visible(ch)) continue;
-            if (ch->type == WS_UI_TYPE_TOAST || ch->type == WS_UI_TYPE_MODAL) {
+            if (ch->type == WS_UI_TYPE_TOAST || ch->type == WS_UI_TYPE_MODAL || ch->type == WS_UI_TYPE_KEYBOARD) {
                 layout_node(ctx, ch, node->abs_x, node->abs_y);
                 continue;
             }
@@ -430,6 +515,13 @@ static ws_ui_obj_t *hit_test_node(ws_ui_obj_t *node, int16_t x, int16_t y,
 ws_ui_obj_t *ws_ui_hit_test(ws_ui_ctx_t *ctx, int16_t x, int16_t y) {
     if (!ctx || !ctx->active_screen) return NULL;
     ws_ui_update_layout(ctx);
+    // Open keyboard or dropdown popup traps all pointer events on top of everything
+    if (ctx->active_keyboard && is_obj_visible(ctx->active_keyboard)) {
+        return ctx->active_keyboard;
+    }
+    if (ctx->active_dropdown && ctx->active_dropdown->data.dd_open) {
+        return ctx->active_dropdown;
+    }
     ws_gfx_rect_t full = { 0, 0, (int16_t)(ctx->dirty.width - 1), (int16_t)(ctx->dirty.height - 1) };
     bool blocked = false;
     return hit_test_node(ctx->active_screen, x, y, &full, &blocked);
@@ -438,6 +530,88 @@ ws_ui_obj_t *ws_ui_hit_test(ws_ui_ctx_t *ctx, int16_t x, int16_t y) {
 // ============================================================================
 // Event Dispatch & Interactive Value Mapping
 // ============================================================================
+static void dispatch_ev(ws_ui_obj_t *obj, ws_ui_event_code_t code, int32_t val, int16_t x, int16_t y);
+
+static ws_ui_obj_t *find_screen_keyboard(ws_ui_obj_t *screen) {
+    if (!screen) return NULL;
+    for (uint8_t i = 0; i < screen->child_count; i++) {
+        if (screen->children[i] && screen->children[i]->type == WS_UI_TYPE_KEYBOARD) {
+            return screen->children[i];
+        }
+    }
+    return NULL;
+}
+
+static void handle_dropdown_popup_tap(ws_ui_ctx_t *ctx, ws_ui_obj_t *dd, int16_t tx, int16_t ty) {
+    int count = dd->data.dd_count;
+    int row_h = 44;
+    int pop_w = 276;
+    int pop_h = count * row_h + 16;
+    int pop_x = (ctx->dirty.width - pop_w) / 2;
+    int pop_y = (ctx->dirty.height - pop_h) / 2;
+
+    if (tx >= pop_x && tx < pop_x + pop_w && ty >= pop_y + 8 && ty < pop_y + 8 + count * row_h) {
+        int idx = (ty - (pop_y + 8)) / row_h;
+        if (idx >= 0 && idx < count) {
+            dd->data.dd_selected = (uint8_t)idx;
+            dd->data.value       = idx;
+            dispatch_ev(dd, WS_UI_EV_VALUE_CHANGED, idx, tx, ty);
+        }
+    }
+    dd->data.dd_open     = false;
+    ctx->active_dropdown = NULL;
+    ws_ui_invalidate_all(ctx);
+}
+
+static void handle_keyboard_tap(ws_ui_ctx_t *ctx, ws_ui_obj_t *kb, int16_t tx, int16_t ty) {
+    ws_ui_obj_t *target = kb->data.kb_target;
+    for (int r = 0; r < 4; r++) {
+        int cols = ws_ui_kb_row_len(r);
+        for (int c = 0; c < cols; c++) {
+            int kx, ky, kw, kh;
+            const char *lbl = "";
+            ws_ui_kb_get_key_rect(r, c, kb->data.kb_symbols, &kx, &ky, &kw, &kh, &lbl);
+            if (tx >= kx && tx < kx + kw && ty >= ky && ty < ky + kh) {
+                if (strcmp(lbl, "123") == 0 || strcmp(lbl, "ABC") == 0) {
+                    kb->data.kb_symbols = !kb->data.kb_symbols;
+                    ws_dirty_mark(&ctx->dirty, 36, 158, 430, 366);
+                } else if (strcmp(lbl, "OK") == 0) {
+                    ws_ui_keyboard_close(ctx, kb);
+                    if (target) dispatch_ev(target, WS_UI_EV_VALUE_CHANGED, (int32_t)strlen(target->data.text), tx, ty);
+                } else if (strcmp(lbl, "CLR") == 0) {
+                    if (target) {
+                        target->data.text[0] = '\0';
+                        ws_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
+                    }
+                } else if (strcmp(lbl, "DEL") == 0) {
+                    if (target) {
+                        size_t len = strlen(target->data.text);
+                        if (len > 0) target->data.text[len - 1] = '\0';
+                        ws_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
+                    }
+                } else if (strcmp(lbl, "SPACE") == 0) {
+                    if (target) {
+                        size_t len = strlen(target->data.text);
+                        if (len + 1 < WS_UI_TEXT_MAX) {
+                            target->data.text[len]     = ' ';
+                            target->data.text[len + 1] = '\0';
+                            ws_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
+                        }
+                    }
+                } else if (lbl[0] != '\0' && target) {
+                    size_t len = strlen(target->data.text);
+                    if (len + 1 < WS_UI_TEXT_MAX) {
+                        target->data.text[len]     = lbl[0];
+                        target->data.text[len + 1] = '\0';
+                        ws_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
+                    }
+                }
+                return;
+            }
+        }
+    }
+}
+
 static void dispatch_ev(ws_ui_obj_t *obj, ws_ui_event_code_t code, int32_t val, int16_t x, int16_t y) {
     if (!obj || !obj->on_event) return;
     ws_ui_event_t ev = {};
@@ -523,11 +697,15 @@ bool ws_ui_process_input(ws_ui_ctx_t *ctx, const ws_touch_sample_t *tp, int64_t 
         ctx->press_t_us       = now_us;
         ctx->long_press_fired = false;
         ctx->captured_obj     = hit;
-        ctx->scroll_obj       = find_enclosing_scroll(hit);
+        bool is_overlay_trap  = hit && (hit->type == WS_UI_TYPE_KEYBOARD ||
+                                        (hit->type == WS_UI_TYPE_DROPDOWN && hit->data.dd_open));
+        ctx->scroll_obj       = is_overlay_trap ? NULL : find_enclosing_scroll(hit);
 
         if (hit) {
             hit->state |= WS_UI_STATE_PRESSED;
-            ws_ui_invalidate(ctx, hit);
+            if (!is_overlay_trap) {
+                ws_ui_invalidate(ctx, hit);
+            }
             dispatch_ev(hit, WS_UI_EV_PRESSED, hit->data.value, tp->x, tp->y);
 
             if (hit->type == WS_UI_TYPE_SLIDER) {
@@ -548,6 +726,11 @@ bool ws_ui_process_input(ws_ui_ctx_t *ctx, const ws_touch_sample_t *tp, int64_t 
         }
     } else if (tp->pressed) {
         if (ctx->ptr_state == WS_UI_PTR_PRESSED && ctx->captured_obj) {
+            bool is_overlay = (ctx->captured_obj->type == WS_UI_TYPE_KEYBOARD ||
+                               (ctx->captured_obj->type == WS_UI_TYPE_DROPDOWN && ctx->captured_obj->data.dd_open));
+            if (is_overlay) {
+                return ws_dirty_is_dirty(&ctx->dirty);
+            }
             int16_t ddx = (int16_t)abs(tp->x - ctx->press_x);
             int16_t ddy = (int16_t)abs(tp->y - ctx->press_y);
 
@@ -603,20 +786,33 @@ bool ws_ui_process_input(ws_ui_ctx_t *ctx, const ws_touch_sample_t *tp, int64_t 
             ctx->scroll_obj->data.scroll_vy = -tp->vy;
         } else if (ctx->captured_obj) {
             ws_ui_obj_t *obj = ctx->captured_obj;
+            bool is_overlay_trap = (obj->type == WS_UI_TYPE_KEYBOARD && ctx->active_keyboard == obj) ||
+                                   (obj->type == WS_UI_TYPE_DROPDOWN && obj->data.dd_open && ctx->active_dropdown == obj);
             // INV-U1: Always clear PRESSED on captured target!
             if (obj->state & WS_UI_STATE_PRESSED) {
                 obj->state &= (uint16_t)~WS_UI_STATE_PRESSED;
-                ws_ui_invalidate(ctx, obj);
+                if (!is_overlay_trap) ws_ui_invalidate(ctx, obj);
             }
             dispatch_ev(obj, WS_UI_EV_RELEASED, obj->data.value, tp->x, tp->y);
 
             bool inside = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);
-            if (ctx->ptr_state == WS_UI_PTR_PRESSED && inside && !ctx->long_press_fired) {
+            if (obj->type == WS_UI_TYPE_KEYBOARD && ctx->active_keyboard == obj) {
+                handle_keyboard_tap(ctx, obj, tp->x, tp->y);
+            } else if (obj->type == WS_UI_TYPE_DROPDOWN && obj->data.dd_open && ctx->active_dropdown == obj) {
+                handle_dropdown_popup_tap(ctx, obj, tp->x, tp->y);
+            } else if (ctx->ptr_state == WS_UI_PTR_PRESSED && inside && !ctx->long_press_fired) {
                 // Toggle interactive checked widgets automatically
                 if (obj->type == WS_UI_TYPE_SWITCH || obj->type == WS_UI_TYPE_CHECKBOX) {
                     bool next = !(obj->state & WS_UI_STATE_CHECKED);
                     ws_ui_switch_set_checked(ctx, obj, next, true);
                     dispatch_ev(obj, WS_UI_EV_VALUE_CHANGED, next ? 1 : 0, tp->x, tp->y);
+                } else if (obj->type == WS_UI_TYPE_DROPDOWN && obj->data.dd_count > 0) {
+                    obj->data.dd_open    = true;
+                    ctx->active_dropdown = obj;
+                    ws_ui_invalidate_all(ctx);
+                } else if (obj->type == WS_UI_TYPE_TEXT_INPUT) {
+                    ws_ui_obj_t *kb = find_screen_keyboard(ctx->active_screen);
+                    if (kb) ws_ui_keyboard_open(ctx, kb, obj);
                 }
 
                 // Double-click detection

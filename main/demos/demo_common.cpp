@@ -15,6 +15,9 @@ const ws_demo_t * const g_demos[WS_DEMO_COUNT] = {
     &g_demo_lcars_hud,
     &g_demo_bytebeat,
     &g_demo_ui_kit,
+    &g_demo_plasma,
+    &g_demo_smoke,
+    &g_demo_3d_imu,
 };
 
 void demo_helpers_init(void) {
@@ -50,10 +53,10 @@ void demo_draw_chrome(ws_gfx_surface_t *s, const ws_demo_t *d, int idx, int coun
 
     // Bottom compact carousel navigation pill: <  o o * o o o o o  >
     const int cy = 434;
-    ws_gfx_draw_text_centered(s, &ws_font_ui_20, 152, cy - 11, "<", ws_rgb_hex(0x94A3B8));
-    ws_gfx_draw_text_centered(s, &ws_font_ui_20, 314, cy - 11, ">", ws_rgb_hex(0x94A3B8));
+    ws_gfx_draw_text_centered(s, &ws_font_ui_20, 146, cy - 11, "<", ws_rgb_hex(0x94A3B8));
+    ws_gfx_draw_text_centered(s, &ws_font_ui_20, 320, cy - 11, ">", ws_rgb_hex(0x94A3B8));
 
-    const int spacing = 14;
+    const int spacing = (count > 9) ? 10 : 14;
     int start_x = 233 - ((count - 1) * spacing) / 2;
     uint16_t active_be   = ws_rgb565_be(56, 189, 248);
     uint16_t inactive_be = ws_rgb565_be(51, 65, 85);

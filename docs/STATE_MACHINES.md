@@ -163,6 +163,16 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-U3`: Holding `>= 550 ms` within `10 px` fires `WS_UI_EV_LONG_PRESSED` **exactly once** and suppresses `WS_UI_EV_CLICKED` on release.
   * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `ws_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `WS_DIRTY_CLEAN` (**0-frame idle**).
   * `INV-U5`: Any visible `WS_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
+  * `INV-U6`: An open `WS_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `WS_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
+  * `INV-U7`: An open `WS_UI_TYPE_KEYBOARD` overlay (`ctx->active_keyboard`) traps all pointer hits, renders opaquely on top (skipping occluded background widget repaints), clears `WS_UI_STATE_FOCUSED` on `OK`, and emits `WS_UI_EV_VALUE_CHANGED`.
+
+---
+
+## SM-8: `ws_qmi8658` — 6-Axis IMU (Accelerometer + Gyroscope @ `0x6B`)
+* **States**: `IMU_UNINIT`, `IMU_ABSENT`, `IMU_READY`.
+* **Invariants**:
+  * `INV-I1`: Every I²C transaction acquires `ws_i2c_lock()` and reads all 12 bytes (`0x35..0x40`, Accel + Gyro) in a single atomic burst (`< 350 µs` @ 400 kHz).
+  * `INV-I2`: If `WHO_AM_I != 0x05` or I²C fails at init, `ws_qmi8658_read()` transitions to `IMU_ABSENT` and returns deterministic fallback gravity `(0, 0, 1g)` with `present = false` so demos degrade gracefully without crashing or stalling.
 
 ---
 
@@ -192,6 +202,10 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T18` | `ws_ui` | Long-press (`>= 550 ms`) fires once and suppresses `CLICKED`; short tap fires `CLICKED` (`INV-U3`) |
 | `T19` | `ws_ui` | Switch spring animation converges cleanly to `WS_DIRTY_CLEAN` (0-frame idle) (`INV-U4`) |
 | `T20` | `ws_ui` | Visible modal overlay traps all background hits while keeping modal child buttons clickable (`INV-U5`) |
+| `T21` | `ws_ui` | Dropdown popup opens, traps background hits, updates selection + fires `VALUE_CHANGED`, and closes (`INV-U6`) |
+| `T22` | `ws_ui` | Text input tap opens QWERTY keyboard, types/deletes chars, `OK` commits & clears focus (`INV-U7`) |
+| `T23` | `ws_ui` | Global & per-widget 4×4 Bayer dither resolution + 0-dirty idle preservation |
+| `T24` | `ws_ui` | Global default font selection invalidates cleanly & settles to 0-dirty idle |
 
 ---
 
@@ -200,15 +214,13 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
 Compiled directly against production FSM headers and `ws_ui_core.cpp` + `ws_ui_widgets.cpp` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T20) ===
-[PASS] T01..T14 (ws_wifi, ws_co5300, ws_cst9217, ws_es8311, ws_gfx)
-[PASS] T15 ws_ui     flex layout engine (FLEX_COL/ROW alignment)
-[PASS] T16 ws_ui     pointer capture no stuck PRESSED (INV-U1)
-[PASS] T17 ws_ui     scroll handoff suppresses child click (INV-U2)
-[PASS] T18 ws_ui     long-press fires once & suppresses click (INV-U3)
-[PASS] T19 ws_ui     spring anim settles to 0-dirty idle (INV-U4)
-[PASS] T20 ws_ui     modal overlay traps background hits (INV-U5)
-=== Summary: 20 PASSED, 0 FAILED ===
+=== ws-optimi State Machine Regression Suite (T01..T24) ===
+[PASS] T01..T20 (ws_wifi, ws_co5300, ws_cst9217, ws_es8311, ws_gfx, ws_ui core)
+[PASS] T21 ws_ui     dropdown select & background hit trap (INV-U6)
+[PASS] T22 ws_ui     text input + QWERTY keyboard flow (INV-U7)
+[PASS] T23 ws_ui     Bayer dither resolution & 0-dirty idle
+[PASS] T24 ws_ui     global default font selection & idle
+=== Summary: 24 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)

@@ -362,3 +362,125 @@ void ws_ui_modal_show(ws_ui_ctx_t *ctx, ws_ui_obj_t *modal, bool show) {
     ws_ui_set_visible(ctx, modal, show);
     ws_ui_invalidate_all(ctx); // Modal adds/removes dimmed backdrop cleanly
 }
+
+ws_ui_obj_t *ws_ui_dropdown_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, int16_t w, int16_t h,
+                                   const char *newline_options) {
+    ws_ui_obj_t *dd = ws_ui_obj_alloc(ctx, WS_UI_TYPE_DROPDOWN, parent);
+    if (!dd) return NULL;
+    dd->w                  = w;
+    dd->h                  = h;
+    dd->flags             |= WS_UI_FLAG_CLICKABLE;
+    dd->style.has_bg       = true;
+    dd->style.bg_color     = ctx->theme.bg_card_elevated;
+    dd->style.border_color = ctx->theme.primary;
+    dd->style.border_width = 1;
+    dd->style.radius       = 12;
+    dd->style.text_color   = ctx->theme.text_primary;
+    dd->style.accent_color = ctx->theme.primary;
+
+    if (newline_options) {
+        const char *p = newline_options;
+        while (*p && dd->data.dd_count < WS_UI_DROPDOWN_MAX_OPT) {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            if (len >= WS_UI_DROPDOWN_OPT_LEN) len = WS_UI_DROPDOWN_OPT_LEN - 1;
+            memcpy(dd->data.dd_options[dd->data.dd_count], p, len);
+            dd->data.dd_options[dd->data.dd_count][len] = '\0';
+            dd->data.dd_count++;
+            if (!nl) break;
+            p = nl + 1;
+        }
+    }
+    dd->data.dd_selected = 0;
+    dd->data.value       = 0;
+    return dd;
+}
+
+void ws_ui_dropdown_set_selected(ws_ui_ctx_t *ctx, ws_ui_obj_t *dd, uint8_t index) {
+    if (!ctx || !dd || dd->data.dd_count == 0) return;
+    if (index >= dd->data.dd_count) index = (uint8_t)(dd->data.dd_count - 1);
+    if (dd->data.dd_selected == index) return;
+    dd->data.dd_selected = index;
+    dd->data.value       = index;
+    ws_ui_invalidate(ctx, dd);
+}
+
+uint8_t ws_ui_dropdown_get_selected(const ws_ui_obj_t *dd) {
+    return dd ? dd->data.dd_selected : 0;
+}
+
+const char *ws_ui_dropdown_get_selected_str(const ws_ui_obj_t *dd) {
+    if (!dd || dd->data.dd_count == 0) return "";
+    return dd->data.dd_options[dd->data.dd_selected];
+}
+
+ws_ui_obj_t *ws_ui_text_input_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, int16_t w, int16_t h,
+                                     const char *placeholder) {
+    ws_ui_obj_t *inp = ws_ui_obj_alloc(ctx, WS_UI_TYPE_TEXT_INPUT, parent);
+    if (!inp) return NULL;
+    inp->w                  = w;
+    inp->h                  = h;
+    inp->flags             |= WS_UI_FLAG_CLICKABLE;
+    inp->style.has_bg       = true;
+    inp->style.bg_color     = ctx->theme.bg_card_elevated;
+    inp->style.border_color = ctx->theme.border;
+    inp->style.border_width = 1;
+    inp->style.radius       = 12;
+    inp->style.text_color   = ctx->theme.text_primary;
+    inp->style.accent_color = ctx->theme.primary;
+    safe_copy(inp->data.placeholder, sizeof(inp->data.placeholder), placeholder);
+    return inp;
+}
+
+void ws_ui_text_input_set_text(ws_ui_ctx_t *ctx, ws_ui_obj_t *inp, const char *text) {
+    if (!ctx || !inp || !text) return;
+    if (strcmp(inp->data.text, text) == 0) return;
+    safe_copy(inp->data.text, sizeof(inp->data.text), text);
+    ws_ui_invalidate(ctx, inp);
+}
+
+const char *ws_ui_text_input_get_text(const ws_ui_obj_t *inp) {
+    return inp ? inp->data.text : "";
+}
+
+void ws_ui_text_input_set_password(ws_ui_ctx_t *ctx, ws_ui_obj_t *inp, bool is_password) {
+    if (!ctx || !inp) return;
+    inp->data.is_password = is_password;
+    ws_ui_invalidate(ctx, inp);
+}
+
+ws_ui_obj_t *ws_ui_keyboard_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent) {
+    ws_ui_obj_t *kb = ws_ui_obj_alloc(ctx, WS_UI_TYPE_KEYBOARD, parent);
+    if (!kb) return NULL;
+    kb->x                  = 0;
+    kb->y                  = 0;
+    kb->w                  = ctx->dirty.width;
+    kb->h                  = ctx->dirty.height;
+    kb->flags              = WS_UI_FLAG_HIDDEN | WS_UI_FLAG_MODAL_TRAP | WS_UI_FLAG_CLICKABLE;
+    kb->style.has_bg       = true;
+    kb->style.bg_color     = ctx->theme.bg_card;
+    kb->style.border_color = ctx->theme.primary;
+    kb->style.accent_color = ctx->theme.primary;
+    return kb;
+}
+
+void ws_ui_keyboard_open(ws_ui_ctx_t *ctx, ws_ui_obj_t *kb, ws_ui_obj_t *target_input) {
+    if (!ctx || !kb || !target_input) return;
+    kb->data.kb_target  = target_input;
+    kb->data.kb_symbols = false;
+    target_input->state |= WS_UI_STATE_FOCUSED;
+    ctx->active_keyboard = kb;
+    ws_ui_set_visible(ctx, kb, true);
+    ws_ui_invalidate_all(ctx);
+}
+
+void ws_ui_keyboard_close(ws_ui_ctx_t *ctx, ws_ui_obj_t *kb) {
+    if (!ctx || !kb) return;
+    if (kb->data.kb_target) {
+        kb->data.kb_target->state &= (uint16_t)~WS_UI_STATE_FOCUSED;
+        kb->data.kb_target = NULL;
+    }
+    if (ctx->active_keyboard == kb) ctx->active_keyboard = NULL;
+    ws_ui_set_visible(ctx, kb, false);
+    ws_ui_invalidate_all(ctx);
+}

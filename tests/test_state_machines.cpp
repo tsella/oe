@@ -661,8 +661,140 @@ static bool test_T20_ui_modal_traps_background_hits() {
     return true;
 }
 
+// T21: Dropdown open, background-hit trap, option selection & close
+static bool test_T21_ui_dropdown_select_and_trap() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr    = ws_ui_screen_create(&ui);
+    auto *bg_btn = ws_ui_button_create(&ui, scr, "BG", 100, 40);
+    ws_ui_set_pos(&ui, bg_btn, 10, 10);
+    auto *dd     = ws_ui_dropdown_create(&ui, scr, 220, 40, "ALPHA\nBETA\nGAMMA");
+    ws_ui_set_pos(&ui, dd, 120, 100);
+    UiEvLog log = {};
+    ws_ui_set_event_cb(dd, test_ui_cb, &log);
+    ws_ui_screen_load(&ui, scr);
+
+    ASSERT_TRUE(std::strcmp(ws_ui_dropdown_get_selected_str(dd), "ALPHA") == 0, "default option 0");
+
+    // Tap dropdown pill -> opens popup
+    ws_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 180; tp.y = 120;
+    ws_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.just_released = true; tp.x = 180; tp.y = 120;
+    ws_ui_process_input(&ui, &tp, 140000);
+    ASSERT_TRUE(dd->data.dd_open && ui.active_dropdown == dd, "dropdown popup must open");
+    // Background hit must be trapped by open dropdown
+    ASSERT_TRUE(ws_ui_hit_test(&ui, 30, 25) == dd, "open dropdown must trap background hits");
+
+    // Tap option index 2 ("GAMMA") inside centered popup (3 rows * 44 + 16 = 148 -> pop_y = 159; row 2 = 159+8+88..+44)
+    int pop_y = (466 - (3 * 44 + 16)) / 2;
+    int16_t opt2_y = (int16_t)(pop_y + 8 + 2 * 44 + 20);
+    tp = {}; tp.pressed = true; tp.just_pressed = true; tp.x = 233; tp.y = opt2_y;
+    ws_ui_process_input(&ui, &tp, 200000);
+    tp = {}; tp.just_released = true; tp.x = 233; tp.y = opt2_y;
+    ws_ui_process_input(&ui, &tp, 240000);
+
+    ASSERT_TRUE(!dd->data.dd_open && ui.active_dropdown == NULL, "dropdown must close after selection");
+    ASSERT_TRUE(ws_ui_dropdown_get_selected(dd) == 2, "selected index must update to 2");
+    ASSERT_TRUE(std::strcmp(ws_ui_dropdown_get_selected_str(dd), "GAMMA") == 0, "selected text GAMMA");
+    ASSERT_TRUE(log.value_changes == 1 && log.last_val == 2, "VALUE_CHANGED fired with index 2");
+    return true;
+}
+
+// T22: Text Input + QWERTY Keyboard tap-to-open, type, DEL, OK commit & dismiss
+static bool test_T22_ui_text_input_and_keyboard() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *inp = ws_ui_text_input_create(&ui, scr, 240, 40, "ENTER...");
+    ws_ui_set_pos(&ui, inp, 110, 120);
+    auto *kb  = ws_ui_keyboard_create(&ui, scr);
+    UiEvLog log = {};
+    ws_ui_set_event_cb(inp, test_ui_cb, &log);
+    ws_ui_screen_load(&ui, scr);
+
+    // Tap text input -> automatically opens built-in keyboard overlay
+    ws_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 180; tp.y = 140;
+    ws_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.just_released = true; tp.x = 180; tp.y = 140;
+    ws_ui_process_input(&ui, &tp, 140000);
+    ASSERT_TRUE(ui.active_keyboard == kb && kb->data.kb_target == inp, "keyboard must open targeting input");
+    ASSERT_TRUE((inp->state & WS_UI_STATE_FOCUSED) != 0, "input must gain FOCUSED state");
+
+    auto tap_key = [&](int row, int col, int64_t t) {
+        int kx, ky, kw, kh;
+        const char *lbl = "";
+        ws_ui_kb_get_key_rect(row, col, kb->data.kb_symbols, &kx, &ky, &kw, &kh, &lbl);
+        ws_touch_sample_t p = {};
+        p.pressed = true; p.just_pressed = true;
+        p.x = (int16_t)(kx + kw / 2); p.y = (int16_t)(ky + kh / 2);
+        ws_ui_process_input(&ui, &p, t);
+        p = {}; p.just_released = true;
+        p.x = (int16_t)(kx + kw / 2); p.y = (int16_t)(ky + kh / 2);
+        ws_ui_process_input(&ui, &p, t + 30000);
+    };
+
+    // Row 0: Q(0) W(1) E(2) ... I(7) O(8) P(9) -> tap 'H'(row1 col5), 'I'(row0 col7), 'X'(row2 col2), DEL(row2 col8), OK(row3 col2)
+    tap_key(1, 5, 200000); // 'H'
+    tap_key(0, 7, 300000); // 'I'
+    tap_key(2, 2, 400000); // 'X'
+    ASSERT_TRUE(std::strcmp(ws_ui_text_input_get_text(inp), "HIX") == 0, "typed HIX");
+    tap_key(2, 8, 500000); // DEL
+    ASSERT_TRUE(std::strcmp(ws_ui_text_input_get_text(inp), "HI") == 0, "DEL removed X");
+    tap_key(3, 2, 600000); // OK
+    ASSERT_TRUE(ui.active_keyboard == NULL, "OK must dismiss keyboard");
+    ASSERT_TRUE((inp->state & WS_UI_STATE_FOCUSED) == 0, "OK must clear FOCUSED state");
+    ASSERT_TRUE(log.value_changes == 1 && log.last_val == 2, "OK must fire VALUE_CHANGED with length 2");
+    return true;
+}
+
+// T23: Global & per-widget Bayer dither resolution + 0-dirty idle preservation
+static bool test_T23_ui_dither_resolution_and_idle() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *b1  = ws_ui_button_create(&ui, scr, "INHERIT", 120, 40);
+    auto *b2  = ws_ui_button_create(&ui, scr, "FORCED", 120, 40);
+    ws_ui_screen_load(&ui, scr);
+    ws_dirty_clear(&ui.dirty);
+
+    ASSERT_TRUE(ws_ui_resolve_dither(&ui, b1) == WS_UI_DITHER_NONE, "default dither is NONE");
+    ws_ui_set_global_dither(&ui, WS_UI_DITHER_BAYER4_GRAD);
+    ASSERT_TRUE(ws_dirty_get_state(&ui.dirty) == WS_DIRTY_FULL, "global dither change marks full dirty");
+    ASSERT_TRUE(ws_ui_resolve_dither(&ui, b1) == WS_UI_DITHER_BAYER4_GRAD, "b1 inherits global BAYER4_GRAD");
+
+    ws_dirty_clear(&ui.dirty);
+    ws_ui_set_dither(&ui, b2, WS_UI_DITHER_NONE);
+    ASSERT_TRUE(ws_ui_resolve_dither(&ui, b2) == WS_UI_DITHER_NONE, "per-widget override wins over global");
+    ASSERT_TRUE(ws_dirty_get_state(&ui.dirty) == WS_DIRTY_RECTS, "per-widget dither marks partial dirty");
+
+    ws_dirty_clear(&ui.dirty);
+    ASSERT_TRUE(!ws_ui_tick_anims(&ui, 100000, 0.016f) && !ws_dirty_is_dirty(&ui.dirty),
+                "dithered widgets still settle to 0-dirty idle");
+    return true;
+}
+
+// T24: Global default font selection invalidates cleanly & preserves 0-dirty idle
+static bool test_T24_ui_default_font_selection() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    ws_ui_screen_load(&ui, scr);
+    ws_dirty_clear(&ui.dirty);
+
+    const ws_bm_font_t dummy_font = {};
+    ws_ui_set_default_font(&ui, &dummy_font);
+    ASSERT_TRUE(ui.default_font == &dummy_font, "default_font updated");
+    ASSERT_TRUE(ws_dirty_get_state(&ui.dirty) == WS_DIRTY_FULL, "font change marks full redraw");
+    ws_dirty_clear(&ui.dirty);
+    ASSERT_TRUE(!ws_ui_tick_anims(&ui, 200000, 0.016f) && !ws_dirty_is_dirty(&ui.dirty),
+                "font change settles to 0-dirty idle");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T20) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T24) ===\n");
     RUN_TEST("T01 ws_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 ws_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 ws_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -683,6 +815,10 @@ int main() {
     RUN_TEST("T18 ws_ui     long-press fires once & suppresses click (INV-U3)", test_T18_ui_long_press_and_click);
     RUN_TEST("T19 ws_ui     spring anim settles to 0-dirty idle (INV-U4)", test_T19_ui_spring_settles_to_zero_dirty_idle);
     RUN_TEST("T20 ws_ui     modal overlay traps background hits (INV-U5)", test_T20_ui_modal_traps_background_hits);
+    RUN_TEST("T21 ws_ui     dropdown select & background hit trap (INV-U6)", test_T21_ui_dropdown_select_and_trap);
+    RUN_TEST("T22 ws_ui     text input + QWERTY keyboard flow (INV-U7)", test_T22_ui_text_input_and_keyboard);
+    RUN_TEST("T23 ws_ui     Bayer dither resolution & 0-dirty idle", test_T23_ui_dither_resolution_and_idle);
+    RUN_TEST("T24 ws_ui     global default font selection & idle", test_T24_ui_default_font_selection);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

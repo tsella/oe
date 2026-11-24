@@ -14,6 +14,10 @@ void ws_ui_ctx_init(ws_ui_ctx_t *ctx, int16_t width, int16_t height);
 ws_ui_theme_t ws_ui_theme_amoled_dark(void);
 ws_ui_theme_t ws_ui_theme_high_contrast(void);
 void ws_ui_set_theme(ws_ui_ctx_t *ctx, const ws_ui_theme_t *theme);
+void ws_ui_set_global_dither(ws_ui_ctx_t *ctx, ws_ui_dither_t mode);
+void ws_ui_set_dither(ws_ui_ctx_t *ctx, ws_ui_obj_t *obj, ws_ui_dither_t mode);
+ws_ui_dither_t ws_ui_resolve_dither(const ws_ui_ctx_t *ctx, const ws_ui_obj_t *obj);
+void ws_ui_set_default_font(ws_ui_ctx_t *ctx, const ws_bm_font_t *font);
 
 // Object pool & hierarchy management
 ws_ui_obj_t *ws_ui_obj_alloc(ws_ui_ctx_t *ctx, ws_ui_type_t type, ws_ui_obj_t *parent);
@@ -64,6 +68,9 @@ ws_ui_obj_t *ws_ui_chart_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, int16_t w
 ws_ui_obj_t *ws_ui_scroll_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, int16_t w, int16_t h);
 ws_ui_obj_t *ws_ui_toast_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent);
 ws_ui_obj_t *ws_ui_modal_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, const char *title, int16_t w, int16_t h);
+ws_ui_obj_t *ws_ui_dropdown_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, int16_t w, int16_t h, const char *newline_options);
+ws_ui_obj_t *ws_ui_text_input_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent, int16_t w, int16_t h, const char *placeholder);
+ws_ui_obj_t *ws_ui_keyboard_create(ws_ui_ctx_t *ctx, ws_ui_obj_t *parent);
 
 // Typed widget mutators (all auto-invalidate only affected bounds)
 void ws_ui_label_set_text(ws_ui_ctx_t *ctx, ws_ui_obj_t *obj, const char *text);
@@ -79,6 +86,17 @@ void ws_ui_chart_push(ws_ui_ctx_t *ctx, ws_ui_obj_t *obj, float val);
 void ws_ui_chart_set_warn(ws_ui_ctx_t *ctx, ws_ui_obj_t *obj, float warn_val);
 void ws_ui_toast_show(ws_ui_ctx_t *ctx, ws_ui_obj_t *toast, const char *msg, int64_t now_us, int64_t dur_ms);
 void ws_ui_modal_show(ws_ui_ctx_t *ctx, ws_ui_obj_t *modal, bool show);
+void ws_ui_dropdown_set_selected(ws_ui_ctx_t *ctx, ws_ui_obj_t *dd, uint8_t index);
+uint8_t ws_ui_dropdown_get_selected(const ws_ui_obj_t *dd);
+const char *ws_ui_dropdown_get_selected_str(const ws_ui_obj_t *dd);
+void ws_ui_text_input_set_text(ws_ui_ctx_t *ctx, ws_ui_obj_t *inp, const char *text);
+const char *ws_ui_text_input_get_text(const ws_ui_obj_t *inp);
+void ws_ui_text_input_set_password(ws_ui_ctx_t *ctx, ws_ui_obj_t *inp, bool is_password);
+void ws_ui_keyboard_open(ws_ui_ctx_t *ctx, ws_ui_obj_t *kb, ws_ui_obj_t *target_input);
+void ws_ui_keyboard_close(ws_ui_ctx_t *ctx, ws_ui_obj_t *kb);
+// Shared keyboard layout helper used by both input hit-test and renderer
+void ws_ui_kb_get_key_rect(int row, int col, bool symbols, int *x, int *y, int *w, int *h, const char **out_lbl);
+int  ws_ui_kb_row_len(int row);
 
 #ifdef __cplusplus
 }

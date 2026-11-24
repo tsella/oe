@@ -8,13 +8,14 @@
 #include "ws_gfx.h"
 #include "ws_cst9217_fsm.h"
 #include "ws_i2c_bus.h"
+#include "ws_qmi8658.h"
 #include "ws_wifi.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Live system telemetry passed into every demo frame (used by LCARS HUD, Voyager, etc.)
+// Live system telemetry passed into every demo frame (used by LCARS HUD, Voyager, IMU demos, etc.)
 typedef struct {
     int64_t          now_us;
     float            dt_s;
@@ -23,6 +24,7 @@ typedef struct {
     uint32_t         slow_frames;
     ws_pmic_status_t pmic;
     ws_wifi_status_t wifi;
+    ws_imu_sample_t  imu;
     int              demo_index;
     int              demo_count;
 } demo_sys_ctx_t;

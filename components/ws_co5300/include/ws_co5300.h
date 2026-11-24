@@ -25,6 +25,11 @@ uint32_t ws_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int 
 // Push full visible round screen via 16 circular chord bands (~10.35 ms @ 80 MHz).
 uint32_t ws_co5300_push_circle_full(const uint16_t *fb_be);
 
+// Zero-PSRAM stripe-streamed callback: synthesizes each circular band directly into
+// Internal SRAM ping-pong DMA buffers while the previous band transmits over QSPI (~10.4 ms)!
+typedef void (*ws_co5300_stream_cb_t)(uint16_t *dst_be, int x0, int y0, int w, int h, void *user_ctx);
+uint32_t ws_co5300_push_circle_stream(ws_co5300_stream_cb_t cb, void *user_ctx);
+
 // Zero-copy horizontal swipe composite (~10.35 ms @ 80 MHz).
 uint32_t ws_co5300_push_circle_swipe(const uint16_t *screen_l_be,
                                      const uint16_t *screen_r_be,

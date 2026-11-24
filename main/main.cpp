@@ -12,6 +12,7 @@
 #include "ws_i2c_bus.h"
 #include "ws_co5300.h"
 #include "ws_cst9217.h"
+#include "ws_qmi8658.h"
 #include "ws_gfx.h"
 #include "ws_es8311.h"
 #include "ws_wifi.h"
@@ -105,6 +106,8 @@ extern "C" void app_main(void) {
 
     ws_cst9217_info_t tp_info = {};
     ESP_ERROR_CHECK(ws_cst9217_init(binfo.tp_rst_gpio, &tp_info));
+    bool imu_ok = false;
+    ws_qmi8658_init(&imu_ok);
     ESP_ERROR_CHECK(ws_es8311_init(72));
 
     ws_wifi_init_cfg_t wcfg = {};
@@ -128,19 +131,21 @@ extern "C" void app_main(void) {
     sys.demo_count = WS_DEMO_COUNT;
     ws_pmic_read_status(&sys.pmic);
     ws_wifi_get_status(&sys.wifi);
+    ws_qmi8658_read(&sys.imu);
 
-    // Enter Demo 0 (Dithered Bayer Globe)
+    // Boot directly onto Demo 9 (ws-ui-kit) or Demo 0? Start on Demo 0 (Bayer Globe)
     if (g_demos[0]->on_enter) g_demos[0]->on_enter(&s_fb_cur, &sys);
     ws_touch_sample_t init_tp = {};
     g_demos[0]->step_and_render(&s_fb_cur, &init_tp, false, &sys);
     int rects = 0;
     ws_gfx_flush(&s_fb_cur, &rects);
 
-    ESP_LOGI(TAG, "ws-optimi Uncommon Web Gallery ready: %d demos @ 80 MHz QSPI (serial cmds: n/p/0-7/b)",
-             WS_DEMO_COUNT);
+    ESP_LOGI(TAG, "ws-optimi Gallery ready: %d demos @ 80 MHz QSPI (IMU=%s, cmds: n/p/0-9/a/c/b)",
+             WS_DEMO_COUNT, sys.imu.present ? "QMI8658" : "none");
 
     int64_t prev_us      = esp_timer_get_time();
     int64_t last_pmic_us = prev_us;
+    int64_t last_imu_us  = prev_us;
     int64_t last_log_us  = prev_us;
 
     while (true) {
@@ -152,15 +157,19 @@ extern "C" void app_main(void) {
         prev_us = f_start;
         sys.demo_index = s_cur_idx;
 
-        // 1. Optional non-blocking USB-Serial control (n=next, p=prev, 0-7=jump, b=8-demo benchmark)
+        // 1. Optional non-blocking USB-Serial control (n=next, p=prev, 0-9/a/c=jump, b=12-demo benchmark)
         int cmd = poll_serial_cmd();
         if (cmd == 'n' || cmd == 'N') {
             start_transition(s_cur_idx + 1, +1, &sys);
         } else if (cmd == 'p' || cmd == 'P') {
             start_transition(s_cur_idx - 1, -1, &sys);
-        } else if (cmd >= '0' && cmd < '0' + WS_DEMO_COUNT) {
+        } else if (cmd >= '0' && cmd <= '9' && (cmd - '0') < WS_DEMO_COUNT) {
             int idx = cmd - '0';
             start_transition(idx, (idx >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'a' || cmd == 'A') && 10 < WS_DEMO_COUNT) {
+            start_transition(10, (10 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'c' || cmd == 'C') && 11 < WS_DEMO_COUNT) {
+            start_transition(11, (11 >= s_cur_idx) ? +1 : -1, &sys);
         } else if (cmd == 'b' || cmd == 'B') {
             memset(s_bench_perf, 0, sizeof(s_bench_perf));
             memset(&s_swipe_perf, 0, sizeof(s_swipe_perf));
@@ -168,7 +177,7 @@ extern "C" void app_main(void) {
             s_bench_stage    = 0;
             s_bench_stage_t0 = f_start;
             if (s_cur_idx != 0) start_transition(0, +1, &sys);
-            ESP_LOGI(TAG, "[BENCH] Starting automated 8-demo 60 FPS sweep...");
+            ESP_LOGI(TAG, "[BENCH] Starting automated %d-demo 60 FPS sweep...", WS_DEMO_COUNT);
         }
 
         // 2. Physical hardware buttons
@@ -181,12 +190,16 @@ extern "C" void app_main(void) {
             }
         }
 
-        // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz)
+        // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz) + 50 Hz QMI8658 IMU burst read (~340 us)
         if (f_start - last_pmic_us >= 1000000LL) {
             last_pmic_us = f_start;
             ws_pmic_read_status(&sys.pmic);
             ws_wifi_poll_power_and_rssi(sys.pmic.usb_plugged || sys.pmic.charging);
             ws_wifi_get_status(&sys.wifi);
+        }
+        if (f_start - last_imu_us >= 20000LL) {
+            last_imu_us = f_start;
+            ws_qmi8658_read(&sys.imu);
         }
 
         // 4. Touch poll (0 I2C traffic when untouched)
@@ -217,7 +230,7 @@ extern "C" void app_main(void) {
                 start_transition(s_bench_stage, +1, &sys);
             } else {
                 s_bench_active = false;
-                ESP_LOGI(TAG, "=== [BENCH_SUMMARY] 8-Demo Hardware Benchmark ===");
+                ESP_LOGI(TAG, "=== [BENCH_SUMMARY] %d-Demo Hardware Benchmark ===", WS_DEMO_COUNT);
                 for (int i = 0; i < WS_DEMO_COUNT; i++) {
                     const perf_bucket_t &b = s_bench_perf[i];
                     float avg = b.frames ? (float)(b.sum_ms / b.frames) : 0.0f;

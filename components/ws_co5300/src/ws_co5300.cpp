@@ -357,6 +357,22 @@ uint32_t ws_co5300_push_circle_full(const uint16_t *fb_be) {
     return push_bands_generic(fill, (void *)fb_be);
 }
 
+uint32_t ws_co5300_push_circle_stream(ws_co5300_stream_cb_t cb, void *user_ctx) {
+    if (!cb) return 0;
+    struct stream_arg_t {
+        ws_co5300_stream_cb_t cb;
+        void *user_ctx;
+    } a = { cb, user_ctx };
+
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
+        const stream_arg_t *sa = (const stream_arg_t *)varg;
+        int w = bd->x1 - bd->x0 + 1;
+        int h = bd->y1 - bd->y0 + 1;
+        sa->cb(dst, bd->x0, bd->y0, w, h, sa->user_ctx);
+    };
+    return push_bands_generic(fill, &a);
+}
+
 uint32_t ws_co5300_push_circle_swipe(const uint16_t *screen_l_be, const uint16_t *screen_r_be,
                                      int scroll_px, int bottom_bar_y, const uint16_t *overlay_bar_be) {
     if (!screen_l_be || !screen_r_be) return 0;
