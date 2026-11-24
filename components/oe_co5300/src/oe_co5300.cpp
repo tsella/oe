@@ -31,6 +31,24 @@ static spi_device_handle_t s_spi        = NULL;
 static uint16_t           *s_dma_buf[2] = { NULL, NULL };
 static int                 s_actual_hz  = 0;
 static bool                s_idle_mode  = false;
+static uint16_t           *s_capture_fb = NULL;  // Optional stream tee target (P2-4)
+
+// Copy a synthesized stream chunk (w x h at x0,y0) into the capture surface (if armed).
+static inline void capture_chunk(const uint16_t *src, int x0, int y0, int w, int h) {
+    uint16_t *fb = s_capture_fb;
+    if (!fb) return;
+    for (int r = 0; r < h; r++) {
+        memcpy(&fb[(size_t)(y0 + r) * OE_DISP_W + x0], src + (size_t)r * w, (size_t)w * sizeof(uint16_t));
+    }
+}
+
+void oe_co5300_set_stream_capture(uint16_t *fb_be) {
+    s_capture_fb = fb_be;
+}
+
+bool oe_co5300_stream_capture_armed(void) {
+    return s_capture_fb != NULL;
+}
 
 struct circle_band_t { int y0, y1, x0, x1; };
 static constexpr int NUM_CIRCLE_BANDS = 16;
@@ -361,6 +379,7 @@ static bool IRAM_ATTR rect_stream_queue_cb(int cur_buf, int chunk_idx, bool firs
     if (chunk_rows > c->rows_per_chunk) chunk_rows = c->rows_per_chunk;
 
     c->cb(s_dma_buf[cur_buf], c->r.x0, c->r.y0 + row, c->r.w, chunk_rows, c->user_ctx);
+    capture_chunk(s_dma_buf[cur_buf], c->r.x0, c->r.y0 + row, c->r.w, chunk_rows);
 
     spi_transaction_ext_t *t = &c->tx[cur_buf];
     memset(t, 0, sizeof(*t));
@@ -498,6 +517,7 @@ uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx) 
         int w = bd->x1 - bd->x0 + 1;
         int h = bd->y1 - bd->y0 + 1;
         sa->cb(dst, bd->x0, bd->y0, w, h, sa->user_ctx);
+        capture_chunk(dst, bd->x0, bd->y0, w, h);
     };
     return push_bands_generic(fill, &a);
 }

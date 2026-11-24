@@ -135,6 +135,11 @@ static inline void demo_disc_be(uint16_t *fb, int cx, int cy, int r, uint16_t c_
     }
 }
 
+// Code Review P2-4: ONE lazily allocated 466x466 PSRAM chrome overlay shared by every stream
+// demo that composites pre-drawn chrome (only the active demo uses it; on_enter() redraws it).
+// Replaces per-demo 434 KB copies. Returns NULL if PSRAM allocation failed.
+oe_gfx_surface_t *demo_shared_chrome(void);
+
 // Compact translucent-style top header & bottom carousel indicator pill (drawn in < 0.25 ms)
 void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
                       const char *badge_override);

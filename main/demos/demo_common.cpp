@@ -73,6 +73,12 @@ void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int coun
     }
 }
 
+oe_gfx_surface_t *demo_shared_chrome(void) {
+    static oe_gfx_surface_t s_shared = {};
+    if (!s_shared.px && !oe_gfx_surface_alloc(&s_shared)) return NULL;
+    return &s_shared;
+}
+
 bool demo_hit_prev_btn(int x, int y) {
     return (y >= 402 && y <= 462 && x >= 112 && x <= 188);
 }

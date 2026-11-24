@@ -97,9 +97,22 @@ static inline void perf_record(perf_bucket_t *b, float ms) {
     if (ms > 16.0f) b->slow_frames++;
 }
 
+// Render one frame of the current demo into s_fb_cur, teeing any streamed chunks into it.
+static void capture_live_frame(const demo_sys_ctx_t *sys) {
+    oe_touch_sample_t empty_tp = {};
+    oe_co5300_set_stream_capture(s_fb_cur.px);
+    g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &empty_tp, false, sys);
+    oe_co5300_set_stream_capture(NULL);
+}
+
 static void start_transition(int target_idx, int dir, const demo_sys_ctx_t *sys) {
     target_idx = ((target_idx % OE_DEMO_COUNT) + OE_DEMO_COUNT) % OE_DEMO_COUNT;
     if (target_idx == s_cur_idx || s_sliding) return;
+
+    // Code Review P2-4: re-render the outgoing demo once with the stream tee armed so the swipe
+    // slides out the exact live frame (stream demos never write their frames to PSRAM).
+    // Transition prep is outside the measured frame budget (slide clock starts after prep).
+    capture_live_frame(sys);
 
     // Exit current demo cleanly (e.g., guaranteed pop-free ES8311 mute on Demo 8)
     if (g_demos[s_cur_idx]->on_exit) {
@@ -288,6 +301,9 @@ extern "C" void app_main(void) {
         uint32_t frame_budget_us = 16000;
         bool woke = oe_power_tick(sys.pmic.usb_plugged, g_demos[s_cur_idx]->needs_imu, &frame_budget_us);
         if (woke) {
+            // P2-4: refresh s_fb_cur with a live frame first, so waking never flashes a stale
+            // on_enter() snapshot from a stream demo
+            capture_live_frame(&sys);
             oe_co5300_push_circle_full(s_fb_cur.px);
             oe_gfx_clear_dirty(&s_fb_cur);
         }

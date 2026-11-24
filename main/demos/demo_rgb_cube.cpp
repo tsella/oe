@@ -437,7 +437,8 @@ static bool cube_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
 
     cube_stream_ctx_t ctx = { s->px };
     const cube_frame_t *f = &s_frame;
-    if (s_full_push || f->x_min > f->x_max) {
+    // A capture tee (swipe-out / wake) needs every pixel of the frame, not just the cube box
+    if (s_full_push || f->x_min > f->x_max || oe_co5300_stream_capture_armed()) {
         // Mode switch / first frame: re-stream the whole circle including chrome rows
         oe_co5300_push_circle_stream(cube_fill_band, &ctx);
         s_full_push = false;

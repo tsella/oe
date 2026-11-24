@@ -52,7 +52,7 @@ typedef struct {
 } burst_dot_t;
 
 static burst_dot_t     *s_burst_dots = NULL; // 162 KB in PSRAM (only read in Mode 1)
-static oe_gfx_surface_t s_chrome_surf = {};  // Clean pre-drawn chrome overlay (0 runtime clears!)
+static oe_gfx_surface_t *s_chrome = NULL; // Shared overlay (demo_shared_chrome), P2-4
 
 static bool         s_inited       = false;
 static bool         s_first_frame  = false;
@@ -446,10 +446,10 @@ static void render_to_surface(oe_gfx_surface_t *s, const uint16_t *chrome_fb) {
 }
 
 static void update_chrome_overlay(const demo_sys_ctx_t *sys) {
-    if (!s_chrome_surf.px) return;
-    memset(&s_chrome_surf.px[0], 0, 64 * OE_DISP_W * sizeof(uint16_t));
-    memset(&s_chrome_surf.px[417 * OE_DISP_W], 0, (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
-    demo_draw_chrome(&s_chrome_surf, &g_demo_dot_cube, sys->demo_index, sys->demo_count, k_mode_names[s_mode]);
+    if (!s_chrome || !s_chrome->px) return;
+    memset(&s_chrome->px[0], 0, 64 * OE_DISP_W * sizeof(uint16_t));
+    memset(&s_chrome->px[417 * OE_DISP_W], 0, (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
+    demo_draw_chrome(s_chrome, &g_demo_dot_cube, sys->demo_index, sys->demo_count, k_mode_names[s_mode]);
     s_chrome_dirty = false;
 }
 
@@ -462,7 +462,7 @@ static void dotcube_init(void) {
     s_bg_be      = oe_rgb565_be(0, 47, 95); // #002F5F deep royal navy
     s_burst_dots = (burst_dot_t *)heap_caps_malloc(TOTAL_DOTS * sizeof(burst_dot_t), MALLOC_CAP_SPIRAM);
     build_burst_dots();
-    oe_gfx_surface_alloc(&s_chrome_surf);
+    s_chrome = demo_shared_chrome();
 }
 
 static void dotcube_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
@@ -476,7 +476,7 @@ static void dotcube_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     float u = fmodf(s_time, period) / period;
     if (s_mode == 0) project_infinite_zoom(u);
     else             project_burst_sphere(u);
-    render_to_surface(s, s_chrome_surf.px);
+    render_to_surface(s, (s_chrome ? s_chrome->px : NULL));
     oe_gfx_mark_full(s);
     s_first_frame = true;
 }
@@ -511,7 +511,7 @@ static bool dotcube_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
         update_chrome_overlay(sys);
     }
 
-    dotcube_stream_ctx_t ctx = { s_chrome_surf.px };
+    dotcube_stream_ctx_t ctx = { (s_chrome ? s_chrome->px : NULL) };
     oe_co5300_push_circle_stream(dotcube_fill_band, &ctx);
     oe_gfx_clear_dirty(s);
     return true;

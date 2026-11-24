@@ -758,16 +758,16 @@ static void render_to_surface(oe_gfx_surface_t *s, const sota_stream_ctx_t *ctx)
     }
 }
 
-static oe_gfx_surface_t s_chrome_surf = {};
+static oe_gfx_surface_t *s_chrome = NULL; // Shared overlay (demo_shared_chrome), P2-4
 
 static void update_chrome_overlay(const demo_sys_ctx_t *sys) {
-    if (!s_chrome_surf.px) return;
-    oe_simd_zero_bytes(&s_chrome_surf.px[0], 64 * OE_DISP_W * sizeof(uint16_t));
-    oe_simd_zero_bytes(&s_chrome_surf.px[417 * OE_DISP_W], (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
+    if (!s_chrome || !s_chrome->px) return;
+    oe_simd_zero_bytes(&s_chrome->px[0], 64 * OE_DISP_W * sizeof(uint16_t));
+    oe_simd_zero_bytes(&s_chrome->px[417 * OE_DISP_W], (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
     char badge[40];
     snprintf(badge, sizeof(badge), "%s | %s", s_pals[s_pal_idx].name,
              s_audio_on.load(std::memory_order_relaxed) ? "MUSIC ON" : "MUTED");
-    demo_draw_chrome(&s_chrome_surf, &g_demo_spaceballs, sys->demo_index, sys->demo_count, badge);
+    demo_draw_chrome(s_chrome, &g_demo_spaceballs, sys->demo_index, sys->demo_count, badge);
     s_chrome_dirty = false;
 }
 
@@ -784,7 +784,7 @@ static void sota_init(void) {
         s_div32[i] = (uint8_t)((d > 14) ? 14 : d);
     }
     s_pose_ring = (sota_pose_t *)heap_caps_calloc(POSE_HIST, sizeof(sota_pose_t), MALLOC_CAP_SPIRAM);
-    oe_gfx_surface_alloc(&s_chrome_surf);
+    s_chrome = demo_shared_chrome();
 }
 
 static void sota_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
@@ -818,7 +818,7 @@ static void sota_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
 
     update_chrome_overlay(sys);
     sota_stream_ctx_t ctx;
-    build_stream_ctx(&ctx, s_chrome_surf.px);
+    build_stream_ctx(&ctx, (s_chrome ? s_chrome->px : NULL));
     render_to_surface(s, &ctx);
     oe_gfx_mark_full(s);
     s_first_frame = true;
@@ -873,7 +873,7 @@ static bool sota_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     }
 
     sota_stream_ctx_t ctx;
-    build_stream_ctx(&ctx, s_chrome_surf.px);
+    build_stream_ctx(&ctx, (s_chrome ? s_chrome->px : NULL));
     oe_co5300_push_circle_stream(sota_fill_band, &ctx);
     oe_gfx_clear_dirty(s);
     return true;
