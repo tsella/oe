@@ -121,9 +121,9 @@ Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency 
 
 ---
 
-## 17-Demo Interactive Gallery & Provenance (By Category)
+## 18-Demo Interactive Gallery & Provenance (By Category)
 
-All 17 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel arrows, `PWR` button, or USB-Serial keys `0`–`9`, `a`, `c`–`h`). Every demo is a clean-room bare-metal C++20 implementation — below is each demo's silicon timing and creative provenance:
+All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel arrows, `PWR` button, or USB-Serial keys `0`–`9`, `a`, `c`–`h`, `j`). Every demo is a clean-room bare-metal C++20 implementation — below is each demo's silicon timing and creative provenance:
 
 ### 🕹️ Demoscene & Retro Animation Tributes
 | # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
@@ -142,6 +142,7 @@ All 17 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 ### 🧭 6-Axis IMU, 3D & Real-Time Physics
 | # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
+| **18** | `rgb-cube` | `j` | **`10.76 / 13.78 ms`** | Original: the RGB565 color space rendered as a spinning cube whose white corner is carved back and forth, exposing the interior so all **65,536** panel colors stream to the AMOLED each sweep (live distinct-color census badge). Affine per-face color raster, painter's order without a z-buffer, bounding-box `push_rect_stream`. Tap/`BOOT`: SWEEP ↔ SOLID tumble. |
 | **12** | `3d-imu-engine` | `c` | **`4.47 / 5.38 ms`** | Inspired by Atari ST / Amiga flat & Bayer-halftone 3D polyhedra, rect-streamed with 6-axis QMI8658 tilt/gyro. |
 | **4** | `verlet-spider-web` | `3` | **`6.27 / 6.76 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` / Thomas Jakobsen Verlet constraints). |
 | **11** | `smoke-imu` | `a` | **`7.84 / 8.32 ms`** | Inspired by Jos Stam's *Real-Time Fluid Dynamics for Games* (2003), ported to `44×44` Internal-SRAM Q8.8 with 360° IMU gravity. |
@@ -167,14 +168,14 @@ All 17 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 # 1. Verify all 36 host state-machine, oe_ui, oe_lvgl_compat, shader, power & SIMD tests (< 1 s)
 ./tests/run_tests.sh
 
-# 2. Build & flash the 17-demo 60 FPS showcase to your Waveshare 1.75 / 1.75C
+# 2. Build & flash the 18-demo 60 FPS showcase to your Waveshare 1.75 / 1.75C
 source ~/esp/esp-idf/export.sh
 idf.py set-target esp32s3
 idf.py -p /dev/cu.usbmodem* build flash monitor
 ```
 
 **Live USB-Serial Commands (while `monitor` is open)**:
-* `b` — Run the automated **17-demo 60 FPS hardware benchmark** right on your board
+* `b` — Run the automated **18-demo 60 FPS hardware benchmark** right on your board
 * `g` / `h` — Jump straight to **Spaceballs *State of the Art*** (with live rave synth) or **Dot-Cube 3D**
 * `n` / `p` / `0`–`9` / `a` / `c`–`h` — Navigate demos | `s` — Cycle Battery Saver profile | `m` — Power/battery telemetry | `i` — Live IMU axes
 

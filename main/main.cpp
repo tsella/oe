@@ -185,6 +185,8 @@ extern "C" void app_main(void) {
             start_transition(15, (15 >= s_cur_idx) ? +1 : -1, &sys);
         } else if ((cmd == 'h' || cmd == 'H') && 16 < OE_DEMO_COUNT) {
             start_transition(16, (16 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'j' || cmd == 'J') && 17 < OE_DEMO_COUNT) {
+            start_transition(17, (17 >= s_cur_idx) ? +1 : -1, &sys);
         } else if (cmd == 's' || cmd == 'S') {
             oe_pwr_profile_t nxt = (oe_pwr_profile_t)(((int)oe_power_get_profile() + 1) % 3);
             oe_power_set_profile(nxt);

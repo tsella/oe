@@ -34,7 +34,7 @@ ws-optimi/
 │   ├── oe_shader/      # IRAM zero-PSRAM stripe-streamed 466x466 fragment shader engine + fixed-point LUTs + IQ cosine palettes
 │   ├── oe_es8311/      # Direct I2S_NUM_0 (MCLK=GPIO16/42) + ES8311 DAC + pop-free PA FSM + Core 0 real-time audio synth stream
 │   └── oe_wifi/        # Hardened WPA2-PSK (no-PMF) STA, SNTP->RTC, 6h sleep, CAS-guarded scan/roam, exponential backoff
-├── main/               # 17-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, & automated serial benchmark ('b')
+├── main/               # 18-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, & automated serial benchmark ('b')
 ├── tests/              # 47-test C++20 host regression suite (T01..T47, OE_SANITIZE=1 for ASan/UBSan) + algorithmic micro-benchmarks
 ├── tools/              # Font generator (4-bit AA), dark-mode benchmark chart generator, & serial screencap client
 └── docs/               # Benchmark report, roadmap, state machine audit, porting guides, and hardware manuals

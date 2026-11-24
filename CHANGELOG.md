@@ -5,6 +5,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Added
+* **Demo 18 `rgb-cube` — RGB565 Palette Cube**: a spinning RGB color-space cube whose white corner is carved back and forth. Every one of the panel's 65,536 colors streams to the AMOLED each sweep, with a live distinct-color census badge. It uses an affine per-face fixed-point raster, painter's order without a z-buffer, and bounding-box `push_rect_stream` (`10.76 ms` avg / `13.78 ms` max, `0` slow frames in the `b` sweep). Serial key `j`.
+
+---
+
 ## [0.2.0] — Multi-Language RTL Text & Code Review Hardening (2026-11-24)
 
 ### Added

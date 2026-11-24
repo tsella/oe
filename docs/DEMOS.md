@@ -79,3 +79,13 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 1. **PSRAM Clear Bandwidth Wall**: Clearing the full circular 466×466 PSRAM framebuffer (`365 KB`) every frame costs `~7.5 ms` of cache write-back traffic—putting `7.5 ms + 10.4 ms QSPI = 17.9 ms` over the 16 ms budget before drawing a single pixel. Eliminating PSRAM clears via **zero-PSRAM ping-pong DMA streaming (`oe_co5300_push_rect_stream` / `push_circle_stream`)** and **differential cell updates** cut frame times by **2×–9×** across all demos (`19–33 ms` → `0.57–6.95 ms`).
 2. **CST9217 Idle-Poll Non-`0xAB` Frame**: When untouched, `REG_TP_DATA (0xD000)` returns `ESP_OK` with `data[6] == 0x00` (no pending event). Only `err != ESP_OK` is a genuine I²C NACK fault toward the 5-error ESD reset threshold (`INV-T3`).
 
+---
+
+## 5. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
+
+* **Idea**: The RGB565 color space is a cube (`R` 5 bit × `G` 6 bit × `B` 5 bit), so the demo shows it as one. Object point `(x, y, z) ∈ [0,1]³` maps to exactly one panel color (`R = ⌊32x⌋`, `G = ⌊64y⌋`, `B = ⌊32z⌋`, no dithering), so each face is a 32 × 64 grid of distinct native colors.
+* **SWEEP mode** (default): the white `(1,1,1)` corner is cut back to depth `d`, and `d` sweeps `1 → 0 → 1` (7 s each way). The three exposed cavity faces lie on the planes `R = d`, `G = d`, `B = d`, so every color appears when `d = min(R, G, B)`. The cube spins about its white–black diagonal, which faces the viewer, so the cavity stays visible. The subtitle shows a live census from a 64 Kbit "seen" bitmap (8 KB in the shared SRAM arena) of the distinct colors actually streamed. It reaches `65,536 / 65,536` on every sweep (verified on the host harness) and resets at each sweep.
+* **SOLID mode** (tap / `BOOT`): the uncut cube tumbles freely on all axes and shows its six gradient faces. Dragging adds tilt, which springs back.
+* **Rendering**: with orthographic projection, color is an affine function of screen `(x, y)` on each planar face, so each face rasterizes with three 16.16 fixed-point adds per pixel plus a clamp-free fast path. Painter's order needs no z-buffer: cavity faces draw first, then the front-facing outer faces, which a convex hull never occludes. Bands are generated in IRAM straight into the SRAM ping-pong DMA buffers through `oe_co5300_push_rect_stream`. Only the cube's bounding box, unioned with the previous frame's box, is streamed. The static chrome is never re-sent, and the census badge strip gets its own small push at ≤ 8 Hz.
+* **Silicon**: `10.76 ms` avg / `13.78 ms` max in the `b` sweep, and `~11.4 ms` avg over 3,000 steady-state frames.
+

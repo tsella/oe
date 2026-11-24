@@ -24,6 +24,7 @@ const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
     &g_demo_shader_voronoi,
     &g_demo_spaceballs,
     &g_demo_dot_cube,
+    &g_demo_rgb_cube,
 };
 
 void demo_helpers_init(void) {
