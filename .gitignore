@@ -18,3 +18,4 @@ managed_components/
 __pycache__/
 *.pyc
 .venv/
+!docs/benchmarks/charts/*.png
