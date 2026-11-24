@@ -1,71 +1,189 @@
-# ws-optimi (`optimi_embedded` / `oe_*`)
+<div align="center">
 
-**Ultra-optimized bare-metal ESP-IDF v5.5+ 60 FPS driver SDK, retained-mode UI library, and stripe-streamed shader engine for the Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C.**
+# ⚡ `optimi_embedded` (`oe_*`)
 
-Zero LVGL. Zero `Arduino_GFX`. Zero Waveshare BSP. Every `oe_*` driver is written directly against ESP-IDF hardware peripherals (`spi_master`, `i2c_master`, `i2s_std`, `esp_wifi`, `esp_pm`, `esp_sleep`), tuned for `< 16.00 ms` deterministic 60 FPS rendering (**`1,743 / 1,743` live silicon frames `< 16.00 ms`, `0` slow frames across 17 demos + swipes, `7.79 ms` active mean, 10 of 17 demos `< 8 ms`**), PIE 128-bit SIMD, IRAM hot kernels, `240↔80 MHz` DFS + IRQ-driven 0-frame idle, and **36/36 passing host regression tests**.
+### **Locked 60 FPS Bare-Metal Graphics, Shaders, Audio & Drop-In LVGL Replacement for ESP32-S3 Round AMOLED**
 
-## Measured Hardware Performance (ESP32-S3R8 @ 240 MHz Active / 80 MHz Idle DFS, 80 MHz QSPI)
+*Turn a `466×466` QSPI smartwatch display into a **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouse — with **zero LVGL**, **zero Arduino_GFX**, and **zero Waveshare BSP**.*
 
-| Operation | Render + DMA Total (Avg / Max) | Notes |
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
+[![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
+[![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C743%2F1%2C743%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
+[![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
+[![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
+[![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
+[![Regression Tests](https://img.shields.io/badge/Host%20FSM%20Tests-36%2F36%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
+
+</div>
+
+---
+
+## Why Implementers Switch to `optimi_embedded`
+
+If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, you know the pain of the stock stack: **`40 MHz` QSPI** hard-caps full-screen pushes at **`24 ms` (~41 FPS)**, **LVGL + BSP** eats **`~495 KB` Flash** and **`48–75 KB` Internal DRAM**, touch polling blocks I²C every tick, PSRAM clears eat `7.5 ms` before you draw a single pixel, and the `-1.75C` MCLK pinout mismatch produces complete speaker silence.
+
+**`optimi_embedded` (`oe_*`) solves every one of those bottlenecks at the silicon level — and gives you a drop-in `#include "lvgl.h"` shim so existing UI code compiles untouched:**
+
+* 🚀 **2×–12× Faster Than Stock BSP + LVGL** — `80 MHz` QSPI + 16-band circular chord clipping (`10.43 ms` full-circle push/swipe) + **zero-PSRAM ping-pong DMA streaming** (`4.47 ms` 3D engine, `6.13 ms` Bayer globe, `11.09 ms` full-screen shaders).
+* ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 17 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
+* 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **`14×`** (`~380 KB` → **`27.2 KB` Flash, `0 B` Internal DRAM**), with 4 opt-in extensions (CSS style cascades, Grid layout, Multi-CB, Canvas/BMP/SVG).
+* 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
+* 🛡️ **Zero-Guesswork Hardware Reliability (`36/36` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
+
+<p align="center">
+  <img src="docs/benchmarks/charts/01_frame_latency_stock_vs_optimi.png" alt="Stock BSP + LVGL vs optimi_embedded Frame Latency" width="100%"/>
+</p>
+
+---
+
+## Real Silicon Proof (ESP32-S3R8 @ 240 MHz Active / 80 MHz Idle DFS, 80 MHz QSPI)
+
+Every number below was measured directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** via `esp_timer_get_time()` (`1 µs`) across **`1,743` consecutive rendered frames (`0` frames `> 16.00 ms`, `7.79 ms` active gallery mean)**:
+
+| Metric | Stock Waveshare BSP + LVGL v8.4 | **`optimi_embedded` (`oe_*`)** | Real Silicon Gain |
+| :--- | :---: | :---: | :---: |
+| **Static / Idle Screen** | `5–10 ms` wake/poll @ `240 MHz` | **`0.00 ms`** (`0` SPI, `10 Hz` IRQ @ **`80 MHz` DFS**) | **`-92%` wakeups, `3×` lower idle clock** |
+| **Rolling Odometer Digit** | `6.80 ms` | **`0.57 ms`** | **`11.9×` faster** |
+| **3D IMU Bayer Engine (`280×280`)** | `~28+ ms` | **`4.47 ms`** (`5.38 ms` max) | **`~6.3×` faster (`224 FPS` eq.)** |
+| **Dithered Bayer Globe (`320×320`)** | `~32+ ms` | **`6.13 ms`** (`7.04 ms` max) | **`~5.2×` faster (`163 FPS` eq.)** |
+| **Verlet Spider Web (`330×322`)** | `~26+ ms` | **`6.27 ms`** (`6.76 ms` max) | **`~4.1×` faster (`159 FPS` eq.)** |
+| **Full-Screen `466×466` Shaders** | `~45+ ms` | **`11.09–12.16 ms`** (zero-PSRAM stream) | **`~4×` faster (60 FPS locked)** |
+| **Full-Screen 2-Screen Swipe** | `36–38 ms` (`26 FPS`) | **`10.43 ms`** (`10.69 ms` max) | **`3.6×` faster (60 FPS locked)** |
+| **Active Touch I²C Latency** | `2.2–5.0 ms` (`vTaskDelay`) | **`0.35 ms`** (`0.00 ms` idle, `< 15 µs` IRQ) | **`~10×` faster** |
+| **Total SDK Flash / Static DRAM** | `~495 KB` / `~48–75 KB` | **`100.14 KB`** / **`3.08 KB`** (`0 B` UI) | **`4.9×` smaller Flash, `>15×` less DRAM** |
+
+<p align="center">
+  <img src="docs/benchmarks/charts/02_all_demos_60fps_budget.png" alt="All 17 Live Demos 60 FPS Hardware Benchmark" width="100%"/>
+</p>
+
+---
+
+## Port Your Existing LVGL Project in 2 Minutes
+
+Remove `lvgl` from `idf_component.yml`, add `oe_lvgl_compat` to `REQUIRES`, bind your context once, and **compile your existing LVGL v8/v9 screens untouched**:
+
+```cpp
+#include "lvgl.h" // Drops straight onto oe_ui (27.2 KB Flash, 0 B internal DRAM!)
+
+// 1. Bind once in app_main() (PSRAM UI context -> 0 B internal DMA SRAM!)
+oe_ui_ctx_t *ui = (oe_ui_ctx_t *)heap_caps_calloc(1, sizeof(oe_ui_ctx_t), MALLOC_CAP_SPIRAM);
+oe_ui_ctx_init(ui, OE_DISP_W, OE_DISP_H);
+oe_lvgl_bind_ctx(ui);
+lv_oe_set_dither(OE_UI_DITHER_BAYER4_GRAD); // Optional 1-line OLED Bayer dithering!
+
+// 2. Existing LVGL screen code compiles UNMODIFIED:
+lv_obj_t *scr = lv_obj_create(NULL);
+lv_obj_t *btn = lv_btn_create(scr);
+lv_obj_set_size(btn, 160, 48);
+lv_obj_align(btn, LV_ALIGN_CENTER, 0, 0);
+lv_obj_t *lbl = lv_label_create(btn);
+lv_label_set_text(lbl, "LAUNCH");
+lv_obj_center(lbl);
+lv_obj_add_event_cb(btn, on_launch_cb, LV_EVENT_CLICKED, NULL);
+lv_scr_load(scr);
+```
+
+Need **CSS `lv_style_t` cascades**, **`LV_LAYOUT_GRID`**, **4 simultaneous callbacks/widget**, or **Canvas / 24-bit BMP / SVG paths**? Toggle each independently via `idf.py menuconfig` (`0 B` when off, `+5.79 KB` Flash total when all 4 are on — see exact per-extension ELF byte table in [docs/LVGL_PORTING.md](docs/LVGL_PORTING.md)).
+
+---
+
+## Project Categories & Modular Architecture
+
+Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency on BSP/LVGL. Pick only what your firmware needs:
+
+### 🖥️ Display, 2D Graphics & PIE SIMD
+| Component | Exact Flash / DRAM | What You Get |
 | :--- | :---: | :--- |
-| Idle (`oe_ui` settled) | **`0.00 ms`** | **0 SPI bytes, `10 Hz` IRQ wake (`-92%`), `80 MHz` DFS** |
-| Rolling odometer digit (`numberflow-voyager`) | **`0.57 ms` / `1.47 ms`** | Dirty-rect mechanical roll |
-| 3D Bayer Engine (`3d-imu-engine`) | **`4.47 ms` / `5.38 ms`** | Zero-PSRAM `280×280` rect-stream + PIE SIMD (`2.15×` faster) |
-| Dithered Bayer Globe (`dithercn-bayer-globe`) | **`6.13 ms` / `7.04 ms`** | Zero-PSRAM `320×320` rect-stream + PIE SIMD (`2.24×` faster) |
-| Verlet Spider Web (`verlet-spider-web`) | **`6.27 ms` / `6.76 ms`** | Zero-PSRAM `330×322` rect-stream + PIE SIMD (`1.92×` faster) |
-| Turbulent Smoke 2D Fluid (`smoke-imu`) | **`7.84 ms` / `8.32 ms`** | `44×44` Q8.8 Internal-SRAM fluid + 360° QMI8658 gravity |
-| Full-screen 16-band circle push / swipe (`oe_co5300`) | **`10.43 ms` / `10.69 ms`** | Zero-copy 2-screen horizontal composite |
-| Full-screen `466×466` Shaders (`oe_shader`: Tunnel, Metaballs, Plasma, Voronoi) | **`11.09–12.16 ms`** | Zero-PSRAM IRAM circle-streamed ping-pong DMA |
-| 3D Dot-Cube Infinite Zoom & Burst (`dot-cube-zoom`) | **`12.54 ms` / `13.94 ms`** | 4,056-dot shared L1-SRAM strip-bucketed streaming |
-| Spaceballs Silhouette Trails + Amiga Synth (`spaceballs-sota`) | **`13.05 ms` / `14.56 ms`** | **Native `466×466` smooth vector poses** + 134 BPM 4-ch ES8311 synth |
-| Total `oe_*` SDK Footprint (10 libraries, 15 widgets, 8 fonts) | **`100.14 KB` Flash** | **`3.08 KB` static DRAM** (`4.9×` smaller than Stock BSP + LVGL) |
+| **`oe_co5300`** | `4.48 KB` / `281 B` | `80 MHz` QSPI ping-pong DMA, `push_circle_stream` & `push_rect_stream` (zero-PSRAM), zero-copy swipe/vslide, `+6` X-gap & 2 px alignment guard, `0x39 IDMON` AOD & `0x30 PTLAR` partial rows. |
+| **`oe_gfx`** | `51.47 KB` / `0 B` | Xtensa PIE 128-bit SIMD spans (`oe_gfx_simd.h`), IRAM-pinned zero-`sqrtf` AA arcs/rings/rounded rects, transitive dirty-rect merger (`0` overlapping pushes), **8 bundled 4-bit AA fonts** (`40.5 KB` `.rodata`), rolling odometer digits. |
 
-## Demo Gallery & Provenance (Inspirations)
+### 🎛️ Retained-Mode UI & Drop-In LVGL Porting
+| Component | Exact Flash / DRAM | What You Get |
+| :--- | :---: | :--- |
+| **`oe_ui`** | `27.17 KB` / `0 B` | **15 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, 0-frame idle. |
+| **`oe_lvgl_compat`** | `1.21 KB` / `772 B` *(+`5.79 KB` w/ all 4 ext)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 4 Kconfig opt-in extensions: `lv_style_t` CSS cascades, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths. |
 
-All 17 interactive demos are clean-room bare-metal C++20 implementations written specifically for the round `466×466` CO5300 AMOLED. Below is the provenance and creative inspiration for each demo:
+### 🌈 Procedural Shaders & Real-Time Audio
+| Component | Exact Flash / DRAM | What You Get |
+| :--- | :---: | :--- |
+| **`oe_shader`** | `1.51 KB` / `1.54 KB` | Zero-PSRAM IRAM stripe-streamed `466×466` fragment shader engine (`~11 ms` @ 60 FPS), L1 fixed-point trig/dist/atan2/`1/r²` LUTs, Inigo Quilez cosine palette packer. |
+| **`oe_es8311`** | `2.79 KB` / `44 B` | Direct `I2S_NUM_0` + ES8311 DAC + NS4150B PA pop-free FSM (`silence → mute → PA LOW`), Core 0 real-time `oe_es8311_stream_run()` synth engine, Westminster chime, mmap voice pack. |
 
-| # | Demo ID | Hardware Timing (Avg / Max) | Provenance & Inspiration |
-| :-: | :--- | :---: | :--- |
-| **1** | `dithercn-bayer-globe` | `6.13 / 7.04 ms` | Adapted from [Uncommon Web (`webdev.teknium.io`)](https://webdev.teknium.io): `dithercn` & *Paper Shaders* (Family 01), `Cobe` Fibonacci dot globe (Family 05), and `Globe.gl` orbital flight arcs (Family 10). |
-| **2** | `matrix-digital-rain` | `6.95 / 7.91 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 02 (*Text-mode & Braille*: `matrix-digital-rain` & `dotmax`), inspired by the classic *Matrix* phosphor rain. |
-| **3** | `numberflow-voyager` | `0.57 / 1.47 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 04 (`NumberFlow`) & Family 17 (mechanical `Odometer` / Solari split-flap displays), showing live Voyager 1 distance telemetry. |
-| **4** | `verlet-spider-web` | `6.27 / 6.76 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` spider-web mesh), based on Thomas Jakobsen's Verlet constraint relaxation physics. |
-| **5** | `sandspiel-falling-sand` | `2.30 / 3.25 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 23, inspired by Max Bittker's *Sandspiel* cellular-automaton falling-sand sandbox. |
-| **6** | `animejs-spring-ripple` | `4.10 / 7.28 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 14 (`anime.js` stagger-ripple & `motion` spring-mass fields). |
-| **7** | `lcars-arwes-hud` | `6.75 / 6.82 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 13 (`lcars-ops-console` & `Arwes` HUD), inspired by *Star Trek* LCARS consoles with live AXP2101 PMIC & Wi-Fi telemetry. |
-| **8** | `bytebeat-phosphor-scope` | `7.56 / 8.47 ms` | Adapted from [Uncommon Web](https://webdev.teknium.io) Families 08, 21 & 22 (*Elementary* live-patch oscilloscope & Viznut-era *Bytebeat* integer bit-math synthesis). |
-| **9** | `oe-ui-kit` | `0.00 ms` (idle) | Original `optimi_embedded` retained-mode UI showcase (15 widgets, QWERTY keyboard, live font switcher, Battery Saver profile control), inspired by LVGL widget galleries & classic ordered Bayer dithering. |
-| **10** | `plasma-imu` | `11.70 / 14.26 ms` | Inspired by 1990s Amiga/DOS demoscene trigonometric plasma shaders, ported to zero-PSRAM stripe DMA with QMI8658 tilt steering. |
-| **11** | `smoke-imu` | `7.84 / 8.32 ms` | Inspired by Jos Stam's *Real-Time Fluid Dynamics for Games* (2003) Eulerian Navier-Stokes solver, re-engineered in `44×44` Internal-SRAM Q8.8 fixed-point with 360° QMI8658 gravity. |
-| **12** | `3d-imu-engine` | `4.47 / 5.38 ms` | Inspired by classic Atari ST / Amiga flat-shaded & ordered-dither 3D demoscene polyhedra, driven by 6-axis QMI8658 tilt and gyro spin. |
-| **13** | `shader-tunnel` | `11.15 / 13.66 ms` | Inspired by classic demoscene 2D polar-LUT warp tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine color palettes. |
-| **14** | `shader-metaballs` | `11.09 / 13.63 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D signed-distance metaballs, using division-free `1/r²` LUTs. |
-| **15** | `shader-voronoi` | `12.16 / 14.79 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
-| **16** | `spaceballs-sota` | `13.05 / 14.56 ms` | Inspired by the landmark Amiga 500 demo ***State of the Art*** by **Spaceballs** (1992, 1st place at *The Party 1992*; original soundtrack *"Condom Corruption"* by **Travolta**) and Tom Sella's **RetroSilhouetteKit** (MIT) — recreating the dancing silhouette echo trails at native `466×466` smooth vector resolution, HEATWAVE / CYBER ICE / MONO ASH / ACID LIME beat-synced jump cuts, and a real-time 4-channel 134 BPM ProTracker-style ES8311 rave soundtrack. |
-| **17** | `dot-cube-zoom` | `12.54 / 13.94 ms` | Inspired by Tom Sella's **dot-cube** (MIT) and its original 3D dot-lattice optical-zoom source animation — includes **Infinite Zoom** (Mode 0: exponential 6-face dot-lattice zoom fusing into a Lambert-shaded magenta/mint cube and fracturing into an ice-white waffle grid) and **Burst Sphere** (Mode 1: deterministic `mulberry32(20261018)` 4-second seamless dot-sphere burst loop). |
-| — | `zero-copy-circle-swipe` | `10.43 / 10.69 ms` | Gallery horizontal swipe transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) Family 15). |
+### 🧭 Sensors, Connectivity & Wearable Power
+| Component | Exact Flash / DRAM | What You Get |
+| :--- | :---: | :--- |
+| **`oe_cst9217`** | `2.42 KB` / `159 B` | Hardware `GPIO 11` ISR wake (`vTaskNotifyGiveFromISR`, `< 15 µs`), `0` idle I²C traffic, `0.35 ms` active reads, 45 ms bus-contention hold, automatic 5-NACK ESD `TP_RST` recovery. |
+| **`oe_qmi8658`** | `1.11 KB` / `19 B` | Atomic 12-byte 6-axis Accel + Gyro burst (`< 350 µs`), verified `-1.75C` screen-axis mapping, `< 15 µA` standby gating. |
+| **`oe_power`** | `1.91 KB` / `64 B` | Kconfig + runtime **Performance / Balanced / Battery Saver** FSM, `240↔80 MHz` `esp_pm` DFS, CO5300 AOD dimming, on-demand IMU gating, USB-safe Light Sleep (`1.5–3 mA`). |
+| **`oe_wifi` + `oe_i2c_bus`** | `7.30 KB` / `1.01 KB` | Atomic 8-state Wi-Fi + SNTP + 6h sleep + auto-roam + exponential backoff; AXP2101 PMIC rails, `-1.75` vs `-1.75C` boot auto-detect, PCF85063 RTC, shared I²C mutex. |
 
-## Key Engineering Docs
+---
 
-* **[AGENTS.md](AGENTS.md)** — Master performance-engineering & hardware rules for engineers and AI agents.
-* **[docs/benchmarks/BENCHMARK_REPORT.md](docs/benchmarks/BENCHMARK_REPORT.md)** — Stock Waveshare BSP + LVGL vs. `optimi_embedded` (`oe_*`) benchmark report with 5 generated charts, exact 10-library ELF sizes, 17-demo silicon results, and micro-benchmarks.
-* **[docs/OE_UI.md](docs/OE_UI.md)** — `oe_ui` bare-metal LVGL-comparable UI/UX library (15 primitives, 4×4 Bayer dithering, live multi-family font switching, QWERTY keyboard, Flex layout, `27.2 KB` flash, `0 B` internal DRAM).
-* **[docs/LVGL_PORTING.md](docs/LVGL_PORTING.md)** — `oe_lvgl_compat` zero-overhead drop-in LVGL v8/v9 shim (`#include "lvgl.h"`) plus 4 opt-in modular extensions (CSS style cascades, Grid layout, multi-event callbacks, Canvas/BMP/SVG media) with exact measured ELF footprints.
-* **[docs/OE_SHADER.md](docs/OE_SHADER.md)** — `oe_shader` stripe-streamed fixed-point full-screen `466×466` fragment shader engine (`~11 ms` @ 60 FPS).
-* **[docs/STATE_MACHINES.md](docs/STATE_MACHINES.md)** — Explicit & implicit state machine audit (`SM-1`–`SM-9`), invariants, transition tables, and 34-test regression matrix (`T01`–`T34`).
-* **[docs/OPTIMIZATION_ROADMAP.md](docs/OPTIMIZATION_ROADMAP.md)** — Prioritized next-tier latency, SIMD, dual-core, and battery-life optimization candidates.
-* **[docs/DEMOS.md](docs/DEMOS.md)** — Evaluation of all 23 families (462 demos) from `webdev.teknium.io` and verified 60 FPS hardware demos.
-* **[docs/optimizations/README.md](docs/optimizations/README.md)** — Per-driver optimization deep dives (CO5300 QSPI DMA, CST9217 IRQ touch, 2D dirty-rect engine, direct ES8311 audio).
-* **[docs/hardware/](docs/hardware/)** — Complete Waveshare 1.75 / 1.75C pinouts, PMIC rails, audio, display, and engineering lessons log.
+## 17-Demo Interactive Gallery & Provenance (By Category)
 
-## Quick Start
+All 17 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel arrows, `PWR` button, or USB-Serial keys `0`–`9`, `a`, `c`–`h`). Every demo is a clean-room bare-metal C++20 implementation — below is each demo's silicon timing and creative provenance:
+
+### 🕹️ Demoscene & Retro Animation Tributes
+| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| :-: | :--- | :-: | :---: | :--- |
+| **16** | `spaceballs-sota` | `g` | `13.05 / 14.56 ms` | Inspired by **Spaceballs — *State of the Art*** (Amiga 500, 1992, 1st at *The Party 92*; *"Condom Corruption"* by **Travolta**) & Tom Sella's **RetroSilhouetteKit** (MIT). Native `466×466` smooth bitangent vector silhouettes, HEATWAVE / CYBER ICE / MONO ASH / ACID LIME jump cuts, and a live 4-ch 134 BPM ProTracker-style ES8311 synth. |
+| **17** | `dot-cube-zoom` | `h` | `12.54 / 13.94 ms` | Inspired by Tom Sella's **dot-cube** (MIT) & its 3D optical-zoom source animation. **Mode 0**: exponential 6-face dot-lattice zoom fusing into a Lambert-shaded magenta/mint cube & fracturing into an ice-white waffle grid. **Mode 1** (tap/`BOOT`): deterministic `mulberry32(20261018)` 4.0 s sphere burst loop. |
+| **10** | `plasma-imu` | `9` | `11.70 / 14.26 ms` | Inspired by 1990s Amiga/DOS demoscene trig plasma, streamed full-screen with QMI8658 tilt steering. |
+
+### 🌈 Zero-PSRAM `oe_shader` Procedural Shaders
+| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| :-: | :--- | :-: | :---: | :--- |
+| **13** | `shader-tunnel` | `d` | `11.15 / 13.66 ms` | Inspired by classic polar-LUT demoscene tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
+| **14** | `shader-metaballs` | `e` | `11.09 / 13.63 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D SDF metaballs (division-free `1/r²` LUT). |
+| **15** | `shader-voronoi` | `f` | `12.16 / 14.79 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
+
+### 🧭 6-Axis IMU, 3D & Real-Time Physics
+| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| :-: | :--- | :-: | :---: | :--- |
+| **12** | `3d-imu-engine` | `c` | **`4.47 / 5.38 ms`** | Inspired by Atari ST / Amiga flat & Bayer-halftone 3D polyhedra, rect-streamed with 6-axis QMI8658 tilt/gyro. |
+| **4** | `verlet-spider-web` | `3` | **`6.27 / 6.76 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` / Thomas Jakobsen Verlet constraints). |
+| **11** | `smoke-imu` | `a` | **`7.84 / 8.32 ms`** | Inspired by Jos Stam's *Real-Time Fluid Dynamics for Games* (2003), ported to `44×44` Internal-SRAM Q8.8 with 360° IMU gravity. |
+| **5** | `sandspiel-falling-sand` | `4` | **`2.30 / 3.25 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 23, inspired by Max Bittker's *Sandspiel* cellular automaton. |
+
+### 🌐 Uncommon Web (`webdev.teknium.io`) Creative Coding & UI Kit
+| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| :-: | :--- | :-: | :---: | :--- |
+| **1** | `dithercn-bayer-globe` | `0` | **`6.13 / 7.04 ms`** | [Uncommon Web](https://webdev.teknium.io): `dithercn` / *Paper Shaders* (F01), `Cobe` Fibonacci globe (F05) & `Globe.gl` arcs (F10). |
+| **2** | `matrix-digital-rain` | `1` | **`6.95 / 7.91 ms`** | [Uncommon Web](https://webdev.teknium.io) F02 (*Text-mode & Braille*: `matrix-digital-rain` & `dotmax`). |
+| **3** | `numberflow-voyager` | `2` | **`0.57 / 1.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F04 (`NumberFlow`) & F17 (mechanical `Odometer` / Solari split-flap). |
+| **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` spring fields). |
+| **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
+| **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
+| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** | Original `oe_ui` 15-widget showcase (QWERTY keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. |
+| — | `zero-copy-circle-swipe` | `< >` | **`10.43 / 10.69 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
+
+---
+
+## 60-Second Quick Start
 
 ```bash
-# 1. Run all 34 host-side state machine, oe_ui, oe_lvgl_compat (+ 4 ext), oe_shader & oe_power tests
+# 1. Verify all 36 host state-machine, oe_ui, oe_lvgl_compat, shader, power & SIMD tests (< 1 s)
 ./tests/run_tests.sh
 
-# 2. Build & flash 17-demo 60 FPS firmware (configure Battery Saver / LVGL ext flags via idf.py menuconfig)
+# 2. Build & flash the 17-demo 60 FPS showcase to your Waveshare 1.75 / 1.75C
 source ~/esp/esp-idf/export.sh
 idf.py set-target esp32s3
 idf.py -p /dev/cu.usbmodem* build flash monitor
 ```
+
+**Live USB-Serial Commands (while `monitor` is open)**:
+* `b` — Run the automated **17-demo 60 FPS hardware benchmark** right on your board
+* `g` / `h` — Jump straight to **Spaceballs *State of the Art*** (with live rave synth) or **Dot-Cube 3D**
+* `n` / `p` / `0`–`9` / `a` / `c`–`h` — Navigate demos | `s` — Cycle Battery Saver profile | `m` — Power/battery telemetry | `i` — Live IMU axes
+
+---
+
+## Deep-Dive Engineering Guides
+
+* 📊 **[Benchmark Report & Charts](docs/benchmarks/BENCHMARK_REPORT.md)** — Full stock vs. `oe_*` breakdown, exact ELF archive sizes, and 5 dark-mode charts.
+* 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
+* 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
+* 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
+* 🛡️ **[Formal State Machines (`SM-1`–`SM-9`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 36 regression tests (`T01`–`T36`).
+* 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
