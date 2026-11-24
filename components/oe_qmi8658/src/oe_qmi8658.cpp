@@ -126,8 +126,14 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     int16_t rgy = (int16_t)((uint16_t)raw[8]  | ((uint16_t)raw[9]  << 8));
     int16_t rgz = (int16_t)((uint16_t)raw[10] | ((uint16_t)raw[11] << 8));
 
-    float ax = (float)rax * ACCEL_SCALE_G;
-    float ay = (float)ray * ACCEL_SCALE_G;
+    // Waveshare ESP32-S3-Touch-AMOLED-1.75C PCB orientation (verified against official
+    // Waveshare 04_Immersive_block): QMI8658 X and Y axes are swapped relative to the
+    // 466x466 CO5300 display frame:
+    //   Screen +X (rightward tilt) = +raw_ay
+    //   Screen +Y (downward tilt)  = +raw_ax
+    //   Screen +Z (out of glass)   = +raw_az
+    float ax = (float)ray * ACCEL_SCALE_G;
+    float ay = (float)rax * ACCEL_SCALE_G;
     float az = (float)raz * ACCEL_SCALE_G;
 
     if (!s_has_filt) {
@@ -136,7 +142,7 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
         s_filt_az  = az;
         s_has_filt = true;
     } else {
-        // Responsive EMA low-pass (alpha = 0.28 @ 60 Hz => ~45 ms settle, zero jitter)
+        // Responsive EMA low-pass (alpha = 0.28 @ 50 Hz => ~55 ms settle, zero jitter)
         s_filt_ax += (ax - s_filt_ax) * 0.28f;
         s_filt_ay += (ay - s_filt_ay) * 0.28f;
         s_filt_az += (az - s_filt_az) * 0.28f;
@@ -154,9 +160,10 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     out->ax      = s_filt_ax;
     out->ay      = s_filt_ay;
     out->az      = s_filt_az;
-    out->gx      = (float)rgx * GYRO_SCALE_RADS;
-    out->gy      = (float)rgy * GYRO_SCALE_RADS;
-    out->gz      = (float)rgz * GYRO_SCALE_RADS;
+    // Match swapped X/Y chirality for gyroscope axes in screen frame
+    out->gx      = (float)rgy * GYRO_SCALE_RADS;
+    out->gy      = (float)rgx * GYRO_SCALE_RADS;
+    out->gz      = -(float)rgz * GYRO_SCALE_RADS;
     out->tilt_x  = tx;
     out->tilt_y  = ty;
     out->shake   = fabsf(mag - 1.0f);

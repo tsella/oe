@@ -18,6 +18,9 @@ const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
     &g_demo_plasma,
     &g_demo_smoke,
     &g_demo_3d_imu,
+    &g_demo_shader_tunnel,
+    &g_demo_shader_metaballs,
+    &g_demo_shader_voronoi,
 };
 
 void demo_helpers_init(void) {
@@ -56,7 +59,7 @@ void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int coun
     oe_gfx_draw_text_centered(s, &oe_font_ui_20, 146, cy - 11, "<", oe_rgb_hex(0x94A3B8));
     oe_gfx_draw_text_centered(s, &oe_font_ui_20, 320, cy - 11, ">", oe_rgb_hex(0x94A3B8));
 
-    const int spacing = (count > 9) ? 10 : 14;
+    const int spacing = (count > 12) ? 8 : (count > 9) ? 10 : 14;
     int start_x = 233 - ((count - 1) * spacing) / 2;
     uint16_t active_be   = oe_rgb565_be(56, 189, 248);
     uint16_t inactive_be = oe_rgb565_be(51, 65, 85);

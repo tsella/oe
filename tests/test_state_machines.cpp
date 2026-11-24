@@ -15,6 +15,7 @@
 #include "oe_gfx_dirty.h"
 #include "oe_ui_core.h"
 #include "lvgl.h"
+#include "oe_shader_math.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -886,8 +887,44 @@ static bool test_T26_lvgl_compat_dropdown_checkbox_textarea() {
     return true;
 }
 
+// T27: oe_shader fixed-point math intrinsics (trig, octagonal dist, 8-bit atan2, inv LUTs)
+static bool test_T27_shader_math_intrinsics() {
+    oe_shader_math_init();
+    ASSERT_TRUE(oe_sh_sin(0) == 0 && oe_sh_sin(64) == 127 && oe_sh_sin(192) == -127, "sin LUT peaks");
+    ASSERT_TRUE(oe_sh_cos(0) == 127 && oe_sh_cos(128) == -127, "cos LUT peaks");
+    // Octagonal dist(30, 40) vs exact 50 (within 4% error)
+    int d345 = oe_sh_dist(30, 40);
+    ASSERT_TRUE(d345 >= 48 && d345 <= 53, "octagonal dist(30,40) within 4% of 50");
+    // 4 cardinal directions for 8-bit atan2: +X=0, +Y=64, -X=128, -Y=192
+    ASSERT_TRUE(oe_sh_atan2(0, 50) == 0,     "atan2(+X) == 0");
+    ASSERT_TRUE(oe_sh_atan2(50, 0) == 64,    "atan2(+Y) == 64");
+    ASSERT_TRUE(oe_sh_atan2(0, -50) == 128,  "atan2(-X) == 128");
+    ASSERT_TRUE(oe_sh_atan2(-50, 0) == 192,  "atan2(-Y) == 192");
+    ASSERT_TRUE(g_oe_sh_inv_r[1] > g_oe_sh_inv_r[50] && g_oe_sh_inv_r2[5] > g_oe_sh_inv_r2[80],
+                "inverse radial LUTs monotonically decrease");
+    return true;
+}
+
+// T28: oe_shader Inigo Quilez cosine palette generator packs valid identical RGB565-BE pairs
+static bool test_T28_shader_cosine_palette() {
+    uint32_t pal[256];
+    // Pure white constant palette: a=(1,1,1), b=(0,0,0) -> 0xFFFF_FFFF
+    oe_shader_build_cosine_palette(pal, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+                                   1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(pal[0] == 0xFFFFFFFFu && pal[255] == 0xFFFFFFFFu, "constant white pair == 0xFFFFFFFF");
+
+    // Gradient rainbow palette: every 32-bit entry must have hi16 == lo16 (2 identical pixels)
+    oe_shader_build_cosine_palette(pal, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
+                                   1.0f, 1.0f, 1.0f, 0.0f, 0.33f, 0.67f);
+    for (int i = 0; i < 256; i++) {
+        ASSERT_TRUE((pal[i] >> 16) == (pal[i] & 0xFFFFu), "packed 32-bit pixel pair must match hi/lo");
+    }
+    ASSERT_TRUE(pal[0] != pal[64] && pal[64] != pal[128], "rainbow palette varies smoothly");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T26) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T28) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -914,6 +951,8 @@ int main() {
     RUN_TEST("T24 oe_ui     global default font selection & idle", test_T24_ui_default_font_selection);
     RUN_TEST("T25 oe_lvgl   drop-in LVGL btn+label+align+click", test_T25_lvgl_compat_btn_label_align_click);
     RUN_TEST("T26 oe_lvgl   drop-in LVGL dropdown+checkbox+textarea", test_T26_lvgl_compat_dropdown_checkbox_textarea);
+    RUN_TEST("T27 oe_shader fixed-point trig/dist/atan2/inv LUTs", test_T27_shader_math_intrinsics);
+    RUN_TEST("T28 oe_shader IQ cosine palette RGB565-BE pair pack", test_T28_shader_cosine_palette);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

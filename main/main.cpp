@@ -170,6 +170,16 @@ extern "C" void app_main(void) {
             start_transition(10, (10 >= s_cur_idx) ? +1 : -1, &sys);
         } else if ((cmd == 'c' || cmd == 'C') && 11 < OE_DEMO_COUNT) {
             start_transition(11, (11 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'd' || cmd == 'D') && 12 < OE_DEMO_COUNT) {
+            start_transition(12, (12 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'e' || cmd == 'E') && 13 < OE_DEMO_COUNT) {
+            start_transition(13, (13 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'f' || cmd == 'F') && 14 < OE_DEMO_COUNT) {
+            start_transition(14, (14 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if (cmd == 'i' || cmd == 'I') {
+            ESP_LOGI(TAG, "[IMU] present=%d screen_a=(%.2f, %.2f, %.2f)g tilt=(%.2f, %.2f) g=(%.2f, %.2f, %.2f)rad/s",
+                     (int)sys.imu.present, sys.imu.ax, sys.imu.ay, sys.imu.az,
+                     sys.imu.tilt_x, sys.imu.tilt_y, sys.imu.gx, sys.imu.gy, sys.imu.gz);
         } else if (cmd == 'b' || cmd == 'B') {
             memset(s_bench_perf, 0, sizeof(s_bench_perf));
             memset(&s_swipe_perf, 0, sizeof(s_swipe_perf));

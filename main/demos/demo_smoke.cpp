@@ -130,12 +130,16 @@ static bool smoke_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     if (!s_sm) return false;
     s_time += sys->dt_s;
 
-    // Buoyancy rises opposite to IMU gravity (defaults to straight up when flat!)
+    // Buoyancy rises physically OPPOSITE to screen-aligned gravity in all 360 deg
+    // (defaults to gently rising straight UP when watch is lying flat on a desk)
     float buoy_x = 0.0f;
     float buoy_y = -0.62f;
     if (sys->imu.present) {
-        buoy_x = -sys->imu.tilt_x * 0.95f;
-        buoy_y = -0.35f - sys->imu.tilt_y * 0.85f;
+        float t2 = sys->imu.tilt_x * sys->imu.tilt_x + sys->imu.tilt_y * sys->imu.tilt_y;
+        if (t2 > 0.03f) {
+            buoy_x = -sys->imu.tilt_x * 1.05f;
+            buoy_y = -sys->imu.tilt_y * 1.05f;
+        }
     }
     float norm = sqrtf(buoy_x * buoy_x + buoy_y * buoy_y);
     if (norm < 0.15f) { buoy_x = 0.0f; buoy_y = -0.62f; norm = 0.62f; }

@@ -14,6 +14,9 @@ idf_component_register(
         "demos/demo_plasma.cpp"
         "demos/demo_smoke.cpp"
         "demos/demo_3d_imu.cpp"
+        "demos/demo_shader_tunnel.cpp"
+        "demos/demo_shader_metaballs.cpp"
+        "demos/demo_shader_voronoi.cpp"
     INCLUDE_DIRS "." "demos"
-    REQUIRES nvs_flash esp_timer oe_i2c_bus oe_co5300 oe_cst9217 oe_qmi8658 oe_gfx oe_es8311 oe_wifi oe_ui
+    REQUIRES nvs_flash esp_timer oe_i2c_bus oe_co5300 oe_cst9217 oe_qmi8658 oe_gfx oe_shader oe_es8311 oe_wifi oe_ui
 )
