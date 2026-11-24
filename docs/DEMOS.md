@@ -1,0 +1,81 @@
+# Uncommon Web (`webdev.teknium.io`) → ESP32-S3 Bare-Metal Demo Adaptation Guide
+
+This document records the engineering evaluation of all **23 families (462 demos)** from **[https://webdev.teknium.io](https://webdev.teknium.io)** (*Uncommon Web*) against the real hardware capabilities and physical constraints of the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, followed by the architecture of the **8 bare-metal 60 FPS demos** implemented in `main/demos/`.
+
+---
+
+## 1. Platform Technical Envelope (Waveshare ESP32-S3-Touch-AMOLED-1.75C)
+
+| Subsystem | Hard Spec | Design Implication |
+| :--- | :--- | :--- |
+| **Compute** | Dual-core Xtensa LX7 @ 240 MHz, single-precision FPU, **no GPU / WebGL / DOM / CSS** | Fragment shaders must become fixed-point / LUT / sparse-geometry CPU algorithms running in **`< 4.5 ms`** per frame. |
+| **Display** | 1.75" Round AMOLED, `466×466`, CO5300 QSPI @ 80 MHz (`10.35 ms` full-circle push) | **Total 60 FPS budget is `16.00 ms`**. Pure black (`#000000`) OLED pixels draw 0 mW and make glowing dark-mode art shine. Circular mask makes radial layouts native; square desktop chrome is wasted. |
+| **Memory** | 512 KB internal SRAM (`64 KB` ping-pong DMA), 8 MB Octal PSRAM | Ample room for dual PSRAM framebuffers (`434 KB` each), cellular grids, Verlet meshes, and LUTs; keep inner loops linear for 32 KB DCache locality. |
+| **Input** | Single-point CST9217 touch (`100 Hz`), `BOOT` & `PWR` buttons (**no hover, no keyboard, no scroll wheel**) | Every interaction must work cleanly with single-finger tap & drag. Hover-only cursors and keyboard-driven text editors are dropped. |
+| **Audio** | Direct `I2S_NUM_0` + `ES8311` DAC + `NS4150B` speaker amp (`16 kHz`) | Enables real-time CPU synthesis (Bytebeat / chiptune / UI clicks) on Core 0 without stalling the Core 1 60 FPS UI loop. |
+
+---
+
+## 2. Informed Decision Matrix (All 23 Families from `webdev.teknium.io`)
+
+| # | Family on `webdev.teknium.io` | Decision | Adapted Demo(s) | Technical Rationale |
+| :---: | :--- | :---: | :--- | :--- |
+| **01** | **Dither, pixel & ASCII** (7) | **INCLUDE** | **Demo 1: Dithered Bayer Globe** (`dithercn` / `Paper Shaders`) | 4×4 ordered Bayer dithering is a 1-table-lookup bit operation on CPU — ultra-fast and razor-sharp on AMOLED. |
+| **02** | **Text-mode & braille graphics** (21) | **INCLUDE** | **Demo 2: Matrix Digital Rain** (`matrix-digital-rain` + `dotmax`) | Fixed-grid 8×12 katakana/braille columns with glowing phosphor heads fit the OLED contrast ratio and render in `< 2 ms`. |
+| **03** | **Paper Shaders, in depth** (7) | **PARTIAL** | Folded into **Demo 1** (Bayer dithering) | Full-screen multi-octave GLSL fragment shaders (`FlutedGlass`, `LiquidMetal`, `GodRays`) exceed CPU pixel-fill budget (`~183k px × 50 ops` > 5 ms). Ordered dithering translates cleanly. |
+| **04** | **Typography & text** (51) | **INCLUDE** | **Demo 3: Voyager 1 NumberFlow** (`number-flow-voyager`) | Rolling odometer telemetry digits use our dirty-rect 4-bit AA font engine (`< 3 ms`, 0 SPI traffic between ticks). Prose essays, HarfBuzz shaping, code syntax themes, and CJK vertical books are unreadable on a 1.75" dial → **dropped**. |
+| **05** | **Shaders, WebGL & 3D** (21) | **PARTIAL** | Folded into **Demo 1** (`Cobe` Fibonacci dot globe + arcs) | Dot-matrix 3D spheres & great-circle arcs project cleanly on CPU (`~1200` points < 1 ms). Full Navier-Stokes GPU fluid, WebGPU compute boids, and raymarched metaballs require GPU parallelism → **dropped**. |
+| **06** | **Materials, 3D & splats** (15) | **DROP** | — | Gaussian splats (`Spark`), PBR transmission glass (`drei`), glTF viewers, and Bruneton atmosphere require hardware rasterizers + multi-MB textures. |
+| **07** | **Visual effects & generative art** (15) | **DROP** | — | DOM-texture refraction (`liquidGL`), photo filter chains (`glfx`), and WebGL image transitions depend on GPU fragment sampling + high-res photos. |
+| **08** | **Audio-visual & feedback** (13) | **INCLUDE** | **Demo 8: Bytebeat Phosphor Scope** (`elementary-live-patch`) | Real-time waveform & Lissajous X-Y phosphor oscilloscope pairs naturally with our hardware `ES8311` DAC; MilkDrop FBO video feedback is GPU-only → **dropped**. |
+| **09** | **Generative art & plotters** (19) | **DROP** | — | 100k-agent Physarum slime-mold (`gpu-io`) and SVG plotter scenes exceed CPU budget or lack touch payoff compared to Sandspiel & Verlet. |
+| **10** | **Data, maps & graphs as art** (13) | **PARTIAL** | Flight arcs folded into **Demo 1** (`Globe.gl`) | 48k-node GPU force graphs and map tile decks (`deck.gl`, `cosmos.gl`) don't fit 1.75" touch readability; glowing orbital arcs on our 3D globe capture the visual essence. |
+| **11** | **Hand-drawn & sketchy** (7) | **DROP** | — | Multi-stroke jittered vector notebooks & Excalidraw whiteboards need stylus/large canvas; better served by tactile physics demos on 1.75". |
+| **12** | **Retro OS & themed CSS** (25) | **DROP** | — | Win98/XP/Mac6/Winamp desktop chrome requires mouse pointers and rectangular windows; awkward on a 466px circular watch face. |
+| **13** | **CSS-only & stylesheets** (15) | **INCLUDE** | **Demo 7: LCARS / Arwes Circular Ops HUD** (`lcars-ops-console` + `arwes-hud-console`) | Radial sci-fi bridge consoles map *natively* onto a round OLED and let us display **live hardware telemetry** (AXP2101 battery, Wi-Fi state, real frame-time sparkline). |
+| **14** | **Motion, physics & interaction** (42) | **INCLUDE** | **Demo 6: Stagger Spring Ripple Grid** (`animejs-stagger-ripple` + `motion-spring-field`) | 121-node spring-mass grid inside the circular bezel launches touch-triggered chromatic ripples and drops to **0 FPS (0 SPI bytes)** when settled. |
+| **15** | **Scroll, pages & transitions** (16) | **PARTIAL** | Core **Zero-Copy Swipe Carousel** (`ssgoi` / `transition.css`) | Vertical scroll-linked websites don't fit a dial, but smooth native-app horizontal swipe transitions power the entire demo gallery via `ws_co5300_push_circle_swipe()`. |
+| **16** | **Physics & simulation** (10) | **INCLUDE** | **Demo 4: Verlet Dewy Spider Web** (`verlet-js-spider-web`) | 84-node circular spider web anchored to the 466px round bezel runs in `< 0.4 ms` physics + `< 3 ms` AA render and feels extraordinarily tactile to pluck and stretch. |
+| **17** | **Tactile & odd widgets** (46) | **PARTIAL** | Odometer/Solari feel folded into **Demo 3** (`NumberFlow` / `Odometer`) | Hover-tilt trading cards and mouse followers lack hover input on capacitive touch; mechanical rolling digits shine natively. |
+| **18** | **React component registries** (9) | **DROP** | — | Web/React DOM component wrappers (already represented by underlying effects in Families 01, 04, 14). |
+| **19** | **React Bits, in depth** (8) | **DROP** | — | Same as Family 18 (dither/kinetic-type/pointer effects covered directly in bare-metal). |
+| **20** | **Opinionated component kits** (50) | **DROP** | — | Web form/SaaS component libraries (`shadcn`/Vue/Svelte) — not applicable to bare-metal firmware. |
+| **21** | **Creative coding & sound** (8) | **INCLUDE** | **Demo 8: Bytebeat Phosphor Scope** (`elementary-live-patch`) | Direct DSP-to-phosphor-scope creative coding fits both our `ES8311` speaker and round OLED. |
+| **22** | **Music, synths & notation** (29) | **INCLUDE** | **Demo 8: Bytebeat Formula Lab** (`bytebeat-formula-lab`) | 1-line integer bit-math (`(t*(t>>8|t>>9)&46&t>>8)...`) runs at 16 kHz on Xtensa LX7 using **< 1% CPU** with rich chiptune/ambient output. Full DAWs/trackers/sheet music are too dense for 1.75". |
+| **23** | **Games, consoles & emulators** (15) | **INCLUDE** | **Demo 5: Sandspiel Falling Sand** (`sandspiel-falling-sand`) | A `116×116` cellular automaton rendered as `4×4` OLED blocks inside a round glass bowl runs at 60 FPS and is instantly intuitive with one finger. GameBoy/NES emulators lack D-pad/A/B physical controls → **dropped**. |
+
+---
+
+## 3. Navigation & Interaction Model (Conflict-Free Touch UX)
+
+Because demos like **Globe**, **Verlet Web**, **Sandspiel**, and **Spring Grid** consume central canvas drags, gallery navigation is cleanly separated from in-demo gestures:
+
+* **In-Demo Canvas (`y = 74 .. 392`)**: 100% owned by the active demo (tap, drag, flick).
+* **Switch Demos**:
+  * Tap **`<`** or **`>`** in the bottom bezel pill (`y = 408..456`), **OR**
+  * Swipe horizontally in the **top header (`y < 74`)** or **bottom nav (`y > 392`)** for a live zero-copy `10.35 ms` horizontal slide transition (`ws_co5300_push_circle_swipe`), **OR**
+  * Short-press the physical **`PWR`** button to advance to the next demo.
+* **Physical `BOOT` Button**: Context-sensitive secondary action (cycle palette / clear sand bowl / toggle live ES8311 Bytebeat speaker audio).
+
+---
+
+## 4. Measured Hardware Performance (`esp32s3` @ 240 MHz, 80 MHz QSPI)
+
+Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmodem1101`, automated 8-demo sweep via serial command `b`, **756 total rendered frames, `0` frames > 16.00 ms**):
+
+| # | Demo ID | Source Family (`webdev.teknium.io`) | Avg Frame | Max Frame | Slow (>16ms) | Optimization Technique |
+| :-: | :--- | :--- | :---: | :---: | :---: | :--- |
+| **1** | `dithercn-bayer-globe` | 01 Dither + 05 Cobe + 10 Globe.gl | **`13.53 ms`** | **`14.34 ms`** | **`0`** | 320×320 dirty viewport + 4×4 coarse Bayer aurora + back-face culled Fibonacci dots |
+| **2** | `matrix-digital-rain` | 02 Text-mode & Braille (`dotmax`) | **`6.70 ms`** | **`7.61 ms`** | **`0`** | Zero full-frame clear; differential quantized cell blit only |
+| **3** | `numberflow-voyager` | 04 NumberFlow + 17 Odometer | **`0.33 ms`** | **`0.40 ms`** | **`0`** | Pure dirty-rect rolling digit slots + 0-frame idle between 500 ms ticks |
+| **4** | `verlet-spider-web` | 16 Physics & Simulation (`verlet-js`) | **`11.79 ms`** | **`12.46 ms`** | **`0`** | O(N) zero-clear previous-strand erase + integer Bresenham + 340×324 dirty viewport |
+| **5** | `sandspiel-falling-sand` | 23 Games & Sandboxes (`Sandspiel`) | **`2.10 ms`** | **`2.67 ms`** | **`0`** | Zero-clear differential 4×4 cell blit + tight dirty bbox (0 FPS when settled) |
+| **6** | `animejs-spring-ripple` | 14 Motion & Springs (`anime.js`) | **`3.67 ms`** | **`6.58 ms`** | **`0`** | Per-tile differential size/color dirty rect; auto-drops to **0 FPS idle** on settle |
+| **7** | `lcars-arwes-hud` | 13 LCARS + Arwes | **`5.95 ms`** | **`6.01 ms`** | **`0`** | Static orbital bezel drawn once; 4 Hz dirty-rect refresh of PMIC/Wi-Fi/sparkline |
+| **8** | `bytebeat-phosphor-scope` | 08 AV + 21 Elementary + 22 Bytebeat | **`7.31 ms`** | **`7.98 ms`** | **`0`** | Static pills + 342×208 scope viewport + Core 0 `ws_es8311_stream_run()` synth |
+| — | `zero-copy-circle-swipe` | 15 Transitions (`SSGOI`) | **`10.35 ms`** | **`10.61 ms`** | **`0`** | Dual PSRAM framebuffer pointer swap + `ws_co5300_push_circle_swipe()` |
+
+### Key Hardware Findings During Optimization
+1. **PSRAM Clear Bandwidth Wall**: Clearing the full circular 466×466 PSRAM framebuffer (`365 KB`) every frame costs `~7.5 ms` of cache write-back traffic—putting `7.5 ms + 10.35 ms QSPI = 17.85 ms` over the 16 ms budget before drawing a single pixel. Eliminating full-frame clears via **differential cell/strand updates** and **tight dirty-rect viewports** cut frame times by **2×–9×** across all demos (`19–33 ms` → `0.33–13.53 ms`).
+2. **CST9217 Idle-Poll Non-`0xAB` Frame**: When untouched, `REG_TP_DATA (0xD000)` returns `ESP_OK` with `data[6] == 0x00` (no pending event). Only `err != ESP_OK` is a genuine I²C NACK fault toward the 5-error ESD reset threshold (`INV-T3`).
+

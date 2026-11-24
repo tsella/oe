@@ -410,3 +410,38 @@ esp_err_t ws_es8311_play_chime(int volume_pct) {
 
     return ws_es8311_play_pcm_mono(s_chime_pcm, CHIME_TOTAL_SAMPLES, volume_pct);
 }
+
+esp_err_t ws_es8311_stream_run(ws_audio_stream_cb_t fill_cb, void *user_ctx, int volume_pct) {
+    if (!fill_cb) return ESP_ERR_INVALID_ARG;
+    if (s_fsm.state == WS_AUD_ST_UNINIT || !s_audio_mutex) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_audio_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+
+    if (!ws_audio_fsm_begin_play(&s_fsm, volume_pct, &s_hw_ops, NULL)) {
+        xSemaphoreGive(s_audio_mutex);
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(15));
+
+    int16_t mono[256];
+    int16_t stereo[512];
+    bool ok = true;
+
+    while (ok) {
+        size_t n = fill_cb(mono, 256, user_ctx);
+        if (n == 0) break;
+        if (n > 256) n = 256;
+        for (size_t k = 0; k < n; k++) {
+            int16_t s = mono[k];
+            stereo[2 * k]     = s;
+            stereo[2 * k + 1] = s;
+        }
+        size_t written = 0;
+        if (i2s_channel_write(s_i2s_tx, stereo, n * 4, &written, pdMS_TO_TICKS(200)) != ESP_OK) {
+            ok = false;
+        }
+    }
+
+    ws_audio_fsm_end_play(&s_fsm, !ok, &s_hw_ops, NULL);
+    xSemaphoreGive(s_audio_mutex);
+    return ok ? ESP_OK : ESP_FAIL;
+}

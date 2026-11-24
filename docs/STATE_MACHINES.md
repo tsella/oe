@@ -94,7 +94,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 * **Invariants**:
   * `INV-T1`: `just_pressed` and `just_released` are mutually exclusive single-frame pulses; `IDLE` frames ALWAYS report `vx == 0, vy == 0, dx == 0, dy == 0`.
   * `INV-T2`: Transient I²C lock contention (`ESP_ERR_TIMEOUT`) during `PRESSED` holds state cleanly (`DEBOUNCE_HOLD` up to `45 ms`) without incrementing hardware fault counter or emitting spurious release/press edges.
-  * `INV-T3`: `5` consecutive genuine I²C NACK/transfer failures transition to `RECOVERING` → hardware reset (`TP_RST` low 10 ms → high 60 ms) → `IDLE` (releasing any stuck press cleanly).
+  * `INV-T3`: `5` consecutive genuine I²C NACK/transfer failures (`err != ESP_OK`; never idle `ESP_OK` polls with `data[6] == 0x00`) transition to `RECOVERING` → hardware reset (`TP_RST` low 10 ms → high 60 ms) → `IDLE` (releasing any stuck press cleanly).
   * `INV-T4`: IRQ flag uses atomic `exchange(false)` so an edge arriving *during* an I²C read is never lost.
 
 ### Transition Table

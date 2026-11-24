@@ -25,6 +25,13 @@ esp_err_t ws_es8311_play_chime(int volume_pct);
 // Play a sequence of token IDs from an optional memory-mapped WSMV "voice" partition.
 esp_err_t ws_es8311_play_voice_tokens(const uint16_t *tokens, int count, int voice_id, int volume_pct);
 
+// Callback producing up to max_samples of 16 kHz mono 16-bit PCM; return 0 to stop streaming.
+typedef size_t (*ws_audio_stream_cb_t)(int16_t *out_mono, size_t max_samples, void *user_ctx);
+
+// Stream real-time synthesized audio under full ws_audio_fsm_t PA/mute protection (INV-A1..A3).
+// Blocks calling task until fill_cb returns 0 or an I2S error occurs, then runs pop-free teardown.
+esp_err_t ws_es8311_stream_run(ws_audio_stream_cb_t fill_cb, void *user_ctx, int volume_pct);
+
 #ifdef __cplusplus
 }
 #endif

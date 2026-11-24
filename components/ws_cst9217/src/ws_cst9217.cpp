@@ -204,7 +204,12 @@ void ws_cst9217_poll(ws_touch_sample_t *out) {
             } else {
                 read_res = WS_TP_READ_RELEASED;
             }
+        } else if (err == ESP_OK) {
+            // Controller ACKed on I2C cleanly, simply no new touch packet (data[6] == 0x00).
+            // NOT a hardware ESD fault! Hold briefly if mid-drag, else treat as idle/released.
+            read_res = is_down ? WS_TP_READ_BUS_BUSY : WS_TP_READ_RELEASED;
         } else {
+            // Genuine I2C NACK / bus error -> counts toward 5-error ESD reset threshold (INV-T3).
             read_res = WS_TP_READ_I2C_ERR;
         }
         ws_i2c_unlock();

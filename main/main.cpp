@@ -7,6 +7,7 @@
 #include "nvs_flash.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "hal/usb_serial_jtag_ll.h"
 
 #include "ws_i2c_bus.h"
 #include "ws_co5300.h"
@@ -15,32 +16,80 @@
 #include "ws_es8311.h"
 #include "ws_wifi.h"
 
+#include "demos/demo_registry.h"
+
 static const char *TAG = "ws_optimi";
 
-// Baseline 60 FPS benchmark & hardware self-test app:
-// - Initializes all 6 hardened bare-metal drivers (zero LVGL, zero Arduino_GFX, zero BSP)
-// - Renders an anti-aliased round HUD with rolling FPS/second counter & interactive touch dot
-// - Draws ZERO frames when idle (0 SPI bytes, 0 I2C traffic when untouched)
-// - Logs any frame > 16.00 ms as [SLOW_FRAME]
-// - Tap BOOT button to test direct ES8311 Westminster chime; tap PWR button to toggle panel sleep
+// Dual PSRAM framebuffers enable zero-copy 10.35 ms horizontal carousel swipe transitions
+static ws_gfx_surface_t s_fb_cur  = {};
+static ws_gfx_surface_t s_fb_next = {};
 
-static ws_gfx_surface_t s_fb = {};
+static int   s_cur_idx         = 0;
+static bool  s_sliding         = false;
+static int   s_slide_target    = 0;
+static int   s_slide_dir       = 1; // +1 = next (slide left), -1 = prev (slide right)
+static int64_t s_slide_t0_us   = 0;
+static constexpr float SLIDE_DUR_US = 220000.0f;
 
-static void draw_static_hud(ws_gfx_surface_t *s, const ws_board_info_t *binfo, int pclk_mhz) {
-    ws_gfx_clear(s, ws_rgb(0, 0, 0));
-    // Subtle outer AMOLED bezel ring
-    ws_gfx_draw_ring_aa(s, 233.0f, 233.0f, 224.0f, 4.0f, ws_rgb_hex(0x1D283A));
-    ws_gfx_draw_text_centered(s, &ws_font_ui_26, 233, 84, "WS-OPTIMI", ws_rgb_hex(0x38BDF8));
+// Conflict-free touch ownership: top/bottom bezel controls carousel; central canvas belongs 100% to demo
+static bool s_touch_is_nav = false;
 
-    char sub[48];
-    snprintf(sub, sizeof(sub), "%s  QSPI %dMHz",
-             binfo->has_tca9554 ? "1.75 BARE" : "1.75C CASED", pclk_mhz);
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 120, sub, ws_rgb_hex(0x94A3B8));
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 358, "TOUCH TO DRAG  |  BOOT=CHIME", ws_rgb_hex(0x64748B));
+// Serial-triggered automated 8-demo 60 FPS benchmark sweep ('b' over USB-Serial/JTAG)
+static bool    s_bench_active    = false;
+static int     s_bench_stage     = 0;
+static int64_t s_bench_stage_t0  = 0;
+
+typedef struct {
+    uint32_t frames;
+    uint32_t slow_frames;
+    double   sum_ms;
+    float    max_ms;
+} perf_bucket_t;
+
+static perf_bucket_t s_cur_perf   = {};
+static perf_bucket_t s_bench_perf[WS_DEMO_COUNT] = {};
+static perf_bucket_t s_swipe_perf = {};
+
+static inline void perf_record(perf_bucket_t *b, float ms) {
+    b->frames++;
+    b->sum_ms += ms;
+    if (ms > b->max_ms) b->max_ms = ms;
+    if (ms > 16.0f) b->slow_frames++;
+}
+
+static void start_transition(int target_idx, int dir, const demo_sys_ctx_t *sys) {
+    target_idx = ((target_idx % WS_DEMO_COUNT) + WS_DEMO_COUNT) % WS_DEMO_COUNT;
+    if (target_idx == s_cur_idx || s_sliding) return;
+
+    // Exit current demo cleanly (e.g., guaranteed pop-free ES8311 mute on Demo 8)
+    if (g_demos[s_cur_idx]->on_exit) {
+        g_demos[s_cur_idx]->on_exit();
+    }
+
+    // Prepare target demo's first frame into s_fb_next for zero-copy horizontal slide
+    demo_sys_ctx_t next_sys = *sys;
+    next_sys.demo_index = target_idx;
+    if (g_demos[target_idx]->on_enter) {
+        g_demos[target_idx]->on_enter(&s_fb_next, &next_sys);
+    }
+    ws_touch_sample_t empty_tp = {};
+    g_demos[target_idx]->step_and_render(&s_fb_next, &empty_tp, false, &next_sys);
+
+    s_slide_target = target_idx;
+    s_slide_dir    = dir;
+    s_slide_t0_us  = esp_timer_get_time(); // Start slide clock AFTER offscreen next-screen prep
+    s_sliding      = true;
+}
+
+static int poll_serial_cmd(void) {
+    if (!usb_serial_jtag_ll_rxfifo_data_available()) return -1;
+    uint8_t ch = 0;
+    return (usb_serial_jtag_ll_read_rxfifo(&ch, 1) == 1) ? (int)ch : -1;
 }
 
 extern "C" void app_main(void) {
-    // 1. NVS (required by Wi-Fi PHY calibration)
+
+    // 1. NVS
     esp_err_t nvs_err = nvs_flash_init();
     if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
@@ -48,146 +97,210 @@ extern "C" void app_main(void) {
     }
     ESP_ERROR_CHECK(nvs_err);
 
-    // 2. Shared I2C Bus + AXP2101 PMIC rails + board variant auto-detect
+    // 2. Hardened bare-metal driver bring-up (zero LVGL, zero Arduino_GFX, zero BSP)
     ws_board_info_t binfo = {};
     ESP_ERROR_CHECK(ws_i2c_bus_init(&binfo));
-
-    // 3. CO5300 80 MHz QSPI Display + 2x32KB ping-pong DMA
     ESP_ERROR_CHECK(ws_co5300_init(binfo.lcd_rst_gpio, 80));
-    ws_co5300_set_brightness(210);
+    ws_co5300_set_brightness(215);
 
-    // 4. CST9217 Capacitive Touch Controller
     ws_cst9217_info_t tp_info = {};
     ESP_ERROR_CHECK(ws_cst9217_init(binfo.tp_rst_gpio, &tp_info));
+    ESP_ERROR_CHECK(ws_es8311_init(72));
 
-    // 5. Direct I2S_NUM_0 + ES8311 Audio Codec (MCLK auto-selected from board variant)
-    ESP_ERROR_CHECK(ws_es8311_init(75));
-
-    // 6. Wi-Fi FSM (no hardcoded credentials; ready for app-supplied credentials or scan)
     ws_wifi_init_cfg_t wcfg = {};
     ESP_ERROR_CHECK(ws_wifi_init(&wcfg));
 
-    // 7. Allocate PSRAM big-endian RGB565 framebuffer
-    if (!ws_gfx_surface_alloc(&s_fb)) {
-        ESP_LOGE(TAG, "Failed to allocate PSRAM framebuffer!");
+    // 3. Allocate dual PSRAM surfaces + initialize all 8 adapted webdev.teknium.io demos
+    if (!ws_gfx_surface_alloc(&s_fb_cur) || !ws_gfx_surface_alloc(&s_fb_next)) {
+        ESP_LOGE(TAG, "Failed to allocate dual PSRAM framebuffers!");
         return;
     }
 
-    int pclk_mhz = ws_co5300_get_actual_clock_hz() / 1000000;
-    draw_static_hud(&s_fb, &binfo, pclk_mhz);
+    demo_helpers_init();
+    for (int i = 0; i < WS_DEMO_COUNT; i++) {
+        if (g_demos[i]->init) g_demos[i]->init();
+    }
+
+    demo_sys_ctx_t sys = {};
+    sys.now_us     = esp_timer_get_time();
+    sys.dt_s       = 0.016f;
+    sys.demo_index = 0;
+    sys.demo_count = WS_DEMO_COUNT;
+    ws_pmic_read_status(&sys.pmic);
+    ws_wifi_get_status(&sys.wifi);
+
+    // Enter Demo 0 (Dithered Bayer Globe)
+    if (g_demos[0]->on_enter) g_demos[0]->on_enter(&s_fb_cur, &sys);
+    ws_touch_sample_t init_tp = {};
+    g_demos[0]->step_and_render(&s_fb_cur, &init_tp, false, &sys);
     int rects = 0;
-    int64_t t_boot0 = esp_timer_get_time();
-    uint32_t boot_px = ws_gfx_flush(&s_fb, &rects);
-    int64_t t_boot1 = esp_timer_get_time();
-    ESP_LOGI(TAG, "Initial full-circle push: %.2f ms (%lu px, %d bands)",
-             (t_boot1 - t_boot0) / 1000.0f, (unsigned long)boot_px, rects);
+    ws_gfx_flush(&s_fb_cur, &rects);
 
-    char prev_sec_str[8] = "00";
-    char curr_sec_str[8] = "00";
-    int  last_sec        = -1;
-    int64_t roll_start   = 0;
-    bool rolling         = false;
-    bool panel_sleeping  = false;
+    ESP_LOGI(TAG, "ws-optimi Uncommon Web Gallery ready: %d demos @ 80 MHz QSPI (serial cmds: n/p/0-7/b)",
+             WS_DEMO_COUNT);
 
-    int prev_dot_x = -1, prev_dot_y = -1;
-    int64_t last_pmic_us = 0;
-
-    uint32_t drawn_frames = 0;
-    uint32_t slow_frames  = 0;
-    double   sum_frame_ms = 0.0;
-    float    max_frame_ms = 0.0f;
-    int64_t  last_stat_us = esp_timer_get_time();
+    int64_t prev_us      = esp_timer_get_time();
+    int64_t last_pmic_us = prev_us;
+    int64_t last_log_us  = prev_us;
 
     while (true) {
         int64_t f_start = esp_timer_get_time();
+        sys.now_us      = f_start;
+        sys.dt_s        = (float)(f_start - prev_us) / 1000000.0f;
+        if (sys.dt_s < 0.001f) sys.dt_s = 0.001f;
+        if (sys.dt_s > 0.050f) sys.dt_s = 0.050f;
+        prev_us = f_start;
+        sys.demo_index = s_cur_idx;
 
-        // Physical buttons
-        if (ws_btn_boot_edge()) {
-            ws_es8311_play_chime(75);
+        // 1. Optional non-blocking USB-Serial control (n=next, p=prev, 0-7=jump, b=8-demo benchmark)
+        int cmd = poll_serial_cmd();
+        if (cmd == 'n' || cmd == 'N') {
+            start_transition(s_cur_idx + 1, +1, &sys);
+        } else if (cmd == 'p' || cmd == 'P') {
+            start_transition(s_cur_idx - 1, -1, &sys);
+        } else if (cmd >= '0' && cmd < '0' + WS_DEMO_COUNT) {
+            int idx = cmd - '0';
+            start_transition(idx, (idx >= s_cur_idx) ? +1 : -1, &sys);
+        } else if (cmd == 'b' || cmd == 'B') {
+            memset(s_bench_perf, 0, sizeof(s_bench_perf));
+            memset(&s_swipe_perf, 0, sizeof(s_swipe_perf));
+            s_bench_active   = true;
+            s_bench_stage    = 0;
+            s_bench_stage_t0 = f_start;
+            if (s_cur_idx != 0) start_transition(0, +1, &sys);
+            ESP_LOGI(TAG, "[BENCH] Starting automated 8-demo 60 FPS sweep...");
         }
+
+        // 2. Physical hardware buttons
         if (ws_btn_pwr_edge()) {
-            panel_sleeping = !panel_sleeping;
-            ws_co5300_set_sleep(panel_sleeping);
+            start_transition(s_cur_idx + 1, +1, &sys);
+        }
+        if (ws_btn_boot_edge() && !s_sliding) {
+            if (g_demos[s_cur_idx]->on_boot_btn) {
+                g_demos[s_cur_idx]->on_boot_btn();
+            }
         }
 
-        // Poll touch (0 I2C traffic when untouched)
+        // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz)
+        if (f_start - last_pmic_us >= 1000000LL) {
+            last_pmic_us = f_start;
+            ws_pmic_read_status(&sys.pmic);
+            ws_wifi_poll_power_and_rssi(sys.pmic.usb_plugged || sys.pmic.charging);
+            ws_wifi_get_status(&sys.wifi);
+        }
+
+        // 4. Touch poll (0 I2C traffic when untouched)
         ws_touch_sample_t tp = {};
         ws_cst9217_poll(&tp);
 
-        // Periodic PMIC + Wi-Fi power housekeeping every 1 s
-        if (f_start - last_pmic_us >= 1000000LL) {
-            last_pmic_us = f_start;
-            ws_pmic_status_t pmic = {};
-            ws_pmic_read_status(&pmic);
-            ws_wifi_poll_power_and_rssi(pmic.usb_plugged || pmic.charging);
+        if (tp.just_pressed) {
+            s_touch_is_nav = (tp.y < 74 || tp.y > 398);
         }
 
-        // Update 1 Hz rolling uptime counter (dirty-rect only!)
-        int sec = (int)((f_start / 1000000LL) % 60LL);
-        if (sec != last_sec) {
-            strlcpy(prev_sec_str, curr_sec_str, sizeof(prev_sec_str));
-            snprintf(curr_sec_str, sizeof(curr_sec_str), "%02d", sec);
-            last_sec   = sec;
-            roll_start = f_start;
-            rolling    = true;
+        if (s_touch_is_nav && tp.just_released && !s_sliding) {
+            int dx = tp.x - tp.start_x;
+            if (demo_hit_prev_btn(tp.x, tp.y) || dx > 42) {
+                start_transition(s_cur_idx - 1, -1, &sys);
+            } else if (demo_hit_next_btn(tp.x, tp.y) || dx < -42) {
+                start_transition(s_cur_idx + 1, +1, &sys);
+            }
+            s_touch_is_nav = false;
+        } else if (!tp.pressed && !tp.just_released) {
+            s_touch_is_nav = false;
         }
 
-        if (!panel_sleeping) {
-            if (rolling) {
-                float prog = (float)(f_start - roll_start) / 260000.0f;
-                if (prog >= 1.0f) {
-                    prog = 1.0f;
-                    rolling = false;
+        // 5. Automated benchmark progression (1.5 s per demo)
+        if (s_bench_active && !s_sliding && (f_start - s_bench_stage_t0 >= 1500000LL)) {
+            s_bench_stage++;
+            if (s_bench_stage < WS_DEMO_COUNT) {
+                s_bench_stage_t0 = f_start;
+                start_transition(s_bench_stage, +1, &sys);
+            } else {
+                s_bench_active = false;
+                ESP_LOGI(TAG, "=== [BENCH_SUMMARY] 8-Demo Hardware Benchmark ===");
+                for (int i = 0; i < WS_DEMO_COUNT; i++) {
+                    const perf_bucket_t &b = s_bench_perf[i];
+                    float avg = b.frames ? (float)(b.sum_ms / b.frames) : 0.0f;
+                    ESP_LOGI(TAG, "  Demo %d %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
+                             i + 1, g_demos[i]->id, (unsigned long)b.frames, avg, b.max_ms,
+                             (unsigned long)b.slow_frames);
                 }
-                int w = ws_gfx_text_width(&ws_font_num_86, curr_sec_str);
-                ws_gfx_draw_rolling_digits(&s_fb, &ws_font_num_86, 233 - (w >> 1), 178,
-                                           prev_sec_str, curr_sec_str, prog,
-                                           ws_rgb(248, 250, 252), ws_rgb(0, 0, 0), false);
+                float savg = s_swipe_perf.frames ? (float)(s_swipe_perf.sum_ms / s_swipe_perf.frames) : 0.0f;
+                ESP_LOGI(TAG, "  Swipe  %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
+                         "zero-copy-circle-swipe", (unsigned long)s_swipe_perf.frames, savg,
+                         s_swipe_perf.max_ms, (unsigned long)s_swipe_perf.slow_frames);
+                ESP_LOGI(TAG, "=== [BENCH_DONE] ===");
             }
+        }
 
-            if (tp.pressed) {
-                if (prev_dot_x >= 0) {
-                    ws_gfx_fill_circle_aa(&s_fb, (float)prev_dot_x, (float)prev_dot_y, 13.0f, ws_rgb(0, 0, 0));
+        // 6. Render either zero-copy swipe transition OR active demo frame
+        bool drew = false;
+        if (s_sliding) {
+            int64_t sw_t0 = esp_timer_get_time();
+            float t = (float)(sw_t0 - s_slide_t0_us) / SLIDE_DUR_US;
+            if (t >= 1.0f) {
+                t = 1.0f;
+                // Swap framebuffers (zero memcpy!)
+                ws_gfx_surface_t tmp = s_fb_cur;
+                s_fb_cur  = s_fb_next;
+                s_fb_next = tmp;
+                s_cur_idx = s_slide_target;
+                s_sliding = false;
+                s_cur_perf = {};
+                ws_co5300_push_circle_full(s_fb_cur.px);
+                ws_gfx_clear_dirty(&s_fb_cur);
+                if (s_bench_active) s_bench_stage_t0 = sw_t0;
+            } else {
+                float inv  = 1.0f - t;
+                float ease = 1.0f - inv * inv * inv;
+                int scroll = (int)(ease * (float)WS_DISP_W);
+                if (s_slide_dir > 0) {
+                    ws_co5300_push_circle_swipe(s_fb_cur.px, s_fb_next.px, scroll, WS_DISP_H, NULL);
+                } else {
+                    ws_co5300_push_circle_swipe(s_fb_next.px, s_fb_cur.px, WS_DISP_W - scroll, WS_DISP_H, NULL);
                 }
-                ws_gfx_fill_circle_aa(&s_fb, (float)tp.x, (float)tp.y, 11.0f, ws_rgb_hex(0x22C55E));
-                prev_dot_x = tp.x;
-                prev_dot_y = tp.y;
-            } else if (tp.just_released && prev_dot_x >= 0) {
-                ws_gfx_fill_circle_aa(&s_fb, (float)prev_dot_x, (float)prev_dot_y, 13.0f, ws_rgb(0, 0, 0));
-                prev_dot_x = -1;
-                prev_dot_y = -1;
             }
-
-            // 0-frame idle law: only push if dirty rects exist!
-            if (ws_gfx_is_dirty(&s_fb)) {
+            drew = true;
+            float ms = (float)(esp_timer_get_time() - sw_t0) / 1000.0f;
+            sys.last_frame_ms = ms;
+            perf_record(&s_swipe_perf, ms);
+        } else {
+            bool for_demo = !s_touch_is_nav;
+            if (g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &tp, for_demo, &sys)) {
                 int r_cnt = 0;
-                uint32_t px = ws_gfx_flush(&s_fb, &r_cnt);
-                float frame_ms = (float)(esp_timer_get_time() - f_start) / 1000.0f;
-                drawn_frames++;
-                sum_frame_ms += frame_ms;
-                if (frame_ms > max_frame_ms) max_frame_ms = frame_ms;
-                if (frame_ms > 16.0f) {
-                    slow_frames++;
-                    ESP_LOGW(TAG, "[SLOW_FRAME] %.2f ms (%lu px, %d rects)",
-                             frame_ms, (unsigned long)px, r_cnt);
+                ws_gfx_flush(&s_fb_cur, &r_cnt);
+                drew = true;
+                float ms = (float)(esp_timer_get_time() - f_start) / 1000.0f;
+                sys.last_frame_ms = ms;
+                perf_record(&s_cur_perf, ms);
+                sys.avg_frame_ms = (float)(s_cur_perf.sum_ms / s_cur_perf.frames);
+                sys.slow_frames  = s_cur_perf.slow_frames;
+                if (s_bench_active) {
+                    perf_record(&s_bench_perf[s_cur_idx], ms);
+                }
+                if (ms > 16.0f) {
+                    ESP_LOGW(TAG, "[SLOW_FRAME] demo=%s %.2fms (rects=%d)",
+                             g_demos[s_cur_idx]->id, ms, r_cnt);
                 }
             }
         }
 
-        if (f_start - last_stat_us >= 5000000LL) {
-            last_stat_us = f_start;
-            float avg = drawn_frames ? (float)(sum_frame_ms / drawn_frames) : 0.0f;
-            ESP_LOGI(TAG, "Perf 5s: drawn=%lu avg=%.2fms max=%.2fms slow(>16ms)=%lu",
-                     (unsigned long)drawn_frames, avg, max_frame_ms, (unsigned long)slow_frames);
-            drawn_frames = 0;
-            slow_frames  = 0;
-            sum_frame_ms = 0.0;
-            max_frame_ms = 0.0f;
+        if (f_start - last_log_us >= 4000000LL) {
+            last_log_us = f_start;
+            float avg = s_cur_perf.frames ? (float)(s_cur_perf.sum_ms / s_cur_perf.frames) : 0.0f;
+            ESP_LOGI(TAG, "Perf [%s]: drawn=%lu avg=%.2fms max=%.2fms slow(>16ms)=%lu",
+                     g_demos[s_cur_idx]->id, (unsigned long)s_cur_perf.frames,
+                     avg, s_cur_perf.max_ms, (unsigned long)s_cur_perf.slow_frames);
         }
 
+        // Frame pacing: 60 Hz when animating, 8 ms low-power sleep when idle
         int64_t elapsed_us = esp_timer_get_time() - f_start;
-        if (elapsed_us < 15000LL) {
-            vTaskDelay(pdMS_TO_TICKS(rolling || tp.pressed ? 1 : 8));
+        if (!drew) {
+            vTaskDelay(pdMS_TO_TICKS(8));
+        } else if (elapsed_us < 15500LL) {
+            int ms_left = (int)((16000LL - elapsed_us) / 1000LL);
+            if (ms_left >= 2) vTaskDelay(pdMS_TO_TICKS(ms_left - 1));
+            else taskYIELD();
         }
     }
 }
