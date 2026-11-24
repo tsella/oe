@@ -63,9 +63,10 @@ Measured directly on `/dev/cu.usbmodem1101` via the automated serial sweep (`b`)
 | **5. Sandspiel Falling Sand** (4×4 CA Bowl) | `19.92 ms` | **`2.10 ms`** | `2.67 ms` | `107` | **`0`** |
 | **6. Spring Ripple Grid** (`anime.js`, 0 FPS Idle) | `19.57 ms` | **`3.67 ms`** | `6.58 ms` | `42` | **`0`** |
 | **7. LCARS Ops HUD** (Live PMIC/Wi-Fi/Sparkline) | `33.21 ms` | **`5.95 ms`** | `6.01 ms` | `6` | **`0`** |
-| **8. Bytebeat Phosphor Scope** (+ Live ES8311 Synth) | `20.95 ms` | **`7.31 ms`** | `7.98 ms` | `107` | **`0`** |
-| **Zero-Copy Circle Swipe** (`ws_co5300_push_circle_swipe`) | `11.08 ms` | **`10.35 ms`** | `10.61 ms` | `119` | **`0`** |
-| **Total / Aggregate** | `22.82 ms` demo mean | **`6.42 ms` demo mean** | **`14.34 ms` worst** | **`756`** | **`0 (0.0%)`** |
+| **8. Bytebeat Phosphor Scope** (+ Live ES8311 Synth) | `20.95 ms` | **`7.31 ms`** | `8.00 ms` | `107` | **`0`** |
+| **9. `ws_ui` Component Kit** (Offscreen-Culled / Idle) | — | **`0.00 ms`** | `0.00 ms` | `0` (idle) | **`0`** |
+| **Zero-Copy Circle Swipe** (`ws_co5300_push_circle_swipe`) | `11.08 ms` | **`10.35 ms`** | `10.61 ms` | `155` | **`0`** |
+| **Total / Aggregate** | `22.82 ms` demo mean | **`6.42 ms` active mean** | **`14.23 ms` worst** | **`790`** | **`0 (0.0%)`** |
 
 > **Key Architectural Insight — The 7.5 ms PSRAM Clear Wall**: Clearing `365 KB` of Octal PSRAM every frame via write-back DCache eviction costs `~7.5 ms` by itself—meaning `7.5 ms clear + 10.35 ms QSPI = 17.85 ms` breaks 60 FPS before drawing anything. Switching to **differential zero-clear updates** (blitting only changed Matrix/Sandspiel/Spring cells and O(N) erasing prior Verlet strands) and **tight dirty-rect viewports** cut mean demo latency by **`71.9%`** (`22.82 ms → 6.42 ms`).
 
