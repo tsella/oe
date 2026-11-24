@@ -6,8 +6,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <algorithm>
 
 #include "oe_ui.h"
+#include "lvgl.h"
 #include "oe_co5300.h" // Host stub (tests/host_stubs/oe_co5300.h)
 
 // ---------------------------------------------------------------------------
@@ -205,13 +207,137 @@ static bool test_T52_union_setters_check_type() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T53 (LVGL Pro parity M1): integer exec animations (delay / repeat / playback / Q15 paths /
+// done_cb / replace / delete-safety), per-frame hook, idle-aware step_and_render and the
+// LVGL-style lv_tick + lv_timer_handler driver.
+// ---------------------------------------------------------------------------
+static std::vector<int32_t> g_t53_vals;
+static int g_t53_done = 0;
+static int g_t53_frames = 0;
+static void t53_exec(oe_ui_obj_t *obj, int32_t v, void *user) {
+    (void)user;
+    obj->x = (int16_t)v;
+    g_t53_vals.push_back(v);
+}
+static void t53_done(oe_ui_obj_t *, void *) { g_t53_done++; }
+static bool t53_frame_hook(oe_ui_ctx_t *, int64_t, void *) { g_t53_frames++; return false; }
+
+static bool test_T53_m1_anim_engine_frame_hook_timer_handler() {
+    // 1. Built-in Q15 paths: exact endpoints, sane interiors
+    oe_ui_anim_path_cb_t paths[] = { oe_ui_anim_path_linear, oe_ui_anim_path_ease_in,
+                                     oe_ui_anim_path_ease_out, oe_ui_anim_path_ease_in_out,
+                                     oe_ui_anim_path_overshoot, oe_ui_anim_path_bounce };
+    for (auto p : paths) {
+        ASSERT_TRUE(std::abs(p(0)) <= 2 && std::abs(p(32768) - 32768) <= 2, "path endpoints 0 -> 1");
+    }
+    int32_t prev = -1;
+    for (int t = 0; t <= 32768; t += 512) {
+        int32_t v = oe_ui_anim_path_ease_out(t);
+        ASSERT_TRUE(v >= prev, "ease_out monotonic");
+        prev = v;
+    }
+    int32_t peak = 0;
+    for (int t = 0; t <= 32768; t += 256) peak = std::max(peak, oe_ui_anim_path_overshoot(t));
+    ASSERT_TRUE(peak > 34000 && peak < 37000, "overshoot peaks ~1.10");
+    ASSERT_TRUE(oe_ui_anim_path_step(32767) == 0 && oe_ui_anim_path_step(32768) == 32768, "step path");
+
+    // 2. Delay + 2 cycles with playback: 0 -> 100 -> 0, twice; done_cb exactly once
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *box = oe_ui_card_create(&ui, scr, 20, 20);
+    oe_ui_screen_load(&ui, scr);
+    g_t53_vals.clear(); g_t53_done = 0;
+    oe_ui_anim_cfg_t c = {};
+    c.target = box; c.exec_cb = t53_exec; c.start = 0; c.end = 100;
+    c.duration_us = 100000; c.delay_us = 50000; c.repeat_count = 2; c.playback = true;
+    c.done_cb = t53_done;
+    ASSERT_TRUE(oe_ui_anim_start_ex(&ui, &c, 0) >= 0, "anim started");
+    ASSERT_TRUE(box->x == 0 && g_t53_vals.size() == 1, "start value applied immediately");
+    oe_ui_tick_anims(&ui, 40000, 0.016f);
+    ASSERT_TRUE(box->x == 0 && g_t53_vals.size() == 1, "nothing changes during the delay");
+    ASSERT_TRUE(oe_ui_anim_active_count(&ui) == 1, "delayed anim is still active");
+    oe_ui_tick_anims(&ui, 100000, 0.016f);              // 50 ms into cycle 1 (forward)
+    ASSERT_TRUE(box->x == 50, "linear midpoint");
+    oe_ui_tick_anims(&ui, 175000, 0.016f);              // 25 ms into playback (reverse)
+    ASSERT_TRUE(box->x == 75, "playback runs end -> start");
+    oe_ui_tick_anims(&ui, 300000, 0.016f);              // 50 ms into cycle 2 forward
+    ASSERT_TRUE(box->x == 50 && g_t53_done == 0, "second cycle, not done yet");
+    bool active = oe_ui_tick_anims(&ui, 460000, 0.016f); // Past the end of cycle 2 playback
+    ASSERT_TRUE(box->x == 0 && g_t53_done == 1, "lands on start after playback, done_cb once");
+    ASSERT_TRUE(oe_ui_anim_active_count(&ui) == 0, "slot released");
+    (void)active;
+
+    // 3. Replace semantics + delete safety
+    c = {}; c.target = box; c.exec_cb = t53_exec; c.start = 0; c.end = 10; c.duration_us = 100000;
+    oe_ui_anim_start_ex(&ui, &c, 0);
+    c.end = 20;
+    oe_ui_anim_start_ex(&ui, &c, 0);
+    ASSERT_TRUE(oe_ui_anim_active_count(&ui) == 1, "same target + exec_cb replaces");
+    g_t53_done = 0;
+    c.done_cb = t53_done;
+    oe_ui_anim_start_ex(&ui, &c, 0);
+    oe_ui_obj_delete(&ui, box);
+    ASSERT_TRUE(oe_ui_anim_active_count(&ui) == 0 && g_t53_done == 0, "delete cancels without done_cb");
+
+    // 4. step_and_render: hook once per frame; stays awake during a delay; idles afterwards
+    HostSurface s;
+    auto *box2 = oe_ui_card_create(&ui, scr, 20, 20);
+    ui.on_frame = t53_frame_hook;
+    g_t53_frames = 0;
+    oe_ui_step_and_render(&ui, &s.s, NULL, 0, 0.016f);
+    int64_t t = 16000;
+    while (oe_ui_step_and_render(&ui, &s.s, NULL, t, 0.016f) && t < 1000000) t += 16000;
+    ASSERT_TRUE(!oe_ui_step_and_render(&ui, &s.s, NULL, t + 16000, 0.016f), "fully idle returns false");
+    c = {}; c.target = box2; c.exec_cb = t53_exec; c.start = 0; c.end = 30;
+    c.duration_us = 64000; c.delay_us = 200000;
+    oe_ui_anim_start_ex(&ui, &c, t);
+    oe_gfx_clear_dirty(&s.s);
+    oe_dirty_clear(&ui.dirty);
+    ASSERT_TRUE(oe_ui_step_and_render(&ui, &s.s, NULL, t + 16000, 0.016f), "awake during delay");
+    ASSERT_TRUE(!oe_gfx_is_dirty(&s.s), "...but draws nothing during the delay");
+    int frames_before = g_t53_frames;
+    oe_ui_step_and_render(&ui, &s.s, NULL, t + 32000, 0.016f);
+    ASSERT_TRUE(g_t53_frames == frames_before + 1, "on_frame runs exactly once per frame");
+    ui.on_frame = NULL;
+
+    // 5. LVGL driver: lv_tick_inc + lv_timer_handler returns frame period while busy, idle after
+    static oe_ui_ctx_t lvui;
+    oe_ui_ctx_init(&lvui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&lvui);
+    lv_obj_t *lscr = lv_obj_create(NULL);
+    lv_obj_t *btn  = lv_btn_create(lscr);
+    lv_scr_load(lscr);
+    HostSurface front;
+    oe_lvgl_bind_display(&front.s, NULL);
+    g_stub_push_calls = 0;
+    uint32_t next = lv_timer_handler();                 // First frame renders the screen
+    ASSERT_TRUE(g_stub_push_calls > 0, "first lv_timer_handler frame flushes to the panel");
+    for (int i = 0; i < 20 && next != LV_NO_TIMER_READY; i++) { lv_tick_inc(16); next = lv_timer_handler(); }
+    ASSERT_TRUE(next == LV_NO_TIMER_READY, "idle UI reports LV_NO_TIMER_READY");
+    uint32_t pushes_idle = g_stub_push_calls;
+    lv_tick_inc(16);
+    lv_timer_handler();
+    ASSERT_TRUE(g_stub_push_calls == pushes_idle, "idle frame sends 0 panel pushes");
+    c = {}; c.target = btn; c.exec_cb = t53_exec; c.start = 10; c.end = 60; c.duration_us = 100000;
+    oe_ui_anim_start_ex(&lvui, &c, (int64_t)lv_tick_get() * 1000);
+    lv_tick_inc(16);
+    ASSERT_TRUE(lv_timer_handler() == OE_LVGL_FRAME_PERIOD_MS, "animating UI asks for the next frame");
+    for (int i = 0; i < 20; i++) { lv_tick_inc(16); next = lv_timer_handler(); }
+    ASSERT_TRUE(next == LV_NO_TIMER_READY && btn->x == 60, "animation completes, then idles");
+    oe_lvgl_bind_display(NULL, NULL);
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T52) ===\n");
+    std::printf("=== ws-optimi Host Render Suite (T48..T53) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);
     RUN_TEST("T51 oe_gfx    rejected flush keeps dirty state (P1-6)", test_T51_rejected_flush_keeps_dirty);
     RUN_TEST("T52 oe_ui     union setters ignore wrong widget types (P2-1)", test_T52_union_setters_check_type);
+    RUN_TEST("T53 oe_ui     M1 anim engine + frame hook + lv_timer_handler", test_T53_m1_anim_engine_frame_hook_timer_handler);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

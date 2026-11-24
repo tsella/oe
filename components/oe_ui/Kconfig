@@ -1,0 +1,12 @@
+menu "Optimi Embedded UI (oe_ui)"
+
+    config OE_UI_MAX_ANIMS
+        int "Concurrent property animation slots"
+        range 8 128
+        default 32
+        help
+            Slots shared by widget tweens, lv_anim_t animations, timelines and style
+            transitions. Each slot is 88 B (ESP32-S3) inside oe_ui_ctx_t (place the context in PSRAM).
+            When all slots are busy a new animation snaps straight to its end value.
+
+endmenu

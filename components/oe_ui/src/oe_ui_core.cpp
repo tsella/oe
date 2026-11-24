@@ -1048,6 +1048,7 @@ bool oe_ui_anim_start(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float *field_ptr,
     }
 
     oe_ui_anim_t *a = &ctx->anims[slot];
+    memset(a, 0, sizeof(*a));
     a->active    = true;
     a->target    = obj;
     a->field_ptr = field_ptr;
@@ -1055,9 +1056,166 @@ bool oe_ui_anim_start(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float *field_ptr,
     a->end_val   = to_val;
     a->start_us  = now_us;
     a->dur_us    = dur_us;
-    a->ease      = ease;
+    a->inv_dur   = 1.0f / (float)dur_us;
+    a->path      = (ease == OE_UI_ANIM_LINEAR) ? oe_ui_anim_path_linear : oe_ui_anim_path_ease_out;
     *field_ptr   = from_val;
     oe_ui_invalidate(ctx, obj);
+    return true;
+}
+
+// ============================================================================
+// Integer exec animations + Q15 easing paths (LVGL Pro parity M1)
+// ============================================================================
+static inline int32_t q15_mul(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 15); }
+
+int32_t oe_ui_anim_path_linear(int32_t t) { return t; }
+int32_t oe_ui_anim_path_ease_in(int32_t t) { return q15_mul(q15_mul(t, t), t); }
+int32_t oe_ui_anim_path_ease_out(int32_t t) {
+    int32_t inv = OE_UI_ANIM_Q15_ONE - t;
+    return OE_UI_ANIM_Q15_ONE - q15_mul(q15_mul(inv, inv), inv);
+}
+int32_t oe_ui_anim_path_ease_in_out(int32_t t) {
+    if (t < OE_UI_ANIM_Q15_ONE / 2) return 4 * q15_mul(q15_mul(t, t), t);
+    int32_t u = 2 * OE_UI_ANIM_Q15_ONE - 2 * t;               // (2 - 2t), Q15
+    return OE_UI_ANIM_Q15_ONE - q15_mul(q15_mul(u, u), u) / 2;
+}
+int32_t oe_ui_anim_path_overshoot(int32_t t) {
+    // Back-out: 1 + c3 (t-1)^3 + c1 (t-1)^2, c1 = 1.70158, c3 = c1 + 1 (peaks ~1.10 at t ~ 0.57)
+    const int32_t c1 = 55757;                                   // 1.70158 in Q15
+    const int32_t c3 = c1 + OE_UI_ANIM_Q15_ONE;
+    int32_t u  = t - OE_UI_ANIM_Q15_ONE;
+    int32_t u2 = q15_mul(u, u);
+    return OE_UI_ANIM_Q15_ONE + q15_mul(c3, q15_mul(u2, u)) + q15_mul(c1, u2);
+}
+int32_t oe_ui_anim_path_bounce(int32_t t) {
+    // Standard bounce-out: n1 = 7.5625, d1 = 2.75 (piecewise parabolas)
+    const int32_t n1 = 247808;                                  // 7.5625 in Q15
+    const int32_t one = OE_UI_ANIM_Q15_ONE;
+    if (t >= one) return one;                                   // Exact endpoint (Q15 truncation)
+    if (t < one * 4 / 11) return q15_mul(n1, q15_mul(t, t));
+    if (t < one * 8 / 11) { int32_t u = t - one * 6 / 11;   return q15_mul(n1, q15_mul(u, u)) + one * 3 / 4; }
+    if (t < one * 10 / 11) { int32_t u = t - one * 9 / 11;  return q15_mul(n1, q15_mul(u, u)) + one * 15 / 16; }
+    int32_t u = t - one * 21 / 22;
+    return q15_mul(n1, q15_mul(u, u)) + one * 63 / 64;
+}
+int32_t oe_ui_anim_path_step(int32_t t) { return (t >= OE_UI_ANIM_Q15_ONE) ? OE_UI_ANIM_Q15_ONE : 0; }
+
+static inline int32_t lerp_q15(int32_t a, int32_t b, int32_t p) {
+    return a + (int32_t)(((int64_t)(b - a) * p) >> 15);
+}
+
+int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t now_us) {
+    if (!ctx || !cfg || !cfg->target || !cfg->exec_cb) return -1;
+    if (cfg->duration_us <= 0) {
+        cfg->exec_cb(cfg->target, cfg->playback ? cfg->start : cfg->end, cfg->user);
+        oe_ui_invalidate(ctx, cfg->target);
+        if (cfg->done_cb) cfg->done_cb(cfg->target, cfg->user);
+        return -1;
+    }
+    // LVGL semantics: a new anim on the same target + setter replaces the running one
+    int slot = -1;
+    for (int i = 0; i < OE_UI_MAX_ANIMS; i++) {
+        oe_ui_anim_t *a = &ctx->anims[i];
+        if (a->active && a->target == cfg->target && a->exec_cb == cfg->exec_cb && a->user == cfg->user) {
+            slot = i;
+            break;
+        }
+        if (!a->active && slot < 0) slot = i;
+    }
+    if (slot < 0) {
+        cfg->exec_cb(cfg->target, cfg->end, cfg->user);          // Never leave UI mid-state
+        oe_ui_invalidate(ctx, cfg->target);
+        return -1;
+    }
+    oe_ui_anim_t *a = &ctx->anims[slot];
+    memset(a, 0, sizeof(*a));
+    a->active          = true;
+    a->target          = cfg->target;
+    a->exec_cb         = cfg->exec_cb;
+    a->user            = cfg->user;
+    a->start_i         = cfg->start;
+    a->end_i           = cfg->end;
+    a->last_i          = cfg->start;
+    a->path            = cfg->path ? cfg->path : oe_ui_anim_path_linear;
+    a->done_cb         = cfg->done_cb;
+    a->playback        = cfg->playback;
+    a->repeats_left    = (cfg->repeat_count == OE_UI_ANIM_REPEAT_INFINITE)
+                             ? OE_UI_ANIM_REPEAT_INFINITE
+                             : (uint16_t)(cfg->repeat_count > 1 ? cfg->repeat_count - 1 : 0);
+    a->dur_us          = cfg->duration_us;
+    a->inv_dur         = 1.0f / (float)cfg->duration_us;
+    a->repeat_delay_us = cfg->repeat_delay_us > 0 ? cfg->repeat_delay_us : 0;
+    a->start_us        = now_us + (cfg->delay_us > 0 ? cfg->delay_us : 0);
+    cfg->exec_cb(cfg->target, cfg->start, cfg->user);           // Early-apply the start value
+    oe_ui_invalidate(ctx, cfg->target);
+    return slot;
+}
+
+int oe_ui_anim_stop(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_anim_exec_cb_t exec_cb) {
+    if (!ctx || !obj) return 0;
+    int n = 0;
+    for (int i = 0; i < OE_UI_MAX_ANIMS; i++) {
+        oe_ui_anim_t *a = &ctx->anims[i];
+        if (a->active && a->target == obj && (!exec_cb || a->exec_cb == exec_cb)) {
+            a->active = false;
+            n++;
+        }
+    }
+    return n;
+}
+
+int oe_ui_anim_active_count(const oe_ui_ctx_t *ctx) {
+    if (!ctx) return 0;
+    int n = 0;
+    for (int i = 0; i < OE_UI_MAX_ANIMS; i++) n += ctx->anims[i].active ? 1 : 0;
+    return n;
+}
+
+// Apply progress p (Q15, eased) of the current phase to the anim's target.
+static void anim_apply(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int32_t p) {
+    if (a->exec_cb) {
+        int32_t from = a->reverse_phase ? a->end_i : a->start_i;
+        int32_t to   = a->reverse_phase ? a->start_i : a->end_i;
+        int32_t v    = lerp_q15(from, to, p);
+        if (v != a->last_i) {
+            a->last_i = v;
+            a->exec_cb(a->target, v, a->user);
+            oe_ui_invalidate(ctx, a->target);
+        }
+    } else if (a->field_ptr) {
+        *a->field_ptr = a->start_val + (a->end_val - a->start_val) * ((float)p * (1.0f / 32768.0f));
+        oe_ui_invalidate(ctx, a->target);
+    }
+}
+
+// Advance one animation; returns true while it stays active.
+static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
+    for (int guard = 0; guard < 4; guard++) {       // Catch up at most a few phases per frame
+        if (now_us < a->start_us) return true;      // In (repeat) delay: nothing changes, stay alive
+        int64_t el = now_us - a->start_us;
+        if (el < a->dur_us) {
+            int32_t t = (int32_t)((float)el * a->inv_dur * 32768.0f);
+            anim_apply(ctx, a, a->path(t));
+            return true;
+        }
+        // Phase finished: land exactly on its end value
+        anim_apply(ctx, a, a->path(OE_UI_ANIM_Q15_ONE));
+        int64_t phase_end = a->start_us + a->dur_us;
+        if (a->playback && !a->reverse_phase) {
+            a->reverse_phase = true;
+            a->start_us      = phase_end;            // Exact accounting: no drift across cycles
+            continue;
+        }
+        if (a->repeats_left == 0) return false;
+        if (a->repeats_left != OE_UI_ANIM_REPEAT_INFINITE) a->repeats_left--;
+        a->reverse_phase = false;
+        a->start_us      = phase_end + a->repeat_delay_us;
+        if (a->exec_cb) {
+            a->last_i = a->start_i;
+            a->exec_cb(a->target, a->start_i, a->user);
+            oe_ui_invalidate(ctx, a->target);
+        }
+    }
     return true;
 }
 
@@ -1068,25 +1226,18 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
 
     bool any_active = false;
 
-    // 1. Explicit property tweens
+    // 1. Explicit property animations (float tweens + integer exec anims with delay/repeat/
+    //    playback). A slot is released before its done_cb runs, so the callback may start new
+    //    animations (chaining) or delete the target safely.
     for (int i = 0; i < OE_UI_MAX_ANIMS; i++) {
         oe_ui_anim_t *a = &ctx->anims[i];
         if (!a->active) continue;
-        float t = (float)(now_us - a->start_us) / (float)a->dur_us;
-        if (t >= 1.0f) {
-            *a->field_ptr = a->end_val;
-            a->active     = false;
-        } else {
-            if (t < 0.0f) t = 0.0f;
-            float e = t;
-            if (a->ease == OE_UI_ANIM_EASE_OUT) {
-                float inv = 1.0f - t;
-                e = 1.0f - inv * inv * inv;
-            }
-            *a->field_ptr = a->start_val + (a->end_val - a->start_val) * e;
+        if (anim_step(ctx, a, now_us)) {
             any_active = true;
+        } else {
+            a->active = false;
+            if (a->done_cb) a->done_cb(a->target, a->user);
         }
-        oe_ui_invalidate(ctx, a->target);
     }
 
     // 2. Built-in widget springs (Switch thumb, Bar smooth fill, Scroll inertia, Toast auto-hide)

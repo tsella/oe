@@ -3,6 +3,22 @@
 All notable changes to `optimi_embedded` (`ws-optimi` / `oe_*`) are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+* **LVGL Pro parity Phase 1, M1 (runtime infrastructure)**:
+  * `oe_ui_anim_start_ex()`: integer `exec` animations with delay, repeat (incl. infinite), playback, `done_cb` and LVGL replace semantics.
+  * Q15 easing paths: linear, ease in/out/in-out, overshoot, bounce, step.
+  * `oe_ui_anim_stop()`, `oe_ui_anim_active_count()`.
+  * `ctx->on_frame` hook.
+  * `CONFIG_OE_UI_MAX_ANIMS` (default 32).
+  * `oe_lvgl_compat`: `lv_tick_inc`, `lv_tick_set_cb`, `lv_tick_get`, `lv_tick_elaps`, `lv_timer_handler` / `lv_task_handler`, `oe_lvgl_bind_display()`, `oe_lvgl_feed_touch()`.
+  * Host test `T53`.
+  * Plan: `docs/LVGL_PRO_PHASE1.md`.
+
+### Changed
+* `oe_ui_step_and_render()` also returns `true` while animations or `on_frame` work are pending (for example an animation still in its delay), and `false` only when fully idle.
+
 ---
 
 ## [0.2.1] — Code Review Completion, RGB Cube Demo & 3×3 Shaders (2026-11-24)

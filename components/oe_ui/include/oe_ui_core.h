@@ -47,6 +47,24 @@ oe_ui_obj_t *oe_ui_hit_test(oe_ui_ctx_t *ctx, int16_t x, int16_t y);
 // Returns true if any widget or animation caused visual dirty state (false => 0-frame idle!)
 bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t now_us);
 bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s);
+// Integer-property animation with delay / repeat / playback / easing path (LVGL lv_anim_t
+// semantics: starting a second anim with the same target + exec_cb replaces the first, and the
+// start value is applied immediately). Returns the slot index, or -1 if all slots are busy
+// (the end value is then applied immediately so UI state never gets stuck).
+int  oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t now_us);
+// Stop animations on `obj` driven by `exec_cb` (NULL = all of obj's animations). No done_cb.
+int  oe_ui_anim_stop(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_anim_exec_cb_t exec_cb);
+// Number of active animation slots (including ones still in their delay).
+int  oe_ui_anim_active_count(const oe_ui_ctx_t *ctx);
+// Built-in Q15 easing paths
+int32_t oe_ui_anim_path_linear(int32_t t);
+int32_t oe_ui_anim_path_ease_in(int32_t t);
+int32_t oe_ui_anim_path_ease_out(int32_t t);
+int32_t oe_ui_anim_path_ease_in_out(int32_t t);
+int32_t oe_ui_anim_path_overshoot(int32_t t);
+int32_t oe_ui_anim_path_bounce(int32_t t);
+int32_t oe_ui_anim_path_step(int32_t t);
+
 bool oe_ui_anim_start(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float *field_ptr,
                       float from_val, float to_val, int64_t now_us, int64_t dur_us,
                       oe_ui_anim_ease_t ease);

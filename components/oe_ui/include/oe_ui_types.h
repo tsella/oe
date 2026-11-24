@@ -7,6 +7,9 @@
 #include "oe_cst9217_fsm.h"
 #include "oe_fonts.h"
 #include "oe_text_bidi.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h" // CONFIG_OE_UI_MAX_ANIMS
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,7 +22,14 @@ extern "C" {
 
 #define OE_UI_MAX_OBJECTS      64
 #define OE_UI_MAX_CHILDREN     16
-#define OE_UI_MAX_ANIMS        16
+// Concurrent property animations (LVGL Pro parity M1: timelines/transitions need more slots)
+#ifndef OE_UI_MAX_ANIMS
+#ifdef CONFIG_OE_UI_MAX_ANIMS
+#define OE_UI_MAX_ANIMS        CONFIG_OE_UI_MAX_ANIMS
+#else
+#define OE_UI_MAX_ANIMS        32
+#endif
+#endif
 #define OE_UI_TEXT_MAX         64   // UTF-8 bytes (holds up to 31 Hebrew/Arabic/Cyrillic chars or 63 ASCII)
 #define OE_UI_CHART_MAX_PTS    32
 #define OE_UI_DROPDOWN_MAX_OPT 6
@@ -317,16 +327,60 @@ typedef enum {
     OE_UI_ANIM_LINEAR,
 } oe_ui_anim_ease_t;
 
+// Easing path: maps Q15 progress t (0..32768) to Q15 output (may overshoot 32768 / undershoot 0).
+#define OE_UI_ANIM_Q15_ONE        32768
+#define OE_UI_ANIM_REPEAT_INFINITE 0xFFFFu
+typedef int32_t (*oe_ui_anim_path_cb_t)(int32_t t_q15);
+// Integer property setter (x/y/w/h, opacity, color channel, widget value, ...)
+typedef void (*oe_ui_anim_exec_cb_t)(oe_ui_obj_t *obj, int32_t value, void *user);
+// Called once when the animation finishes (not when it is stopped or its target is deleted)
+typedef void (*oe_ui_anim_done_cb_t)(oe_ui_obj_t *obj, void *user);
+
 typedef struct {
-    bool              active;
-    oe_ui_obj_t      *target;
-    float            *field_ptr;
-    float             start_val;
-    float             end_val;
-    int64_t           start_us;
-    int64_t           dur_us;
-    oe_ui_anim_ease_t ease;
+    bool                 active;
+    bool                 reverse_phase;   // Currently playing end -> start (playback)
+    bool                 playback;        // Ping-pong each cycle
+    uint16_t             repeats_left;    // Extra cycles after the current one (0xFFFF = infinite)
+    oe_ui_obj_t         *target;
+    // Mode A (legacy): tween a float field in place
+    float               *field_ptr;
+    float                start_val;
+    float                end_val;
+    // Mode B: integer exec callback (LVGL lv_anim_t style)
+    oe_ui_anim_exec_cb_t exec_cb;
+    void                *user;
+    int32_t              start_i;
+    int32_t              end_i;
+    int32_t              last_i;          // Last value written (skip redundant exec calls)
+    oe_ui_anim_path_cb_t path;
+    oe_ui_anim_done_cb_t done_cb;
+    int64_t              start_us;        // Start of the current phase (delay already elapsed)
+    int64_t              dur_us;
+    int64_t              repeat_delay_us;
+    float                inv_dur;         // 1 / dur_us, computed once (no per-frame divide)
 } oe_ui_anim_t;
+
+// Full animation description for oe_ui_anim_start_ex()
+typedef struct {
+    oe_ui_obj_t         *target;          // Object invalidated each step (required)
+    oe_ui_anim_exec_cb_t exec_cb;         // Integer setter (required)
+    void                *user;
+    int32_t              start;
+    int32_t              end;
+    int64_t              duration_us;
+    int64_t              delay_us;        // Before the first cycle
+    int64_t              repeat_delay_us; // Between cycles
+    uint16_t             repeat_count;    // Total cycles (0 or 1 = once, 0xFFFF = forever)
+    bool                 playback;        // Each cycle runs start -> end -> start
+    oe_ui_anim_path_cb_t path;            // NULL = linear
+    oe_ui_anim_done_cb_t done_cb;
+} oe_ui_anim_cfg_t;
+
+typedef struct oe_ui_ctx_s oe_ui_ctx_t;
+
+// Per-frame hook (LVGL Pro parity M1): run once per oe_ui_step_and_render() before input/anims.
+// Returns true while the hook still has pending work (keeps the frame loop awake).
+typedef bool (*oe_ui_frame_hook_t)(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx);
 
 // Optional per-object delete hook (Code Review P1-2): lets side-table owners such as
 // oe_lvgl_compat clear metadata keyed by pool index before the slot is recycled.
@@ -336,7 +390,7 @@ typedef void (*oe_ui_delete_hook_t)(oe_ui_obj_t *obj, uint16_t pool_idx, void *h
 typedef void (*oe_ui_state_hook_t)(oe_ui_obj_t *obj, void *hook_ctx);
 
 // Main UI context (holds pool, input FSM, dirty tracker, theme, active screen)
-typedef struct {
+struct oe_ui_ctx_s {
     oe_ui_obj_t        pool[OE_UI_MAX_OBJECTS];
     oe_ui_anim_t       anims[OE_UI_MAX_ANIMS];
     oe_ui_theme_t      theme;
@@ -366,7 +420,9 @@ typedef struct {
     void               *on_delete_ctx;
     oe_ui_state_hook_t  on_state_change;
     void               *on_state_change_ctx;
-} oe_ui_ctx_t;
+    oe_ui_frame_hook_t  on_frame;
+    void               *on_frame_ctx;
+};
 
 #ifdef __cplusplus
 }

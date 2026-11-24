@@ -52,10 +52,13 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   -I"$ROOT_DIR/components/oe_cst9217/include" \
   -I"$ROOT_DIR/components/oe_gfx/include" \
   -I"$ROOT_DIR/components/oe_ui/include" \
+  -I"$ROOT_DIR/components/oe_lvgl_compat/include" \
   "$ROOT_DIR/components/oe_gfx/src/oe_gfx.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_display.cpp" \
   "$ROOT_DIR/tests/test_render.cpp" \
   "$FONTS_OBJ" \
   -o "$RENDER_BIN"

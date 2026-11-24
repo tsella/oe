@@ -45,11 +45,24 @@ static void lv_on_obj_state_change(oe_ui_obj_t *obj, void *hook_ctx) {
 }
 #endif
 
+// LVGL Pro parity M1: one per-frame entry point that fans out to every enabled runtime
+// extension (subjects, timelines, transitions, translations as they land). Each extension
+// returns immediately when it has nothing queued, so an idle UI costs ~0 cycles here.
+static bool lv_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx) {
+    (void)ctx;
+    (void)now_us;
+    (void)hook_ctx;
+    bool busy = false;
+    return busy;
+}
+
 void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
     s_lv_ctx = ctx;
     if (ctx) {
         ctx->on_delete     = lv_on_obj_delete;
         ctx->on_delete_ctx = NULL;
+        ctx->on_frame      = lv_on_frame;
+        ctx->on_frame_ctx  = NULL;
 #if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
         // Code Review P1-9: re-cascade LV_STATE_PRESSED/CHECKED/FOCUSED styles on state change
         ctx->on_state_change     = lv_on_obj_state_change;

@@ -54,7 +54,10 @@ if (oe_ui_step_and_render(ui, &fb, &touch, now_us, dt_s)) {
 | **Styles & Flex** | `lv_color_hex`, `lv_color_make`, `lv_color_white`, `lv_color_black`, `lv_obj_set_style_bg_color` (supports `LV_PART_MAIN` + `LV_PART_INDICATOR` / `LV_PART_KNOB`), `lv_obj_set_style_bg_opa`, `border_color`, `border_width`, `radius`, `text_color`, `text_font` (with `lv_font_montserrat_12..48` aliases), `text_align`, `pad_all`, `pad_row`, `pad_column`, `lv_obj_set_flex_flow`, `lv_obj_set_flex_align` |
 | **Widgets** | `lv_label_*`, `lv_btn_create` / `lv_button_create`, `lv_switch_create`, `lv_checkbox_*`, `lv_slider_*`, `lv_arc_*`, `lv_bar_*`, `lv_dropdown_*`, `lv_textarea_*`, `lv_keyboard_*`, `lv_chart_*` |
 | **Events** | `lv_obj_add_event_cb`, `lv_event_get_code`, `lv_event_get_target`, `lv_event_get_user_data` (`ALL`, `PRESSED`, `RELEASED`, `CLICKED`, `LONG_PRESSED`, `VALUE_CHANGED`, `SCROLL`) |
+| **Tick & Main Loop** | `lv_tick_inc`, `lv_tick_set_cb`, `lv_tick_get`, `lv_tick_elaps`, `lv_timer_handler` / `lv_task_handler` (returns `16` ms while anything animates or a finger is down, `LV_NO_TIMER_READY` when fully idle). Bind surfaces with `oe_lvgl_bind_display(front, back)` and feed touch with `oe_lvgl_feed_touch(&sample)`. |
 | **OE Extensions** | `lv_oe_set_dither(mode)`, `lv_oe_set_default_font(font)` |
+
+> **LVGL Pro parity, Phase 1 M1** (`oe_ui`, always on): integer `exec` animations via `oe_ui_anim_start_ex()` with delay, repeat (incl. infinite), playback, `done_cb`, LVGL replace semantics and Q15 easing paths (`linear`, `ease_in/out/in_out`, `overshoot`, `bounce`, `step`). `lv_anim_*` / `lv_anim_timeline_*` shims build on this in M3. Cost: **+446 B Flash** in `liboe_ui.a`, **0 B DRAM**; `oe_ui_ctx_t` grows 28,160 → 30,216 B on ESP32-S3 (88 B × `CONFIG_OE_UI_MAX_ANIMS` = 32 slots, PSRAM-resident). See [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md).
 
 ---
 

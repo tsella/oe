@@ -163,7 +163,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-U1`: Pointer capture locks onto the hit widget on `just_pressed` and **always** clears `OE_UI_STATE_PRESSED` on drag-off or `just_released` (no stuck pressed buttons).
   * `INV-U2`: Vertical drag `> 10 px` on a child inside a `OE_UI_TYPE_SCROLL` cancels `PRESSED` on the child, hands off to `OE_UI_PTR_SCROLLING`, and suppresses child `OE_UI_EV_CLICKED`.
   * `INV-U3`: Holding `>= 550 ms` within `10 px` fires `OE_UI_EV_LONG_PRESSED` **exactly once** and suppresses `OE_UI_EV_CLICKED` on release.
-  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `oe_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `OE_DIRTY_CLEAN` (**0-frame idle**).
+  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `oe_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `OE_DIRTY_CLEAN` (**0-frame idle**). Extended in Phase 1 M1: integer `exec` animations count as active through their delay, repeat delays and playback, land exactly on their final value, release their slot *before* `done_cb` runs (so callbacks may chain or delete the target), and are cancelled without `done_cb` when the target is deleted. `oe_ui_step_and_render()` returns `true` while any animation or `on_frame` hook work is pending, and `false` only when fully idle.
   * `INV-U5`: Any visible `OE_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
   * `INV-U6`: An open `OE_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `OE_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
   * `INV-U8`: `oe_ui_obj_delete()` clears every reference to the deleted node (`active_dropdown`, `active_keyboard`, any `kb_target`, capture/scroll/last-click) and fires `ctx->on_delete` so side tables are zeroed before slot reuse; `oe_ui_screen_load()` closes open dropdown/keyboard overlays; a full parent (`16` children) rejects allocation without leaking a slot; a widget deleted inside its own event callback ends input processing safely.
@@ -249,6 +249,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T50` | `oe_ui` render | Card / canvas image blit is pixel-exact (P1-9) |
 | `T51` | `oe_gfx` | Flush rejected by the panel keeps the dirty state for retry (`INV-G1`, P1-6) |
 | `T52` | `oe_ui` | Type-specific setters are no-ops on other widget types (union safety, P2-1) |
+| `T53` | `oe_ui` + `lvgl` | Phase 1 M1: Q15 easing paths, delay/repeat/playback exec anims, replace + delete safety, `on_frame` once per frame, `lv_timer_handler` busy vs `LV_NO_TIMER_READY` idle with 0 panel pushes (`INV-U4`) |
 
 ---
 
@@ -267,9 +268,10 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T52) ===
+=== ws-optimi Host Render Suite (T48..T53) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
-=== Summary: 5 PASSED, 0 FAILED ===
+[PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
+=== Summary: 6 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0`)

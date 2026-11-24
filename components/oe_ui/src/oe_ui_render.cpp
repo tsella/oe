@@ -899,9 +899,15 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
                            int64_t now_us,
                            float dt_s) {
     if (!ctx || !s) return false;
+    // LVGL Pro parity M1: extension work (subject notifications, timelines, ...) runs first, once
+    // per frame, so whatever it changes is laid out and rendered in this same frame.
+    bool hook_busy = ctx->on_frame ? ctx->on_frame(ctx, now_us, ctx->on_frame_ctx) : false;
     if (tp) oe_ui_process_input(ctx, tp, now_us);
-    oe_ui_tick_anims(ctx, now_us, dt_s);
-    return oe_ui_render(ctx, s);
+    bool animating = oe_ui_tick_anims(ctx, now_us, dt_s);
+    bool drew = oe_ui_render(ctx, s);
+    // Keep the caller's frame loop awake while anything is pending (e.g. an animation still in
+    // its delay draws nothing yet). With nothing pending this returns false: 0-frame idle.
+    return drew || animating || hook_busy;
 }
 
 void oe_ui_render_screen_full(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen, oe_gfx_surface_t *s) {

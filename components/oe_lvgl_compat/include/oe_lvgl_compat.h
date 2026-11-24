@@ -8,6 +8,7 @@
 // `#include "lvgl.h"` for `oe_lvgl_compat` with minimal or zero refactoring.
 
 #include "oe_ui_core.h"
+#include "oe_gfx.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -33,6 +34,30 @@ typedef uint32_t      lv_style_selector_t;
 void         oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx);
 oe_ui_ctx_t *oe_lvgl_get_ctx(void);
 void         lv_init(void);
+
+// ----------------------------------------------------------------------------
+// 1b. Tick & Frame Driver (LVGL Pro parity M1; implemented in oe_lvgl_display.cpp)
+// ----------------------------------------------------------------------------
+// LVGL-style main loop:  lv_tick_set_cb(my_ms_clock);  for (;;) { ms = lv_timer_handler(); sleep(ms); }
+// `front` is the PSRAM surface flushed to the panel each frame; `back` (optional) is the
+// offscreen surface used by animated screen loads (Phase 1E). Touch samples come from
+// oe_lvgl_feed_touch() (e.g. oe_cst9217_poll output) and are consumed by the next frame.
+typedef uint32_t (*lv_tick_get_cb_t)(void);
+#define LV_NO_TIMER_READY 0xFFFFFFFFu
+#define OE_LVGL_FRAME_PERIOD_MS 16u
+
+void     oe_lvgl_bind_display(oe_gfx_surface_t *front, oe_gfx_surface_t *back);
+oe_gfx_surface_t *oe_lvgl_get_back_surface(void);
+void     oe_lvgl_feed_touch(const oe_touch_sample_t *tp);
+void     lv_tick_inc(uint32_t tick_period_ms);
+void     lv_tick_set_cb(lv_tick_get_cb_t cb);
+uint32_t lv_tick_get(void);
+uint32_t lv_tick_elaps(uint32_t prev_tick);
+// Runs one frame (hooks -> input -> anims -> render -> flush). Returns ms until the next call
+// is needed: OE_LVGL_FRAME_PERIOD_MS while anything is animating/pending, LV_NO_TIMER_READY when
+// fully idle (sleep until the next input event; 0 frames, 0 SPI bytes).
+uint32_t lv_timer_handler(void);
+static inline uint32_t lv_task_handler(void) { return lv_timer_handler(); } // LVGL v8 name
 
 // ----------------------------------------------------------------------------
 // 2. Colors, Opacity & Common Fonts

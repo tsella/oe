@@ -15,8 +15,10 @@ extern "C" {
 // Returns true if `s` has dirty pixels ready to flush (false => 0-frame idle!).
 bool oe_ui_render(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s);
 
-// Convenience one-call frame driver: input -> anims -> layout -> dirty render.
-// Returns true if surface was updated; caller calls oe_gfx_flush(s, &rects).
+// Convenience one-call frame driver: on_frame hook -> input -> anims -> layout -> dirty render.
+// Returns true if the surface was updated OR work is still pending (animation delay, hook
+// queue); caller calls oe_gfx_flush(s, &rects) (a clean surface flushes 0 bytes). Returns false
+// only when fully idle (0-frame idle law).
 bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
                            oe_gfx_surface_t *s,
                            const oe_touch_sample_t *tp,
