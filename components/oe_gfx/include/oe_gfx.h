@@ -6,6 +6,7 @@
 #include "oe_gfx_dirty.h"
 #include "oe_gfx_simd.h"
 #include "oe_fonts.h"
+#include "oe_text_bidi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -87,12 +88,16 @@ void oe_gfx_draw_line_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, floa
 void oe_gfx_fill_triangle_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                              float x2, float y2, oe_rgb_t col);
 
-// 4-bit AA bitmap fonts & rolling digits
+// 4-bit AA Unicode bitmap fonts (UTF-8 + BiDi RTL + Arabic shaping) & rolling digits
+int  oe_gfx_text_width_dir(const oe_bm_font_t *font, const char *str, oe_text_dir_t dir);
 int  oe_gfx_text_width(const oe_bm_font_t *font, const char *str);
 void oe_gfx_draw_text(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
                       const char *str, oe_rgb_t col);
 void oe_gfx_draw_text_centered(oe_gfx_surface_t *s, const oe_bm_font_t *font, int cx, int y,
                                const char *str, oe_rgb_t col);
+void oe_gfx_draw_text_dir(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                          const char *str, oe_rgb_t col, uint8_t opacity,
+                          const oe_gfx_rect_t *clip, oe_text_dir_t dir);
 void oe_gfx_draw_text_clipped(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
                               const char *str, oe_rgb_t col, uint8_t opacity, const oe_gfx_rect_t *clip);
 void oe_gfx_draw_rolling_digits(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,

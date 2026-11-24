@@ -6,6 +6,7 @@
 #include "oe_gfx_dirty.h"
 #include "oe_cst9217_fsm.h"
 #include "oe_fonts.h"
+#include "oe_text_bidi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,10 +20,33 @@ extern "C" {
 #define OE_UI_MAX_OBJECTS      64
 #define OE_UI_MAX_CHILDREN     16
 #define OE_UI_MAX_ANIMS        16
-#define OE_UI_TEXT_MAX         40
+#define OE_UI_TEXT_MAX         64   // UTF-8 bytes (holds up to 31 Hebrew/Arabic/Cyrillic chars or 63 ASCII)
 #define OE_UI_CHART_MAX_PTS    32
 #define OE_UI_DROPDOWN_MAX_OPT 6
 #define OE_UI_DROPDOWN_OPT_LEN 20
+#define OE_UI_KB_MAX_COLS      11
+
+// Built-in multi-language keyboard layouts (LTR + RTL)
+typedef enum {
+    OE_UI_KB_EN = 0, // English QWERTY (LTR)
+    OE_UI_KB_HE = 1, // Hebrew SI-1452 Standard (RTL, all 27 letters incl. sofit)
+    OE_UI_KB_AR = 2, // Arabic Standard Mobile (RTL, cursive shaping + Lam-Alef)
+    OE_UI_KB_ES = 3, // Spanish / European Latin-Ext (LTR, Ñ + accents)
+    OE_UI_KB_RU = 4, // Russian ЙЦУКЕН (LTR, Cyrillic)
+    OE_UI_KB_LANG_COUNT
+} oe_ui_kb_lang_t;
+
+#define OE_UI_KB_LANG_MASK_ALL ((uint8_t)((1u << OE_UI_KB_LANG_COUNT) - 1u))
+
+// Extensible custom keyboard layout descriptor (plug in AZERTY, QWERTZ, Persian, Greek, etc.)
+typedef struct {
+    const char *code;                         // Short badge on Row 3 lang key (e.g. "FR", "DE")
+    const char *name;                         // Header title (e.g. "FRENCH")
+    bool        is_rtl;                       // True for RTL scripts
+    uint8_t     row_lens[3];                  // Keys per row for rows 0..2 (1..OE_UI_KB_MAX_COLS)
+    const char *rows[3][OE_UI_KB_MAX_COLS];   // UTF-8 key labels ("123", "DEL", or UTF-8 char)
+    const char *sym_row1[9];                  // Optional 9-key Row 1 in 123 mode (NULL -> standard symbols)
+} oe_ui_kb_layout_t;
 
 // Ordered dithering style option (applicable per-widget or globally via ctx->dither_mode)
 typedef enum {
@@ -151,6 +175,7 @@ typedef struct {
     oe_ui_dither_t     dither;
     const oe_bm_font_t *font;
     oe_ui_text_align_t text_align;
+    oe_text_dir_t      text_dir;      // OE_TEXT_DIR_AUTO / LTR / RTL
 } oe_ui_style_t;
 
 typedef struct {
@@ -222,11 +247,14 @@ typedef struct {
     uint8_t dd_count;
     uint8_t dd_selected;
     bool    dd_open;
-    // Text input & keyboard fields
-    char    placeholder[OE_UI_TEXT_MAX];
-    bool    is_password;
-    bool    kb_symbols; // false = A-Z, true = 0-9 & symbols
-    oe_ui_obj_t *kb_target;
+    // Text input & multi-language RTL keyboard fields
+    char                     placeholder[OE_UI_TEXT_MAX];
+    bool                     is_password;
+    bool                     kb_symbols;      // false = alphabet, true = 0-9 & symbols/accents
+    oe_ui_kb_lang_t          kb_lang;         // Active built-in language (EN/HE/AR/ES/RU)
+    uint8_t                  kb_lang_mask;    // Enabled language bitmask (default: all 5)
+    const oe_ui_kb_layout_t *kb_custom;       // Optional user-supplied custom layout
+    oe_ui_obj_t             *kb_target;
 } oe_ui_data_t;
 
 // Retained-mode UI object node

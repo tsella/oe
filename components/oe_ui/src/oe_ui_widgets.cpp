@@ -449,6 +449,13 @@ void oe_ui_text_input_set_password(oe_ui_ctx_t *ctx, oe_ui_obj_t *inp, bool is_p
     oe_ui_invalidate(ctx, inp);
 }
 
+void oe_ui_set_text_dir(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_text_dir_t dir) {
+    if (!ctx || !obj) return;
+    if (obj->style.text_dir == dir) return;
+    obj->style.text_dir = dir;
+    oe_ui_invalidate(ctx, obj);
+}
+
 oe_ui_obj_t *oe_ui_keyboard_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent) {
     oe_ui_obj_t *kb = oe_ui_obj_alloc(ctx, OE_UI_TYPE_KEYBOARD, parent);
     if (!kb) return NULL;
@@ -461,7 +468,62 @@ oe_ui_obj_t *oe_ui_keyboard_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent) {
     kb->style.bg_color     = ctx->theme.bg_card;
     kb->style.border_color = ctx->theme.primary;
     kb->style.accent_color = ctx->theme.primary;
+    kb->data.kb_lang       = OE_UI_KB_EN;
+    kb->data.kb_lang_mask  = OE_UI_KB_LANG_MASK_ALL;
+    kb->data.kb_custom     = NULL;
     return kb;
+}
+
+void oe_ui_keyboard_set_lang(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_kb_lang_t lang) {
+    if (!ctx || !kb || kb->type != OE_UI_TYPE_KEYBOARD) return;
+    if ((int)lang < 0 || lang >= OE_UI_KB_LANG_COUNT) lang = OE_UI_KB_EN;
+    kb->data.kb_custom  = NULL;
+    kb->data.kb_lang    = lang;
+    kb->data.kb_symbols = false;
+    oe_ui_invalidate_all(ctx);
+}
+
+oe_ui_kb_lang_t oe_ui_keyboard_get_lang(const oe_ui_obj_t *kb) {
+    return (kb && kb->type == OE_UI_TYPE_KEYBOARD) ? kb->data.kb_lang : OE_UI_KB_EN;
+}
+
+void oe_ui_keyboard_set_lang_mask(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, uint8_t mask) {
+    if (!ctx || !kb || kb->type != OE_UI_TYPE_KEYBOARD) return;
+    mask &= OE_UI_KB_LANG_MASK_ALL;
+    if (mask == 0) mask = (uint8_t)(1u << OE_UI_KB_EN);
+    kb->data.kb_lang_mask = mask;
+    if (!(mask & (1u << kb->data.kb_lang))) {
+        for (int i = 0; i < OE_UI_KB_LANG_COUNT; i++) {
+            if (mask & (1u << i)) {
+                kb->data.kb_lang = (oe_ui_kb_lang_t)i;
+                break;
+            }
+        }
+    }
+    oe_ui_invalidate_all(ctx);
+}
+
+void oe_ui_keyboard_cycle_lang(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb) {
+    if (!ctx || !kb || kb->type != OE_UI_TYPE_KEYBOARD) return;
+    uint8_t mask = kb->data.kb_lang_mask & OE_UI_KB_LANG_MASK_ALL;
+    if (mask == 0) mask = OE_UI_KB_LANG_MASK_ALL;
+    kb->data.kb_custom  = NULL;
+    kb->data.kb_symbols = false;
+    for (int step = 1; step <= OE_UI_KB_LANG_COUNT; step++) {
+        int cand = ((int)kb->data.kb_lang + step) % OE_UI_KB_LANG_COUNT;
+        if (mask & (1u << cand)) {
+            kb->data.kb_lang = (oe_ui_kb_lang_t)cand;
+            break;
+        }
+    }
+    oe_dirty_mark(&ctx->dirty, 30, 48, 436, 366);
+}
+
+void oe_ui_keyboard_set_custom_layout(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, const oe_ui_kb_layout_t *layout) {
+    if (!ctx || !kb || kb->type != OE_UI_TYPE_KEYBOARD) return;
+    kb->data.kb_custom  = layout;
+    kb->data.kb_symbols = false;
+    oe_ui_invalidate_all(ctx);
 }
 
 void oe_ui_keyboard_open(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_obj_t *target_input) {

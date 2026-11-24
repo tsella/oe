@@ -134,8 +134,8 @@ static void on_text_input(const oe_ui_event_t *ev) {
     if (ev->code != OE_UI_EV_VALUE_CHANGED || !s_ui) return;
     play_ui_click(1600);
     const char *txt = oe_ui_text_input_get_text(s_input);
-    char msg[38];
-    if (txt && txt[0]) snprintf(msg, sizeof(msg), "SAVED: %.26s", txt);
+    char msg[OE_UI_TEXT_MAX];
+    if (txt && txt[0]) snprintf(msg, sizeof(msg), "SAVED: %s", txt);
     else               snprintf(msg, sizeof(msg), "INPUT CLEARED");
     oe_ui_toast_show(s_ui, s_toast, msg, s_cur_now_us, 1600);
 }
@@ -262,7 +262,7 @@ static void ui_kit_build(void) {
     oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_set_event_cb(s_dd_power, on_dd_power, NULL);
 
-    s_input = oe_ui_text_input_create(s_ui, s_card1, 292, 38, "TAP TO TYPE...");
+    s_input = oe_ui_text_input_create(s_ui, s_card1, 292, 38, "TYPE (EN/HE/AR/ES/RU)");
     oe_ui_set_event_cb(s_input, on_text_input, NULL);
 
     // --- Card 2: 3 Interactive Checkboxes + Buttons (Toast / Modal / Sleep Now) ---

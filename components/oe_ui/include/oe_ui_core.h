@@ -92,9 +92,24 @@ const char *oe_ui_dropdown_get_selected_str(const oe_ui_obj_t *dd);
 void oe_ui_text_input_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *inp, const char *text);
 const char *oe_ui_text_input_get_text(const oe_ui_obj_t *inp);
 void oe_ui_text_input_set_password(oe_ui_ctx_t *ctx, oe_ui_obj_t *inp, bool is_password);
+void oe_ui_set_text_dir(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_text_dir_t dir);
+bool oe_ui_resolve_is_rtl(const oe_ui_obj_t *obj, const oe_ui_obj_t *kb);
+
+// Multi-language & RTL keyboard controls
 void oe_ui_keyboard_open(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_obj_t *target_input);
 void oe_ui_keyboard_close(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb);
-// Shared keyboard layout helper used by both input hit-test and renderer
+void oe_ui_keyboard_set_lang(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, oe_ui_kb_lang_t lang);
+oe_ui_kb_lang_t oe_ui_keyboard_get_lang(const oe_ui_obj_t *kb);
+void oe_ui_keyboard_cycle_lang(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb);
+void oe_ui_keyboard_set_lang_mask(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, uint8_t mask);
+void oe_ui_keyboard_set_custom_layout(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, const oe_ui_kb_layout_t *layout);
+const oe_ui_kb_layout_t *oe_ui_kb_get_layout(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *custom);
+
+// Shared multi-language keyboard layout helpers (used by both input hit-test and renderer)
+int  oe_ui_kb_row_len_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *custom, bool symbols, int row);
+void oe_ui_kb_get_key_rect_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *custom, bool symbols,
+                              int row, int col, int *x, int *y, int *w, int *h, const char **out_lbl);
+// Backwards-compatible EN wrappers
 void oe_ui_kb_get_key_rect(int row, int col, bool symbols, int *x, int *y, int *w, int *h, const char **out_lbl);
 int  oe_ui_kb_row_len(int row);
 

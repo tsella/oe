@@ -208,18 +208,25 @@ static void draw_disc_clipped(oe_gfx_surface_t *s, int cx, int cy, int r, uint16
     }
 }
 
-static void draw_aligned_text(oe_gfx_surface_t *s, const oe_bm_font_t *font,
-                              int rx, int ry, int rw, int rh,
-                              const char *str, oe_rgb_t col, oe_ui_text_align_t align,
-                              const oe_gfx_rect_t *clip) {
+static void draw_aligned_text_dir(oe_gfx_surface_t *s, const oe_bm_font_t *font,
+                                  int rx, int ry, int rw, int rh,
+                                  const char *str, oe_rgb_t col, oe_ui_text_align_t align,
+                                  const oe_gfx_rect_t *clip, oe_text_dir_t dir) {
     if (!str || !*str) return;
     if (!font) font = &oe_font_ui_15;
-    int tw = oe_gfx_text_width(font, str);
+    int tw = oe_gfx_text_width_dir(font, str, dir);
     int tx = rx;
     if (align == OE_UI_TEXT_CENTER) tx = rx + (rw - tw) / 2;
     else if (align == OE_UI_TEXT_RIGHT) tx = rx + rw - tw;
     int ty = ry + (rh - (int)font->line_height) / 2;
-    oe_gfx_draw_text_clipped(s, font, tx, ty, str, col, 255, clip);
+    oe_gfx_draw_text_dir(s, font, tx, ty, str, col, 255, clip, dir);
+}
+
+static void draw_aligned_text(oe_gfx_surface_t *s, const oe_bm_font_t *font,
+                              int rx, int ry, int rw, int rh,
+                              const char *str, oe_rgb_t col, oe_ui_text_align_t align,
+                              const oe_gfx_rect_t *clip) {
+    draw_aligned_text_dir(s, font, rx, ry, rw, rh, str, col, align, clip, OE_TEXT_DIR_AUTO);
 }
 
 static void dim_surface_region(oe_gfx_surface_t *s, const oe_gfx_rect_t *clip) {
@@ -259,11 +266,11 @@ static void apply_bayer_mask_region(oe_gfx_surface_t *s, int wy, int wh,
     }
 }
 
-// Format text or password bullets into `out`
+// Format UTF-8 text or codepoint-accurate password bullets into `out`
 static void format_input_display(const oe_ui_obj_t *inp, char *out, size_t out_sz) {
     if (!inp || out_sz == 0) return;
     if (inp->data.is_password) {
-        size_t n = strlen(inp->data.text);
+        size_t n = oe_utf8_char_count(inp->data.text);
         if (n >= out_sz) n = out_sz - 1;
         for (size_t i = 0; i < n; i++) out[i] = '*';
         out[n] = '\0';
@@ -331,11 +338,19 @@ static void paint_keyboard_overlay(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
 
     oe_ui_dither_t dither = oe_ui_resolve_dither(ctx, kb);
     const oe_ui_obj_t *target = kb->data.kb_target;
+    const oe_ui_kb_layout_t *lay = oe_ui_kb_get_layout(kb->data.kb_lang, kb->data.kb_custom);
+    bool is_rtl = oe_ui_resolve_is_rtl(target, kb);
+    oe_text_dir_t eff_dir = is_rtl ? OE_TEXT_DIR_RTL : OE_TEXT_DIR_LTR;
 
     // Header label safely inside circular bezel (y = 52..76)
-    draw_aligned_text(s, &oe_font_ui_15, 110, 52, 246, 24,
-                      kb->data.kb_symbols ? "SYMBOLS & NUMBERS" : "TEXT INPUT",
-                      to_rgb(ctx->theme.text_muted), OE_UI_TEXT_CENTER, clip);
+    char hdr[40];
+    if (kb->data.kb_symbols) {
+        snprintf(hdr, sizeof(hdr), "123 & SYMBOLS [%s]", lay->code ? lay->code : "EN");
+    } else {
+        snprintf(hdr, sizeof(hdr), "%s", (lay->name && lay->name[0]) ? lay->name : "TEXT INPUT");
+    }
+    draw_aligned_text(s, &oe_font_ui_15, 96, 52, 274, 24,
+                      hdr, to_rgb(ctx->theme.text_muted), OE_UI_TEXT_CENTER, clip);
 
     // Active Text Input Preview Box strictly ABOVE keys (x = 74..392, y = 92..140)
     int bx = 74, by = 92, bw = 318, bh = 48;
@@ -352,22 +367,31 @@ static void paint_keyboard_overlay(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             format_input_display(target, disp, sizeof(disp));
             has_text = true;
         }
+        uint16_t c_be = oe_rgb_to_be(to_rgb(ctx->theme.primary));
         if (has_text) {
-            // Clip text cleanly inside inner padding
             oe_gfx_rect_t tclip = { (int16_t)(bx + 12), (int16_t)by,
-                                    (int16_t)(bx + bw - 16), (int16_t)(by + bh - 1) };
+                                    (int16_t)(bx + bw - 12), (int16_t)(by + bh - 1) };
             oe_gfx_rect_t eff_t;
             if (rect_intersect(&tclip, clip, &eff_t)) {
-                int tw = oe_gfx_text_width(&oe_font_ui_20, disp);
-                int tx = bx + 14;
-                if (tw > bw - 34) tx = bx + bw - 20 - tw; // Keep tail + caret visible
+                int tw = oe_gfx_text_width_dir(&oe_font_ui_20, disp, eff_dir);
                 int ty = by + (bh - (int)oe_font_ui_20.line_height) / 2;
-                oe_gfx_draw_text_clipped(s, &oe_font_ui_20, tx, ty, disp,
-                                         to_rgb(ctx->theme.text_primary), 255, &eff_t);
-                // Crisp vertical caret bar
-                int cx = tx + tw + 3;
-                if (cx >= bx + 12 && cx < bx + bw - 10) {
-                    uint16_t c_be = oe_rgb_to_be(to_rgb(ctx->theme.primary));
+                int tx = 0;
+                int cx = 0;
+                if (is_rtl) {
+                    // RTL: anchor right edge; if overflowing, keep newest RTL tail visible on the left
+                    tx = bx + bw - 14 - tw;
+                    if (tw > bw - 34) tx = bx + 20;
+                    cx = tx - 4;
+                } else {
+                    // LTR: anchor left edge; if overflowing, keep newest tail visible on the right
+                    tx = bx + 14;
+                    if (tw > bw - 34) tx = bx + bw - 20 - tw;
+                    cx = tx + tw + 3;
+                }
+                oe_gfx_draw_text_dir(s, &oe_font_ui_20, tx, ty, disp,
+                                     to_rgb(ctx->theme.text_primary), 255, &eff_t, eff_dir);
+                // Crisp vertical caret bar (left edge for RTL, right edge for LTR)
+                if (cx >= bx + 10 && cx < bx + bw - 10) {
                     for (int cy = by + 11; cy <= by + bh - 11; cy++) {
                         fill_span_clipped(s, cx, cx + 1, cy, c_be, clip);
                     }
@@ -376,23 +400,25 @@ static void paint_keyboard_overlay(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
         } else {
             const char *ph = (target && target->data.placeholder[0])
                                  ? target->data.placeholder : "TYPE HERE...";
-            draw_aligned_text(s, &oe_font_ui_15, bx + 14, by, bw - 28, bh,
-                              ph, to_rgb(ctx->theme.text_muted), OE_UI_TEXT_LEFT, clip);
-            // Caret at start
-            uint16_t c_be = oe_rgb_to_be(to_rgb(ctx->theme.primary));
+            draw_aligned_text(s, &oe_font_ui_15, bx + 16, by, bw - 32, bh,
+                              ph, to_rgb(ctx->theme.text_muted),
+                              is_rtl ? OE_UI_TEXT_RIGHT : OE_UI_TEXT_LEFT, clip);
+            // Empty-state caret at start edge (right for RTL, left for LTR)
+            int cx = is_rtl ? (bx + bw - 14) : (bx + 12);
             for (int cy = by + 11; cy <= by + bh - 11; cy++) {
-                fill_span_clipped(s, bx + 12, bx + 13, cy, c_be, clip);
+                fill_span_clipped(s, cx, cx + 1, cy, c_be, clip);
             }
         }
     }
 
-    // 4 Rows of Keys (y = 164..358)
+    // 4 Rows of Keys (y = 164..358) — dynamically sized for EN / HE / AR / ES / RU / custom!
     for (int r = 0; r < 4; r++) {
-        int cols = oe_ui_kb_row_len(r);
+        int cols = oe_ui_kb_row_len_ex(kb->data.kb_lang, kb->data.kb_custom, kb->data.kb_symbols, r);
         for (int c = 0; c < cols; c++) {
             int kx, ky, kw, kh;
             const char *lbl = "";
-            oe_ui_kb_get_key_rect(r, c, kb->data.kb_symbols, &kx, &ky, &kw, &kh, &lbl);
+            oe_ui_kb_get_key_rect_ex(kb->data.kb_lang, kb->data.kb_custom, kb->data.kb_symbols,
+                                     r, c, &kx, &ky, &kw, &kh, &lbl);
             oe_gfx_rect_t kr = { (int16_t)kx, (int16_t)ky,
                                  (int16_t)(kx + kw - 1), (int16_t)(ky + kh - 1) };
             oe_gfx_rect_t kc;
@@ -401,7 +427,12 @@ static void paint_keyboard_overlay(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             oe_ui_color_t kbg = ctx->theme.bg_card_elevated;
             oe_ui_color_t kbd = ctx->theme.border;
             oe_ui_color_t kfg = ctx->theme.text_primary;
-            if (strcmp(lbl, "OK") == 0) {
+            if (r == 3 && c == 1) {
+                // Highlighted Multi-Language Switcher key (EN / עב / ع / ES / RU)
+                kbg = dim_color(ctx->theme.primary, 38);
+                kbd = ctx->theme.primary;
+                kfg = ctx->theme.primary;
+            } else if (strcmp(lbl, "OK") == 0) {
                 kbg = ctx->theme.success;
                 kbd = ctx->theme.success;
                 kfg = oe_ui_rgb(0, 0, 0);
@@ -413,15 +444,16 @@ static void paint_keyboard_overlay(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                 kbd = ctx->theme.secondary;
             }
             draw_rrect_styled(s, kx, ky, kw, kh, 8, kbg, kbd, true, dither, &kc);
-            draw_aligned_text(s, &oe_font_ui_15, kx, ky, kw, kh,
+            const oe_bm_font_t *kfont = (r < 3 && (uint8_t)lbl[0] >= 0x80u) ? &oe_font_ui_20 : &oe_font_ui_15;
+            draw_aligned_text(s, kfont, kx, ky, kw, kh,
                               lbl, to_rgb(kfg), OE_UI_TEXT_CENTER, &kc);
         }
     }
 
     // Bottom circular bezel hint
-    draw_aligned_text(s, &oe_font_ui_15, 110, 382, 246, 22,
-                      "TAP OK TO APPLY", to_rgb(ctx->theme.text_muted),
-                      OE_UI_TEXT_CENTER, clip);
+    draw_aligned_text(s, &oe_font_ui_15, 96, 382, 274, 22,
+                      is_rtl ? "RTL ACTIVE  |  TAP LANG/OK" : "TAP LANG TO SWITCH  |  OK",
+                      to_rgb(ctx->theme.text_muted), OE_UI_TEXT_CENTER, clip);
 }
 
 // ============================================================================
@@ -483,8 +515,9 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
 
         case OE_UI_TYPE_LABEL: {
             oe_ui_color_t fg = disabled ? dim_color(o->style.text_color, 45) : o->style.text_color;
-            draw_aligned_text(s, font, o->abs_x, o->abs_y, o->w, o->h,
-                              o->data.text, to_rgb(fg), o->style.text_align, &eff_clip);
+            draw_aligned_text_dir(s, font, o->abs_x, o->abs_y, o->w, o->h,
+                                  o->data.text, to_rgb(fg), o->style.text_align, &eff_clip,
+                                  o->style.text_dir);
             break;
         }
 
@@ -564,25 +597,29 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             oe_ui_color_t bd = focused ? o->style.accent_color : o->style.border_color;
             draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
                               bg, bd, true, dither, &eff_clip);
+            bool is_rtl = oe_ui_resolve_is_rtl(o, NULL);
+            oe_text_dir_t eff_dir = is_rtl ? OE_TEXT_DIR_RTL : OE_TEXT_DIR_LTR;
+            oe_ui_text_align_t align = is_rtl ? OE_UI_TEXT_RIGHT : OE_UI_TEXT_LEFT;
             char disp[OE_UI_TEXT_MAX];
             if (o->data.text[0]) {
                 format_input_display(o, disp, sizeof(disp));
                 oe_gfx_rect_t tclip = {
                     (int16_t)(o->abs_x + 10), o->abs_y,
-                    (int16_t)(o->abs_x + o->w - 14), (int16_t)(o->abs_y + o->h - 1)
+                    (int16_t)(o->abs_x + o->w - 10), (int16_t)(o->abs_y + o->h - 1)
                 };
                 oe_gfx_rect_t eff_t;
                 if (rect_intersect(&tclip, &eff_clip, &eff_t)) {
-                    draw_aligned_text(s, font, o->abs_x + 12, o->abs_y, o->w - 28, o->h,
-                                      disp, to_rgb(o->style.text_color), OE_UI_TEXT_LEFT, &eff_t);
+                    int pad_l = is_rtl ? 18 : 12;
+                    draw_aligned_text_dir(s, font, o->abs_x + pad_l, o->abs_y, o->w - 30, o->h,
+                                          disp, to_rgb(o->style.text_color), align, &eff_t, eff_dir);
                 }
             } else {
                 draw_aligned_text(s, font, o->abs_x + 12, o->abs_y, o->w - 28, o->h,
                                   o->data.placeholder, to_rgb(ctx->theme.text_muted),
-                                  OE_UI_TEXT_LEFT, &eff_clip);
+                                  align, &eff_clip);
             }
-            // Subtle edit caret indicator on right edge
-            int cx = o->abs_x + o->w - 14;
+            // Subtle edit caret indicator (left edge for RTL, right edge for LTR)
+            int cx = is_rtl ? (o->abs_x + 12) : (o->abs_x + o->w - 14);
             uint16_t c_be = oe_rgb_to_be(to_rgb(focused ? o->style.accent_color : ctx->theme.text_muted));
             for (int cy = o->abs_y + 10; cy <= o->abs_y + o->h - 10; cy++) {
                 fill_span_clipped(s, cx, cx + 1, cy, c_be, &eff_clip);

@@ -31,8 +31,8 @@
 | **Switch** | `oe_ui_switch_create()` | `lv_switch` | Critically damped spring-sliding thumb (`OFF ↔ ON`) with color interpolation & `VALUE_CHANGED`. |
 | **Checkbox** | `oe_ui_checkbox_create()` | `lv_checkbox` | Rounded check box with anti-aliased checkmark stroke + aligned label (supports Bayer dither fill). |
 | **Dropdown** | `oe_ui_dropdown_create()` | `lv_dropdown` | Selectable pill with chevron + top-level dimmed-backdrop popup option list trapping background hits (`INV-U6`). |
-| **Text Input** | `oe_ui_text_input_create()` | `lv_textarea` | Editable text / password (`*`) field with placeholder, caret, focus border; automatically opens built-in keyboard on tap. |
-| **QWERTY Keyboard** | `oe_ui_keyboard_create()` | `lv_keyboard` | Round-AMOLED 4-row `QWERTY` + `123`/symbols overlay with preview input box positioned cleanly above keys (`y=92..140`) and `< 3 ms` partial dirty-rect keystrokes (`INV-U7`). |
+| **Text Input** | `oe_ui_text_input_create()` | `lv_textarea` | Editable UTF-8 / RTL / password (`*`) field with auto-detected UAX #9 direction (`OE_TEXT_DIR_AUTO`/`LTR`/`RTL`), left/right caret placement, focus border; automatically opens built-in keyboard on tap. |
+| **Multi-Language RTL Keyboard** | `oe_ui_keyboard_create()` | `lv_keyboard` | Round-AMOLED 4-row multi-language keyboard (**`EN` QWERTY**, **`HE` SI-1452 RTL**, **`AR` Mobile RTL** with cursive Arabic shaping + Lam-Alef, **`ES` Latin-Ext**, **`RU` ЙЦУКЕН** + custom `oe_ui_kb_layout_t` hook + `123`/accents), Row 3 live language switcher, UTF-8 multi-byte `DEL`, RTL preview box + caret (`INV-U7`). |
 | **Slider** | `oe_ui_slider_create()` | `lv_slider` | Live horizontal touch scrubbing (`min..max`), Bayer-dithered fill bar, glowing knob, `VALUE_CHANGED`. |
 | **Radial Arc Dial** | `oe_ui_arc_create()` | `lv_arc` | Circular AMOLED rotary gauge & draggable angle-tracked knob (`start_deg..end_deg`, Bayer mask option). |
 | **Progress Bar** | `oe_ui_bar_create()` | `lv_bar` | Smooth spring-eased horizontal level meter (`oe_ui_bar_set_value(..., animate)`). |

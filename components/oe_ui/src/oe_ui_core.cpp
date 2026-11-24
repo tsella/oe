@@ -75,62 +75,196 @@ void oe_ui_set_default_font(oe_ui_ctx_t *ctx, const oe_bm_font_t *font) {
     oe_ui_invalidate_all(ctx);
 }
 
-// Shared compact 4-row QWERTY / 123 keyboard geometry fitting inside 466x466 round AMOLED
-static const char * const k_kb_alpha[4][10] = {
-    { "Q","W","E","R","T","Y","U","I","O","P" },
-    { "A","S","D","F","G","H","J","K","L", NULL },
-    { "123","Z","X","C","V","B","N","M","DEL", NULL },
-    { "CLR","SPACE","OK", NULL, NULL, NULL, NULL, NULL, NULL, NULL },
+// ============================================================================
+// Multi-Language & RTL Keyboard Layouts (EN / HE / AR / ES / RU + Custom Hook)
+// Designed to fit cleanly inside the 466x466 round AMOLED circular chords!
+// ============================================================================
+static const oe_ui_kb_layout_t k_kb_layouts[OE_UI_KB_LANG_COUNT] = {
+    // 0: English QWERTY (LTR)
+    {
+        "EN", "ENGLISH", false,
+        { 10, 9, 9 },
+        {
+            { "Q","W","E","R","T","Y","U","I","O","P", NULL },
+            { "A","S","D","F","G","H","J","K","L", NULL, NULL },
+            { "123","Z","X","C","V","B","N","M","DEL", NULL, NULL },
+        },
+        { NULL }
+    },
+    // 1: Hebrew SI-1452 Standard (RTL, all 27 letters including 5 sofit forms)
+    {
+        "\xD7\xA2\xD7\x91", "HEBREW (RTL)", true,
+        { 9, 10, 10 },
+        {
+            { "\xD7\xA7","\xD7\xA8","\xD7\x90","\xD7\x98","\xD7\x95","\xD7\x9F","\xD7\x9D","\xD7\xA4","\xD7\xA5", NULL, NULL }, // ק ר א ט ו ן ם פ ץ
+            { "\xD7\xA9","\xD7\x93","\xD7\x92","\xD7\x9B","\xD7\xA2","\xD7\x99","\xD7\x97","\xD7\x9C","\xD7\x9A","\xD7\xA3", NULL }, // ש ד ג כ ע י ח ל ך ף
+            { "123","\xD7\x96","\xD7\xA1","\xD7\x91","\xD7\x94","\xD7\xA0","\xD7\x9E","\xD7\xA6","\xD7\xAA","DEL", NULL }, // ז ס ב ה נ מ צ ת
+        },
+        { NULL }
+    },
+    // 2: Arabic Standard Mobile (RTL, all 28 letters + أ ة ى, full cursive shaping)
+    {
+        "\xD8\xB9", "ARABIC (RTL)", true,
+        { 11, 11, 11 },
+        {
+            { "\xD8\xB6","\xD8\xB5","\xD8\xAB","\xD9\x82","\xD9\x81","\xD8\xBA","\xD8\xB9","\xD9\x87","\xD8\xAE","\xD8\xAD","\xD8\xAC" }, // ض ص ث ق ف غ ع ه خ ح ج
+            { "\xD8\xB4","\xD8\xB3","\xD9\x8A","\xD8\xA8","\xD9\x84","\xD8\xA7","\xD8\xAA","\xD9\x86","\xD9\x85","\xD9\x83","\xD8\xAF" }, // ش س ي ب ل ا ت ن م ك د
+            { "123","\xD8\xB0","\xD8\xB1","\xD8\xB2","\xD8\xB7","\xD8\xB8","\xD9\x88","\xD8\xA9","\xD9\x89","\xD8\xA3","DEL" },           // ذ ر ز ط ظ و ة ى أ
+        },
+        { "\xD8\xA1","\xD8\xA2","\xD8\xA5","\xD8\xA4","\xD8\xA6","-",".","?","!" } // ء آ إ ؤ ئ - . ? !
+    },
+    // 3: Spanish / European Latin-Ext (LTR, Ñ + accented vowel row in 123 mode)
+    {
+        "ES", "ESPA\xC3\x91OL", false,
+        { 10, 10, 9 },
+        {
+            { "Q","W","E","R","T","Y","U","I","O","P", NULL },
+            { "A","S","D","F","G","H","J","K","L","\xC3\x91", NULL }, // Ñ
+            { "123","Z","X","C","V","B","N","M","DEL", NULL, NULL },
+        },
+        { "\xC3\x81","\xC3\x89","\xC3\x8D","\xC3\x93","\xC3\x9A","\xC3\x9C","\xC3\x87","\xC2\xBF","\xC2\xA1" } // Á É Í Ó Ú Ü Ç ¿ ¡
+    },
+    // 4: Russian ЙЦУКЕН (LTR, Cyrillic)
+    {
+        "RU", "\xD0\xA0\xD0\xA3\xD0\xA1\xD0\xA1\xD0\x9A\xD0\x98\xD0\x99", false,
+        { 11, 11, 11 },
+        {
+            { "\xD0\x99","\xD0\xA6","\xD0\xA3","\xD0\x9A","\xD0\x95","\xD0\x9D","\xD0\x93","\xD0\xA8","\xD0\xA9","\xD0\x97","\xD0\xA5" }, // Й Ц У К Е Н Г Ш Щ З Х
+            { "\xD0\xA4","\xD0\xAB","\xD0\x92","\xD0\x90","\xD0\x9F","\xD0\xA0","\xD0\x9E","\xD0\x9B","\xD0\x94","\xD0\x96","\xD0\xAD" }, // Ф Ы В А П Р О Л Д Ж Э
+            { "123","\xD0\xAF","\xD0\xA7","\xD0\xA1","\xD0\x9C","\xD0\x98","\xD0\xA2","\xD0\xAC","\xD0\x91","\xD0\xAE","DEL" },           // Я Ч С М И Т Ь Б Ю
+        },
+        { "\xD0\x81","\xD0\xAA","-","_",".",":","@","!","?" } // Ё Ъ - _ . : @ ! ?
+    },
 };
 
-static const char * const k_kb_sym[4][10] = {
-    { "1","2","3","4","5","6","7","8","9","0" },
-    { "-","_",".",":","/","@","#","!","?", NULL },
-    { "ABC","+","=","(",")","*","&","%","DEL", NULL },
-    { "CLR","SPACE","OK", NULL, NULL, NULL, NULL, NULL, NULL, NULL },
-};
+static const char * const k_kb_sym_row0[10] = { "1","2","3","4","5","6","7","8","9","0" };
+static const char * const k_kb_sym_row1[9]  = { "-","_",".",":","/","@","#","!","?" };
+static const char * const k_kb_sym_row2[9]  = { "ABC","+","=","(",")","*","&","%","DEL" };
 
-int oe_ui_kb_row_len(int row) {
-    static const int lens[4] = { 10, 9, 9, 3 };
-    return (row >= 0 && row < 4) ? lens[row] : 0;
+const oe_ui_kb_layout_t *oe_ui_kb_get_layout(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *custom) {
+    if (custom) return custom;
+    if ((int)lang < 0 || lang >= OE_UI_KB_LANG_COUNT) lang = OE_UI_KB_EN;
+    return &k_kb_layouts[lang];
 }
 
-void oe_ui_kb_get_key_rect(int row, int col, bool symbols, int *x, int *y, int *w, int *h, const char **out_lbl) {
+int oe_ui_kb_row_len_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *custom, bool symbols, int row) {
+    if (row < 0 || row > 3) return 0;
+    if (row == 3) return 4; // CLR, LANG, SPACE, OK
+    if (symbols) {
+        static const int sym_lens[3] = { 10, 9, 9 };
+        return sym_lens[row];
+    }
+    const oe_ui_kb_layout_t *lay = oe_ui_kb_get_layout(lang, custom);
+    int n = lay->row_lens[row];
+    if (n < 1) n = 1;
+    if (n > OE_UI_KB_MAX_COLS) n = OE_UI_KB_MAX_COLS;
+    return n;
+}
+
+void oe_ui_kb_get_key_rect_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *custom, bool symbols,
+                              int row, int col, int *x, int *y, int *w, int *h, const char **out_lbl) {
     const int row_y[4] = { 164, 214, 264, 314 };
     const int kh = 44;
+    if (row < 0) row = 0;
+    if (row > 3) row = 3;
+    const oe_ui_kb_layout_t *lay = oe_ui_kb_get_layout(lang, custom);
     int rx = 0, rw = 36;
     const char *lbl = "";
 
-    if (row == 0) {
-        rw = 35; int gap = 3; int tot = 10 * rw + 9 * gap; // 377 px -> x0 = 44
-        rx = (466 - tot) / 2 + col * (rw + gap);
-        lbl = symbols ? k_kb_sym[0][col] : k_kb_alpha[0][col];
-    } else if (row == 1) {
-        rw = 38; int gap = 4; int tot = 9 * rw + 8 * gap; // 374 px -> x0 = 46
-        rx = (466 - tot) / 2 + col * (rw + gap);
-        lbl = symbols ? k_kb_sym[1][col] : k_kb_alpha[1][col];
-    } else if (row == 2) {
-        // Wider 123/ABC (50px) and DEL (50px) on ends, 7 letters (36px) in middle
-        const int widths[9] = { 50, 34, 34, 34, 34, 34, 34, 34, 50 };
-        int gap = 3; int tot = 338 + 8 * gap; // 362 px -> x0 = 52
+    if (row == 3) {
+        // Row 3 (fits cleanly inside y=314..358 circular chord x=68..398): CLR | LANG | SPACE | OK
+        const int widths[4] = { 56, 54, 124, 66 };
+        const int gap = 6;
+        const int tot = 56 + 54 + 124 + 66 + 3 * gap; // 318 px -> x0 = 74
         rx = (466 - tot) / 2;
+        if (col < 0) col = 0;
+        if (col > 3) col = 3;
         for (int i = 0; i < col; i++) rx += widths[i] + gap;
         rw = widths[col];
-        lbl = symbols ? k_kb_sym[2][col] : k_kb_alpha[2][col];
+        if (col == 0)      lbl = "CLR";
+        else if (col == 1) lbl = (lay->code && lay->code[0]) ? lay->code : "EN";
+        else if (col == 2) lbl = "SPACE";
+        else               lbl = "OK";
+    } else if (symbols) {
+        if (row == 0) {
+            rw = 35; int gap = 3; int tot = 10 * rw + 9 * gap;
+            rx = (466 - tot) / 2 + col * (rw + gap);
+            lbl = (col >= 0 && col < 10) ? k_kb_sym_row0[col] : "";
+        } else if (row == 1) {
+            rw = 38; int gap = 4; int tot = 9 * rw + 8 * gap;
+            rx = (466 - tot) / 2 + col * (rw + gap);
+            const char *custom_s = (col >= 0 && col < 9) ? lay->sym_row1[col] : NULL;
+            lbl = custom_s ? custom_s : ((col >= 0 && col < 9) ? k_kb_sym_row1[col] : "");
+        } else {
+            const int widths[9] = { 50, 34, 34, 34, 34, 34, 34, 34, 50 };
+            int gap = 3; int tot = 338 + 8 * gap;
+            rx = (466 - tot) / 2;
+            for (int i = 0; i < col && i < 9; i++) rx += widths[i] + gap;
+            rw  = (col >= 0 && col < 9) ? widths[col] : 34;
+            lbl = (col >= 0 && col < 9) ? k_kb_sym_row2[col] : "";
+        }
     } else {
-        // Row 3: CLR (72px), SPACE (140px), OK (82px)
-        const int widths[3] = { 72, 136, 82 };
-        int gap = 8; int tot = 290 + 2 * gap; // 306 px -> x0 = 80
-        rx = (466 - tot) / 2;
-        for (int i = 0; i < col; i++) rx += widths[i] + gap;
-        rw = widths[col];
-        lbl = k_kb_alpha[3][col];
+        int n = oe_ui_kb_row_len_ex(lang, custom, false, row);
+        if (n < 1) n = 1;
+        if (n > OE_UI_KB_MAX_COLS) n = OE_UI_KB_MAX_COLS;
+        if (col < 0) col = 0;
+        if (col >= n) col = n - 1;
+        lbl = lay->rows[row][col];
+
+        if (row == 0 || row == 1) {
+            int max_span = (row == 0) ? 384 : 396;
+            int gap = (n >= 11) ? 3 : (n == 10 ? 3 : 4);
+            rw = (max_span - (n - 1) * gap) / n;
+            if (rw > 40) rw = 40;
+            int tot = n * rw + (n - 1) * gap;
+            rx = (466 - tot) / 2 + col * (rw + gap);
+        } else {
+            // Row 2: wider 123 (first) & DEL (last) keys, evenly sized alphabet keys in middle
+            int gap   = (n >= 11) ? 2 : 3;
+            int end_w = (n >= 11) ? 44 : (n == 10 ? 46 : 50);
+            int mid_n = (n > 2) ? (n - 2) : 0;
+            int max_span = 378;
+            int mid_w = (mid_n > 0) ? ((max_span - 2 * end_w - (n - 1) * gap) / mid_n) : 34;
+            if (mid_w > 36) mid_w = 36;
+            int tot = 2 * end_w + mid_n * mid_w + (n - 1) * gap;
+            rx = (466 - tot) / 2;
+            for (int i = 0; i < col; i++) {
+                int kw = (i == 0 || i == n - 1) ? end_w : mid_w;
+                rx += kw + gap;
+            }
+            rw = (col == 0 || col == n - 1) ? end_w : mid_w;
+        }
     }
+
     if (x) *x = rx;
     if (y) *y = row_y[row];
     if (w) *w = rw;
     if (h) *h = kh;
     if (out_lbl) *out_lbl = lbl ? lbl : "";
+}
+
+int oe_ui_kb_row_len(int row) {
+    return oe_ui_kb_row_len_ex(OE_UI_KB_EN, NULL, false, row);
+}
+
+void oe_ui_kb_get_key_rect(int row, int col, bool symbols, int *x, int *y, int *w, int *h, const char **out_lbl) {
+    oe_ui_kb_get_key_rect_ex(OE_UI_KB_EN, NULL, symbols, row, col, x, y, w, h, out_lbl);
+}
+
+bool oe_ui_resolve_is_rtl(const oe_ui_obj_t *obj, const oe_ui_obj_t *kb) {
+    if (obj) {
+        if (obj->style.text_dir == OE_TEXT_DIR_RTL) return true;
+        if (obj->style.text_dir == OE_TEXT_DIR_LTR) return false;
+    }
+    bool kb_rtl = false;
+    if (kb) {
+        const oe_ui_kb_layout_t *lay = oe_ui_kb_get_layout(kb->data.kb_lang, kb->data.kb_custom);
+        kb_rtl = lay->is_rtl;
+    }
+    if (obj && obj->data.text[0] != '\0') {
+        return oe_text_detect_rtl(obj->data.text, kb_rtl);
+    }
+    return kb_rtl;
 }
 
 static bool is_obj_visible(const oe_ui_obj_t *obj) {
@@ -566,43 +700,40 @@ static void handle_dropdown_popup_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *dd, int16_t
 static void handle_keyboard_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, int16_t tx, int16_t ty) {
     oe_ui_obj_t *target = kb->data.kb_target;
     for (int r = 0; r < 4; r++) {
-        int cols = oe_ui_kb_row_len(r);
+        int cols = oe_ui_kb_row_len_ex(kb->data.kb_lang, kb->data.kb_custom, kb->data.kb_symbols, r);
         for (int c = 0; c < cols; c++) {
             int kx, ky, kw, kh;
             const char *lbl = "";
-            oe_ui_kb_get_key_rect(r, c, kb->data.kb_symbols, &kx, &ky, &kw, &kh, &lbl);
+            oe_ui_kb_get_key_rect_ex(kb->data.kb_lang, kb->data.kb_custom, kb->data.kb_symbols,
+                                     r, c, &kx, &ky, &kw, &kh, &lbl);
             if (tx >= kx && tx < kx + kw && ty >= ky && ty < ky + kh) {
-                if (strcmp(lbl, "123") == 0 || strcmp(lbl, "ABC") == 0) {
+                if (r == 3 && c == 1) {
+                    // Multi-language switcher key (cycles enabled built-in languages EN/HE/AR/ES/RU)
+                    oe_ui_keyboard_cycle_lang(ctx, kb);
+                } else if (strcmp(lbl, "123") == 0 || strcmp(lbl, "ABC") == 0) {
                     kb->data.kb_symbols = !kb->data.kb_symbols;
-                    oe_dirty_mark(&ctx->dirty, 36, 158, 430, 366);
+                    oe_dirty_mark(&ctx->dirty, 30, 48, 436, 366);
                 } else if (strcmp(lbl, "OK") == 0) {
                     oe_ui_keyboard_close(ctx, kb);
-                    if (target) dispatch_ev(target, OE_UI_EV_VALUE_CHANGED, (int32_t)strlen(target->data.text), tx, ty);
+                    if (target) {
+                        dispatch_ev(target, OE_UI_EV_VALUE_CHANGED,
+                                    (int32_t)oe_utf8_char_count(target->data.text), tx, ty);
+                    }
                 } else if (strcmp(lbl, "CLR") == 0) {
                     if (target) {
                         target->data.text[0] = '\0';
                         oe_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
                     }
                 } else if (strcmp(lbl, "DEL") == 0) {
-                    if (target) {
-                        size_t len = strlen(target->data.text);
-                        if (len > 0) target->data.text[len - 1] = '\0';
+                    if (target && oe_utf8_pop_back(target->data.text)) {
                         oe_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
                     }
                 } else if (strcmp(lbl, "SPACE") == 0) {
-                    if (target) {
-                        size_t len = strlen(target->data.text);
-                        if (len + 1 < OE_UI_TEXT_MAX) {
-                            target->data.text[len]     = ' ';
-                            target->data.text[len + 1] = '\0';
-                            oe_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
-                        }
+                    if (target && oe_utf8_append(target->data.text, OE_UI_TEXT_MAX, " ")) {
+                        oe_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
                     }
                 } else if (lbl[0] != '\0' && target) {
-                    size_t len = strlen(target->data.text);
-                    if (len + 1 < OE_UI_TEXT_MAX) {
-                        target->data.text[len]     = lbl[0];
-                        target->data.text[len + 1] = '\0';
+                    if (oe_utf8_append(target->data.text, OE_UI_TEXT_MAX, lbl)) {
                         oe_dirty_mark(&ctx->dirty, 70, 88, 396, 148);
                     }
                 }

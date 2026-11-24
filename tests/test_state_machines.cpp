@@ -746,7 +746,7 @@ static bool test_T22_ui_text_input_and_keyboard() {
     ASSERT_TRUE(std::strcmp(oe_ui_text_input_get_text(inp), "HIX") == 0, "typed HIX");
     tap_key(2, 8, 500000); // DEL
     ASSERT_TRUE(std::strcmp(oe_ui_text_input_get_text(inp), "HI") == 0, "DEL removed X");
-    tap_key(3, 2, 600000); // OK
+    tap_key(3, 3, 600000); // OK (Row 3: CLR(0), LANG(1), SPACE(2), OK(3))
     ASSERT_TRUE(ui.active_keyboard == NULL, "OK must dismiss keyboard");
     ASSERT_TRUE((inp->state & OE_UI_STATE_FOCUSED) == 0, "OK must clear FOCUSED state");
     ASSERT_TRUE(log.value_changes == 1 && log.last_val == 2, "OK must fire VALUE_CHANGED with length 2");
@@ -1189,8 +1189,190 @@ static bool test_T36_fast_annular_sdf_accuracy() {
     return true;
 }
 
+// T37: UTF-8 multi-byte decode/append/pop-back & codepoint count
+static bool test_T37_utf8_multibyte_helpers() {
+    char buf[16] = "";
+    // Append Hebrew "שלום" (4 x 2-byte UTF-8 chars = 8 bytes)
+    ASSERT_TRUE(oe_utf8_append(buf, sizeof(buf), "\xD7\xA9"), "append shin");
+    ASSERT_TRUE(oe_utf8_append(buf, sizeof(buf), "\xD7\x9C"), "append lamed");
+    ASSERT_TRUE(oe_utf8_append(buf, sizeof(buf), "\xD7\x95"), "append vav");
+    ASSERT_TRUE(oe_utf8_append(buf, sizeof(buf), "\xD7\x9D"), "append mem sofit");
+    ASSERT_TRUE(oe_utf8_char_count(buf) == 4, "4 Unicode codepoints");
+    ASSERT_TRUE(std::strlen(buf) == 8, "8 UTF-8 bytes");
+
+    // Pop back must remove full 2-byte UTF-8 char without corrupting trail byte!
+    ASSERT_TRUE(oe_utf8_pop_back(buf), "pop mem sofit");
+    ASSERT_TRUE(oe_utf8_char_count(buf) == 3 && std::strlen(buf) == 6, "3 codepoints, 6 bytes remain");
+    ASSERT_TRUE(std::strcmp(buf, "\xD7\xA9\xD7\x9C\xD7\x95") == 0, "exact UTF-8 prefix preserved");
+
+    // Buffer overflow guard must reject partial UTF-8 append
+    char tiny[4] = "AB";
+    ASSERT_TRUE(!oe_utf8_append(tiny, sizeof(tiny), "\xD7\xA9"), "must reject 2-byte char when only 1 byte free");
+    ASSERT_TRUE(std::strcmp(tiny, "AB") == 0, "tiny buffer untouched");
+    return true;
+}
+
+// T38: BiDi RTL visual reordering (pure Hebrew, mixed RTL+digits, LTR+embedded RTL, mirrored brackets)
+static bool test_T38_bidi_rtl_reordering() {
+    uint16_t vis[32];
+    bool is_rtl = false;
+
+    // 1. Pure Hebrew "שלום" -> visual order [ם, ו, ל, ש]
+    int n = oe_bidi_to_visual("\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D", OE_TEXT_DIR_AUTO, vis, 32, &is_rtl);
+    ASSERT_TRUE(is_rtl && n == 4, "Hebrew auto-detected as RTL");
+    ASSERT_TRUE(vis[0] == 0x05DD && vis[1] == 0x05D5 && vis[2] == 0x05DC && vis[3] == 0x05E9,
+                "Hebrew visually reversed right-to-left");
+
+    // 2. Mixed RTL + European digits: "שלום 123" -> visual "123 םולש" (digits stay LTR!)
+    n = oe_bidi_to_visual("\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D 123", OE_TEXT_DIR_AUTO, vis, 32, &is_rtl);
+    ASSERT_TRUE(is_rtl && n == 8, "mixed Hebrew+digits is RTL paragraph");
+    ASSERT_TRUE(vis[0] == '1' && vis[1] == '2' && vis[2] == '3' && vis[3] == ' ' &&
+                vis[4] == 0x05DD && vis[7] == 0x05E9,
+                "digits stay LTR (123) on left, Hebrew RTL on right");
+
+    // 3. LTR paragraph with embedded RTL word: "HI של 7" -> visual "HI לש 7"
+    n = oe_bidi_to_visual("HI \xD7\xA9\xD7\x9C 7", OE_TEXT_DIR_AUTO, vis, 32, &is_rtl);
+    ASSERT_TRUE(!is_rtl && n == 7, "starts with HI -> LTR paragraph");
+    ASSERT_TRUE(vis[0] == 'H' && vis[1] == 'I' && vis[3] == 0x05DC && vis[4] == 0x05E9 && vis[6] == '7',
+                "embedded RTL run reversed in place inside LTR");
+
+    // 4. Mirrored parentheses in RTL: "ש(1)" -> visual "(1)ש" -> reversed & mirrored
+    n = oe_bidi_to_visual("\xD7\xA9(1)", OE_TEXT_DIR_RTL, vis, 32, &is_rtl);
+    ASSERT_TRUE(n == 4 && vis[0] == '(' && vis[1] == '1' && vis[2] == ')' && vis[3] == 0x05E9,
+                "parentheses mirrored cleanly in RTL");
+    return true;
+}
+
+// T39: Arabic contextual shaping (initial/medial/final + Lam-Alef ligature)
+static bool test_T39_arabic_contextual_shaping() {
+    uint16_t vis[32];
+    bool is_rtl = false;
+
+    // "سلام" = SEEN(0633) + LAM(0644) + ALEF(0627) + MEEM(0645)
+    // Logical shaped: SEEN_INI(FEB3) + LAM_ALEF_FIN(FEFC) + MEEM_ISO(FEE1)
+    // Visual RTL: [FEE1, FEFC, FEB3]
+    const char *salam = "\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85";
+    int n = oe_bidi_to_visual(salam, OE_TEXT_DIR_AUTO, vis, 32, &is_rtl);
+    ASSERT_TRUE(is_rtl && n == 3, "Arabic 'salam' shapes to 3 visual glyphs with Lam-Alef ligature");
+    ASSERT_TRUE(vis[0] == 0xFEE1u && vis[1] == 0xFEFCu && vis[2] == 0xFEB3u,
+                "SEEN_INI + LAM_ALEF_FIN + MEEM_ISO in visual RTL order");
+
+    // "كتب" = KAF(0643) + TEH(062A) + BEH(0628) -> KAF_INI(FEDB), TEH_MED(FE98), BEH_FIN(FE90)
+    const char *kataba = "\xD9\x83\xD8\xAA\xD8\xA8";
+    n = oe_bidi_to_visual(kataba, OE_TEXT_DIR_AUTO, vis, 32, &is_rtl);
+    ASSERT_TRUE(is_rtl && n == 3, "3 dual-joining Arabic letters");
+    ASSERT_TRUE(vis[0] == 0xFE90u && vis[1] == 0xFE98u && vis[2] == 0xFEDBu,
+                "BEH_FIN + TEH_MED + KAF_INI visual RTL order");
+    return true;
+}
+
+// T40: Multi-language keyboard switching (EN -> HE -> AR -> ES -> RU), UTF-8 typing/DEL & custom layout
+static bool test_T40_multilang_keyboard_and_custom_layout() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *inp = oe_ui_text_input_create(&ui, scr, 280, 40, "TYPE...");
+    auto *kb  = oe_ui_keyboard_create(&ui, scr);
+    oe_ui_screen_load(&ui, scr);
+    oe_ui_keyboard_open(&ui, kb, inp);
+
+    auto tap_kb = [&](int row, int col, int64_t t) {
+        int kx, ky, kw, kh;
+        const char *lbl = "";
+        oe_ui_kb_get_key_rect_ex(kb->data.kb_lang, kb->data.kb_custom, kb->data.kb_symbols,
+                                 row, col, &kx, &ky, &kw, &kh, &lbl);
+        oe_touch_sample_t p = {};
+        p.pressed = true; p.just_pressed = true;
+        p.x = (int16_t)(kx + kw / 2); p.y = (int16_t)(ky + kh / 2);
+        oe_ui_process_input(&ui, &p, t);
+        p = {}; p.just_released = true;
+        p.x = (int16_t)(kx + kw / 2); p.y = (int16_t)(ky + kh / 2);
+        oe_ui_process_input(&ui, &p, t + 20000);
+    };
+
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_EN, "starts on EN");
+    ASSERT_TRUE(!oe_ui_resolve_is_rtl(inp, kb), "empty input on EN is LTR");
+
+    // Tap Row 3 col 1 (LANG switcher) -> switches to HE (RTL!)
+    tap_kb(3, 1, 100000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_HE, "LANG key cycles EN -> HE");
+    ASSERT_TRUE(oe_ui_resolve_is_rtl(inp, kb), "empty input on HE keyboard resolves RTL");
+
+    // Type Hebrew: ש (row1 col0), ל (row1 col7), ו (row0 col4), ם (row0 col6)
+    tap_kb(1, 0, 200000); // ש
+    tap_kb(1, 7, 250000); // ל
+    tap_kb(0, 4, 300000); // ו
+    tap_kb(0, 6, 350000); // ם
+    ASSERT_TRUE(std::strcmp(oe_ui_text_input_get_text(inp), "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D") == 0,
+                "typed Hebrew שלום via SI-1452 layout");
+
+    // Tap DEL (row2 col9 in HE 10-col row 2) -> pops full 2-byte UTF-8 ם cleanly
+    tap_kb(2, 9, 400000);
+    ASSERT_TRUE(std::strcmp(oe_ui_text_input_get_text(inp), "\xD7\xA9\xD7\x9C\xD7\x95") == 0,
+                "DEL popped full multi-byte UTF-8 Hebrew char");
+
+    // Cycle HE -> AR -> ES -> RU -> EN
+    tap_kb(3, 1, 450000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_AR, "HE -> AR");
+    tap_kb(3, 1, 500000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_ES, "AR -> ES");
+    tap_kb(3, 1, 550000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_RU, "ES -> RU");
+    tap_kb(3, 1, 600000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_EN, "RU -> EN wrap");
+
+    // Custom lang mask restricting to EN + HE only
+    oe_ui_keyboard_set_lang_mask(&ui, kb, (uint8_t)((1u << OE_UI_KB_EN) | (1u << OE_UI_KB_HE)));
+    tap_kb(3, 1, 650000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_HE, "masked EN -> HE");
+    tap_kb(3, 1, 700000);
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_EN, "masked HE -> EN (skips AR/ES/RU)");
+
+    // Custom layout hook (e.g., German QWERTZ with Ü/Ö/Ä)
+    static const oe_ui_kb_layout_t de_custom = {
+        "DE", "DEUTSCH", false,
+        { 10, 10, 9 },
+        {
+            { "Q","W","E","R","T","Z","U","I","O","P", NULL },
+            { "A","S","D","F","G","H","J","K","L","\xC3\x9C", NULL }, // Ü
+            { "123","Y","X","C","V","B","N","M","DEL", NULL, NULL },
+        },
+        { NULL }
+    };
+    oe_ui_keyboard_set_custom_layout(&ui, kb, &de_custom);
+    oe_ui_text_input_set_text(&ui, inp, "");
+    tap_kb(1, 9, 750000); // Ü
+    ASSERT_TRUE(std::strcmp(oe_ui_text_input_get_text(inp), "\xC3\x9C") == 0, "custom DE layout types Ü");
+    return true;
+}
+
+// T41: Text direction resolution (AUTO follows text UAX #9 P2/P3, explicit LTR/RTL override)
+static bool test_T41_rtl_direction_resolution() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *inp = oe_ui_text_input_create(&ui, scr, 240, 38, "...");
+    auto *kb  = oe_ui_keyboard_create(&ui, scr);
+    oe_ui_screen_load(&ui, scr);
+
+    // Typed Hebrew overrides EN keyboard in AUTO mode
+    oe_ui_keyboard_set_lang(&ui, kb, OE_UI_KB_EN);
+    oe_ui_text_input_set_text(&ui, inp, "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D");
+    ASSERT_TRUE(oe_ui_resolve_is_rtl(inp, kb), "Hebrew text resolves RTL even on EN keyboard");
+
+    // Explicit OE_TEXT_DIR_LTR overrides Hebrew content
+    oe_ui_set_text_dir(&ui, inp, OE_TEXT_DIR_LTR);
+    ASSERT_TRUE(!oe_ui_resolve_is_rtl(inp, kb), "explicit LTR overrides AUTO");
+
+    // Explicit OE_TEXT_DIR_RTL overrides ASCII content
+    oe_ui_text_input_set_text(&ui, inp, "HELLO");
+    oe_ui_set_text_dir(&ui, inp, OE_TEXT_DIR_RTL);
+    ASSERT_TRUE(oe_ui_resolve_is_rtl(inp, kb), "explicit RTL overrides ASCII");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T36) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T41) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -1227,6 +1409,11 @@ int main() {
     RUN_TEST("T34 lvgl_ext  Canvas + 24-bit BMP decoder + SVG path", test_T34_lvgl_ext_media_canvas_bmp_svg);
     RUN_TEST("T35 oe_simd   128-bit fill/zero/memcpy boundary guards", test_T35_simd_fill_zero_memcpy);
     RUN_TEST("T36 oe_gfx    zero-sqrtf annular SDF accuracy bound", test_T36_fast_annular_sdf_accuracy);
+    RUN_TEST("T37 oe_bidi   UTF-8 multi-byte append/pop/count", test_T37_utf8_multibyte_helpers);
+    RUN_TEST("T38 oe_bidi   RTL visual reorder + digits + brackets", test_T38_bidi_rtl_reordering);
+    RUN_TEST("T39 oe_bidi   Arabic cursive shaping + Lam-Alef", test_T39_arabic_contextual_shaping);
+    RUN_TEST("T40 oe_ui     5-lang RTL keyboard + UTF-8 DEL + custom", test_T40_multilang_keyboard_and_custom_layout);
+    RUN_TEST("T41 oe_ui     RTL/LTR text direction AUTO & override", test_T41_rtl_direction_resolution);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

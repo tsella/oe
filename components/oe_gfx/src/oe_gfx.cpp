@@ -582,24 +582,52 @@ void oe_gfx_fill_triangle_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, 
 }
 
 // ============================================================================
-// 4-Bit AA Bitmap Fonts & Rolling Digits
+// 4-Bit AA Unicode Bitmap Fonts (UTF-8 + BiDi RTL + Arabic Shaping) & Rollers
 // ============================================================================
-static const oe_bm_glyph_t *find_glyph(const oe_bm_font_t *font, uint8_t code) {
+static const oe_bm_glyph_t *find_glyph_in(const oe_bm_font_t *font, uint16_t code) {
     if (!font || font->glyph_count == 0) return NULL;
-    uint8_t first = font->glyphs[0].code;
-    int idx = (int)code - (int)first;
-    if (idx >= 0 && idx < (int)font->glyph_count && font->glyphs[idx].code == code) {
-        return &font->glyphs[idx];
+    uint16_t first = font->glyphs[0].code;
+    if (code >= first) {
+        int idx = (int)code - (int)first;
+        if (idx < (int)font->glyph_count && font->glyphs[idx].code == code) {
+            return &font->glyphs[idx];
+        }
     }
     int lo = 0, hi = (int)font->glyph_count - 1;
     while (lo <= hi) {
         int mid = (lo + hi) >> 1;
-        uint8_t c = font->glyphs[mid].code;
+        uint16_t c = font->glyphs[mid].code;
         if (c == code) return &font->glyphs[mid];
         if (c < code) lo = mid + 1;
         else hi = mid - 1;
     }
     return NULL;
+}
+
+// Resolve glyph in `font`, falling back to Unicode multi-script font for non-ASCII glyphs
+static const oe_bm_glyph_t *find_glyph_resolved(const oe_bm_font_t *font, uint16_t code,
+                                                const oe_bm_font_t **out_font) {
+    const oe_bm_glyph_t *g = find_glyph_in(font, code);
+    if (g) {
+        if (out_font) *out_font = font;
+        return g;
+    }
+    if (code >= 0x0080u) {
+        const oe_bm_font_t *fb = (font && font->line_height >= 20) ? &oe_font_ui_20 : &oe_font_ui_15;
+        if (fb != font) {
+            g = find_glyph_in(fb, code);
+            if (g) {
+                if (out_font) *out_font = fb;
+                return g;
+            }
+        }
+    }
+    if (out_font) *out_font = font;
+    return NULL;
+}
+
+static const oe_bm_glyph_t *find_glyph(const oe_bm_font_t *font, uint16_t code) {
+    return find_glyph_in(font, code);
 }
 
 static void IRAM_ATTR blit_glyph_4bit(oe_gfx_surface_t *s, const oe_bm_font_t *font, const oe_bm_glyph_t *g,
@@ -641,29 +669,41 @@ static void IRAM_ATTR blit_glyph_4bit(oe_gfx_surface_t *s, const oe_bm_font_t *f
     }
 }
 
-int oe_gfx_text_width(const oe_bm_font_t *font, const char *str) {
-    if (!font || !str) return 0;
+int oe_gfx_text_width_dir(const oe_bm_font_t *font, const char *str, oe_text_dir_t dir) {
+    if (!font || !str || !*str) return 0;
+    uint16_t vis[64];
+    int n = oe_bidi_to_visual(str, dir, vis, 64, NULL);
     int w = 0;
-    for (const uint8_t *p = (const uint8_t *)str; *p; p++) {
-        const oe_bm_glyph_t *g = find_glyph(font, *p);
+    for (int i = 0; i < n; i++) {
+        const oe_bm_font_t *rf = font;
+        const oe_bm_glyph_t *g = find_glyph_resolved(font, vis[i], &rf);
         if (g) w += g->adv;
     }
     return w;
 }
 
-void oe_gfx_draw_text_clipped(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
-                              const char *str, oe_rgb_t col, uint8_t opacity, const oe_gfx_rect_t *clip) {
+int oe_gfx_text_width(const oe_bm_font_t *font, const char *str) {
+    return oe_gfx_text_width_dir(font, str, OE_TEXT_DIR_AUTO);
+}
+
+void oe_gfx_draw_text_dir(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                          const char *str, oe_rgb_t col, uint8_t opacity,
+                          const oe_gfx_rect_t *clip, oe_text_dir_t dir) {
     if (!s || !s->px || !font || !str || !*str) return;
+    uint16_t vis[64];
+    int n = oe_bidi_to_visual(str, dir, vis, 64, NULL);
     int cur_x = x;
     int min_x = OE_DISP_W, min_y = s->height, max_x = -1, max_y = -1;
 
-    for (const uint8_t *p = (const uint8_t *)str; *p; p++) {
-        const oe_bm_glyph_t *g = find_glyph(font, *p);
+    for (int i = 0; i < n; i++) {
+        const oe_bm_font_t *rf = font;
+        const oe_bm_glyph_t *g = find_glyph_resolved(font, vis[i], &rf);
         if (!g) continue;
+        int y_adj = (rf != font) ? ((int)font->ascent - (int)rf->ascent) : 0;
         if (g->w > 0 && g->h > 0) {
-            blit_glyph_4bit(s, font, g, cur_x, y, col, opacity, clip);
+            blit_glyph_4bit(s, rf, g, cur_x, y + y_adj, col, opacity, clip);
             int gx0 = cur_x + g->x_off;
-            int gy0 = y + g->y_off;
+            int gy0 = y + y_adj + g->y_off;
             int gx1 = gx0 + g->w - 1;
             int gy1 = gy0 + g->h - 1;
             if (gx0 < min_x) min_x = gx0;
@@ -683,6 +723,11 @@ void oe_gfx_draw_text_clipped(oe_gfx_surface_t *s, const oe_bm_font_t *font, int
         }
         oe_gfx_mark_dirty(s, min_x, min_y, max_x, max_y);
     }
+}
+
+void oe_gfx_draw_text_clipped(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
+                              const char *str, oe_rgb_t col, uint8_t opacity, const oe_gfx_rect_t *clip) {
+    oe_gfx_draw_text_dir(s, font, x, y, str, col, opacity, clip, OE_TEXT_DIR_AUTO);
 }
 
 void oe_gfx_draw_text(oe_gfx_surface_t *s, const oe_bm_font_t *font, int x, int y,
