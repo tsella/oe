@@ -12,7 +12,7 @@
 
 static const char *TAG = "oe_cst9217";
 
-static constexpr gpio_num_t PIN_TP_INT        = GPIO_NUM_11;
+static oe_cst9217_cfg_t s_cfg = OE_CST9217_CFG_WAVESHARE_AMOLED_175(GPIO_NUM_NC); // P2-2
 static constexpr uint8_t    ADDR_CST9217      = 0x5A;
 static constexpr uint16_t   REG_TP_DATA       = 0xD000;
 static constexpr uint16_t   REG_TP_CMD_MODE   = 0xD101;
@@ -75,6 +75,13 @@ static void cst_hw_reset(void) {
 }
 
 esp_err_t oe_cst9217_init(gpio_num_t rst_gpio, oe_cst9217_info_t *out_info) {
+    oe_cst9217_cfg_t cfg = OE_CST9217_CFG_WAVESHARE_AMOLED_175(rst_gpio);
+    return oe_cst9217_init_cfg(&cfg, out_info);
+}
+
+esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *out_info) {
+    if (!cfg) return ESP_ERR_INVALID_ARG;
+    const gpio_num_t rst_gpio = cfg->rst_gpio;
     if (s_initialized) {
         if (out_info) *out_info = s_info;
         return ESP_OK;
@@ -86,6 +93,7 @@ esp_err_t oe_cst9217_init(gpio_num_t rst_gpio, oe_cst9217_info_t *out_info) {
         return ESP_ERR_INVALID_STATE;
     }
 
+    s_cfg    = *cfg;
     s_tp_rst = rst_gpio;
     oe_touch_fsm_init(&s_fsm);
 
@@ -98,7 +106,7 @@ esp_err_t oe_cst9217_init(gpio_num_t rst_gpio, oe_cst9217_info_t *out_info) {
     }
 
     gpio_config_t int_cfg = {};
-    int_cfg.pin_bit_mask = (1ULL << PIN_TP_INT);
+    int_cfg.pin_bit_mask = (1ULL << s_cfg.int_gpio);
     int_cfg.mode         = GPIO_MODE_INPUT;
     int_cfg.pull_up_en   = GPIO_PULLUP_ENABLE;
     int_cfg.intr_type    = GPIO_INTR_NEGEDGE;
@@ -108,7 +116,7 @@ esp_err_t oe_cst9217_init(gpio_num_t rst_gpio, oe_cst9217_info_t *out_info) {
     if (isr_err != ESP_OK && isr_err != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "gpio_install_isr_service: %s", esp_err_to_name(isr_err));
     }
-    gpio_isr_handler_add(PIN_TP_INT, tp_int_isr_handler, NULL);
+    gpio_isr_handler_add(s_cfg.int_gpio, tp_int_isr_handler, NULL);
 
     // 2. Hardware reset CST9217
     cst_hw_reset();
@@ -152,14 +160,14 @@ esp_err_t oe_cst9217_init(gpio_num_t rst_gpio, oe_cst9217_info_t *out_info) {
     s_initialized = true;
     ESP_LOGI(TAG, "CST9217 ready @ 0x5A (chip=0x%04X proj=0x%04X res=%ux%u RST=GPIO%d INT=GPIO%d)",
              s_info.chip_type, s_info.project_id, s_info.res_x, s_info.res_y,
-             (int)s_tp_rst, (int)PIN_TP_INT);
+             (int)s_tp_rst, (int)s_cfg.int_gpio);
 
     if (out_info) *out_info = s_info;
     return ESP_OK;
 }
 
 bool oe_cst9217_has_pending_irq(void) {
-    return s_tp_irq_flag.load(std::memory_order_acquire) || (gpio_get_level(PIN_TP_INT) == 0);
+    return s_tp_irq_flag.load(std::memory_order_acquire) || (gpio_get_level(s_cfg.int_gpio) == 0);
 }
 
 void oe_cst9217_poll(oe_touch_sample_t *out) {
@@ -172,7 +180,7 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
     int64_t now_us = esp_timer_get_time();
     bool is_down   = (s_fsm.state == OE_TP_ST_PRESSED || s_fsm.state == OE_TP_ST_DEBOUNCE_HOLD);
     bool irq_fired = s_tp_irq_flag.load(std::memory_order_acquire);
-    bool int_low   = (gpio_get_level(PIN_TP_INT) == 0);
+    bool int_low   = (gpio_get_level(s_cfg.int_gpio) == 0);
 
     bool should_read = irq_fired || int_low ||
                        (is_down && (now_us - s_last_poll_us >= 10000LL)) ||
@@ -204,13 +212,13 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
             if (points > 0 && status == 0x06) {
                 int16_t raw_x = (int16_t)(((uint16_t)data[1] << 4) | (data[3] >> 4));
                 int16_t raw_y = (int16_t)(((uint16_t)data[2] << 4) | (data[3] & 0x0F));
-                // Waveshare 1.75" touch glass is rotated 180 deg relative to CO5300
-                nx = (int16_t)(465 - raw_x);
-                ny = (int16_t)(465 - raw_y);
+                // Orientation from config (Waveshare 1.75": glass rotated 180 deg vs CO5300)
+                nx = s_cfg.rotate_180 ? (int16_t)(s_cfg.max_x - raw_x) : raw_x;
+                ny = s_cfg.rotate_180 ? (int16_t)(s_cfg.max_y - raw_y) : raw_y;
                 if (nx < 0) nx = 0;
-                if (nx > 465) nx = 465;
+                if (nx > s_cfg.max_x) nx = s_cfg.max_x;
                 if (ny < 0) ny = 0;
-                if (ny > 465) ny = 465;
+                if (ny > s_cfg.max_y) ny = s_cfg.max_y;
                 read_res = OE_TP_READ_PRESSED;
             } else {
                 read_res = OE_TP_READ_RELEASED;

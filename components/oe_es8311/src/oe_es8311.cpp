@@ -17,10 +17,11 @@
 
 static const char *TAG = "oe_es8311";
 
-static constexpr gpio_num_t PIN_I2S_BCLK = GPIO_NUM_9;
-static constexpr gpio_num_t PIN_I2S_WS   = GPIO_NUM_45;
-static constexpr gpio_num_t PIN_I2S_DOUT = GPIO_NUM_8;
-static constexpr gpio_num_t PIN_PA_CTRL  = GPIO_NUM_46;
+static oe_es8311_cfg_t s_cfg = OE_ES8311_CFG_WAVESHARE_AMOLED_175(); // Active wiring (P2-2)
+#define PIN_I2S_BCLK ((gpio_num_t)s_cfg.bclk_gpio)
+#define PIN_I2S_WS   ((gpio_num_t)s_cfg.ws_gpio)
+#define PIN_I2S_DOUT ((gpio_num_t)s_cfg.dout_gpio)
+#define PIN_PA_CTRL  ((gpio_num_t)s_cfg.pa_ctrl_gpio)
 static constexpr uint8_t    ADDR_ES8311  = 0x18;
 
 static oe_audio_fsm_t              s_fsm               = {};
@@ -142,10 +143,17 @@ static const oe_audio_ops_t s_hw_ops = {
 };
 
 esp_err_t oe_es8311_init(int initial_volume_pct) {
+    oe_es8311_cfg_t cfg = OE_ES8311_CFG_WAVESHARE_AMOLED_175();
+    return oe_es8311_init_cfg(&cfg, initial_volume_pct);
+}
+
+esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct) {
+    if (!cfg) return ESP_ERR_INVALID_ARG;
     // INV-A4: Idempotent init
     if (s_fsm.state != OE_AUD_ST_UNINIT) {
         return ESP_OK;
     }
+    s_cfg = *cfg;
     oe_audio_fsm_init(&s_fsm);
 
     i2c_master_bus_handle_t bus = oe_i2c_get_bus();
@@ -182,7 +190,8 @@ esp_err_t oe_es8311_init(int initial_volume_pct) {
     gpio_set_level(PIN_PA_CTRL, 0);
 
     // 3. Start I2S TX channel FIRST so 4.096 MHz MCLK is actively clocking ES8311 before I2C setup!
-    gpio_num_t mclk_pin = oe_board_get_info()->i2s_mclk_gpio;
+    gpio_num_t mclk_pin = (s_cfg.mclk_gpio >= 0) ? (gpio_num_t)s_cfg.mclk_gpio
+                                                  : oe_board_get_info()->i2s_mclk_gpio;
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.auto_clear = true;
     esp_err_t ret = i2s_new_channel(&chan_cfg, &s_i2s_tx, NULL);

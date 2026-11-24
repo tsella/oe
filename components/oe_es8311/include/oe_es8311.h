@@ -10,8 +10,20 @@
 extern "C" {
 #endif
 
-// Idempotent direct I2S_NUM_0 + ES8311 (0x18) + NS4150B PA (GPIO 46) init.
-// Requires oe_i2c_bus_init() first (reads board variant for MCLK = GPIO 16 vs GPIO 42).
+// Code Review P2-2: audio wiring as data.
+typedef struct {
+    int bclk_gpio, ws_gpio, dout_gpio; // I2S_NUM_0 pins
+    int pa_ctrl_gpio;                  // Speaker amplifier enable (kept LOW except during playback)
+    int mclk_gpio;                     // -1 = take board-detected MCLK from oe_board_get_info()
+} oe_es8311_cfg_t;
+
+// Waveshare 1.75 / 1.75C (MCLK auto-detected: GPIO 16 on -1.75C, GPIO 42 on -1.75)
+#define OE_ES8311_CFG_WAVESHARE_AMOLED_175() { 9, 45, 8, 46, -1 }
+
+// Idempotent direct I2S_NUM_0 + ES8311 (0x18) + NS4150B PA init.
+// Requires oe_i2c_bus_init() first.
+esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct);
+// Waveshare 1.75/1.75C convenience wrapper.
 esp_err_t oe_es8311_init(int initial_volume_pct);
 
 oe_audio_state_t oe_es8311_get_state(void);

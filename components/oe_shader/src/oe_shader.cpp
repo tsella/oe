@@ -8,20 +8,27 @@ typedef struct {
     const oe_shader_t          *sh;
     const oe_shader_uniforms_t *u;
     const uint16_t             *chrome_fb;
+    int                         chrome_top; // Rows [0, chrome_top) composite chrome
+    int                         chrome_bot; // Rows [chrome_bot, OE_DISP_H) composite chrome
 } stream_wrap_t;
 
 static inline int shader_scale(const oe_shader_t *sh) {
     return (sh->scale == 4 || sh->scale == 3) ? sh->scale : 2;
 }
 
-// Composite crisp navigation chrome (non-zero overlay pixels) onto rows outside y = 64..416
+// Composite crisp navigation chrome (non-zero overlay pixels) onto rows outside
+// [chrome_top, chrome_bot) for the `span_h` output rows starting at band row r (screen row py).
+static inline bool chrome_overlaps(const stream_wrap_t *c, int py, int span_h) {
+    return c->chrome_fb && (py < c->chrome_top || py + span_h > c->chrome_bot);
+}
+
 static inline void IRAM_ATTR composite_chrome_rows(uint16_t *dst, int x0, int w, int py, int r,
-                                                   int span_h, const uint16_t *chrome_fb) {
+                                                   int span_h, const stream_wrap_t *c) {
     for (int sy = 0; sy < span_h; sy++) {
         int y = py + sy;
-        if (y >= 64 && y <= 416) continue;
+        if (y >= c->chrome_top && y < c->chrome_bot) continue;
         uint16_t *out_r = dst + (r + sy) * w;
-        const uint16_t *ov = &chrome_fb[y * OE_DISP_W + x0];
+        const uint16_t *ov = &c->chrome_fb[y * OE_DISP_W + x0];
         for (int x = 0; x < w; x++) {
             if (ov[x] != 0) out_r[x] = ov[x];
         }
@@ -66,8 +73,8 @@ static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int
             for (int sy = 1; sy < span_h; sy++) {
                 memcpy(dst + (r + sy) * w, row0, row_bytes);
             }
-            if (wctx->chrome_fb && (py < 64 || py + span_h > 417)) {
-                composite_chrome_rows(dst, x0, w, py, r, span_h, wctx->chrome_fb);
+            if (chrome_overlaps(wctx, py, span_h)) {
+                composite_chrome_rows(dst, x0, w, py, r, span_h, wctx);
             }
             r += span_h;
         }
@@ -82,16 +89,9 @@ static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int
             if (r + 1 < h) {
                 memcpy(dst + (r + 1) * w, row0, (size_t)w * sizeof(uint16_t));
             }
-            if (wctx->chrome_fb && (py < 64 || py > 416)) {
-                for (int sy = 0; sy < 2 && (r + sy) < h; sy++) {
-                    int y = py + sy;
-                    if (y >= 64 && y <= 416) continue;
-                    uint16_t *out_r = dst + (r + sy) * w;
-                    const uint16_t *ov = &wctx->chrome_fb[y * OE_DISP_W + x0];
-                    for (int x = 0; x < w; x++) {
-                        if (ov[x] != 0) out_r[x] = ov[x];
-                    }
-                }
+            int span2 = (r + 1 < h) ? 2 : 1;
+            if (chrome_overlaps(wctx, py, span2)) {
+                composite_chrome_rows(dst, x0, w, py, r, span2, wctx);
             }
         }
     } else {
@@ -134,35 +134,35 @@ static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int
             }
 
             // Composite crisp navigation chrome in top/bottom bezel bands
-            if (wctx->chrome_fb && (py < 64 || py + span_h > 417)) {
-                for (int sy = 0; sy < span_h; sy++) {
-                    int y = py + sy;
-                    if (y >= 64 && y <= 416) continue;
-                    uint16_t *out_r = dst + (r + sy) * w;
-                    const uint16_t *ov = &wctx->chrome_fb[y * OE_DISP_W + x0];
-                    for (int x = 0; x < w; x++) {
-                        if (ov[x] != 0) out_r[x] = ov[x];
-                    }
-                }
+            if (chrome_overlaps(wctx, py, span_h)) {
+                composite_chrome_rows(dst, x0, w, py, r, span_h, wctx);
             }
             r += span_h;
         }
     }
 }
 
+uint32_t oe_shader_render_stream_ex(const oe_shader_t *sh,
+                                    const oe_shader_uniforms_t *u,
+                                    const uint16_t *chrome_overlay_fb,
+                                    int chrome_top_rows, int chrome_bottom_y) {
+    if (!sh || !sh->eval_row || !u) return 0;
+    stream_wrap_t wctx = { sh, u, chrome_overlay_fb, chrome_top_rows, chrome_bottom_y };
+    return oe_co5300_push_circle_stream(shader_fill_band, &wctx);
+}
+
 uint32_t oe_shader_render_stream(const oe_shader_t *sh,
                                  const oe_shader_uniforms_t *u,
                                  const uint16_t *chrome_overlay_fb) {
-    if (!sh || !sh->eval_row || !u) return 0;
-    stream_wrap_t wctx = { sh, u, chrome_overlay_fb };
-    return oe_co5300_push_circle_stream(shader_fill_band, &wctx);
+    return oe_shader_render_stream_ex(sh, u, chrome_overlay_fb,
+                                      OE_SHADER_CHROME_TOP_DEFAULT, OE_SHADER_CHROME_BOT_DEFAULT);
 }
 
 void oe_shader_render_surface(const oe_shader_t *sh,
                               const oe_shader_uniforms_t *u,
                               oe_gfx_surface_t *dst) {
     if (!sh || !sh->eval_row || !u || !dst || !dst->px) return;
-    stream_wrap_t wctx = { sh, u, NULL };
+    stream_wrap_t wctx = { sh, u, NULL, 0, OE_DISP_H };
     int step = shader_scale(sh);
     // Code Review P1-7: never write past a shorter destination surface, and mark it dirty
     int rows = (dst->height < OE_DISP_H) ? (int)dst->height : OE_DISP_H;

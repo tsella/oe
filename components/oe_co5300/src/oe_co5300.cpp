@@ -12,12 +12,7 @@
 
 static const char *TAG = "oe_co5300";
 
-static constexpr gpio_num_t PIN_LCD_CS  = GPIO_NUM_12;
-static constexpr gpio_num_t PIN_LCD_SCK = GPIO_NUM_38;
-static constexpr gpio_num_t PIN_LCD_D0  = GPIO_NUM_4;
-static constexpr gpio_num_t PIN_LCD_D1  = GPIO_NUM_5;
-static constexpr gpio_num_t PIN_LCD_D2  = GPIO_NUM_6;
-static constexpr gpio_num_t PIN_LCD_D3  = GPIO_NUM_7;
+static oe_co5300_cfg_t s_cfg = OE_CO5300_CFG_WAVESHARE_AMOLED_175(GPIO_NUM_NC); // Active wiring (P2-2)
 
 static constexpr uint8_t OPCODE_WRITE_CMD   = 0x02;
 static constexpr uint8_t OPCODE_WRITE_COLOR = 0x32;
@@ -104,7 +99,17 @@ static inline void IRAM_ATTR set_window(int x0, int y0, int x1, int y1) {
 }
 
 esp_err_t oe_co5300_init(gpio_num_t rst_gpio, int pclk_mhz) {
+    oe_co5300_cfg_t cfg = OE_CO5300_CFG_WAVESHARE_AMOLED_175(rst_gpio);
+    cfg.pclk_mhz = pclk_mhz;
+    return oe_co5300_init_cfg(&cfg);
+}
+
+esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg) {
+    if (!cfg) return ESP_ERR_INVALID_ARG;
+    const gpio_num_t rst_gpio = cfg->rst;
+    const int        pclk_mhz = cfg->pclk_mhz;
     if (s_state != OE_DISP_ST_UNINIT) return ESP_OK;
+    s_cfg = *cfg;
 
     if (!s_disp_mutex) s_disp_mutex = xSemaphoreCreateMutex();
     if (!s_disp_mutex) return ESP_ERR_NO_MEM;
@@ -131,11 +136,11 @@ esp_err_t oe_co5300_init(gpio_num_t rst_gpio, int pclk_mhz) {
     }
 
     spi_bus_config_t bus_cfg = {};
-    bus_cfg.sclk_io_num     = PIN_LCD_SCK;
-    bus_cfg.data0_io_num    = PIN_LCD_D0;
-    bus_cfg.data1_io_num    = PIN_LCD_D1;
-    bus_cfg.data2_io_num    = PIN_LCD_D2;
-    bus_cfg.data3_io_num    = PIN_LCD_D3;
+    bus_cfg.sclk_io_num     = s_cfg.sck;
+    bus_cfg.data0_io_num    = s_cfg.d0;
+    bus_cfg.data1_io_num    = s_cfg.d1;
+    bus_cfg.data2_io_num    = s_cfg.d2;
+    bus_cfg.data3_io_num    = s_cfg.d3;
     bus_cfg.max_transfer_sz = (int)DMA_BUF_BYTES + 16;
     bus_cfg.flags           = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_QUAD | SPICOMMON_BUSFLAG_GPIO_PINS;
 
@@ -150,7 +155,7 @@ esp_err_t oe_co5300_init(gpio_num_t rst_gpio, int pclk_mhz) {
     dev_cfg.address_bits   = 24;
     dev_cfg.mode           = 0;
     dev_cfg.clock_speed_hz = pclk_mhz * 1000 * 1000;
-    dev_cfg.spics_io_num   = PIN_LCD_CS;
+    dev_cfg.spics_io_num   = s_cfg.cs;
     dev_cfg.flags          = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY;
     dev_cfg.queue_size     = 4;
 

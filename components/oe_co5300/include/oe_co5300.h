@@ -10,7 +10,21 @@
 extern "C" {
 #endif
 
-// Idempotent init of CO5300 QSPI bus (SPI2_HOST @ 80 MHz) + 2x32KB internal SRAM ping-pong DMA.
+// Code Review P2-2: board wiring is data, not code. Fill an oe_co5300_cfg_t (or start from
+// OE_CO5300_CFG_WAVESHARE_AMOLED_175(rst)) and call oe_co5300_init_cfg().
+typedef struct {
+    gpio_num_t cs, sck, d0, d1, d2, d3; // QSPI pins
+    gpio_num_t rst;                     // GPIO_NUM_NC if reset is not wired
+    int        pclk_mhz;                // 80 for CO5300 @ 466x466 60 FPS
+} oe_co5300_cfg_t;
+
+// Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C (LCD_RST differs: GPIO 1 on -1.75C, 39 on -1.75)
+#define OE_CO5300_CFG_WAVESHARE_AMOLED_175(rst_gpio) \
+    { GPIO_NUM_12, GPIO_NUM_38, GPIO_NUM_4, GPIO_NUM_5, GPIO_NUM_6, GPIO_NUM_7, (rst_gpio), 80 }
+
+// Idempotent init of CO5300 QSPI bus (SPI2_HOST) + 2x32KB internal SRAM ping-pong DMA.
+esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg);
+// Waveshare 1.75/1.75C convenience wrapper (default pins, given reset GPIO and clock).
 esp_err_t oe_co5300_init(gpio_num_t rst_gpio, int pclk_mhz);
 oe_co5300_state_t oe_co5300_get_state(void);
 int oe_co5300_get_actual_clock_hz(void);

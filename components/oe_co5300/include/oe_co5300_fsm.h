@@ -7,9 +7,17 @@
 extern "C" {
 #endif
 
+// Panel geometry (CO5300 on Waveshare 1.75/1.75C). Overridable at build time
+// (e.g. target_compile_definitions(... OE_DISP_X_GAP=0)) for other CO5300 modules.
+#ifndef OE_DISP_W
 #define OE_DISP_W      466
+#endif
+#ifndef OE_DISP_H
 #define OE_DISP_H      466
+#endif
+#ifndef OE_DISP_X_GAP
 #define OE_DISP_X_GAP  6
+#endif
 
 // Explicit Display Power State Machine (SM-2)
 typedef enum {

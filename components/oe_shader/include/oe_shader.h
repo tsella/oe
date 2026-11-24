@@ -53,6 +53,15 @@ uint32_t oe_shader_render_stream(const oe_shader_t *sh,
                                  const oe_shader_uniforms_t *u,
                                  const uint16_t *chrome_overlay_fb);
 
+// Code Review P2-2: same, with the chrome bands as parameters instead of the showcase layout.
+// Rows [0, chrome_top_rows) and [chrome_bottom_y, 466) composite `chrome_overlay_fb`.
+#define OE_SHADER_CHROME_TOP_DEFAULT 64
+#define OE_SHADER_CHROME_BOT_DEFAULT 417
+uint32_t oe_shader_render_stream_ex(const oe_shader_t *sh,
+                                    const oe_shader_uniforms_t *u,
+                                    const uint16_t *chrome_overlay_fb,
+                                    int chrome_top_rows, int chrome_bottom_y);
+
 // Render a 1-frame full-screen snapshot into `dst` (used for zero-copy carousel swipes).
 void oe_shader_render_surface(const oe_shader_t *sh,
                               const oe_shader_uniforms_t *u,
