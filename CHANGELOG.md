@@ -5,6 +5,41 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.0] — Multi-Language RTL Text & Code Review Hardening (2026-11-24)
+
+### Added
+* **Unicode text stack (`oe_gfx` + `oe_text_bidi.h`)**: 16-bit glyph codepoints with Latin-Ext, Cyrillic, Hebrew and Arabic coverage in the bundled 4-bit AA fonts, automatic fallback to the multi-script UI font, UTF-8 helpers, UAX #9-style BiDi visual reordering (digits, mirrored brackets) and Arabic contextual shaping with Lam-Alef ligatures (`oe_gfx_draw_text_dir`, `oe_gfx_text_width_dir`).
+* **Multi-language keyboard (`oe_ui`)**: `EN` QWERTY, `HE` SI-1452 (RTL), `AR` mobile (RTL), `ES` Latin-Ext and `RU` ЙЦУКЕН layouts with a Row 3 language switcher, language masks, custom `oe_ui_kb_layout_t` layouts, UTF-8-aware `DEL`, and RTL-aware text input / caret placement (`oe_ui_set_text_dir`).
+* `oe_ui_card_set_image()` (canvas/image blit inside cards), `ctx->on_delete` / `ctx->on_state_change` hooks, `oe_ui_notify_state()`.
+* Clipped primitives `oe_gfx_draw_line_aa_clipped`, `oe_gfx_draw_arc_aa_clipped`, `oe_gfx_draw_rolling_digits_clipped`.
+* `oe_power_wants_wifi_sleep()`; `oe_pmic_status_t.valid`; `OE_TP_READ_NO_PACKET` touch read result.
+* `docs/USAGE_GUIDE.md` (goal → minimal implementation cookbook) and `docs/CODE_REVIEW.md` (holistic audit).
+* `OE_SANITIZE=1 ./tests/run_tests.sh` ASan + UBSan host build; regression tests `T37`–`T47` (**`47 / 47` PASS**, clean under sanitizers).
+
+### Fixed (Code Review `P0` / `P1`)
+* **P0-1** Brightness slider no longer triggers a 60 Hz QSPI `0x51` write storm (override moved into `oe_pwr_fsm_t`).
+* **P0-2** Battery light sleep checks `esp_light_sleep_start()` errors, disables GPIO wakeup and restores the `TP_INT` `NEGEDGE` ISR.
+* **P0-3** `oe_wifi` status callback snapshots state under `s_wifi_mutex`; concurrent wakes can no longer double-call `esp_wifi_start()`.
+* **P0-4** `oe_es8311` uses module-static scratch buffers (no 1–1.5 KB stack arrays); `ui_clk` task stack raised to 4 KB.
+* **P0-5** `oe_pmic_read_status()` retains the last good reading instead of fabricating `85% / USB plugged`.
+* **P0-6** BMP decoder rejects `INT32_MIN` heights, caps dimensions and does all bounds math in 64-bit.
+* **P0-7** Deleting widgets or switching screens clears `active_dropdown` / `active_keyboard` / `kb_target`.
+* **P1-1** Checkbox, dropdown chevron, arc and roller primitives are clipped to scroll viewports.
+* **P1-2** `lv_obj_del` clears `oe_lvgl_compat` side tables (callbacks, styles, grid, canvases) before slot reuse.
+* **P1-3** A stationary held finger stays pressed (long-press works) instead of being force-released after 45 ms.
+* **P1-4** `force_wifi_sleep` exposed through `oe_power_wants_wifi_sleep()`.
+* **P1-5** Open (password-less) Wi-Fi networks are allowed.
+* **P1-6** `oe_gfx_flush()` keeps dirty state when the display rejects a push (sleeping / mutex timeout).
+* **P1-7** `oe_shader_render_surface()` respects `dst->height` and marks the surface dirty.
+* **P1-8** Slider/arc/bar `max == min` no longer yields `NaN`; full parents reject allocation; widgets deleted inside callbacks are handled.
+* **P1-9** RTC boot sync uses pure-integer UTC math (no global `TZ` mutation); ES8311 init propagates I²C errors and releases I²S/I²C on failure; chime synthesis runs under the audio mutex; `oe_lv_canvas` now renders; state-scoped LVGL styles re-cascade on state change.
+* **P2-6 (partial)** `oe_gfx_draw_line_aa` walks a per-row capsule bound instead of the full bounding box.
+
+### Still Open (see `docs/CODE_REVIEW.md` → Execution Status)
+* P1-5 `ESP_ERROR_CHECK` in `oe_wifi_init`, remaining P1-9 driver items (`oe_qmi8658`, `oe_co5300` idle-mode lock / CS on queue failure, `demo_sandspiel`, `demo_bytebeat`), P2-1..P2-5, P2-7, P3-2..P3-4.
+
+---
+
 ## [0.1.0] — Initial Release (2026-11-24)
 
 First complete, silicon-verified release of the bare-metal **ESP-IDF v5.5+** 60 FPS driver SDK, PIE 128-bit SIMD 2D/3D graphics engine, retained-mode UI framework, drop-in LVGL v8/v9 compatibility layer, stripe-streamed shader engine, wearable power stack, and 17-demo hardware showcase for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**.
