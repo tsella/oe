@@ -182,6 +182,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 
 ## Deep-Dive Engineering Guides
 
+* 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — 14 copy-paste recipes covering display, 0-frame idle UI, multi-language RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 📊 **[Benchmark Report & Charts](docs/benchmarks/BENCHMARK_REPORT.md)** — Full stock vs. `oe_*` breakdown, exact ELF archive sizes, and 5 dark-mode charts.
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
