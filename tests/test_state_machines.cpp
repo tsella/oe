@@ -16,6 +16,7 @@
 #include "oe_ui_core.h"
 #include "lvgl.h"
 #include "oe_shader_math.h"
+#include "oe_power_fsm.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -923,8 +924,84 @@ static bool test_T28_shader_cosine_palette() {
     return true;
 }
 
+// ============================================================================
+// SM-9: oe_power Battery Saver Profile & Inactivity Sleep FSM (T29..T30)
+// ============================================================================
+static oe_pwr_cfg_t make_test_pwr_cfg(oe_pwr_profile_t def_prof) {
+    oe_pwr_cfg_t c = {};
+    c.default_profile   = def_prof;
+    c.active_brightness = 215;
+    c.saver_brightness  = 145;
+    c.dim_brightness    = 32;
+    c.dim_timeout_s     = 20;
+    c.sleep_timeout_s   = 45;
+    c.saver_fps_cap     = 30;
+    c.gate_imu_idle     = true;
+    c.light_sleep_batt  = true;
+    return c;
+}
+
+// T29: ACTIVE -> DIMMED -> SLEEPING -> ACTIVE wake; PERFORMANCE never sleeps (INV-P1/P2)
+static bool test_T29_power_fsm_lifecycle_and_perf_guard() {
+    oe_pwr_fsm_t f;
+    auto cfg = make_test_pwr_cfg(OE_PWR_PROFILE_PERFORMANCE);
+    oe_pwr_fsm_init(&f, &cfg, 0);
+
+    // INV-P2: PERFORMANCE stays ACTIVE even after 10 minutes idle
+    oe_pwr_fsm_step(&f, 600LL * 1000000LL, false, false);
+    ASSERT_TRUE(f.state == OE_PWR_ST_ACTIVE && !f.want_display_sleep, "INV-P2: PERFORMANCE never sleeps");
+    ASSERT_TRUE(f.target_frame_us == 16000u && f.target_brightness == 215, "PERFORMANCE 60Hz max brightness");
+
+    // Switch to BATTERY SAVER -> 30 Hz cap + saver brightness (145)
+    oe_pwr_fsm_set_profile(&f, OE_PWR_PROFILE_SAVER, 1000000LL);
+    oe_pwr_fsm_step(&f, 1000000LL, false, true);
+    ASSERT_TRUE(f.state == OE_PWR_ST_ACTIVE && f.target_brightness == 145, "SAVER active brightness 145");
+    ASSERT_TRUE(f.target_frame_us == 33333u && f.force_wifi_sleep, "SAVER 30 FPS cap + Wi-Fi sleep");
+
+    // Saver dim timeout = 60% of 20s = 12s -> at +13s must enter DIMMED (brightness 32, 20 Hz)
+    auto a1 = oe_pwr_fsm_step(&f, 14LL * 1000000LL, false, true);
+    ASSERT_TRUE(a1.state_changed && f.state == OE_PWR_ST_DIMMED && f.target_brightness == 32, "SAVER enters DIMMED");
+
+    // Saver sleep timeout = 55% of 45s = 24s -> at +26s must enter SLEEPING (CO5300 sleep + IMU off)
+    auto a2 = oe_pwr_fsm_step(&f, 27LL * 1000000LL, false, true);
+    ASSERT_TRUE(a2.display_sleep_changed && f.state == OE_PWR_ST_SLEEPING && f.want_display_sleep, "SAVER enters SLEEPING");
+    ASSERT_TRUE(!f.want_imu_active, "SLEEPING powers down IMU");
+
+    // INV-P1: Activity wakes immediately back to ACTIVE
+    oe_pwr_fsm_activity(&f, 28LL * 1000000LL);
+    auto a3 = oe_pwr_fsm_step(&f, 28LL * 1000000LL, false, true);
+    ASSERT_TRUE(a3.display_sleep_changed && f.state == OE_PWR_ST_ACTIVE && !f.want_display_sleep, "INV-P1: activity wakes ACTIVE");
+    ASSERT_TRUE(f.want_imu_active && f.target_brightness == 145, "wake restores IMU + saver brightness");
+    return true;
+}
+
+// T30: USB light-sleep safety guard (INV-P3) + on-demand IMU gating (INV-P4)
+static bool test_T30_power_usb_guard_and_imu_gating() {
+    oe_pwr_fsm_t f;
+    auto cfg = make_test_pwr_cfg(OE_PWR_PROFILE_BALANCED);
+    oe_pwr_fsm_init(&f, &cfg, 0);
+
+    // INV-P4: On non-IMU demo in BALANCED mode, QMI8658 is gated into standby
+    oe_pwr_fsm_step(&f, 1000000LL, true, false);
+    ASSERT_TRUE(!f.want_imu_active, "INV-P4: non-IMU demo gates QMI8658 standby");
+    // Switching to an IMU demo wakes QMI8658 immediately
+    auto a_imu = oe_pwr_fsm_step(&f, 2000000LL, true, true);
+    ASSERT_TRUE(a_imu.imu_gate_changed && f.want_imu_active, "INV-P4: IMU demo wakes QMI8658");
+
+    // INV-P3: Force sleep while USB plugged -> display sleeps, CPU light sleep MUST stay FALSE (keeps USB CDC alive!)
+    oe_pwr_fsm_force_sleep(&f, 5000000LL);
+    oe_pwr_fsm_step(&f, 5000000LL, /*usb_plugged=*/true, true);
+    ASSERT_TRUE(f.state == OE_PWR_ST_SLEEPING && f.want_display_sleep, "display sleeps on USB");
+    ASSERT_TRUE(!f.allow_cpu_light_sleep, "INV-P3: USB plugged MUST suppress esp_light_sleep_start()");
+
+    // Unplug USB -> CPU light sleep is now allowed (~1.5-3 mA battery standby!)
+    oe_pwr_fsm_step(&f, 6000000LL, /*usb_plugged=*/false, true);
+    ASSERT_TRUE(f.allow_cpu_light_sleep, "INV-P3: battery sleep enables esp_light_sleep_start()");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T28) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T30) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -953,6 +1030,8 @@ int main() {
     RUN_TEST("T26 oe_lvgl   drop-in LVGL dropdown+checkbox+textarea", test_T26_lvgl_compat_dropdown_checkbox_textarea);
     RUN_TEST("T27 oe_shader fixed-point trig/dist/atan2/inv LUTs", test_T27_shader_math_intrinsics);
     RUN_TEST("T28 oe_shader IQ cosine palette RGB565-BE pair pack", test_T28_shader_cosine_palette);
+    RUN_TEST("T29 oe_power  Battery Saver FSM + PERF guard (INV-P1/P2)", test_T29_power_fsm_lifecycle_and_perf_guard);
+    RUN_TEST("T30 oe_power  USB sleep guard + IMU gating (INV-P3/P4)", test_T30_power_usb_guard_and_imu_gating);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

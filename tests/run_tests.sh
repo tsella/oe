@@ -14,6 +14,7 @@ CXX="${CXX:-clang++}"
   -I"$ROOT_DIR/components/oe_ui/include" \
   -I"$ROOT_DIR/components/oe_lvgl_compat/include" \
   -I"$ROOT_DIR/components/oe_shader/include" \
+  -I"$ROOT_DIR/components/oe_power/include" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \

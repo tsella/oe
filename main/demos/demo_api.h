@@ -44,6 +44,8 @@ typedef struct {
                             const oe_touch_sample_t *tp,
                             bool touch_for_demo,
                             const demo_sys_ctx_t *sys);
+    // True if this demo consumes QMI8658 IMU data (enables on-demand IMU standby gating on other demos)
+    bool needs_imu;
 } oe_demo_t;
 
 // ============================================================================

@@ -186,4 +186,5 @@ const oe_demo_t g_demo_shader_tunnel = {
     .on_exit         = NULL,
     .on_boot_btn     = tunnel_on_boot,
     .step_and_render = tunnel_step,
+    .needs_imu       = true,
 };

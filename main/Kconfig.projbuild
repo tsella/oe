@@ -1,0 +1,57 @@
+menu "Optimi Embedded (oe_power) Battery Saver Profile"
+
+    config OE_POWER_PROFILE_DEFAULT
+        int "Default runtime power profile (0=Performance, 1=Balanced, 2=Battery Saver)"
+        range 0 2
+        default 0
+        help
+            0 = Performance (60 FPS, no auto-dim/sleep, full brightness)
+            1 = Balanced (60 FPS active, auto-dim & screen-off sleep, on-demand IMU gating)
+            2 = Battery Saver (30 FPS cap, lower brightness, fast dim/sleep, IMU gating, Wi-Fi sleep)
+
+    config OE_POWER_ACTIVE_BRIGHTNESS
+        int "Performance / Active OLED brightness (0-255)"
+        range 20 255
+        default 215
+
+    config OE_POWER_SAVER_BRIGHTNESS
+        int "Battery Saver OLED brightness (0-255)"
+        range 20 255
+        default 145
+
+    config OE_POWER_DIM_BRIGHTNESS
+        int "Dimmed-state OLED brightness (0-255)"
+        range 5 120
+        default 32
+
+    config OE_POWER_DIM_TIMEOUT_S
+        int "Inactivity timeout before Dimmed state (seconds, Balanced profile)"
+        range 5 600
+        default 20
+
+    config OE_POWER_SLEEP_TIMEOUT_S
+        int "Inactivity timeout before Screen-Off Sleep (seconds, Balanced profile)"
+        range 10 1800
+        default 45
+
+    config OE_POWER_SAVER_FPS_CAP
+        int "Frame rate cap in Battery Saver profile (Hz)"
+        range 15 60
+        default 30
+
+    config OE_POWER_GATE_IMU_IDLE
+        bool "On-demand QMI8658 IMU power gating on non-IMU demos"
+        default y
+        help
+            Puts QMI8658 into standby (CTRL7=0x00, <15 uA) whenever the active demo
+            does not use accelerometer/gyroscope telemetry or while screen is asleep.
+
+    config OE_POWER_LIGHT_SLEEP_ON_BATTERY
+        bool "Enter ESP32-S3 Light Sleep when screen turns off on battery"
+        default y
+        help
+            Uses esp_light_sleep_start() (~1.5-3 mA) with instant wake on TP_INT (GPIO 11),
+            BOOT (GPIO 0), or PWR (GPIO 3). Automatically suppressed while USB is plugged
+            so USB-Serial/JTAG stays connected.
+
+endmenu

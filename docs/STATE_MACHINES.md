@@ -169,10 +169,21 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 ---
 
 ## SM-8: `oe_qmi8658` — 6-Axis IMU (Accelerometer + Gyroscope @ `0x6B`)
-* **States**: `IMU_UNINIT`, `IMU_ABSENT`, `IMU_READY`.
+* **States**: `IMU_UNINIT`, `IMU_ABSENT`, `IMU_STANDBY`, `IMU_READY`.
 * **Invariants**:
-  * `INV-I1`: Every I²C transaction acquires `oe_i2c_lock()` and reads all 12 bytes (`0x35..0x40`, Accel + Gyro) in a single atomic burst (`< 350 µs` @ 400 kHz).
-  * `INV-I2`: If `WHO_AM_I != 0x05` or I²C fails at init, `oe_qmi8658_read()` transitions to `IMU_ABSENT` and returns deterministic fallback gravity `(0, 0, 1g)` with `present = false` so demos degrade gracefully without crashing or stalling.
+  * `INV-I1`: Every I²C transaction acquires `oe_i2c_lock()` and reads all 12 bytes (`0x35..0x40`, Accel + Gyro) in a single atomic burst (`< 350 µs` @ 400 kHz), applying the verified `-1.75C` X/Y screen-axis swap (`Screen +X = +raw_ay`, `Screen +Y = +raw_ax`).
+  * `INV-I2`: If `WHO_AM_I != 0x05` or I²C fails at init, `oe_qmi8658_read()` transitions to `IMU_ABSENT` and returns deterministic fallback gravity `(0, 0, 1g)` with `present = false`.
+
+---
+
+## SM-9: `oe_power` — Battery Saver Profile & Inactivity Sleep FSM (`oe_power_fsm.h`)
+* **States**: `OE_PWR_ST_ACTIVE`, `OE_PWR_ST_DIMMED`, `OE_PWR_ST_SLEEPING`.
+* **Profiles**: `PERFORMANCE` (60 FPS, no auto-sleep), `BALANCED` (auto-dim/sleep + IMU gating), `SAVER` (30 FPS cap, dimmed OLED, fast sleep, IMU & Wi-Fi gating).
+* **Invariants**:
+  * `INV-P1`: Any touch, button edge, or serial activity transitions `DIMMED`/`SLEEPING` → `ACTIVE` immediately and restores display & IMU state.
+  * `INV-P2`: `OE_PWR_PROFILE_PERFORMANCE` never auto-dims or sleeps.
+  * `INV-P3`: While USB is plugged (`usb_plugged == true`), `SLEEPING` sleeps CO5300 + QMI8658 without invoking `esp_light_sleep_start()` so USB-Serial/JTAG stays connected; on battery, `esp_light_sleep_start()` drops standby draw to `~1.5–3 mA` with GPIO wake (`TP_INT` / `BOOT`).
+  * `INV-P4`: On-demand IMU gating puts QMI8658 into standby (`CTRL7 = 0x00`, `< 15 µA`) on non-IMU demos when `profile != PERFORMANCE`.
 
 ---
 
@@ -206,21 +217,26 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T22` | `oe_ui` | Text input tap opens QWERTY keyboard, types/deletes chars, `OK` commits & clears focus (`INV-U7`) |
 | `T23` | `oe_ui` | Global & per-widget 4×4 Bayer dither resolution + 0-dirty idle preservation |
 | `T24` | `oe_ui` | Global default font selection invalidates cleanly & settles to 0-dirty idle |
+| `T25` | `oe_lvgl` | Drop-in LVGL `lv_btn_create` + child `lv_label_create` + `lv_obj_center` + `LV_EVENT_CLICKED` |
+| `T26` | `oe_lvgl` | Drop-in LVGL `lv_dropdown` + `lv_checkbox` + `lv_textarea` + global Bayer dither |
+| `T27` | `oe_shader` | Fixed-point `sin`/`cos`/`dist`/`atan2`/radial LUT intrinsics accuracy |
+| `T28` | `oe_shader` | Inigo Quilez cosine palette RGB565-BE 32-bit pair packing |
+| `T29` | `oe_power` | Battery Saver FSM `ACTIVE → DIMMED → SLEEPING → ACTIVE` + `PERFORMANCE` guard (`INV-P1/P2`) |
+| `T30` | `oe_power` | USB light-sleep safety guard (`INV-P3`) + on-demand QMI8658 IMU standby gating (`INV-P4`) |
 
 ---
 
 ## Verification Record
 
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers and `oe_ui_core.cpp` + `oe_ui_widgets.cpp` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat`, `oe_shader_math`, and `oe_power_fsm` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T24) ===
-[PASS] T01..T20 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui core)
-[PASS] T21 oe_ui     dropdown select & background hit trap (INV-U6)
-[PASS] T22 oe_ui     text input + QWERTY keyboard flow (INV-U7)
-[PASS] T23 oe_ui     Bayer dither resolution & 0-dirty idle
-[PASS] T24 oe_ui     global default font selection & idle
-=== Summary: 24 PASSED, 0 FAILED ===
+=== ws-optimi State Machine Regression Suite (T01..T30) ===
+[PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
+[PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
+[PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
+[PASS] T29..T30 (oe_power Battery Saver FSM, USB guard & IMU gating)
+=== Summary: 30 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)

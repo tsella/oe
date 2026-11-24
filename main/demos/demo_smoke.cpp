@@ -280,4 +280,5 @@ const oe_demo_t g_demo_smoke = {
     .on_exit         = NULL,
     .on_boot_btn     = smoke_on_boot,
     .step_and_render = smoke_step,
+    .needs_imu       = true,
 };

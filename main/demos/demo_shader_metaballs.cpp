@@ -207,4 +207,5 @@ const oe_demo_t g_demo_shader_metaballs = {
     .on_exit         = NULL,
     .on_boot_btn     = mb_on_boot,
     .step_and_render = mb_step,
+    .needs_imu       = true,
 };

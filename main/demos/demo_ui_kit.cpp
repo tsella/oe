@@ -9,6 +9,7 @@
 #include "oe_ui.h"
 #include "oe_co5300.h"
 #include "oe_es8311.h"
+#include "oe_power.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -28,6 +29,7 @@ static oe_ui_obj_t *s_card4        = NULL;
 static oe_ui_obj_t *s_sw_dither    = NULL;
 static oe_ui_obj_t *s_dd_style     = NULL;
 static oe_ui_obj_t *s_dd_font      = NULL;
+static oe_ui_obj_t *s_dd_power     = NULL;
 static oe_ui_obj_t *s_input        = NULL;
 static oe_ui_obj_t *s_cb_cards     = NULL;
 static oe_ui_obj_t *s_cb_chart     = NULL;
@@ -164,7 +166,25 @@ static void on_slider_changed(const oe_ui_event_t *ev) {
     if (ev->code != OE_UI_EV_VALUE_CHANGED || !s_ui) return;
     oe_ui_label_set_text_fmt(s_ui, s_lbl_bright, "OLED BRIGHTNESS: %ld%%", (long)ev->value);
     uint8_t lvl = (uint8_t)(25 + (ev->value * 230) / 100);
-    oe_co5300_set_brightness(lvl);
+    oe_power_set_user_brightness(lvl);
+}
+
+static void on_dd_power(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_VALUE_CHANGED || !s_ui) return;
+    play_ui_click(1350);
+    oe_pwr_profile_t p = (oe_pwr_profile_t)ev->value;
+    oe_power_set_profile(p);
+    const char *msg = (p == OE_PWR_PROFILE_SAVER)    ? "SAVER: 30FPS + AUTO-SLEEP" :
+                      (p == OE_PWR_PROFILE_BALANCED) ? "BALANCED: AUTO-DIM/SLEEP"  :
+                                                       "PERFORMANCE: 60FPS MAX";
+    oe_ui_toast_show(s_ui, s_toast, msg, s_cur_now_us, 1800);
+}
+
+static void on_btn_sleep_now(const oe_ui_event_t *ev) {
+    if (ev->code == OE_UI_EV_CLICKED && s_ui) {
+        play_ui_click(650);
+        oe_power_sleep_now();
+    }
 }
 
 static void on_btn_toast(const oe_ui_event_t *ev) {
@@ -211,9 +231,9 @@ static void ui_kit_build(void) {
     oe_ui_set_pos(s_ui, s_scroll, 61, 66);
     oe_ui_set_layout(s_ui, s_scroll, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_START, OE_UI_ALIGN_CENTER, 12);
 
-    // --- Card 1: Dither Switch + Style Dropdown + Font Dropdown + Text Input ---
-    s_card1 = oe_ui_card_create(s_ui, s_scroll, 320, 210);
-    oe_ui_set_layout(s_ui, s_card1, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    // --- Card 1: Dither Switch + Style, Font & Power Profile Dropdowns + Text Input ---
+    s_card1 = oe_ui_card_create(s_ui, s_scroll, 320, 256);
+    oe_ui_set_layout(s_ui, s_card1, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 7);
 
     oe_ui_obj_t *row_dith = oe_ui_card_create(s_ui, s_card1, 292, 34);
     row_dith->style.has_bg = false;
@@ -228,20 +248,25 @@ static void ui_kit_build(void) {
     s_sw_dither = oe_ui_switch_create(s_ui, row_dith, true);
     oe_ui_set_event_cb(s_sw_dither, on_switch_dither, NULL);
 
-    s_dd_style = oe_ui_dropdown_create(s_ui, s_card1, 292, 40,
+    s_dd_style = oe_ui_dropdown_create(s_ui, s_card1, 292, 38,
                                        "BAYER GRADIENT\nBAYER HALFTONE\nSOLID SMOOTH\nHIGH CONTRAST");
     oe_ui_set_event_cb(s_dd_style, on_dd_style, NULL);
 
-    s_dd_font = oe_ui_dropdown_create(s_ui, s_card1, 292, 40,
+    s_dd_font = oe_ui_dropdown_create(s_ui, s_card1, 292, 38,
                                       "SF ROUNDED 15\nMONO 15\nSERIF 16\nPIXEL 14\nLARGE UI 20");
     oe_ui_dropdown_set_selected(s_ui, s_dd_font, 1); // Start on crisp MONO 15
     oe_ui_set_event_cb(s_dd_font, on_dd_font, NULL);
 
-    s_input = oe_ui_text_input_create(s_ui, s_card1, 292, 40, "TAP TO TYPE...");
+    s_dd_power = oe_ui_dropdown_create(s_ui, s_card1, 292, 38,
+                                       "PWR: PERFORMANCE\nPWR: BALANCED\nPWR: BATTERY SAVER");
+    oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
+    oe_ui_set_event_cb(s_dd_power, on_dd_power, NULL);
+
+    s_input = oe_ui_text_input_create(s_ui, s_card1, 292, 38, "TAP TO TYPE...");
     oe_ui_set_event_cb(s_input, on_text_input, NULL);
 
-    // --- Card 2: 3 Interactive Checkboxes + 2 Buttons ---
-    s_card2 = oe_ui_card_create(s_ui, s_scroll, 320, 184);
+    // --- Card 2: 3 Interactive Checkboxes + Buttons (Toast / Modal / Sleep Now) ---
+    s_card2 = oe_ui_card_create(s_ui, s_scroll, 320, 232);
     oe_ui_set_layout(s_ui, s_card2, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 6);
 
     s_cb_cards = oe_ui_checkbox_create(s_ui, s_card2, "DITHER CARDS", true);
@@ -269,6 +294,12 @@ static void ui_kit_build(void) {
     b_modal->style.bg_color     = s_ui->theme.secondary;
     b_modal->style.border_color = s_ui->theme.secondary;
     oe_ui_set_event_cb(b_modal, on_btn_open_modal, NULL);
+
+    oe_ui_obj_t *b_sleep = oe_ui_button_create(s_ui, s_card2, "SLEEP SCREEN NOW", 292, 40);
+    b_sleep->style.bg_color     = s_ui->theme.bg_card_elevated;
+    b_sleep->style.border_color = s_ui->theme.warning;
+    b_sleep->style.text_color   = s_ui->theme.warning;
+    oe_ui_set_event_cb(b_sleep, on_btn_sleep_now, NULL);
 
     // --- Card 3: Brightness Slider + Rotary Arc Dial + Odometer + Progress Bar ---
     s_card3 = oe_ui_card_create(s_ui, s_scroll, 320, 232);
@@ -342,6 +373,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (!s_ui) return;
     s_cur_now_us    = sys->now_us;
     s_last_chart_us = sys->now_us;
+    if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
     demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "15 PRIMITIVES + DITHER");

@@ -1,0 +1,190 @@
+#include "oe_power.h"
+#include "oe_co5300.h"
+#include "oe_qmi8658.h"
+#include "oe_i2c_bus.h"
+
+#include "driver/gpio.h"
+#include "esp_log.h"
+#include "esp_sleep.h"
+#include "esp_timer.h"
+#include "sdkconfig.h"
+
+static const char *TAG = "oe_power";
+
+static oe_pwr_fsm_t s_fsm             = {};
+static bool         s_inited          = false;
+static bool         s_user_br_set     = false;
+static uint8_t      s_user_br         = 215;
+
+// Hardware wake GPIOs on Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C
+static constexpr gpio_num_t WAKE_TP_INT_GPIO = GPIO_NUM_11; // Active Low
+static constexpr gpio_num_t WAKE_BOOT_GPIO   = GPIO_NUM_0;  // Active Low
+
+static oe_pwr_cfg_t default_kconfig_cfg(void) {
+    oe_pwr_cfg_t c = {};
+#ifdef CONFIG_OE_POWER_PROFILE_DEFAULT
+    c.default_profile = (oe_pwr_profile_t)CONFIG_OE_POWER_PROFILE_DEFAULT;
+#else
+    c.default_profile = OE_PWR_PROFILE_PERFORMANCE;
+#endif
+#ifdef CONFIG_OE_POWER_ACTIVE_BRIGHTNESS
+    c.active_brightness = (uint8_t)CONFIG_OE_POWER_ACTIVE_BRIGHTNESS;
+#else
+    c.active_brightness = 215;
+#endif
+#ifdef CONFIG_OE_POWER_SAVER_BRIGHTNESS
+    c.saver_brightness = (uint8_t)CONFIG_OE_POWER_SAVER_BRIGHTNESS;
+#else
+    c.saver_brightness = 145;
+#endif
+#ifdef CONFIG_OE_POWER_DIM_BRIGHTNESS
+    c.dim_brightness = (uint8_t)CONFIG_OE_POWER_DIM_BRIGHTNESS;
+#else
+    c.dim_brightness = 32;
+#endif
+#ifdef CONFIG_OE_POWER_DIM_TIMEOUT_S
+    c.dim_timeout_s = (uint32_t)CONFIG_OE_POWER_DIM_TIMEOUT_S;
+#else
+    c.dim_timeout_s = 20;
+#endif
+#ifdef CONFIG_OE_POWER_SLEEP_TIMEOUT_S
+    c.sleep_timeout_s = (uint32_t)CONFIG_OE_POWER_SLEEP_TIMEOUT_S;
+#else
+    c.sleep_timeout_s = 45;
+#endif
+#ifdef CONFIG_OE_POWER_SAVER_FPS_CAP
+    c.saver_fps_cap = (uint8_t)CONFIG_OE_POWER_SAVER_FPS_CAP;
+#else
+    c.saver_fps_cap = 30;
+#endif
+#ifdef CONFIG_OE_POWER_GATE_IMU_IDLE
+    c.gate_imu_idle = true;
+#else
+    c.gate_imu_idle = false;
+#endif
+#ifdef CONFIG_OE_POWER_LIGHT_SLEEP_ON_BATTERY
+    c.light_sleep_batt = true;
+#else
+    c.light_sleep_batt = false;
+#endif
+    return c;
+}
+
+esp_err_t oe_power_init(void) {
+    if (s_inited) return ESP_OK;
+    oe_pwr_cfg_t cfg = default_kconfig_cfg();
+    oe_pwr_fsm_init(&s_fsm, &cfg, esp_timer_get_time());
+    s_user_br = cfg.active_brightness;
+    s_inited  = true;
+
+    oe_co5300_set_brightness(s_fsm.target_brightness);
+    ESP_LOGI(TAG, "Power Manager ready: profile=%s active_br=%u saver_br=%u dim=%lus sleep=%lus cap=%uHz imu_gate=%d",
+             oe_pwr_profile_name(s_fsm.profile),
+             cfg.active_brightness, cfg.saver_brightness,
+             (unsigned long)cfg.dim_timeout_s, (unsigned long)cfg.sleep_timeout_s,
+             cfg.saver_fps_cap, (int)cfg.gate_imu_idle);
+    return ESP_OK;
+}
+
+void oe_power_set_profile(oe_pwr_profile_t profile) {
+    if (!s_inited) oe_power_init();
+    oe_pwr_fsm_set_profile(&s_fsm, profile, esp_timer_get_time());
+    s_user_br_set = false;
+    ESP_LOGI(TAG, "Runtime power profile -> %s", oe_pwr_profile_name(s_fsm.profile));
+}
+
+oe_pwr_profile_t oe_power_get_profile(void) {
+    return s_inited ? s_fsm.profile : OE_PWR_PROFILE_PERFORMANCE;
+}
+
+oe_pwr_state_t oe_power_get_state(void) {
+    return s_inited ? s_fsm.state : OE_PWR_ST_ACTIVE;
+}
+
+void oe_power_set_user_brightness(uint8_t level) {
+    s_user_br     = level;
+    s_user_br_set = true;
+    if (s_inited && s_fsm.state == OE_PWR_ST_ACTIVE) {
+        s_fsm.target_brightness = level;
+        oe_co5300_set_brightness(level);
+    }
+}
+
+void oe_power_notify_activity(void) {
+    if (!s_inited) return;
+    oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());
+}
+
+void oe_power_sleep_now(void) {
+    if (!s_inited) return;
+    if (s_fsm.profile == OE_PWR_PROFILE_PERFORMANCE) {
+        // Auto-step to BALANCED so manual "Sleep Now" always works cleanly
+        s_fsm.profile = OE_PWR_PROFILE_BALANCED;
+    }
+    oe_pwr_fsm_force_sleep(&s_fsm, esp_timer_get_time());
+}
+
+bool oe_power_is_sleeping(void) {
+    return s_inited && (s_fsm.state == OE_PWR_ST_SLEEPING);
+}
+
+bool oe_power_is_imu_enabled(void) {
+    return s_inited ? s_fsm.want_imu_active : true;
+}
+
+bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_budget_us) {
+    if (!s_inited) oe_power_init();
+
+    int64_t now_us = esp_timer_get_time();
+    oe_pwr_state_t before_st = s_fsm.state;
+    oe_pwr_actions_t act = oe_pwr_fsm_step(&s_fsm, now_us, usb_plugged, demo_needs_imu);
+
+    if (out_frame_budget_us) *out_frame_budget_us = s_fsm.target_frame_us;
+
+    // Respect slider manual brightness override while ACTIVE
+    if (s_fsm.state == OE_PWR_ST_ACTIVE && s_user_br_set) {
+        s_fsm.target_brightness = s_user_br;
+    }
+
+    if (act.imu_gate_changed) {
+        oe_qmi8658_set_active(s_fsm.want_imu_active);
+    }
+
+    if (act.display_sleep_changed) {
+        if (s_fsm.want_display_sleep) {
+            ESP_LOGI(TAG, "Entering %s (usb=%d, cpu_light_sleep=%d)",
+                     oe_pwr_state_name(s_fsm.state), (int)usb_plugged,
+                     (int)s_fsm.allow_cpu_light_sleep);
+            oe_co5300_set_sleep(true);
+        } else {
+            oe_co5300_set_sleep(false);
+            oe_co5300_set_brightness(s_fsm.target_brightness);
+            ESP_LOGI(TAG, "Woke display -> %s (brightness=%u)",
+                     oe_pwr_state_name(s_fsm.state), s_fsm.target_brightness);
+        }
+    } else if (act.brightness_changed && !s_fsm.want_display_sleep) {
+        oe_co5300_set_brightness(s_fsm.target_brightness);
+    }
+
+    if (act.state_changed && s_fsm.state == OE_PWR_ST_DIMMED) {
+        ESP_LOGI(TAG, "Inactivity -> DIMMED (brightness=%u, 20 Hz)", s_fsm.target_brightness);
+    }
+
+    // Battery-only ESP32-S3 Light Sleep (~1.5-3 mA) with instant Touch/BOOT wake (INV-P3)
+    if (s_fsm.state == OE_PWR_ST_SLEEPING && s_fsm.allow_cpu_light_sleep) {
+        gpio_wakeup_enable(WAKE_TP_INT_GPIO, GPIO_INTR_LOW_LEVEL);
+        gpio_wakeup_enable(WAKE_BOOT_GPIO, GPIO_INTR_LOW_LEVEL);
+        esp_sleep_enable_gpio_wakeup();
+        esp_light_sleep_start();
+        // Woke up from Light Sleep! Immediately mark activity & wake display!
+        oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());
+        oe_pwr_fsm_step(&s_fsm, esp_timer_get_time(), usb_plugged, demo_needs_imu);
+        if (s_fsm.want_imu_active) oe_qmi8658_set_active(true);
+        oe_co5300_set_sleep(false);
+        oe_co5300_set_brightness(s_user_br_set ? s_user_br : s_fsm.target_brightness);
+        ESP_LOGI(TAG, "Woke from Light Sleep via GPIO!");
+        return true;
+    }
+
+    return (before_st == OE_PWR_ST_SLEEPING && s_fsm.state != OE_PWR_ST_SLEEPING);
+}

@@ -13,6 +13,7 @@
 #include "oe_co5300.h"
 #include "oe_cst9217.h"
 #include "oe_qmi8658.h"
+#include "oe_power.h"
 #include "oe_gfx.h"
 #include "oe_es8311.h"
 #include "oe_wifi.h"
@@ -108,6 +109,7 @@ extern "C" void app_main(void) {
     ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));
     bool imu_ok = false;
     oe_qmi8658_init(&imu_ok);
+    ESP_ERROR_CHECK(oe_power_init());
     ESP_ERROR_CHECK(oe_es8311_init(72));
 
     oe_wifi_init_cfg_t wcfg = {};
@@ -157,8 +159,9 @@ extern "C" void app_main(void) {
         prev_us = f_start;
         sys.demo_index = s_cur_idx;
 
-        // 1. Optional non-blocking USB-Serial control (n=next, p=prev, 0-9/a/c=jump, b=12-demo benchmark)
+        // 1. Optional non-blocking USB-Serial control (n/p, 0-9/a/c/d/e/f, s=power profile, m=power status, i=imu, b=bench)
         int cmd = poll_serial_cmd();
+        if (cmd >= 0) oe_power_notify_activity();
         if (cmd == 'n' || cmd == 'N') {
             start_transition(s_cur_idx + 1, +1, &sys);
         } else if (cmd == 'p' || cmd == 'P') {
@@ -176,11 +179,21 @@ extern "C" void app_main(void) {
             start_transition(13, (13 >= s_cur_idx) ? +1 : -1, &sys);
         } else if ((cmd == 'f' || cmd == 'F') && 14 < OE_DEMO_COUNT) {
             start_transition(14, (14 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if (cmd == 's' || cmd == 'S') {
+            oe_pwr_profile_t nxt = (oe_pwr_profile_t)(((int)oe_power_get_profile() + 1) % 3);
+            oe_power_set_profile(nxt);
+        } else if (cmd == 'm' || cmd == 'M') {
+            ESP_LOGI(TAG, "[PWR] profile=%s state=%s imu_en=%d batt=%d%% (%dmV) usb=%d",
+                     oe_pwr_profile_name(oe_power_get_profile()),
+                     oe_pwr_state_name(oe_power_get_state()),
+                     (int)oe_power_is_imu_enabled(),
+                     sys.pmic.batt_percent, sys.pmic.batt_mv, (int)sys.pmic.usb_plugged);
         } else if (cmd == 'i' || cmd == 'I') {
             ESP_LOGI(TAG, "[IMU] present=%d screen_a=(%.2f, %.2f, %.2f)g tilt=(%.2f, %.2f) g=(%.2f, %.2f, %.2f)rad/s",
                      (int)sys.imu.present, sys.imu.ax, sys.imu.ay, sys.imu.az,
                      sys.imu.tilt_x, sys.imu.tilt_y, sys.imu.gx, sys.imu.gy, sys.imu.gz);
         } else if (cmd == 'b' || cmd == 'B') {
+            oe_power_set_profile(OE_PWR_PROFILE_PERFORMANCE);
             memset(s_bench_perf, 0, sizeof(s_bench_perf));
             memset(&s_swipe_perf, 0, sizeof(s_swipe_perf));
             s_bench_active   = true;
@@ -192,29 +205,58 @@ extern "C" void app_main(void) {
 
         // 2. Physical hardware buttons
         if (oe_btn_pwr_edge()) {
-            start_transition(s_cur_idx + 1, +1, &sys);
+            bool was_asleep = oe_power_is_sleeping();
+            oe_power_notify_activity();
+            if (!was_asleep) start_transition(s_cur_idx + 1, +1, &sys);
         }
         if (oe_btn_boot_edge() && !s_sliding) {
-            if (g_demos[s_cur_idx]->on_boot_btn) {
+            bool was_asleep = oe_power_is_sleeping();
+            oe_power_notify_activity();
+            if (!was_asleep && g_demos[s_cur_idx]->on_boot_btn) {
                 g_demos[s_cur_idx]->on_boot_btn();
             }
         }
 
-        // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz) + 50 Hz QMI8658 IMU burst read (~340 us)
+        // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz)
         if (f_start - last_pmic_us >= 1000000LL) {
             last_pmic_us = f_start;
             oe_pmic_read_status(&sys.pmic);
-            oe_wifi_poll_power_and_rssi(sys.pmic.usb_plugged || sys.pmic.charging);
+            bool allow_wifi = (sys.pmic.usb_plugged || sys.pmic.charging) &&
+                              (oe_power_get_profile() != OE_PWR_PROFILE_SAVER);
+            oe_wifi_poll_power_and_rssi(allow_wifi);
             oe_wifi_get_status(&sys.wifi);
-        }
-        if (f_start - last_imu_us >= 20000LL) {
-            last_imu_us = f_start;
-            oe_qmi8658_read(&sys.imu);
         }
 
         // 4. Touch poll (0 I2C traffic when untouched)
         oe_touch_sample_t tp = {};
         oe_cst9217_poll(&tp);
+        bool woke_from_touch = false;
+        if (tp.pressed || tp.just_pressed || tp.just_released) {
+            if (oe_power_is_sleeping()) woke_from_touch = true;
+            oe_power_notify_activity();
+        }
+
+        // 4b. Step oe_power Battery Saver FSM (dimming, screen sleep, IMU gating, FPS cap)
+        uint32_t frame_budget_us = 16000;
+        bool woke = oe_power_tick(sys.pmic.usb_plugged, g_demos[s_cur_idx]->needs_imu, &frame_budget_us);
+        if (woke) {
+            oe_co5300_push_circle_full(s_fb_cur.px);
+            oe_gfx_clear_dirty(&s_fb_cur);
+        }
+        if (oe_power_is_sleeping()) {
+            vTaskDelay(pdMS_TO_TICKS(40));
+            continue; // 0 CPU render, 0 SPI bytes while asleep!
+        }
+        if (woke_from_touch) {
+            // Swallow the wake tap so it doesn't accidentally click a widget
+            tp = {};
+        }
+
+        // 4c. On-demand 50 Hz QMI8658 IMU burst read (0 I2C traffic when gated off!)
+        if (oe_power_is_imu_enabled() && (f_start - last_imu_us >= 20000LL)) {
+            last_imu_us = f_start;
+            oe_qmi8658_read(&sys.imu);
+        }
 
         if (tp.just_pressed) {
             s_touch_is_nav = (tp.y < 74 || tp.y > 398);
@@ -316,12 +358,12 @@ extern "C" void app_main(void) {
                      avg, s_cur_perf.max_ms, (unsigned long)s_cur_perf.slow_frames);
         }
 
-        // Frame pacing: 60 Hz when animating, 8 ms low-power sleep when idle
+        // Frame pacing: 60 Hz (Performance), 30 Hz (Battery Saver), 20 Hz (Dimmed), 8 ms idle
         int64_t elapsed_us = esp_timer_get_time() - f_start;
         if (!drew) {
             vTaskDelay(pdMS_TO_TICKS(8));
-        } else if (elapsed_us < 15500LL) {
-            int ms_left = (int)((16000LL - elapsed_us) / 1000LL);
+        } else if (elapsed_us < (int64_t)frame_budget_us - 500LL) {
+            int ms_left = (int)(((int64_t)frame_budget_us - elapsed_us) / 1000LL);
             if (ms_left >= 2) vTaskDelay(pdMS_TO_TICKS(ms_left - 1));
             else taskYIELD();
         }

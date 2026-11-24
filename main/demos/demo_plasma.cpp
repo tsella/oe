@@ -252,4 +252,5 @@ const oe_demo_t g_demo_plasma = {
     .on_exit         = NULL,
     .on_boot_btn     = plasma_on_boot,
     .step_and_render = plasma_step,
+    .needs_imu       = true,
 };

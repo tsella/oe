@@ -27,6 +27,7 @@ static constexpr float GYRO_SCALE_RADS = (3.14159265f / 180.0f) / 64.0f;
 
 static i2c_master_dev_handle_t s_dev = NULL;
 static bool  s_present   = false;
+static bool  s_active    = true;
 static float s_filt_ax   = 0.0f;
 static float s_filt_ay   = 0.0f;
 static float s_filt_az   = 1.0f;
@@ -105,8 +106,9 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
 
 bool oe_qmi8658_read(oe_imu_sample_t *out) {
     if (!out) return false;
-    if (!s_present || !s_dev) {
+    if (!s_present || !s_dev || !s_active) {
         memset(out, 0, sizeof(*out));
+        out->present = s_present && s_active;
         out->az = 1.0f;
         return false;
     }
@@ -168,4 +170,14 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     out->tilt_y  = ty;
     out->shake   = fabsf(mag - 1.0f);
     return true;
+}
+
+void oe_qmi8658_set_active(bool active) {
+    if (!s_present || !s_dev || s_active == active) return;
+    if (!oe_i2c_lock(20)) return;
+    write_reg(REG_CTRL7, active ? 0x03 : 0x00);
+    oe_i2c_unlock();
+    s_active = active;
+    if (active) s_has_filt = false;
+    ESP_LOGI(TAG, "QMI8658 IMU -> %s", active ? "ACTIVE (250Hz)" : "STANDBY (<15uA)");
 }

@@ -29,6 +29,9 @@ esp_err_t oe_qmi8658_init(bool *out_present);
 // Thread-safe via oe_i2c_lock(). Always fills `out` cleanly (graceful fallback if absent).
 bool oe_qmi8658_read(oe_imu_sample_t *out);
 
+// Power-gate QMI8658 between active (CTRL7=0x03, ~650 uA) and standby (CTRL7=0x00, <15 uA).
+void oe_qmi8658_set_active(bool active);
+
 #ifdef __cplusplus
 }
 #endif
