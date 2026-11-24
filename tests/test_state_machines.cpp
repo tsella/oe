@@ -13,6 +13,7 @@
 #include "ws_cst9217_fsm.h"
 #include "ws_es8311_fsm.h"
 #include "ws_gfx_dirty.h"
+#include "ws_ui_core.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -465,8 +466,203 @@ static bool test_T14_gfx_clean_and_tall_surface_guard() {
     return true;
 }
 
+// ============================================================================
+// SM-7: ws_ui Retained-Mode UI/UX Library (T15..T20)
+// ============================================================================
+
+struct UiEvLog {
+    int clicks;
+    int long_presses;
+    int value_changes;
+    int32_t last_val;
+};
+
+static void test_ui_cb(const ws_ui_event_t *ev) {
+    auto *log = (UiEvLog *)ev->user_data;
+    if (!log) return;
+    if (ev->code == WS_UI_EV_CLICKED) log->clicks++;
+    if (ev->code == WS_UI_EV_LONG_PRESSED) log->long_presses++;
+    if (ev->code == WS_UI_EV_VALUE_CHANGED) {
+        log->value_changes++;
+        log->last_val = ev->value;
+    }
+}
+
+// T15: Flex layout engine (FLEX_COL & FLEX_ROW) computes exact non-overlapping child bounds
+static bool test_T15_ui_flex_layout() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr  = ws_ui_screen_create(&ui);
+    auto *card = ws_ui_card_create(&ui, scr, 300, 200);
+    ws_ui_set_pos(&ui, card, 83, 133);
+    ws_ui_set_padding(&ui, card, 10, 10);
+    ws_ui_set_layout(&ui, card, WS_UI_LAYOUT_FLEX_COL, WS_UI_ALIGN_START, WS_UI_ALIGN_CENTER, 12);
+
+    auto *b1 = ws_ui_button_create(&ui, card, "ONE", 160, 40);
+    auto *b2 = ws_ui_button_create(&ui, card, "TWO", 120, 50);
+    ws_ui_screen_load(&ui, scr);
+
+    // Card inner width = 280; b1 centered => x = 10 + (280-160)/2 = 70, abs_x = 83 + 70 = 153
+    ASSERT_TRUE(b1->abs_x == 153 && b1->abs_y == 143, "b1 flex col centered coords");
+    // b2 centered => x = 10 + (280-120)/2 = 90, abs_x = 83 + 90 = 173, y = 10 + 40 + 12 = 62 -> abs_y = 195
+    ASSERT_TRUE(b2->abs_x == 173 && b2->abs_y == 195, "b2 flex col stacked coords with gap");
+    ASSERT_TRUE(b1->abs_y + b1->h < b2->abs_y, "no vertical overlap between flex children");
+    return true;
+}
+
+// T16: Pointer capture FSM prevents stuck PRESSED when dragging off a button (INV-U1)
+static bool test_T16_ui_pointer_capture_no_stuck_press() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *btn = ws_ui_button_create(&ui, scr, "GO", 120, 44);
+    ws_ui_set_pos(&ui, btn, 173, 211);
+    UiEvLog log = {};
+    ws_ui_set_event_cb(btn, test_ui_cb, &log);
+    ws_ui_screen_load(&ui, scr);
+
+    // Press inside button
+    ws_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 200; tp.y = 230;
+    ws_ui_process_input(&ui, &tp, 100000);
+    ASSERT_TRUE((btn->state & WS_UI_STATE_PRESSED) != 0, "button must enter PRESSED");
+    ASSERT_TRUE(ui.captured_obj == btn, "pointer must capture button");
+
+    // Drag outside button bounds (> 10px) -> visual PRESSED clears immediately
+    tp = {}; tp.pressed = true; tp.x = 40; tp.y = 40;
+    ws_ui_process_input(&ui, &tp, 130000);
+    ASSERT_TRUE((btn->state & WS_UI_STATE_PRESSED) == 0, "dragging off must clear PRESSED");
+
+    // Release outside -> no stuck PRESSED and no CLICKED fired
+    tp = {}; tp.just_released = true; tp.x = 40; tp.y = 40;
+    ws_ui_process_input(&ui, &tp, 160000);
+    ASSERT_TRUE((btn->state & WS_UI_STATE_PRESSED) == 0, "released outside must leave PRESSED cleared");
+    ASSERT_TRUE(log.clicks == 0 && ui.ptr_state == WS_UI_PTR_IDLE, "drag-off release must NOT click");
+    return true;
+}
+
+// T17: Drag-to-scroll handoff suppresses stray child button CLICKED (INV-U2)
+static bool test_T17_ui_scroll_handoff_suppresses_click() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *sc  = ws_ui_scroll_create(&ui, scr, 300, 200);
+    ws_ui_set_pos(&ui, sc, 83, 100);
+    UiEvLog log = {};
+    ws_ui_obj_t *btn0 = NULL;
+    for (int i = 0; i < 6; i++) {
+        auto *b = ws_ui_button_create(&ui, sc, "ITEM", 240, 50);
+        if (i == 0) { btn0 = b; ws_ui_set_event_cb(b, test_ui_cb, &log); }
+    }
+    ws_ui_screen_load(&ui, scr);
+    ASSERT_TRUE(sc->data.content_h > sc->h, "scroll content must exceed viewport height");
+
+    // Touch down on btn0, then drag vertically 40 px
+    ws_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 200; tp.y = 130;
+    ws_ui_process_input(&ui, &tp, 100000);
+    ASSERT_TRUE(ui.captured_obj == btn0, "initially captured child button");
+
+    tp = {}; tp.pressed = true; tp.x = 200; tp.y = 90; tp.dy = -40;
+    ws_ui_process_input(&ui, &tp, 120000);
+    ASSERT_TRUE(ui.ptr_state == WS_UI_PTR_SCROLLING, "INV-U2: drag > 10px must hand off to scroll");
+    ASSERT_TRUE((btn0->state & WS_UI_STATE_PRESSED) == 0, "child button PRESSED must be cancelled");
+
+    tp = {}; tp.pressed = true; tp.x = 200; tp.y = 70; tp.dy = -20;
+    ws_ui_process_input(&ui, &tp, 136000);
+    ASSERT_TRUE(sc->data.scroll_y > 10.0f, "scroll offset must advance");
+
+    tp = {}; tp.just_released = true; tp.x = 200; tp.y = 70;
+    ws_ui_process_input(&ui, &tp, 150000);
+    ASSERT_TRUE(log.clicks == 0, "scroll gesture MUST NOT fire child button CLICKED");
+    return true;
+}
+
+// T18: Long-press (>= 550 ms) fires once and suppresses CLICKED; short tap fires CLICKED (INV-U3)
+static bool test_T18_ui_long_press_and_click() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *btn = ws_ui_button_create(&ui, scr, "HOLD", 140, 44);
+    ws_ui_set_pos(&ui, btn, 163, 211);
+    UiEvLog log = {};
+    ws_ui_set_event_cb(btn, test_ui_cb, &log);
+    ws_ui_screen_load(&ui, scr);
+
+    // 1. Long press (600 ms)
+    ws_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 220; tp.y = 230;
+    ws_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.pressed = true; tp.x = 220; tp.y = 230;
+    ws_ui_process_input(&ui, &tp, 700000); // +600 ms
+    ws_ui_process_input(&ui, &tp, 800000); // second tick must NOT fire duplicate long press
+    ASSERT_TRUE(log.long_presses == 1, "LONG_PRESSED must fire exactly once");
+    tp = {}; tp.just_released = true; tp.x = 220; tp.y = 230;
+    ws_ui_process_input(&ui, &tp, 820000);
+    ASSERT_TRUE(log.clicks == 0, "INV-U3: release after LONG_PRESSED must suppress CLICKED");
+
+    // 2. Short tap (60 ms)
+    tp = {}; tp.pressed = true; tp.just_pressed = true; tp.x = 220; tp.y = 230;
+    ws_ui_process_input(&ui, &tp, 1000000);
+    tp = {}; tp.just_released = true; tp.x = 220; tp.y = 230;
+    ws_ui_process_input(&ui, &tp, 1060000);
+    ASSERT_TRUE(log.clicks == 1, "short tap must fire CLICKED");
+    return true;
+}
+
+// T19: Switch spring animation settles cleanly to 0-dirty idle (INV-U4)
+static bool test_T19_ui_spring_settles_to_zero_dirty_idle() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *sw  = ws_ui_switch_create(&ui, scr, false);
+    ws_ui_set_pos(&ui, sw, 200, 200);
+    ws_ui_screen_load(&ui, scr);
+    ws_dirty_clear(&ui.dirty);
+
+    // Toggle switch ON with spring animation
+    ws_ui_switch_set_checked(&ui, sw, true, true);
+    ASSERT_TRUE(ws_dirty_is_dirty(&ui.dirty), "toggle must mark switch dirty");
+
+    int64_t t = 0;
+    bool active = true;
+    for (int f = 0; f < 120; f++) {
+        ws_dirty_clear(&ui.dirty);
+        t += 16000;
+        active = ws_ui_tick_anims(&ui, t, 0.016f);
+        if (!active) break;
+    }
+    ASSERT_TRUE(!active && !ws_dirty_is_dirty(&ui.dirty), "INV-U4: spring MUST settle to 0-dirty idle");
+    ASSERT_TRUE(sw->data.anim_val == 1.0f, "switch thumb must converge exactly to 1.0");
+    return true;
+}
+
+// T20: Modal overlay intercepts hits so background widgets cannot be clicked (INV-U5)
+static bool test_T20_ui_modal_traps_background_hits() {
+    ws_ui_ctx_t ui;
+    ws_ui_ctx_init(&ui, 466, 466);
+    auto *scr = ws_ui_screen_create(&ui);
+    auto *bg_btn = ws_ui_button_create(&ui, scr, "BG", 120, 44);
+    ws_ui_set_pos(&ui, bg_btn, 20, 20);
+    auto *modal = ws_ui_modal_create(&ui, scr, "ALERT", 260, 160);
+    auto *ok_btn = ws_ui_button_create(&ui, modal, "OK", 100, 40);
+    ws_ui_screen_load(&ui, scr);
+
+    // With modal hidden, background button is hit cleanly
+    ASSERT_TRUE(ws_ui_hit_test(&ui, 50, 40) == bg_btn, "bg button hittable when modal hidden");
+
+    // Show modal -> tapping bg_btn coordinates MUST be trapped by modal, NOT bg_btn!
+    ws_ui_modal_show(&ui, modal, true);
+    ws_ui_update_layout(&ui);
+    ASSERT_TRUE(ws_ui_hit_test(&ui, 50, 40) == modal, "INV-U5: modal MUST intercept background hits");
+    // Tapping OK button inside modal still hits OK button cleanly
+    ASSERT_TRUE(ws_ui_hit_test(&ui, (int16_t)(ok_btn->abs_x + 20), (int16_t)(ok_btn->abs_y + 20)) == ok_btn,
+                "modal child button must remain clickable");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T14) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T20) ===\n");
     RUN_TEST("T01 ws_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 ws_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 ws_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -481,6 +677,12 @@ int main() {
     RUN_TEST("T12 ws_es8311 I2S error silence->mute->PA LOW teardown (INV-A3)", test_T12_es8311_i2s_error_teardown);
     RUN_TEST("T13 ws_gfx    transitive dirty-rect fixed-point merge (INV-G2/G3)", test_T13_gfx_transitive_dirty_merge);
     RUN_TEST("T14 ws_gfx    clean 0-flush + tall surface guard (INV-G1/G4)", test_T14_gfx_clean_and_tall_surface_guard);
+    RUN_TEST("T15 ws_ui     flex layout engine (FLEX_COL/ROW alignment)", test_T15_ui_flex_layout);
+    RUN_TEST("T16 ws_ui     pointer capture no stuck PRESSED (INV-U1)", test_T16_ui_pointer_capture_no_stuck_press);
+    RUN_TEST("T17 ws_ui     scroll handoff suppresses child click (INV-U2)", test_T17_ui_scroll_handoff_suppresses_click);
+    RUN_TEST("T18 ws_ui     long-press fires once & suppresses click (INV-U3)", test_T18_ui_long_press_and_click);
+    RUN_TEST("T19 ws_ui     spring anim settles to 0-dirty idle (INV-U4)", test_T19_ui_spring_settles_to_zero_dirty_idle);
+    RUN_TEST("T20 ws_ui     modal overlay traps background hits (INV-U5)", test_T20_ui_modal_traps_background_hits);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

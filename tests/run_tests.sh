@@ -11,6 +11,9 @@ CXX="${CXX:-clang++}"
   -I"$ROOT_DIR/components/ws_cst9217/include" \
   -I"$ROOT_DIR/components/ws_es8311/include" \
   -I"$ROOT_DIR/components/ws_gfx/include" \
+  -I"$ROOT_DIR/components/ws_ui/include" \
+  "$ROOT_DIR/components/ws_ui/src/ws_ui_core.cpp" \
+  "$ROOT_DIR/components/ws_ui/src/ws_ui_widgets.cpp" \
   "$ROOT_DIR/tests/test_state_machines.cpp" \
   -o "$OUT_BIN"
 

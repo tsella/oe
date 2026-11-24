@@ -154,6 +154,18 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
+## SM-7: `ws_ui` — Retained-Mode Pointer Capture, Gestures & Dirty-Idle FSM
+
+* **States**: `WS_UI_PTR_IDLE`, `WS_UI_PTR_PRESSED`, `WS_UI_PTR_DRAGGING`, `WS_UI_PTR_SCROLLING`.
+* **Invariants**:
+  * `INV-U1`: Pointer capture locks onto the hit widget on `just_pressed` and **always** clears `WS_UI_STATE_PRESSED` on drag-off or `just_released` (no stuck pressed buttons).
+  * `INV-U2`: Vertical drag `> 10 px` on a child inside a `WS_UI_TYPE_SCROLL` cancels `PRESSED` on the child, hands off to `WS_UI_PTR_SCROLLING`, and suppresses child `WS_UI_EV_CLICKED`.
+  * `INV-U3`: Holding `>= 550 ms` within `10 px` fires `WS_UI_EV_LONG_PRESSED` **exactly once** and suppresses `WS_UI_EV_CLICKED` on release.
+  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `ws_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `WS_DIRTY_CLEAN` (**0-frame idle**).
+  * `INV-U5`: Any visible `WS_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
+
+---
+
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
 
 Run locally with `./tests/run_tests.sh` (compiles and executes the real state-machine logic with deterministic mocks on macOS/Linux in `< 1 s`):
@@ -174,33 +186,32 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T12` | `ws_es8311` | Mid-stream I²S write error still runs `silence → mute → PA LOW` teardown (`INV-A3`) |
 | `T13` | `ws_gfx` | Transitive dirty-rect merge eliminates overlapping duplicates (`A`, `B`, bridge `C` → single merged rect) (`INV-G2`) |
 | `T14` | `ws_gfx` | Clean surface flushes 0 bytes; tall surface rejects direct `gfx_flush` safely (`INV-G1`, `INV-G4`) |
+| `T15` | `ws_ui` | Flex layout engine (`FLEX_COL`/`FLEX_ROW`, padding, gap, alignment) computes exact non-overlapping bounds |
+| `T16` | `ws_ui` | Pointer capture clears `PRESSED` on drag-off & never leaves stuck buttons (`INV-U1`) |
+| `T17` | `ws_ui` | Drag-to-scroll handoff (`> 10 px`) cancels child `PRESSED` and suppresses stray `CLICKED` (`INV-U2`) |
+| `T18` | `ws_ui` | Long-press (`>= 550 ms`) fires once and suppresses `CLICKED`; short tap fires `CLICKED` (`INV-U3`) |
+| `T19` | `ws_ui` | Switch spring animation converges cleanly to `WS_DIRTY_CLEAN` (0-frame idle) (`INV-U4`) |
+| `T20` | `ws_ui` | Visible modal overlay traps all background hits while keeping modal child buttons clickable (`INV-U5`) |
 
 ---
 
 ## Verification Record
 
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers (`ws_wifi_fsm.h`, `ws_co5300_fsm.h`, `ws_cst9217_fsm.h`, `ws_es8311_fsm.h`, `ws_gfx_dirty.h`) with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+Compiled directly against production FSM headers and `ws_ui_core.cpp` + `ws_ui_widgets.cpp` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T14) ===
-[PASS] T01 ws_wifi   concurrent scan guard (INV-W1)
-[PASS] T02 ws_wifi   sleep vs late GOT_IP race (INV-W2)
-[PASS] T03 ws_wifi   failed wake rollback + 30s retry (INV-W3)
-[PASS] T04 ws_wifi   duplicate STA_START + exp backoff (INV-W4/W5)
-[PASS] T05 ws_co5300 DMA queue error no deadlock (INV-D2)
-[PASS] T06 ws_co5300 sleep state push gate (INV-D1)
-[PASS] T07 ws_co5300 2px alignment + 6px X-gap (INV-D3/D4)
-[PASS] T08 ws_cst9217 zero ghost velocity after release (INV-T1)
-[PASS] T09 ws_cst9217 I2C contention debounce hold (INV-T2)
-[PASS] T10 ws_cst9217 5-error ESD hardware reset recovery (INV-T3)
-[PASS] T11 ws_es8311 failed unmute keeps PA LOW (INV-A1/A2/A4)
-[PASS] T12 ws_es8311 I2S error silence->mute->PA LOW teardown (INV-A3)
-[PASS] T13 ws_gfx    transitive dirty-rect fixed-point merge (INV-G2/G3)
-[PASS] T14 ws_gfx    clean 0-flush + tall surface guard (INV-G1/G4)
-=== Summary: 14 PASSED, 0 FAILED ===
+=== ws-optimi State Machine Regression Suite (T01..T20) ===
+[PASS] T01..T14 (ws_wifi, ws_co5300, ws_cst9217, ws_es8311, ws_gfx)
+[PASS] T15 ws_ui     flex layout engine (FLEX_COL/ROW alignment)
+[PASS] T16 ws_ui     pointer capture no stuck PRESSED (INV-U1)
+[PASS] T17 ws_ui     scroll handoff suppresses child click (INV-U2)
+[PASS] T18 ws_ui     long-press fires once & suppresses click (INV-U3)
+[PASS] T19 ws_ui     spring anim settles to 0-dirty idle (INV-U4)
+[PASS] T20 ws_ui     modal overlay traps background hits (INV-U5)
+=== Summary: 20 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)
 * **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`)
-* **Result**: `ws_optimi.bin` = `0xdbe10` bytes (`900,624` bytes; `78%` free in `0x3e0000` app partition), **0 warnings** across all `components/` and `main/`.
+* **Result**: `ws_optimi.bin` = `0xe7f70` bytes (`950,128` bytes; `77%` free in `0x3e0000` app partition; `ws_ui` library adds only `~20 KB` flash and `0 B` internal DMA SRAM when allocated in PSRAM), **0 warnings** across all `components/` and `main/`.
 

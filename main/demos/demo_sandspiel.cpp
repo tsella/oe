@@ -4,6 +4,7 @@
 // - Tracks exact dirty bounding box of moving grains (0 SPI bytes pushed once grains settle!)
 
 #include "demo_registry.h"
+#include "esp_heap_caps.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -21,10 +22,18 @@ enum SandElem : uint8_t {
     EL_PLANT = 6,
 };
 
-static uint8_t  s_grid[GRID_N][GRID_N];
-static uint8_t  s_life[GRID_N][GRID_N];
-static uint16_t s_prev_col[GRID_N][GRID_N]; // Last rendered big-endian color per cell
-static uint8_t  s_updated[GRID_N][GRID_N];
+typedef struct {
+    uint8_t  grid[GRID_N][GRID_N];
+    uint8_t  life[GRID_N][GRID_N];
+    uint16_t prev_col[GRID_N][GRID_N];
+    uint8_t  updated[GRID_N][GRID_N];
+} sand_state_t;
+
+static sand_state_t *s_st = NULL;
+#define s_grid     (s_st->grid)
+#define s_life     (s_st->life)
+#define s_prev_col (s_st->prev_col)
+#define s_updated  (s_st->updated)
 static uint8_t  s_step_id     = 0;
 static int      s_brush       = EL_SAND;
 static bool     s_ui_dirty    = true;
@@ -81,6 +90,8 @@ static void sand_reset_bowl(void) {
 static void sand_init(void) {
     static bool done = false;
     if (done) return;
+    s_st = (sand_state_t *)heap_caps_calloc(1, sizeof(sand_state_t), MALLOC_CAP_SPIRAM);
+    if (!s_st) return;
     done = true;
 
     s_col_sand[0]  = ws_rgb565_be(246, 211, 122); s_col_sand[1]  = ws_rgb565_be(234, 190, 98);

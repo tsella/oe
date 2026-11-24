@@ -17,8 +17,9 @@ Zero LVGL. Zero `Arduino_GFX`. Zero Waveshare BSP. Every driver is written direc
 ## Key Engineering Docs
 
 * **[AGENTS.md](AGENTS.md)** — Master performance-engineering & hardware rules for engineers and AI agents.
-* **[docs/DEMOS.md](docs/DEMOS.md)** — Evaluation of all 23 families (462 demos) from `webdev.teknium.io`, include/drop decisions, and verified 60 FPS hardware benchmarks across all 8 interactive bare-metal demos (`0 slow frames`).
-* **[docs/STATE_MACHINES.md](docs/STATE_MACHINES.md)** — Complete explicit & implicit state machine audit, invariants, transition tables, prioritized bugs, and regression test matrix.
+* **[docs/WS_UI.md](docs/WS_UI.md)** — `ws_ui` bare-metal LVGL-comparable UI/UX library (12 primitives, Flex layout, pointer capture FSM, spring animations, ~20 KB flash, 0-frame idle).
+* **[docs/DEMOS.md](docs/DEMOS.md)** — Evaluation of all 23 families (462 demos) from `webdev.teknium.io`, include/drop decisions, and verified 60 FPS hardware benchmarks (`0 slow frames`).
+* **[docs/STATE_MACHINES.md](docs/STATE_MACHINES.md)** — Complete explicit & implicit state machine audit (`SM-1`–`SM-7`), invariants, transition tables, prioritized bugs, and 20-test regression matrix (`T01`–`T20`).
 * **[docs/optimizations/README.md](docs/optimizations/README.md)** — Per-driver optimization deep dives (CO5300 QSPI DMA, CST9217 IRQ touch, 2D dirty-rect engine, direct ES8311 audio).
 * **[docs/hardware/](docs/hardware/)** — Complete Waveshare 1.75 / 1.75C pinouts, PMIC rails, audio, display, and engineering lessons log.
 

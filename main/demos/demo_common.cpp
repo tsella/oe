@@ -14,6 +14,7 @@ const ws_demo_t * const g_demos[WS_DEMO_COUNT] = {
     &g_demo_spring_grid,
     &g_demo_lcars_hud,
     &g_demo_bytebeat,
+    &g_demo_ui_kit,
 };
 
 void demo_helpers_init(void) {
