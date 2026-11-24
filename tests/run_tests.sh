@@ -12,8 +12,10 @@ CXX="${CXX:-clang++}"
   -I"$ROOT_DIR/components/oe_es8311/include" \
   -I"$ROOT_DIR/components/oe_gfx/include" \
   -I"$ROOT_DIR/components/oe_ui/include" \
+  -I"$ROOT_DIR/components/oe_lvgl_compat/include" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/tests/test_state_machines.cpp" \
   -o "$OUT_BIN"
 

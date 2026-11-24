@@ -1,0 +1,505 @@
+#pragma once
+
+// ============================================================================
+// oe_lvgl_compat.h — No-Frills Drop-In LVGL v8/v9 -> oe_ui Compatibility Layer
+// ============================================================================
+// Zero wrapper structs (lv_obj_t == oe_ui_obj_t), zero heap churn, full 0-frame
+// idle and 4x4 Bayer dithering support. Port existing LVGL screens by swapping
+// `#include "lvgl.h"` for `oe_lvgl_compat` with minimal or zero refactoring.
+
+#include "oe_ui_core.h"
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// ----------------------------------------------------------------------------
+// 1. Core Types & Context Binding (Zero Indirection!)
+// ----------------------------------------------------------------------------
+typedef oe_ui_obj_t   lv_obj_t;
+typedef oe_ui_color_t lv_color_t;
+typedef oe_bm_font_t  lv_font_t;
+typedef int16_t       lv_coord_t;
+typedef uint8_t       lv_opa_t;
+typedef uint32_t      lv_style_selector_t;
+
+// Bind an existing PSRAM-allocated oe_ui_ctx_t (recommended on ESP32-S3), or
+// call lv_init() to auto-initialize an internal context.
+void         oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx);
+oe_ui_ctx_t *oe_lvgl_get_ctx(void);
+void         lv_init(void);
+
+// ----------------------------------------------------------------------------
+// 2. Colors, Opacity & Common Fonts
+// ----------------------------------------------------------------------------
+#define LV_OPA_TRANSP 0
+#define LV_OPA_50     128
+#define LV_OPA_COVER  255
+
+static inline lv_color_t lv_color_hex(uint32_t c) { return oe_ui_hex(c); }
+static inline lv_color_t lv_color_make(uint8_t r, uint8_t g, uint8_t b) { return oe_ui_rgb(r, g, b); }
+static inline lv_color_t lv_color_white(void) { return oe_ui_rgb(255, 255, 255); }
+static inline lv_color_t lv_color_black(void) { return oe_ui_rgb(0, 0, 0); }
+
+// Drop-in aliases for standard LVGL Montserrat font names -> bundled 4-bit AA oe_fonts
+#define lv_font_montserrat_12 oe_font_pixel_14
+#define lv_font_montserrat_14 oe_font_ui_15
+#define lv_font_montserrat_16 oe_font_ui_15
+#define lv_font_montserrat_18 oe_font_ui_20
+#define lv_font_montserrat_20 oe_font_ui_20
+#define lv_font_montserrat_24 oe_font_ui_26
+#define lv_font_montserrat_26 oe_font_ui_26
+#define lv_font_montserrat_28 oe_font_ui_26
+#define lv_font_montserrat_44 oe_font_num_44
+#define lv_font_montserrat_48 oe_font_num_44
+
+// ----------------------------------------------------------------------------
+// 3. Enums (States, Flags, Parts, Alignment, Flex, Events)
+// ----------------------------------------------------------------------------
+typedef enum {
+    LV_ANIM_OFF = 0,
+    LV_ANIM_ON  = 1,
+} lv_anim_enable_t;
+
+enum {
+    LV_STATE_DEFAULT  = OE_UI_STATE_DEFAULT,
+    LV_STATE_PRESSED  = OE_UI_STATE_PRESSED,
+    LV_STATE_CHECKED  = OE_UI_STATE_CHECKED,
+    LV_STATE_DISABLED = OE_UI_STATE_DISABLED,
+    LV_STATE_FOCUSED  = OE_UI_STATE_FOCUSED,
+};
+
+enum {
+    LV_PART_MAIN      = 0x000000,
+    LV_PART_INDICATOR = 0x020000,
+    LV_PART_KNOB      = 0x030000,
+    LV_PART_SELECTED  = 0x040000,
+    LV_PART_ITEMS     = 0x050000,
+};
+
+enum {
+    LV_OBJ_FLAG_HIDDEN     = OE_UI_FLAG_HIDDEN,
+    LV_OBJ_FLAG_CLICKABLE  = OE_UI_FLAG_CLICKABLE,
+    LV_OBJ_FLAG_SCROLLABLE = OE_UI_FLAG_CLIP_CHILD,
+};
+
+typedef enum {
+    LV_ALIGN_DEFAULT = 0,
+    LV_ALIGN_TOP_LEFT,
+    LV_ALIGN_TOP_MID,
+    LV_ALIGN_TOP_RIGHT,
+    LV_ALIGN_BOTTOM_LEFT,
+    LV_ALIGN_BOTTOM_MID,
+    LV_ALIGN_BOTTOM_RIGHT,
+    LV_ALIGN_LEFT_MID,
+    LV_ALIGN_RIGHT_MID,
+    LV_ALIGN_CENTER,
+} lv_align_t;
+
+typedef enum {
+    LV_TEXT_ALIGN_AUTO   = OE_UI_TEXT_LEFT,
+    LV_TEXT_ALIGN_LEFT   = OE_UI_TEXT_LEFT,
+    LV_TEXT_ALIGN_CENTER = OE_UI_TEXT_CENTER,
+    LV_TEXT_ALIGN_RIGHT  = OE_UI_TEXT_RIGHT,
+} lv_text_align_t;
+
+typedef enum {
+    LV_FLEX_FLOW_ROW    = OE_UI_LAYOUT_FLEX_ROW,
+    LV_FLEX_FLOW_COLUMN = OE_UI_LAYOUT_FLEX_COL,
+} lv_flex_flow_t;
+
+typedef enum {
+    LV_FLEX_ALIGN_START         = OE_UI_ALIGN_START,
+    LV_FLEX_ALIGN_CENTER        = OE_UI_ALIGN_CENTER,
+    LV_FLEX_ALIGN_END           = OE_UI_ALIGN_END,
+    LV_FLEX_ALIGN_SPACE_BETWEEN = OE_UI_ALIGN_SPACE_BETWEEN,
+    LV_FLEX_ALIGN_SPACE_EVENLY  = OE_UI_ALIGN_SPACE_BETWEEN,
+    LV_FLEX_ALIGN_SPACE_AROUND  = OE_UI_ALIGN_SPACE_BETWEEN,
+} lv_flex_align_t;
+
+typedef enum {
+    LV_EVENT_ALL = 0,
+    LV_EVENT_PRESSED,
+    LV_EVENT_RELEASED,
+    LV_EVENT_CLICKED,
+    LV_EVENT_LONG_PRESSED,
+    LV_EVENT_VALUE_CHANGED,
+    LV_EVENT_SCROLL,
+    LV_EVENT_READY,
+} lv_event_code_t;
+
+typedef struct {
+    lv_event_code_t code;
+    lv_obj_t       *target;
+    void           *user_data;
+    int32_t         value;
+} lv_event_t;
+
+typedef void (*lv_event_cb_t)(lv_event_t *e);
+
+static inline lv_event_code_t lv_event_get_code(lv_event_t *e)      { return e ? e->code : LV_EVENT_ALL; }
+static inline lv_obj_t       *lv_event_get_target(lv_event_t *e)    { return e ? e->target : NULL; }
+static inline void           *lv_event_get_user_data(lv_event_t *e) { return e ? e->user_data : NULL; }
+
+void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data);
+
+// ----------------------------------------------------------------------------
+// 4. Screen & Base Object API
+// ----------------------------------------------------------------------------
+static inline lv_obj_t *lv_obj_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx) return NULL;
+    return parent ? oe_ui_card_create(ctx, parent, 120, 60) : oe_ui_screen_create(ctx);
+}
+
+static inline void lv_scr_load(lv_obj_t *scr) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && scr) oe_ui_screen_load(ctx, scr);
+}
+static inline void      lv_screen_load(lv_obj_t *scr) { lv_scr_load(scr); }
+static inline lv_obj_t *lv_scr_act(void) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? ctx->active_screen : NULL;
+}
+static inline lv_obj_t *lv_screen_active(void) { return lv_scr_act(); }
+
+static inline void lv_obj_del(lv_obj_t *obj) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && obj) oe_ui_obj_delete(ctx, obj);
+}
+static inline void lv_obj_delete(lv_obj_t *obj) { lv_obj_del(obj); }
+
+static inline void lv_obj_set_pos(lv_obj_t *o, lv_coord_t x, lv_coord_t y) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_set_pos(ctx, o, x, y);
+}
+static inline void lv_obj_set_size(lv_obj_t *o, lv_coord_t w, lv_coord_t h) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_set_size(ctx, o, w, h);
+}
+static inline void lv_obj_set_width(lv_obj_t *o, lv_coord_t w) {
+    if (o) lv_obj_set_size(o, w, o->h);
+}
+static inline void lv_obj_set_height(lv_obj_t *o, lv_coord_t h) {
+    if (o) lv_obj_set_size(o, o->w, h);
+}
+static inline lv_coord_t lv_obj_get_width(const lv_obj_t *o)  { return o ? o->w : 0; }
+static inline lv_coord_t lv_obj_get_height(const lv_obj_t *o) { return o ? o->h : 0; }
+
+void lv_obj_align(lv_obj_t *o, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs);
+static inline void lv_obj_center(lv_obj_t *o) { lv_obj_align(o, LV_ALIGN_CENTER, 0, 0); }
+
+static inline void lv_obj_add_flag(lv_obj_t *o, uint16_t flag) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    if (flag & LV_OBJ_FLAG_HIDDEN) oe_ui_set_visible(ctx, o, false);
+    else { o->flags |= flag; oe_ui_invalidate(ctx, o); }
+}
+static inline void lv_obj_clear_flag(lv_obj_t *o, uint16_t flag) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    if (flag & LV_OBJ_FLAG_HIDDEN) oe_ui_set_visible(ctx, o, true);
+    else { o->flags &= (uint16_t)~flag; oe_ui_invalidate(ctx, o); }
+}
+static inline void lv_obj_remove_flag(lv_obj_t *o, uint16_t flag) { lv_obj_clear_flag(o, flag); }
+
+static inline void lv_obj_add_state(lv_obj_t *o, uint16_t state) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    if ((state & LV_STATE_CHECKED) && (o->type == OE_UI_TYPE_SWITCH || o->type == OE_UI_TYPE_CHECKBOX)) {
+        oe_ui_switch_set_checked(ctx, o, true, false);
+    }
+    if (state & LV_STATE_DISABLED) oe_ui_set_enabled(ctx, o, false);
+    o->state |= state;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_clear_state(lv_obj_t *o, uint16_t state) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    if ((state & LV_STATE_CHECKED) && (o->type == OE_UI_TYPE_SWITCH || o->type == OE_UI_TYPE_CHECKBOX)) {
+        oe_ui_switch_set_checked(ctx, o, false, false);
+    }
+    if (state & LV_STATE_DISABLED) oe_ui_set_enabled(ctx, o, true);
+    o->state &= (uint16_t)~state;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_remove_state(lv_obj_t *o, uint16_t state) { lv_obj_clear_state(o, state); }
+static inline bool lv_obj_has_state(const lv_obj_t *o, uint16_t state) {
+    return o ? ((o->state & state) == state) : false;
+}
+
+// ----------------------------------------------------------------------------
+// 5. Local Style & Flex Layout Setters
+// ----------------------------------------------------------------------------
+static inline void lv_obj_set_style_bg_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    if ((sel & 0xFF0000) == LV_PART_INDICATOR || (sel & 0xFF0000) == LV_PART_KNOB) {
+        o->style.accent_color = c;
+    } else if (o->type == OE_UI_TYPE_SLIDER || o->type == OE_UI_TYPE_BAR ||
+               o->type == OE_UI_TYPE_ARC    || o->type == OE_UI_TYPE_SWITCH) {
+        o->style.track_color = c;
+    } else {
+        o->style.bg_color = c;
+        o->style.has_bg   = true;
+    }
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_bg_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.opacity = opa;
+    o->style.has_bg  = (opa > 0);
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_border_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.border_color = c;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_border_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.border_width = (uint8_t)(w < 0 ? 0 : w);
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_radius(lv_obj_t *o, lv_coord_t r, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.radius = (uint8_t)(r < 0 ? 0 : (r > 255 ? 255 : r));
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_text_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.text_color = c;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_text_font(lv_obj_t *o, const lv_font_t *f, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.font = f;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_text_align(lv_obj_t *o, lv_text_align_t a, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.text_align = (oe_ui_text_align_t)a;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_pad_all(lv_obj_t *o, lv_coord_t p, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_set_padding(ctx, o, (int8_t)p, (int8_t)p);
+}
+static inline void lv_obj_set_style_pad_row(lv_obj_t *o, lv_coord_t g, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.gap = (int8_t)g;
+    ctx->layout_dirty = true;
+}
+static inline void lv_obj_set_style_pad_column(lv_obj_t *o, lv_coord_t g, lv_style_selector_t sel) {
+    lv_obj_set_style_pad_row(o, g, sel);
+}
+static inline void lv_obj_set_flex_flow(lv_obj_t *o, lv_flex_flow_t flow) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_set_layout(ctx, o, (oe_ui_layout_t)flow, o->align_main, o->align_cross, o->style.gap);
+}
+static inline void lv_obj_set_flex_align(lv_obj_t *o, lv_flex_align_t main_a, lv_flex_align_t cross_a, lv_flex_align_t track_a) {
+    (void)track_a;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_set_layout(ctx, o, o->layout, (oe_ui_align_t)main_a, (oe_ui_align_t)cross_a, o->style.gap);
+}
+
+// ----------------------------------------------------------------------------
+// 6. Widget Constructors & Mutators (LVGL v8 & v9 names)
+// ----------------------------------------------------------------------------
+
+// Label (smart: if created inside an empty button, sets button text cleanly!)
+lv_obj_t *lv_label_create(lv_obj_t *parent);
+void      lv_label_set_text(lv_obj_t *o, const char *text);
+void      lv_label_set_text_fmt(lv_obj_t *o, const char *fmt, ...);
+static inline const char *lv_label_get_text(const lv_obj_t *o) { return o ? o->data.text : ""; }
+
+// Button
+static inline lv_obj_t *lv_btn_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_button_create(ctx, parent, "", 120, 44) : NULL;
+}
+static inline lv_obj_t *lv_button_create(lv_obj_t *parent) { return lv_btn_create(parent); }
+
+// Switch
+static inline lv_obj_t *lv_switch_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_switch_create(ctx, parent, false) : NULL;
+}
+
+// Checkbox
+static inline lv_obj_t *lv_checkbox_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_checkbox_create(ctx, parent, "", false) : NULL;
+}
+static inline void lv_checkbox_set_text(lv_obj_t *o, const char *txt) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_label_set_text(ctx, o, txt);
+}
+
+// Slider
+static inline lv_obj_t *lv_slider_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_slider_create(ctx, parent, 200, 0, 100, 0) : NULL;
+}
+static inline void lv_slider_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || max_v <= min_v) return;
+    o->data.min_val = min_v;
+    o->data.max_val = max_v;
+    oe_ui_slider_set_value(ctx, o, o->data.value);
+}
+static inline void lv_slider_set_value(lv_obj_t *o, int32_t val, lv_anim_enable_t anim) {
+    (void)anim;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_slider_set_value(ctx, o, val);
+}
+static inline int32_t lv_slider_get_value(const lv_obj_t *o) { return o ? o->data.value : 0; }
+
+// Arc
+static inline lv_obj_t *lv_arc_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_arc_create(ctx, parent, 120, 0, 100, 0) : NULL;
+}
+static inline void lv_arc_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || max_v <= min_v) return;
+    o->data.min_val = min_v;
+    o->data.max_val = max_v;
+    oe_ui_arc_set_value(ctx, o, o->data.value);
+}
+static inline void lv_arc_set_value(lv_obj_t *o, int32_t val) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_arc_set_value(ctx, o, val);
+}
+static inline int32_t lv_arc_get_value(const lv_obj_t *o) { return o ? o->data.value : 0; }
+static inline void lv_arc_set_bg_angles(lv_obj_t *o, int16_t start_deg, int16_t end_deg) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_arc_set_angles(ctx, o, start_deg, end_deg, o->data.arc_thickness);
+}
+
+// Bar
+static inline lv_obj_t *lv_bar_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_bar_create(ctx, parent, 200, 14, 0, 100, 0) : NULL;
+}
+static inline void lv_bar_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || max_v <= min_v) return;
+    o->data.min_val = min_v;
+    o->data.max_val = max_v;
+    oe_ui_bar_set_value(ctx, o, o->data.value, false);
+}
+static inline void lv_bar_set_value(lv_obj_t *o, int32_t val, lv_anim_enable_t anim) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_bar_set_value(ctx, o, val, anim == LV_ANIM_ON);
+}
+static inline int32_t lv_bar_get_value(const lv_obj_t *o) { return o ? o->data.value : 0; }
+
+// Dropdown
+static inline lv_obj_t *lv_dropdown_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_dropdown_create(ctx, parent, 200, 40, "Option 1\nOption 2") : NULL;
+}
+void lv_dropdown_set_options(lv_obj_t *o, const char *newline_opts);
+static inline void lv_dropdown_set_selected(lv_obj_t *o, uint16_t idx) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_dropdown_set_selected(ctx, o, (uint8_t)idx);
+}
+static inline uint16_t lv_dropdown_get_selected(const lv_obj_t *o) {
+    return oe_ui_dropdown_get_selected(o);
+}
+static inline void lv_dropdown_get_selected_str(const lv_obj_t *o, char *buf, uint32_t buf_size) {
+    if (!buf || buf_size == 0) return;
+    snprintf(buf, buf_size, "%s", oe_ui_dropdown_get_selected_str(o));
+}
+
+// Textarea (Text Input) & Keyboard
+static inline lv_obj_t *lv_textarea_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_text_input_create(ctx, parent, 220, 40, "") : NULL;
+}
+static inline void lv_textarea_set_text(lv_obj_t *o, const char *txt) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_text_input_set_text(ctx, o, txt);
+}
+static inline const char *lv_textarea_get_text(const lv_obj_t *o) {
+    return oe_ui_text_input_get_text(o);
+}
+static inline void lv_textarea_set_placeholder_text(lv_obj_t *o, const char *txt) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    snprintf(o->data.placeholder, sizeof(o->data.placeholder), "%s", txt ? txt : "");
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_textarea_set_password_mode(lv_obj_t *o, bool en) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_text_input_set_password(ctx, o, en);
+}
+static inline void lv_textarea_set_one_line(lv_obj_t *o, bool en) { (void)o; (void)en; }
+
+static inline lv_obj_t *lv_keyboard_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_keyboard_create(ctx, parent) : NULL;
+}
+static inline void lv_keyboard_set_textarea(lv_obj_t *kb, lv_obj_t *ta) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !kb) return;
+    if (ta) oe_ui_keyboard_open(ctx, kb, ta);
+    else    oe_ui_keyboard_close(ctx, kb);
+}
+
+// Chart (compact single-series mapping)
+typedef int lv_chart_series_t;
+static inline lv_obj_t *lv_chart_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_chart_create(ctx, parent, 260, 80, 0.0f, 100.0f) : NULL;
+}
+static inline void lv_chart_set_range(lv_obj_t *o, int axis, int32_t min_v, int32_t max_v) {
+    (void)axis;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || max_v <= min_v) return;
+    o->data.chart_min = (float)min_v;
+    o->data.chart_max = (float)max_v;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, int32_t v) {
+    (void)ser;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_chart_push(ctx, o, (float)v);
+}
+
+// Bonus OE-native superpower accessible right from ported LVGL apps:
+static inline void lv_oe_set_dither(oe_ui_dither_t mode) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_set_global_dither(ctx, mode);
+}
+static inline void lv_oe_set_default_font(const lv_font_t *font) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_set_default_font(ctx, font);
+}
+
+#ifdef __cplusplus
+}
+#endif

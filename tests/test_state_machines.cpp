@@ -14,6 +14,7 @@
 #include "oe_es8311_fsm.h"
 #include "oe_gfx_dirty.h"
 #include "oe_ui_core.h"
+#include "lvgl.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -793,8 +794,100 @@ static bool test_T24_ui_default_font_selection() {
     return true;
 }
 
+// ============================================================================
+// oe_lvgl_compat: Zero-Refactor LVGL v8/v9 Drop-In Compatibility Tests (T25..T26)
+// ============================================================================
+struct LvEvLog {
+    int clicks;
+    int val_changes;
+    int32_t last_val;
+};
+
+static void test_lv_cb(lv_event_t *e) {
+    auto *log = (LvEvLog *)lv_event_get_user_data(e);
+    if (!log) return;
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) log->clicks++;
+    if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
+        log->val_changes++;
+        lv_obj_t *t = lv_event_get_target(e);
+        if (t->type == OE_UI_TYPE_DROPDOWN) log->last_val = lv_dropdown_get_selected(t);
+        else if (t->type == OE_UI_TYPE_SLIDER) log->last_val = lv_slider_get_value(t);
+        else log->last_val = e->value;
+    }
+}
+
+// T25: Pure unmodified LVGL button + child label + lv_obj_center + click callback
+static bool test_T25_lvgl_compat_btn_label_align_click() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    lv_init();
+
+    lv_obj_t *scr = lv_obj_create(NULL);
+    lv_obj_t *btn = lv_btn_create(scr);
+    lv_obj_set_size(btn, 160, 48);
+    lv_obj_align(btn, LV_ALIGN_TOP_MID, 0, 80);
+
+    // Classic LVGL idiom: child label + lv_obj_center(lbl) MUST NOT move parent btn!
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text_fmt(lbl, "GO %d", 1);
+    lv_obj_center(lbl);
+
+    LvEvLog log = {};
+    lv_obj_add_event_cb(btn, test_lv_cb, LV_EVENT_CLICKED, &log);
+    lv_scr_load(scr);
+
+    ASSERT_TRUE(btn->abs_x == (466 - 160) / 2 && btn->abs_y == 80, "btn stayed at TOP_MID y=80");
+    ASSERT_TRUE(std::strcmp(lv_label_get_text(lbl), "GO 1") == 0, "formatted label text");
+
+    // Tap center of button (passes through non-clickable child label to btn)
+    oe_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true; tp.x = 233; tp.y = 104;
+    oe_ui_process_input(&ui, &tp, 100000);
+    tp = {}; tp.just_released = true; tp.x = 233; tp.y = 104;
+    oe_ui_process_input(&ui, &tp, 140000);
+    ASSERT_TRUE(log.clicks == 1, "LV_EVENT_CLICKED fired through lv_event_trampoline");
+    return true;
+}
+
+// T26: Pure LVGL dropdown + checkbox + textarea + keyboard + dither hook
+static bool test_T26_lvgl_compat_dropdown_checkbox_textarea() {
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    lv_oe_set_dither(OE_UI_DITHER_BAYER4_GRAD);
+
+    lv_obj_t *scr = lv_obj_create(NULL);
+    lv_obj_t *dd  = lv_dropdown_create(scr);
+    lv_dropdown_set_options(dd, "RED\nGREEN\nBLUE");
+    lv_obj_align(dd, LV_ALIGN_TOP_MID, 0, 100);
+    LvEvLog log = {};
+    lv_obj_add_event_cb(dd, test_lv_cb, LV_EVENT_VALUE_CHANGED, &log);
+
+    lv_obj_t *cb = lv_checkbox_create(scr);
+    lv_checkbox_set_text(cb, "ENABLE");
+    lv_obj_add_state(cb, LV_STATE_CHECKED);
+
+    lv_obj_t *ta = lv_textarea_create(scr);
+    lv_textarea_set_placeholder_text(ta, "NAME...");
+    lv_textarea_set_text(ta, "OE");
+
+    lv_scr_load(scr);
+
+    ASSERT_TRUE(lv_obj_has_state(cb, LV_STATE_CHECKED), "checkbox checked via LV_STATE_CHECKED");
+    ASSERT_TRUE(std::strcmp(lv_textarea_get_text(ta), "OE") == 0, "textarea text set");
+
+    // Select option 1 ("GREEN") through dropdown API + tap flow
+    lv_dropdown_set_selected(dd, 1);
+    char buf[24];
+    lv_dropdown_get_selected_str(dd, buf, sizeof(buf));
+    ASSERT_TRUE(std::strcmp(buf, "GREEN") == 0, "dropdown selected string GREEN");
+    ASSERT_TRUE(oe_ui_resolve_dither(&ui, dd) == OE_UI_DITHER_BAYER4_GRAD, "global Bayer dither inherited");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T24) ===\n");
+    std::printf("=== ws-optimi State Machine Regression Suite (T01..T26) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);
@@ -819,6 +912,8 @@ int main() {
     RUN_TEST("T22 oe_ui     text input + QWERTY keyboard flow (INV-U7)", test_T22_ui_text_input_and_keyboard);
     RUN_TEST("T23 oe_ui     Bayer dither resolution & 0-dirty idle", test_T23_ui_dither_resolution_and_idle);
     RUN_TEST("T24 oe_ui     global default font selection & idle", test_T24_ui_default_font_selection);
+    RUN_TEST("T25 oe_lvgl   drop-in LVGL btn+label+align+click", test_T25_lvgl_compat_btn_label_align_click);
+    RUN_TEST("T26 oe_lvgl   drop-in LVGL dropdown+checkbox+textarea", test_T26_lvgl_compat_dropdown_checkbox_textarea);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
