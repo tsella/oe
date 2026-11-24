@@ -1,6 +1,6 @@
-# 60 FPS Bare-Metal Architecture & Optimization Guide (`smooth` Branch)
+# 60 FPS Bare-Metal Architecture & Optimization Guide (`optimi_embedded` `v0.1.0`)
 
-This documentation details every hardware driver, memory layout, and rasterization optimization built on the `smooth` branch to drive the **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`466 × 466` round AMOLED) at a locked **60 FPS (< 16 ms/frame)** with **zero LVGL, zero `Arduino_GFX`, and zero Waveshare BSP**.
+This documentation details every hardware driver, memory layout, and rasterization optimization built in `optimi_embedded` (`oe_*`) to drive the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** (`466 × 466` round AMOLED) at a locked **60 FPS (< 16 ms/frame)** with **zero LVGL, zero `Arduino_GFX`, and zero Waveshare BSP**.
 
 ---
 
@@ -8,10 +8,10 @@ This documentation details every hardware driver, memory layout, and rasterizati
 
 | Document | Scope | Source Files |
 | :--- | :--- | :--- |
-| **[display_co5300.md](display_co5300.md)** | Custom 80 MHz CO5300 QSPI driver, ping-pong SRAM DMA, 16-band circular chord clipping, & vertical/horizontal swipe compositing | [`co5300_drv.h`](../../main/co5300_drv.h), [`co5300_drv.cpp`](../../main/co5300_drv.cpp) |
-| **[touch_cst9217.md](touch_cst9217.md)** | Custom IRQ-gated CST9217 capacitive touch driver, velocity estimator, shared I²C mutex, AXP2101 PMIC, & board auto-detection | [`cst9217_drv.h`](../../main/cst9217_drv.h), [`cst9217_drv.cpp`](../../main/cst9217_drv.cpp) |
-| **[graphics_and_ui.md](graphics_and_ui.md)** | PSRAM dirty-rect engine, annular-chord AA primitives, division-free Hebrew RLE blitter, 4-bit fonts, & pre-rendered tall Settings canvas | [`gfx.cpp`](../../main/gfx.cpp), [`clock_renderer.cpp`](../../main/clock_renderer.cpp), [`ui_screens.cpp`](../../main/ui_screens.cpp) |
-| **[audio_es8311.md](audio_es8311.md)** | Direct `I2S_NUM_0` + `ES8311` I²C DAC driver (`MCLK=GPIO 16`), pop-free `NS4150B` PA control, & hardened `WSMV` voice pack | [`hal_board.cpp`](../../main/hal_board.cpp) |
+| **[display_co5300.md](display_co5300.md)** | Custom 80 MHz CO5300 QSPI driver, ping-pong SRAM DMA, 16-band circular chord clipping, zero-PSRAM rect/circle streaming, & AOD | [`oe_co5300.h`](../../components/oe_co5300/include/oe_co5300.h), [`oe_co5300.cpp`](../../components/oe_co5300/src/oe_co5300.cpp) |
+| **[touch_cst9217.md](touch_cst9217.md)** | Custom IRQ-wake CST9217 capacitive touch driver, velocity estimator, shared I²C mutex, AXP2101 PMIC, & board auto-detection | [`oe_cst9217.h`](../../components/oe_cst9217/include/oe_cst9217.h), [`oe_cst9217.cpp`](../../components/oe_cst9217/src/oe_cst9217.cpp) |
+| **[graphics_and_ui.md](graphics_and_ui.md)** | PIE 128-bit SIMD spans, PSRAM dirty-rect engine, zero-`sqrtf` annular AA primitives, 4-bit fonts, & `oe_ui` retained-mode widgets | [`oe_gfx.cpp`](../../components/oe_gfx/src/oe_gfx.cpp), [`oe_gfx_simd.h`](../../components/oe_gfx/include/oe_gfx_simd.h), [`oe_ui_core.cpp`](../../components/oe_ui/src/oe_ui_core.cpp) |
+| **[audio_es8311.md](audio_es8311.md)** | Direct `I2S_NUM_0` + `ES8311` I²C DAC driver (`MCLK=GPIO 16/42`), pop-free `NS4150B` PA FSM, & Core 0 real-time audio synth | [`oe_es8311.h`](../../components/oe_es8311/include/oe_es8311.h), [`oe_es8311.cpp`](../../components/oe_es8311/src/oe_es8311.cpp) |
 
 ---
 

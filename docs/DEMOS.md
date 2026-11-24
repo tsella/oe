@@ -61,21 +61,21 @@ Because demos like **Globe**, **Verlet Web**, **Sandspiel**, and **Spring Grid**
 
 ## 4. Measured Hardware Performance (`esp32s3` @ 240 MHz, 80 MHz QSPI)
 
-Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmodem1101`, automated 8-demo sweep via serial command `b`, **756 total rendered frames, `0` frames > 16.00 ms**):
+Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmodem1101`, automated **17-demo** sweep via serial command `b`, **`1,743 / 1,743` frames `< 16.00 ms`, `0` slow**; see [BENCHMARK_REPORT.md](benchmarks/BENCHMARK_REPORT.md) for Demos 9–17):
 
 | # | Demo ID | Source Family (`webdev.teknium.io`) | Avg Frame | Max Frame | Slow (>16ms) | Optimization Technique |
 | :-: | :--- | :--- | :---: | :---: | :---: | :--- |
-| **1** | `dithercn-bayer-globe` | 01 Dither + 05 Cobe + 10 Globe.gl | **`13.53 ms`** | **`14.34 ms`** | **`0`** | 320×320 dirty viewport + 4×4 coarse Bayer aurora + back-face culled Fibonacci dots |
-| **2** | `matrix-digital-rain` | 02 Text-mode & Braille (`dotmax`) | **`6.70 ms`** | **`7.61 ms`** | **`0`** | Zero full-frame clear; differential quantized cell blit only |
-| **3** | `numberflow-voyager` | 04 NumberFlow + 17 Odometer | **`0.33 ms`** | **`0.40 ms`** | **`0`** | Pure dirty-rect rolling digit slots + 0-frame idle between 500 ms ticks |
-| **4** | `verlet-spider-web` | 16 Physics & Simulation (`verlet-js`) | **`11.79 ms`** | **`12.46 ms`** | **`0`** | O(N) zero-clear previous-strand erase + integer Bresenham + 340×324 dirty viewport |
-| **5** | `sandspiel-falling-sand` | 23 Games & Sandboxes (`Sandspiel`) | **`2.10 ms`** | **`2.67 ms`** | **`0`** | Zero-clear differential 4×4 cell blit + tight dirty bbox (0 FPS when settled) |
-| **6** | `animejs-spring-ripple` | 14 Motion & Springs (`anime.js`) | **`3.67 ms`** | **`6.58 ms`** | **`0`** | Per-tile differential size/color dirty rect; auto-drops to **0 FPS idle** on settle |
-| **7** | `lcars-arwes-hud` | 13 LCARS + Arwes | **`5.95 ms`** | **`6.01 ms`** | **`0`** | Static orbital bezel drawn once; 4 Hz dirty-rect refresh of PMIC/Wi-Fi/sparkline |
-| **8** | `bytebeat-phosphor-scope` | 08 AV + 21 Elementary + 22 Bytebeat | **`7.31 ms`** | **`7.98 ms`** | **`0`** | Static pills + 342×208 scope viewport + Core 0 `oe_es8311_stream_run()` synth |
-| — | `zero-copy-circle-swipe` | 15 Transitions (`SSGOI`) | **`10.35 ms`** | **`10.61 ms`** | **`0`** | Dual PSRAM framebuffer pointer swap + `oe_co5300_push_circle_swipe()` |
+| **1** | `dithercn-bayer-globe` | 01 Dither + 05 Cobe + 10 Globe.gl | **`6.13 ms`** | **`7.04 ms`** | **`0`** | Zero-PSRAM `320×320` `oe_co5300_push_rect_stream` + PIE 128-bit SIMD + IRAM |
+| **2** | `matrix-digital-rain` | 02 Text-mode & Braille (`dotmax`) | **`6.95 ms`** | **`7.91 ms`** | **`0`** | Zero full-frame clear; differential quantized cell blit only |
+| **3** | `numberflow-voyager` | 04 NumberFlow + 17 Odometer | **`0.57 ms`** | **`1.47 ms`** | **`0`** | Pure dirty-rect rolling digit slots + 0-frame idle between 500 ms ticks |
+| **4** | `verlet-spider-web` | 16 Physics & Simulation (`verlet-js`) | **`6.27 ms`** | **`6.76 ms`** | **`0`** | Zero-PSRAM `330×322` `oe_co5300_push_rect_stream` + PIE 128-bit SIMD + IRAM |
+| **5** | `sandspiel-falling-sand` | 23 Games & Sandboxes (`Sandspiel`) | **`2.30 ms`** | **`3.25 ms`** | **`0`** | Zero-clear differential 4×4 cell blit + tight dirty bbox (0 FPS when settled) |
+| **6** | `animejs-spring-ripple` | 14 Motion & Springs (`anime.js`) | **`4.10 ms`** | **`7.28 ms`** | **`0`** | Per-tile differential size/color dirty rect; auto-drops to **0 FPS idle** on settle |
+| **7** | `lcars-arwes-hud` | 13 LCARS + Arwes | **`6.75 ms`** | **`6.82 ms`** | **`0`** | Static orbital bezel drawn once; 4 Hz dirty-rect refresh of PMIC/Wi-Fi/sparkline |
+| **8** | `bytebeat-phosphor-scope` | 08 AV + 21 Elementary + 22 Bytebeat | **`7.56 ms`** | **`8.47 ms`** | **`0`** | Static pills + 342×208 scope viewport + Core 0 `oe_es8311_stream_run()` synth |
+| — | `zero-copy-circle-swipe` | 15 Transitions (`SSGOI`) | **`10.43 ms`** | **`10.69 ms`** | **`0`** | Dual PSRAM framebuffer pointer swap + `oe_co5300_push_circle_swipe()` |
 
 ### Key Hardware Findings During Optimization
-1. **PSRAM Clear Bandwidth Wall**: Clearing the full circular 466×466 PSRAM framebuffer (`365 KB`) every frame costs `~7.5 ms` of cache write-back traffic—putting `7.5 ms + 10.35 ms QSPI = 17.85 ms` over the 16 ms budget before drawing a single pixel. Eliminating full-frame clears via **differential cell/strand updates** and **tight dirty-rect viewports** cut frame times by **2×–9×** across all demos (`19–33 ms` → `0.33–13.53 ms`).
+1. **PSRAM Clear Bandwidth Wall**: Clearing the full circular 466×466 PSRAM framebuffer (`365 KB`) every frame costs `~7.5 ms` of cache write-back traffic—putting `7.5 ms + 10.4 ms QSPI = 17.9 ms` over the 16 ms budget before drawing a single pixel. Eliminating PSRAM clears via **zero-PSRAM ping-pong DMA streaming (`oe_co5300_push_rect_stream` / `push_circle_stream`)** and **differential cell updates** cut frame times by **2×–9×** across all demos (`19–33 ms` → `0.57–6.95 ms`).
 2. **CST9217 Idle-Poll Non-`0xAB` Frame**: When untouched, `REG_TP_DATA (0xD000)` returns `ESP_OK` with `data[6] == 0x00` (no pending event). Only `err != ESP_OK` is a genuine I²C NACK fault toward the 5-error ESD reset threshold (`INV-T3`).
 

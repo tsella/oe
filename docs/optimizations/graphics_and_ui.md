@@ -1,6 +1,6 @@
 # 2D Graphics Engine, Hebrew Blitter & Zero-LVGL UI Optimizations
 
-**Files**: [`main/gfx.h`](../../main/gfx.h), [`main/gfx.cpp`](../../main/gfx.cpp), [`main/clock_renderer.cpp`](../../main/clock_renderer.cpp), [`main/ui_screens.cpp`](../../main/ui_screens.cpp), [`tools/gen_smooth_fonts.py`](../../tools/gen_smooth_fonts.py)
+**Files**: [`components/oe_gfx/include/oe_gfx.h`](../../components/oe_gfx/include/oe_gfx.h), [`components/oe_gfx/src/oe_gfx.cpp`](../../components/oe_gfx/src/oe_gfx.cpp), [`components/oe_ui/include/oe_ui.h`](../../components/oe_ui/include/oe_ui.h), [`components/oe_ui/src/oe_ui_core.cpp`](../../components/oe_ui/src/oe_ui_core.cpp), [`tools/gen_smooth_fonts.py`](../../tools/gen_smooth_fonts.py)
 
 Every visual element runs on a lightweight PSRAM software rasterizer tuned specifically for ESP32-S3 cache behavior and Xtensa LX7 ALU characteristics.
 

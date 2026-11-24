@@ -1,20 +1,20 @@
 # `oe_ui` — Bare-Metal LVGL-Comparable UI/UX Primitive Library
 
-`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **15 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **~5% of LVGL's flash footprint** (`~24 KB` vs `450+ KB`).
+`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **15 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **`27.17 KB` Flash (`14×` smaller than LVGL v8.4)** and **`0 B` internal DMA SRAM**.
 
 ---
 
 ## 1. Comparison with LVGL
 
-| Capability | LVGL v9 | `oe_ui` (`ws-optimi`) |
+| Capability | LVGL v8/v9 | `oe_ui` (`optimi_embedded`) |
 | :--- | :--- | :--- |
-| **Flash footprint** | `~450 KB – 700 KB` | **`~24 KB`** (`liboe_ui.a`) |
+| **Flash footprint** | `~380 KB – 700 KB` | **`27.17 KB`** (`liboe_ui.a` exact ELF) |
 | **Memory allocation** | Dynamic `lv_malloc` / `lv_free` heap | **Fixed zero-fragmentation pool** (`oe_ui_ctx_t` in PSRAM, `0 B` internal DMA SRAM!) |
-| **Idle CPU & SPI traffic** | Periodic `lv_timer_handler` ticks | **True 0-frame idle** (`0` CPU paint, `0` SPI bytes when dirty tracker & springs settle) |
+| **Idle CPU & SPI traffic** | Periodic `lv_timer_handler` ticks | **True 0-frame idle** (`0` CPU paint, `0` SPI bytes, `80 MHz` DFS + `TP_INT` IRQ wake) |
 | **Dirty-region rendering** | Partial invalidation areas | **Iterative transitive fixed-point dirty rects** (`oe_gfx_dirty.h`) + strict widget culling |
 | **Ordered Dithering Style** | Manual custom draw hooks | **Built-in 32-bit aligned 4×4 Bayer dithering** (`NONE`, `BAYER4`, `BAYER4_GRAD`) globally or per widget |
 | **Live Font Switching** | Per-style rebuild | **1-call `oe_ui_set_default_font()`** across 8 bundled 4-bit AA fonts (`SF Rounded`, `Mono`, `Serif`, `Pixel 1-bit`, `Large 20/26`, tabular numerals) |
-| **Layout engine** | Flex & Grid | **Flex Row & Column** (`START`, `CENTER`, `END`, `SPACE_BETWEEN`, `pad`, `gap`) |
+| **Layout engine** | Flex & Grid | **Flex Row & Column** built-in (`START`, `CENTER`, `END`, `SPACE_BETWEEN`, `pad`, `gap`) + opt-in **`LV_LAYOUT_GRID`** via [`oe_lvgl_compat`](LVGL_PORTING.md) (`1.28 KB`) |
 | **Input & Gesture FSM** | `lv_indev` | **Explicit Pointer Capture FSM (`SM-7`)**: press, click, double-click, long-press, drag-to-scroll handoff, modal/dropdown/keyboard traps (`INV-U1..U7`) |
 | **Host unit testing** | Requires SDL/simulator setup | **Zero-dependency C++20 host tests** compiling real `oe_ui_core.cpp` + `oe_ui_widgets.cpp` in `< 1 s` (`T15`–`T24`) |
 

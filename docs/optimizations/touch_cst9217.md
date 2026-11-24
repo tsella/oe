@@ -1,6 +1,6 @@
 # CST9217 Touch, AXP2101 PMIC & Shared I²C Bus Optimizations
 
-**Files**: [`main/cst9217_drv.h`](../../main/cst9217_drv.h), [`main/cst9217_drv.cpp`](../../main/cst9217_drv.cpp)
+**Files**: [`components/oe_cst9217/include/oe_cst9217.h`](../../components/oe_cst9217/include/oe_cst9217.h), [`components/oe_cst9217/src/oe_cst9217.cpp`](../../components/oe_cst9217/src/oe_cst9217.cpp)
 
 Standard LVGL/BSP touch drivers poll the CST9217 over I²C continuously on every tick (and Waveshare's `esp_lcd_touch_cst9217` inserted `vTaskDelay(2ms)` between every register address write and data read, burning **2–5 ms per poll**!). Replacing it with a direct `driver/i2c_master.h` IRQ-gated driver cut idle touch overhead to **`0 µs`** and active touch reads to **`~350 µs`**.
 

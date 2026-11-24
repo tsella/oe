@@ -12,24 +12,31 @@ Read the relevant subsystem guide before touching hardware-facing code:
 
 | Area | Files |
 | :--- | :--- |
-| **State Machines & Invariants** | [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) — **Mandatory read.** Formal state machines, invariants, transition tables, audited bugs, and regression test coverage. |
+| **State Machines & Invariants** | [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) — **Mandatory read.** Formal state machines (`SM-1`–`SM-9`), invariants, transition tables, audited bugs, and 36-test regression matrix (`T01`–`T36`). |
+| **Benchmarks & Roadmap** | [`docs/benchmarks/BENCHMARK_REPORT.md`](docs/benchmarks/BENCHMARK_REPORT.md), [`docs/OPTIMIZATION_ROADMAP.md`](docs/OPTIMIZATION_ROADMAP.md) |
+| **UI, LVGL Compat & Shaders** | [`docs/OE_UI.md`](docs/OE_UI.md), [`docs/LVGL_PORTING.md`](docs/LVGL_PORTING.md), [`docs/OE_SHADER.md`](docs/OE_SHADER.md), [`docs/DEMOS.md`](docs/DEMOS.md) |
 | **60 FPS Optimizations** | [`docs/optimizations/README.md`](docs/optimizations/README.md), [`display_co5300.md`](docs/optimizations/display_co5300.md), [`touch_cst9217.md`](docs/optimizations/touch_cst9217.md), [`graphics_and_ui.md`](docs/optimizations/graphics_and_ui.md), [`audio_es8311.md`](docs/optimizations/audio_es8311.md) |
 | **Board Hardware Guides** | [`docs/hardware/display.md`](docs/hardware/display.md), [`controls.md`](docs/hardware/controls.md), [`audio.md`](docs/hardware/audio.md), [`power.md`](docs/hardware/power.md), [`espressif.md`](docs/hardware/espressif.md), [`lessons.md`](docs/hardware/lessons.md) |
 
-### Component Architecture
+### Component Architecture (`v0.1.0` — 11 Standalone `oe_*` Libraries)
 ```text
 ws-optimi/
 ├── components/
-│   ├── oe_i2c_bus/   # Shared I2C_NUM_0 (400kHz) + mutex, AXP2101 PMIC, -1.75C/-1.75 auto-detect, PCF85063 RTC, BOOT/PWR buttons
-│   ├── oe_co5300/    # 80 MHz QSPI CO5300 driver, 2x32KB ping-pong SRAM DMA, 16-band circular chord push, zero-copy swipe/slide
-│   ├── oe_cst9217/   # IRQ-gated CST9217 touch (0us idle), 0xAB handshake, velocity ring, ESD reset recovery
-│   ├── oe_gfx/       # PSRAM dirty-rect engine (transitive merge), annular-chord AA primitives, 4-bit fonts, rolling digits
-│   ├── oe_es8311/    # Direct I2S_NUM_0 (MCLK=GPIO16/42) + 22-reg ES8311 DAC + pop-free NS4150B PA state machine
-│   └── oe_wifi/      # Hardened WPA2-PSK (no-PMF) STA, SNTP->RTC, 6h sleep, CAS-guarded scan/roam, exponential backoff
-├── main/             # Baseline 60 FPS hardware benchmark & verification app + serial telemetry
-├── tests/            # Host C++ regression test suite (verifies all state-machine invariants without hardware)
-├── tools/            # Font generator (4-bit nibble-packed AA) & USB-Serial RLE screencap client
-└── docs/             # State machine audit, optimization deep-dives, and hardware manuals
+│   ├── oe_i2c_bus/     # Shared I2C_NUM_0 (400kHz) + mutex, AXP2101 PMIC, -1.75C/-1.75 auto-detect, PCF85063 RTC, BOOT/PWR buttons
+│   ├── oe_co5300/      # 80 MHz QSPI CO5300 IRAM DMA, circle/rect streaming (zero-PSRAM), zero-copy swipe/vslide, 0x39 IDMON AOD
+│   ├── oe_cst9217/     # IRQ-wake CST9217 touch (<15us wake, 0us idle), 0xAB handshake, velocity ring, 5-NACK ESD reset recovery
+│   ├── oe_qmi8658/     # Atomic 12-byte 6-axis IMU burst (<350us), verified -1.75C axis map, <15uA standby gating
+│   ├── oe_power/       # Kconfig + runtime Performance/Balanced/Saver FSM, 240<->80MHz esp_pm DFS, CO5300 AOD, USB-safe Light Sleep
+│   ├── oe_gfx/         # PIE 128-bit SIMD spans, IRAM zero-sqrtf AA primitives, transitive dirty-rect merger, 8 bundled 4-bit AA fonts
+│   ├── oe_ui/          # 15-widget retained-mode UI (27.2 KB Flash, 0 B DRAM), QWERTY keyboard, Flex layout, 4x4 Bayer dithering
+│   ├── oe_lvgl_compat/ # Zero-refactor #include "lvgl.h" shim + 4 Kconfig opt-in extensions (CSS styles, Grid, Multi-CB, Canvas/BMP/SVG)
+│   ├── oe_shader/      # IRAM zero-PSRAM stripe-streamed 466x466 fragment shader engine + fixed-point LUTs + IQ cosine palettes
+│   ├── oe_es8311/      # Direct I2S_NUM_0 (MCLK=GPIO16/42) + ES8311 DAC + pop-free PA FSM + Core 0 real-time audio synth stream
+│   └── oe_wifi/        # Hardened WPA2-PSK (no-PMF) STA, SNTP->RTC, 6h sleep, CAS-guarded scan/roam, exponential backoff
+├── main/               # 17-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, & automated serial benchmark ('b')
+├── tests/              # 36-test C++20 host regression suite (T01..T36) + algorithmic micro-benchmarks
+├── tools/              # Font generator (4-bit AA), dark-mode benchmark chart generator, & serial screencap client
+└── docs/               # Benchmark report, roadmap, state machine audit, porting guides, and hardware manuals
 ```
 
 ---

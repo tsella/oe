@@ -46,4 +46,4 @@ oe_shader_render_stream(&MY_SHADER, &uniforms, chrome_overlay_fb);
 2. **Demo 14 — `SHADER: METABALLS`** ([demo_shader_metaballs.cpp](../main/demos/demo_shader_metaballs.cpp)): 5 liquid SDF blobs (`g_oe_sh_inv_r2[]`, zero division) with iridescent oil-slick, lava lamp, liquid mercury, and Bayer blob palettes — pulled by IMU gravity & finger attraction.
 3. **Demo 15 — `SHADER: VORONOI`** ([demo_shader_voronoi.cpp](../main/demos/demo_shader_voronoi.cpp)): 6-site animated Voronoi/Worley cellular distance field (`d2 - d1`) — ocean caustics, bio-forcefield, stained glass, and Bayer cells.
 
-Verified by host tests **`T27`–`T28`** (`./tests/run_tests.sh`) and live 15-demo ESP32-S3 silicon benchmark (`0` slow frames).
+Verified by host tests **`T27`–`T28`** (`./tests/run_tests.sh`), IRAM-pinned (`782 B` IRAM `shader_fill_band`), and live **17-demo** ESP32-S3 silicon benchmark (`11.09–12.16 ms`, `0` slow frames).

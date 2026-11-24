@@ -1,6 +1,6 @@
 # Direct I²S + ES8311 Audio Driver & Hardened Voice Pack
 
-**Files**: [`main/hal_board.h`](../../main/hal_board.h), [`main/hal_board.cpp`](../../main/hal_board.cpp), [`main/hebrew_clock.cpp`](../../main/hebrew_clock.cpp)
+**Files**: [`components/oe_es8311/include/oe_es8311.h`](../../components/oe_es8311/include/oe_es8311.h), [`components/oe_es8311/src/oe_es8311.cpp`](../../components/oe_es8311/src/oe_es8311.cpp)
 
 To eliminate Waveshare BSP and `esp_codec_dev` dependencies without sacrificing Hebrew spoken time or the vintage mechanical clock chime, audio playback was rewritten directly on ESP-IDF's `driver/i2s_std.h` and `driver/i2c_master.h`.
 

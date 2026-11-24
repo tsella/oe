@@ -1,6 +1,6 @@
 # CO5300 QSPI Display Driver Optimizations
 
-**Files**: [`main/co5300_drv.h`](../../main/co5300_drv.h), [`main/co5300_drv.cpp`](../../main/co5300_drv.cpp)
+**Files**: [`components/oe_co5300/include/oe_co5300.h`](../../components/oe_co5300/include/oe_co5300.h), [`components/oe_co5300/src/oe_co5300.cpp`](../../components/oe_co5300/src/oe_co5300.cpp)
 
 The Waveshare ESP-IDF BSP drove the Chipone **CO5300** (`466 × 466` round AMOLED) at **40 MHz** through `esp_lcd` + `esp_lvgl_port`, requiring ~22 ms just to transfer a full frame—making 60 FPS full-screen transitions physically impossible. Replacing the entire stack with a direct `driver/spi_master.h` driver cut full-screen updates down to **10.35 ms** (96+ FPS wire capability).
 
