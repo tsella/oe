@@ -2,10 +2,10 @@
 #include <math.h>
 #include <stdio.h>
 
-int16_t g_demo_cx0[WS_DISP_H];
-int16_t g_demo_cx1[WS_DISP_H];
+int16_t g_demo_cx0[OE_DISP_H];
+int16_t g_demo_cx1[OE_DISP_H];
 
-const ws_demo_t * const g_demos[WS_DEMO_COUNT] = {
+const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
     &g_demo_bayer_globe,
     &g_demo_matrix_rain,
     &g_demo_voyager,
@@ -23,7 +23,7 @@ const ws_demo_t * const g_demos[WS_DEMO_COUNT] = {
 void demo_helpers_init(void) {
     const float R  = 233.0f;
     const float R2 = R * R;
-    for (int y = 0; y < WS_DISP_H; y++) {
+    for (int y = 0; y < OE_DISP_H; y++) {
         float dy = (float)y - 232.5f;
         float rem = R2 - dy * dy;
         if (rem <= 0.0f) {
@@ -34,32 +34,32 @@ void demo_helpers_init(void) {
             int x0 = (int)floorf(232.5f - hw);
             int x1 = (int)ceilf(232.5f + hw);
             if (x0 < 0) x0 = 0;
-            if (x1 >= WS_DISP_W) x1 = WS_DISP_W - 1;
+            if (x1 >= OE_DISP_W) x1 = OE_DISP_W - 1;
             g_demo_cx0[y] = (int16_t)x0;
             g_demo_cx1[y] = (int16_t)x1;
         }
     }
 }
 
-void demo_draw_chrome(ws_gfx_surface_t *s, const ws_demo_t *d, int idx, int count,
+void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
                       const char *badge_override) {
     if (!s || !d) return;
     // Top title centered inside the upper circular chord (y = 26..52)
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 24, d->title, ws_rgb_hex(0xE2E8F0));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 24, d->title, oe_rgb_hex(0xE2E8F0));
     const char *sub = (badge_override && badge_override[0]) ? badge_override : d->hint;
     if (sub && sub[0]) {
-        ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 44, sub, ws_rgb_hex(0x64748B));
+        oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, sub, oe_rgb_hex(0x64748B));
     }
 
     // Bottom compact carousel navigation pill: <  o o * o o o o o  >
     const int cy = 434;
-    ws_gfx_draw_text_centered(s, &ws_font_ui_20, 146, cy - 11, "<", ws_rgb_hex(0x94A3B8));
-    ws_gfx_draw_text_centered(s, &ws_font_ui_20, 320, cy - 11, ">", ws_rgb_hex(0x94A3B8));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_20, 146, cy - 11, "<", oe_rgb_hex(0x94A3B8));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_20, 320, cy - 11, ">", oe_rgb_hex(0x94A3B8));
 
     const int spacing = (count > 9) ? 10 : 14;
     int start_x = 233 - ((count - 1) * spacing) / 2;
-    uint16_t active_be   = ws_rgb565_be(56, 189, 248);
-    uint16_t inactive_be = ws_rgb565_be(51, 65, 85);
+    uint16_t active_be   = oe_rgb565_be(56, 189, 248);
+    uint16_t inactive_be = oe_rgb565_be(51, 65, 85);
     for (int i = 0; i < count; i++) {
         int dx = start_x + i * spacing;
         demo_disc_be(s->px, dx, cy, (i == idx) ? 4 : 2, (i == idx) ? active_be : inactive_be);

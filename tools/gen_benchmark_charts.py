@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 Generate publication-grade dark-mode performance benchmark charts comparing
-Stock Waveshare BSP + LVGL v8.4 against ws-optimi bare-metal drivers + ws_ui.
+Stock Waveshare BSP + LVGL v8.4 against ws-optimi bare-metal drivers + oe_ui.
 All numbers are grounded in real ESP32-S3-Touch-AMOLED-1.75C measurements,
-ESP-IDF ELF linker maps (ws_optimi.map), and tests/bench_micro.cpp.
+ESP-IDF ELF linker maps (oe_optimi.map), and tests/bench_micro.cpp.
 """
 
 import os
@@ -81,7 +81,7 @@ def chart_01_frame_latency():
 
     fig, ax = plt.subplots(figsize=(11.5, 6.4), dpi=180)
     b1 = ax.barh(y + h / 2, stock_ms, h, color=STOCK, alpha=0.88, label="Stock Waveshare BSP + LVGL v8.4 (40 MHz QSPI)")
-    b2 = ax.barh(y - h / 2, opt_ms,   h, color=OPT,   alpha=0.95, label="ws-optimi Bare-Metal + ws_ui (80 MHz QSPI + Ping-Pong DMA)")
+    b2 = ax.barh(y - h / 2, opt_ms,   h, color=OPT,   alpha=0.95, label="ws-optimi Bare-Metal + oe_ui (80 MHz QSPI + Ping-Pong DMA)")
 
     # 60 FPS (16 ms) & 30 FPS (33.3 ms) reference lines
     ax.axvline(16.0, color=BUDGET, linestyle="--", linewidth=1.8, zorder=5)
@@ -185,7 +185,7 @@ def chart_03_bus_and_touch():
     x = np.arange(len(cats))
     w = 0.34
     ax1.bar(x - w / 2, stock_tp, w, color=STOCK, alpha=0.88, label="Stock esp_lcd_touch_cst9217")
-    ax1.bar(x + w / 2, opt_tp,   w, color=OPT2,  alpha=0.95, label="ws_cst9217 (IRQ-Gated)")
+    ax1.bar(x + w / 2, opt_tp,   w, color=OPT2,  alpha=0.95, label="oe_cst9217 (IRQ-Gated)")
 
     ax1.text(x[0] - w / 2, stock_tp[0] + 0.12, "3.20 ms\n(continuous)", ha="center", fontsize=8.5, color="#FCA5A5")
     ax1.text(x[1] - w / 2, stock_tp[1] + 0.12, "3.50 ms\n(2.2–5.0 ms)", ha="center", fontsize=8.5, color="#FCA5A5")
@@ -202,9 +202,9 @@ def chart_03_bus_and_touch():
     # Panel B: Display Full-Screen QSPI Wire Time
     modes = [
         "Stock BSP\n40 MHz Square\n(217,156 px)",
-        "ws_co5300\n80 MHz Square\n(217,156 px)",
-        "ws_co5300\n80 MHz 16-Band\nCircle (182,668 px)",
-        "ws_co5300\nZero-Copy 2-Screen\nSwipe (182,668 px)",
+        "oe_co5300\n80 MHz Square\n(217,156 px)",
+        "oe_co5300\n80 MHz 16-Band\nCircle (182,668 px)",
+        "oe_co5300\nZero-Copy 2-Screen\nSwipe (182,668 px)",
     ]
     vals = [24.00, 11.87, 10.35, 10.35]
     cols = [STOCK, OPT, OPT2, ACCENT]
@@ -234,16 +234,16 @@ def chart_04_memory_footprint():
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.0, 5.2), dpi=180)
 
     # Panel A: Stock Stack vs ws-optimi Total SDK Stack (KB Flash)
-    stacks = ["Stock BSP + LVGL v8.4\n+ esp_lvgl_port\n+ esp_codec_dev", "ws-optimi Full SDK\n(7 Drivers + ws_ui\n+ 5 AA Fonts)"]
-    # Exact ws-optimi archive sum from ws_optimi.map:
-    # ws_ui 16.59 + ws_gfx(code 10.78 + fonts 26.76) + ws_wifi 4.99 + ws_co5300 3.30 + ws_es8311 2.87 + ws_i2c_bus 2.49 + ws_cst9217 2.44 = 70.21 KB
+    stacks = ["Stock BSP + LVGL v8.4\n+ esp_lvgl_port\n+ esp_codec_dev", "ws-optimi Full SDK\n(7 Drivers + oe_ui\n+ 5 AA Fonts)"]
+    # Exact ws-optimi archive sum from oe_optimi.map:
+    # oe_ui 16.59 + oe_gfx(code 10.78 + fonts 26.76) + oe_wifi 4.99 + oe_co5300 3.30 + oe_es8311 2.87 + oe_i2c_bus 2.49 + oe_cst9217 2.44 = 70.21 KB
     ui_kb     = [380.0, 16.59]
     gfx_kb    = [ 45.0, 37.54]
-    drv_kb    = [ 70.0, 16.08]  # BSP + esp_lcd + codec_dev (~70 KB) vs ws_co5300+cst9217+es8311+i2c+wifi (16.08 KB)
+    drv_kb    = [ 70.0, 16.08]  # BSP + esp_lcd + codec_dev (~70 KB) vs oe_co5300+cst9217+es8311+i2c+wifi (16.08 KB)
 
     x = np.arange(len(stacks))
     w = 0.44
-    ax1.bar(x, ui_kb,  w, color=ACCENT, label="UI Framework (LVGL ~380 KB vs ws_ui 16.6 KB)")
+    ax1.bar(x, ui_kb,  w, color=ACCENT, label="UI Framework (LVGL ~380 KB vs oe_ui 16.6 KB)")
     ax1.bar(x, gfx_kb, w, bottom=ui_kb, color=OPT, label="2D Renderer + 5 Fonts")
     ax1.bar(x, drv_kb, w, bottom=np.array(ui_kb) + np.array(gfx_kb), color=OPT2, label="Display / Touch / Audio / PMIC / Wi-Fi Drivers")
 
@@ -259,13 +259,13 @@ def chart_04_memory_footprint():
 
     # Panel B: Exact ws-optimi Per-Component Linker Map Breakdown (bytes -> KB)
     comps = [
-        "libws_gfx.a\n(2D + 5 Fonts)",
-        "libws_ui.a\n(12 Widgets+FSM)",
-        "libws_wifi.a\n(8-State FSM)",
-        "libws_co5300.a\n(80MHz QSPI)",
-        "libws_es8311.a\n(I2S+PA+Synth)",
-        "libws_i2c_bus.a\n(PMIC+RTC)",
-        "libws_cst9217.a\n(IRQ Touch)",
+        "liboe_gfx.a\n(2D + 5 Fonts)",
+        "liboe_ui.a\n(12 Widgets+FSM)",
+        "liboe_wifi.a\n(8-State FSM)",
+        "liboe_co5300.a\n(80MHz QSPI)",
+        "liboe_es8311.a\n(I2S+PA+Synth)",
+        "liboe_i2c_bus.a\n(PMIC+RTC)",
+        "liboe_cst9217.a\n(IRQ Touch)",
     ]
     kb = [37.54, 16.59, 4.99, 3.30, 2.87, 2.49, 2.44]
     dram_b = [0, 0, 972, 280, 44, 42, 191]
@@ -279,7 +279,7 @@ def chart_04_memory_footprint():
     ax2.set_yticklabels(comps, fontsize=8.6)
     ax2.invert_yaxis()
     ax2.set_xlim(0, 54)
-    style_ax(ax2, title="B. Exact ws-optimi Archive Sizes (ws_optimi.map)", xlabel="Flash Footprint (KB)")
+    style_ax(ax2, title="B. Exact ws-optimi Archive Sizes (oe_optimi.map)", xlabel="Flash Footprint (KB)")
     ax2.yaxis.grid(False)
 
     plt.tight_layout()

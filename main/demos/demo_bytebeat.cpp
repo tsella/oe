@@ -4,7 +4,7 @@
 // - Clears & pushes ONLY the 340x208 phosphor scope viewport (x=62..401, y=96..303 -> 3.9 ms QSPI!)
 
 #include "demo_registry.h"
-#include "ws_es8311.h"
+#include "oe_es8311.h"
 
 #include <atomic>
 #include <stdio.h>
@@ -73,7 +73,7 @@ static size_t bytebeat_audio_cb(int16_t *out_mono, size_t max_samples, void *ctx
 
 static void bytebeat_audio_task(void *arg) {
     (void)arg;
-    ws_es8311_stream_run(bytebeat_audio_cb, NULL, 70);
+    oe_es8311_stream_run(bytebeat_audio_cb, NULL, 70);
     s_task_running.store(false, std::memory_order_release);
     vTaskDelete(NULL);
 }
@@ -85,7 +85,7 @@ static void toggle_audio(void) {
     } else if (!s_task_running.load(std::memory_order_acquire)) {
         s_audio_on.store(true, std::memory_order_release);
         s_task_running.store(true, std::memory_order_release);
-        if (xTaskCreatePinnedToCore(bytebeat_audio_task, "ws_bytebeat", 4096, NULL, 4, NULL, 0) != pdPASS) {
+        if (xTaskCreatePinnedToCore(bytebeat_audio_task, "oe_bytebeat", 4096, NULL, 4, NULL, 0) != pdPASS) {
             s_audio_on.store(false, std::memory_order_release);
             s_task_running.store(false, std::memory_order_release);
         }
@@ -93,27 +93,27 @@ static void toggle_audio(void) {
     s_ui_dirty = true;
 }
 
-static void draw_bytebeat_pills(ws_gfx_surface_t *s) {
+static void draw_bytebeat_pills(oe_gfx_surface_t *s) {
     int f       = s_formula.load(std::memory_order_relaxed);
     uint32_t rq = s_rate_q8.load(std::memory_order_relaxed);
     uint8_t mod = s_mod_shift.load(std::memory_order_relaxed);
     bool aud_on = s_audio_on.load(std::memory_order_acquire);
 
-    ws_gfx_fill_rect(s, 70, 310, 326, 24, ws_rgb(0, 0, 0));
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 314, k_formula_code[f], ws_rgb_hex(0x94A3B8));
+    oe_gfx_fill_rect(s, 70, 310, 326, 24, oe_rgb(0, 0, 0));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 314, k_formula_code[f], oe_rgb_hex(0x94A3B8));
 
-    ws_gfx_fill_rounded_rect_aa(s, 96, 344, 130, 40, 16, ws_rgb_hex(0x0F172A), ws_rgb_hex(0x38BDF8), true);
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 161, 357, k_formula_names[f], ws_rgb_hex(0x38BDF8));
+    oe_gfx_fill_rounded_rect_aa(s, 96, 344, 130, 40, 16, oe_rgb_hex(0x0F172A), oe_rgb_hex(0x38BDF8), true);
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 161, 357, k_formula_names[f], oe_rgb_hex(0x38BDF8));
 
-    ws_rgb_t spk_bg = aud_on ? ws_rgb_hex(0x059669) : ws_rgb_hex(0x1E293B);
-    ws_rgb_t spk_fg = aud_on ? ws_rgb(0, 0, 0) : ws_rgb_hex(0xE2E8F0);
-    ws_gfx_fill_rounded_rect_aa(s, 240, 344, 130, 40, 16, spk_bg, ws_rgb_hex(0x34D399), true);
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 305, 357, aud_on ? "SPEAKER: ON" : "SPEAKER: OFF", spk_fg);
+    oe_rgb_t spk_bg = aud_on ? oe_rgb_hex(0x059669) : oe_rgb_hex(0x1E293B);
+    oe_rgb_t spk_fg = aud_on ? oe_rgb(0, 0, 0) : oe_rgb_hex(0xE2E8F0);
+    oe_gfx_fill_rounded_rect_aa(s, 240, 344, 130, 40, 16, spk_bg, oe_rgb_hex(0x34D399), true);
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 305, 357, aud_on ? "SPEAKER: ON" : "SPEAKER: OFF", spk_fg);
 
-    ws_gfx_fill_rect(s, 86, 40, 294, 22, ws_rgb(0, 0, 0));
+    oe_gfx_fill_rect(s, 86, 40, 294, 22, oe_rgb(0, 0, 0));
     char badge[36];
     snprintf(badge, sizeof(badge), "RATE %.2fx  MOD %u  |  BOOT=AUDIO", (float)rq / 256.0f, (unsigned)mod);
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 44, badge, ws_rgb_hex(0x64748B));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, badge, oe_rgb_hex(0x64748B));
     s_ui_dirty = false;
 }
 
@@ -121,7 +121,7 @@ static void bytebeat_init(void) {
     memset(s_scope_ring, 128, sizeof(s_scope_ring));
 }
 
-static void bytebeat_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void bytebeat_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     s_audio_on.store(false, std::memory_order_release);
     s_rate_q8.store(256, std::memory_order_relaxed);
     s_mod_shift.store(0, std::memory_order_relaxed);
@@ -129,7 +129,7 @@ static void bytebeat_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     demo_clear_circle_black(s);
     demo_draw_chrome(s, &g_demo_bytebeat, sys->demo_index, sys->demo_count, NULL);
     draw_bytebeat_pills(s);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
 }
 
 static void bytebeat_on_exit(void) {
@@ -140,7 +140,7 @@ static void bytebeat_on_boot(void) {
     toggle_audio();
 }
 
-static bool bytebeat_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool bytebeat_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                           bool touch_for_demo, const demo_sys_ctx_t *sys) {
     if (touch_for_demo) {
         if (tp->just_released && abs(tp->x - tp->start_x) < 12 && abs(tp->y - tp->start_y) < 12) {
@@ -185,10 +185,10 @@ static bool bytebeat_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     // Clear ONLY the 342x208 phosphor scope box (~0.9 ms PSRAM memset!)
     uint16_t *fb = s->px;
     for (int y = SC_Y0; y < SC_Y0 + SC_H; y++) {
-        memset(&fb[y * WS_DISP_W + SC_X0], 0, SC_W * sizeof(uint16_t));
+        memset(&fb[y * OE_DISP_W + SC_X0], 0, SC_W * sizeof(uint16_t));
     }
 
-    uint16_t grid_be = ws_rgb565_be(12, 46, 36);
+    uint16_t grid_be = oe_rgb565_be(12, 46, 36);
     demo_hline_be(fb, SC_X0, SC_X0 + SC_W - 1, SC_CY, grid_be);
     demo_hline_be(fb, SC_X0 + 16, SC_X0 + SC_W - 17, SC_CY - 60, grid_be);
     demo_hline_be(fb, SC_X0 + 16, SC_X0 + SC_W - 17, SC_CY + 60, grid_be);
@@ -197,7 +197,7 @@ static bool bytebeat_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     // Lissajous X-Y phase cloud
-    uint16_t liss_be = ws_rgb565_be(16, 118, 92);
+    uint16_t liss_be = oe_rgb565_be(16, 118, 92);
     for (int i = 0; i < SCOPE_SAMPLES; i += 2) {
         int idx0 = (s_scope_wr + i) & (SCOPE_SAMPLES - 1);
         int idx1 = (idx0 - 16) & (SCOPE_SAMPLES - 1);
@@ -208,8 +208,8 @@ static bool bytebeat_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     // Dual-layer phosphor trace
-    uint16_t glow_be = aud_on ? ws_rgb565_be(52, 211, 153) : ws_rgb565_be(56, 189, 248);
-    uint16_t core_be = ws_rgb565_be(224, 255, 244);
+    uint16_t glow_be = aud_on ? oe_rgb565_be(52, 211, 153) : oe_rgb565_be(56, 189, 248);
+    uint16_t core_be = oe_rgb565_be(224, 255, 244);
 
     int prev_x = SC_X0 + 2;
     int prev_y = SC_CY - (((int)s_scope_ring[s_scope_wr] - 128) * 82) / 128;
@@ -223,11 +223,11 @@ static bool bytebeat_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
         prev_y = sy;
     }
 
-    ws_gfx_mark_dirty(s, SC_X0, SC_Y0, SC_X0 + SC_W - 1, SC_Y0 + SC_H - 1);
+    oe_gfx_mark_dirty(s, SC_X0, SC_Y0, SC_X0 + SC_W - 1, SC_Y0 + SC_H - 1);
     return true;
 }
 
-const ws_demo_t g_demo_bytebeat = {
+const oe_demo_t g_demo_bytebeat = {
     .id              = "bytebeat-phosphor-scope",
     .title           = "BYTEBEAT SCOPE",
     .family          = "08 AV + 21/22 Synths",

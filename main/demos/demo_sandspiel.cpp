@@ -94,41 +94,41 @@ static void sand_init(void) {
     if (!s_st) return;
     done = true;
 
-    s_col_sand[0]  = ws_rgb565_be(246, 211, 122); s_col_sand[1]  = ws_rgb565_be(234, 190, 98);
-    s_col_sand[2]  = ws_rgb565_be(252, 224, 148); s_col_sand[3]  = ws_rgb565_be(222, 174, 86);
-    s_col_water[0] = ws_rgb565_be(56, 189, 248);  s_col_water[1] = ws_rgb565_be(34, 155, 232);
-    s_col_water[2] = ws_rgb565_be(96, 208, 255);  s_col_water[3] = ws_rgb565_be(14, 138, 218);
-    s_col_fire[0]  = ws_rgb565_be(255, 240, 120); s_col_fire[1]  = ws_rgb565_be(251, 146, 60);
-    s_col_fire[2]  = ws_rgb565_be(239, 68, 68);   s_col_fire[3]  = ws_rgb565_be(185, 28, 28);
-    s_col_stone[0] = ws_rgb565_be(100, 116, 139); s_col_stone[1] = ws_rgb565_be(82, 96, 118);
-    s_col_stone[2] = ws_rgb565_be(120, 136, 158); s_col_stone[3] = ws_rgb565_be(71, 85, 105);
-    s_col_plant[0] = ws_rgb565_be(52, 211, 153);  s_col_plant[1] = ws_rgb565_be(34, 197, 94);
-    s_col_plant[2] = ws_rgb565_be(74, 222, 128);  s_col_plant[3] = ws_rgb565_be(22, 163, 74);
+    s_col_sand[0]  = oe_rgb565_be(246, 211, 122); s_col_sand[1]  = oe_rgb565_be(234, 190, 98);
+    s_col_sand[2]  = oe_rgb565_be(252, 224, 148); s_col_sand[3]  = oe_rgb565_be(222, 174, 86);
+    s_col_water[0] = oe_rgb565_be(56, 189, 248);  s_col_water[1] = oe_rgb565_be(34, 155, 232);
+    s_col_water[2] = oe_rgb565_be(96, 208, 255);  s_col_water[3] = oe_rgb565_be(14, 138, 218);
+    s_col_fire[0]  = oe_rgb565_be(255, 240, 120); s_col_fire[1]  = oe_rgb565_be(251, 146, 60);
+    s_col_fire[2]  = oe_rgb565_be(239, 68, 68);   s_col_fire[3]  = oe_rgb565_be(185, 28, 28);
+    s_col_stone[0] = oe_rgb565_be(100, 116, 139); s_col_stone[1] = oe_rgb565_be(82, 96, 118);
+    s_col_stone[2] = oe_rgb565_be(120, 136, 158); s_col_stone[3] = oe_rgb565_be(71, 85, 105);
+    s_col_plant[0] = oe_rgb565_be(52, 211, 153);  s_col_plant[1] = oe_rgb565_be(34, 197, 94);
+    s_col_plant[2] = oe_rgb565_be(74, 222, 128);  s_col_plant[3] = oe_rgb565_be(22, 163, 74);
 
     sand_reset_bowl();
 }
 
-static void draw_palette_bar(ws_gfx_surface_t *s) {
-    ws_gfx_fill_rect(s, 96, 366, 274, 36, ws_rgb(0, 0, 0));
+static void draw_palette_bar(oe_gfx_surface_t *s) {
+    oe_gfx_fill_rect(s, 96, 366, 274, 36, oe_rgb(0, 0, 0));
     static const uint16_t k_pill_cols[5] = {
-        ws_rgb565_be(246, 211, 122), ws_rgb565_be(56, 189, 248), ws_rgb565_be(251, 146, 60),
-        ws_rgb565_be(148, 163, 184), ws_rgb565_be(52, 211, 153),
+        oe_rgb565_be(246, 211, 122), oe_rgb565_be(56, 189, 248), oe_rgb565_be(251, 146, 60),
+        oe_rgb565_be(148, 163, 184), oe_rgb565_be(52, 211, 153),
     };
-    uint16_t sel_ring = ws_rgb565_be(255, 255, 255);
+    uint16_t sel_ring = oe_rgb565_be(255, 255, 255);
     for (int i = 0; i < 5; i++) {
         int cx = 123 + i * 55, cy = 384;
         bool active = (s_brush == EL_SAND + i);
         if (active) demo_disc_be(s->px, cx, cy, 15, sel_ring);
         demo_disc_be(s->px, cx, cy, active ? 12 : 10, k_pill_cols[i]);
     }
-    ws_gfx_fill_rect(s, 96, 40, 274, 22, ws_rgb(0, 0, 0));
+    oe_gfx_fill_rect(s, 96, 40, 274, 22, oe_rgb(0, 0, 0));
     char badge[32];
     snprintf(badge, sizeof(badge), "POURING: %s  (BOOT=CLEAR)", k_el_names[s_brush - EL_SAND]);
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 44, badge, ws_rgb_hex(0x64748B));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, badge, oe_rgb_hex(0x64748B));
     s_ui_dirty = false;
 }
 
-static void sand_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void sand_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     sand_init();
     demo_clear_circle_black(s);
     memset(s_prev_col, 0, sizeof(s_prev_col));
@@ -136,7 +136,7 @@ static void sand_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     snprintf(badge, sizeof(badge), "POURING: %s  (BOOT=CLEAR)", k_el_names[s_brush - EL_SAND]);
     demo_draw_chrome(s, &g_demo_sandspiel, sys->demo_index, sys->demo_count, badge);
     draw_palette_bar(s);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
 }
 
 static void sand_on_boot(void) {
@@ -149,7 +149,7 @@ static inline void swap_cells(int x0, int y0, int x1, int y1, uint8_t sid) {
     s_updated[y1][x1] = sid;
 }
 
-static bool sand_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool sand_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                       bool touch_for_demo, const demo_sys_ctx_t *sys) {
     (void)sys;
     if (s_reset_req) {
@@ -244,10 +244,10 @@ static bool sand_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
     for (int gy = 18; gy <= 88; gy++) {
         int py = OFF_PX + gy * CELL_PX;
-        uint16_t *r0 = &fb[(py + 0) * WS_DISP_W + OFF_PX];
-        uint16_t *r1 = &fb[(py + 1) * WS_DISP_W + OFF_PX];
-        uint16_t *r2 = &fb[(py + 2) * WS_DISP_W + OFF_PX];
-        uint16_t *r3 = &fb[(py + 3) * WS_DISP_W + OFF_PX];
+        uint16_t *r0 = &fb[(py + 0) * OE_DISP_W + OFF_PX];
+        uint16_t *r1 = &fb[(py + 1) * OE_DISP_W + OFF_PX];
+        uint16_t *r2 = &fb[(py + 2) * OE_DISP_W + OFF_PX];
+        uint16_t *r3 = &fb[(py + 3) * OE_DISP_W + OFF_PX];
 
         for (int gx = 6; gx < GRID_N - 6; gx++) {
             uint8_t el = s_grid[gy][gx];
@@ -281,16 +281,16 @@ static bool sand_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     if (max_gx >= min_gx && max_gy >= min_gy) {
-        ws_gfx_mark_dirty(s,
+        oe_gfx_mark_dirty(s,
                           OFF_PX + min_gx * CELL_PX,
                           OFF_PX + min_gy * CELL_PX,
                           OFF_PX + (max_gx + 1) * CELL_PX - 1,
                           OFF_PX + (max_gy + 1) * CELL_PX - 1);
     }
-    return ws_gfx_is_dirty(s);
+    return oe_gfx_is_dirty(s);
 }
 
-const ws_demo_t g_demo_sandspiel = {
+const oe_demo_t g_demo_sandspiel = {
     .id              = "sandspiel-falling-sand",
     .title           = "SANDSPIEL",
     .family          = "23 Games & Sandboxes",

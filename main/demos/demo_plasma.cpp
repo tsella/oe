@@ -1,10 +1,10 @@
 // Demo 10: Full-Screen 466x466 Round AMOLED Plasma Shader (Zero-PSRAM Stripe-Streamed DMA!)
-// Uses ws_co5300_push_circle_stream() to synthesize crisp 2x2 plasma directly into the
+// Uses oe_co5300_push_circle_stream() to synthesize crisp 2x2 plasma directly into the
 // 2x32 KB Internal SRAM ping-pong DMA buffers while the previous band transmits over
 // 80 MHz QSPI! Zero PSRAM framebuffer writes, 100% CPU+DMA overlap => ~10.6 ms/frame!
 
 #include "demo_registry.h"
-#include "ws_co5300.h"
+#include "oe_co5300.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -59,7 +59,7 @@ static void plasma_init(void) {
         float r0 = 0.5f + 0.5f * sinf(a + 0.0f);
         float g0 = 0.5f + 0.5f * sinf(a + 2.094f);
         float b0 = 0.5f + 0.5f * sinf(a + 4.188f);
-        s_pal[0][i] = ws_rgb565_be((uint8_t)(r0 * 255.0f),
+        s_pal[0][i] = oe_rgb565_be((uint8_t)(r0 * 255.0f),
                                    (uint8_t)(g0 * 235.0f),
                                    (uint8_t)(b0 * 255.0f));
 
@@ -68,11 +68,11 @@ static void plasma_init(void) {
         uint8_t r1 = (uint8_t)fminf(255.0f, t * 420.0f);
         uint8_t g1 = (uint8_t)fminf(255.0f, fmaxf(0.0f, (t - 0.30f) * 380.0f));
         uint8_t b1 = (uint8_t)fminf(255.0f, fmaxf(0.0f, (t - 0.72f) * 820.0f));
-        s_pal[1][i] = ws_rgb565_be(r1, g1, b1);
+        s_pal[1][i] = oe_rgb565_be(r1, g1, b1);
 
         // Palette 2: Electric Teal / Bayer Phosphor
         float m = 0.5f + 0.5f * sinf(a);
-        s_pal[2][i] = ws_rgb565_be((uint8_t)(m * 45.0f),
+        s_pal[2][i] = oe_rgb565_be((uint8_t)(m * 45.0f),
                                    (uint8_t)(m * 255.0f),
                                    (uint8_t)(m * 215.0f));
     }
@@ -142,7 +142,7 @@ static void plasma_fill_band(uint16_t *dst, int x0, int y0, int w, int h, void *
                 int y = py + sy;
                 if (y >= 64 && y <= 416) continue;
                 uint16_t *out_r = dst + (r + sy) * w;
-                const uint16_t *ov = &p->chrome_fb[y * WS_DISP_W + x0];
+                const uint16_t *ov = &p->chrome_fb[y * OE_DISP_W + x0];
                 for (int x = 0; x < w; x++) {
                     if (ov[x] != 0) out_r[x] = ov[x];
                 }
@@ -170,20 +170,20 @@ static void build_plasma_ctx(plasma_ctx_t *p, int8_t *wx_lut) {
     p->chrome_fb   = s_chrome_fb;
 }
 
-static void plasma_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void plasma_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     plasma_init();
     // Pre-render full-screen plasma + chrome snapshot into `s` for zero-copy carousel swipes!
     int8_t wx_lut[PL_GRID];
     plasma_ctx_t p = {};
     build_plasma_ctx(&p, wx_lut);
     p.chrome_fb = NULL;
-    for (int y = 0; y < WS_DISP_H; y += 2) {
-        plasma_fill_band(&s->px[y * WS_DISP_W], 0, y, WS_DISP_W, 2, &p);
+    for (int y = 0; y < OE_DISP_H; y += 2) {
+        plasma_fill_band(&s->px[y * OE_DISP_W], 0, y, OE_DISP_W, 2, &p);
     }
     // Keep clean top/bottom bezel strips of `s` pure black behind chrome for fast streaming overlay?
     // Even better: draw chrome right onto `s` for swipe-in, and we draw chrome mask on a black strip below!
     demo_draw_chrome(s, &g_demo_plasma, sys->demo_index, sys->demo_count, k_pal_names[s_pal_idx]);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
     s_first_frame  = true;
     s_chrome_dirty = true;
 }
@@ -193,7 +193,7 @@ static void plasma_on_boot(void) {
     s_chrome_dirty = true;
 }
 
-static bool plasma_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool plasma_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                         bool touch_for_demo, const demo_sys_ctx_t *sys) {
     if (s_first_frame) {
         // First call is start_transition() offscreen prep: s already holds full-screen plasma snapshot!
@@ -225,8 +225,8 @@ static bool plasma_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
     // Prepare pure-black-keyed chrome strip in top (0..63) & bottom (417..465) of `s` only when palette changes
     if (s_chrome_dirty) {
-        memset(&s->px[0], 0, 64 * WS_DISP_W * sizeof(uint16_t));
-        memset(&s->px[417 * WS_DISP_W], 0, (WS_DISP_H - 417) * WS_DISP_W * sizeof(uint16_t));
+        memset(&s->px[0], 0, 64 * OE_DISP_W * sizeof(uint16_t));
+        memset(&s->px[417 * OE_DISP_W], 0, (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
         demo_draw_chrome(s, &g_demo_plasma, sys->demo_index, sys->demo_count, k_pal_names[s_pal_idx]);
         s_chrome_fb    = s->px;
         s_chrome_dirty = false;
@@ -237,12 +237,12 @@ static bool plasma_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     build_plasma_ctx(&p, wx_lut);
 
     // Zero-PSRAM stripe-streamed full-screen 466x466 QSPI DMA! (~10.5 ms total!)
-    ws_co5300_push_circle_stream(plasma_fill_band, &p);
-    ws_gfx_clear_dirty(s); // Already streamed directly to CO5300!
+    oe_co5300_push_circle_stream(plasma_fill_band, &p);
+    oe_gfx_clear_dirty(s); // Already streamed directly to CO5300!
     return true;
 }
 
-const ws_demo_t g_demo_plasma = {
+const oe_demo_t g_demo_plasma = {
     .id              = "plasma-imu",
     .title           = "PLASMA SHADER",
     .family          = "Demoscene + IMU",

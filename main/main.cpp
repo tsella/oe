@@ -9,21 +9,21 @@
 #include "esp_timer.h"
 #include "hal/usb_serial_jtag_ll.h"
 
-#include "ws_i2c_bus.h"
-#include "ws_co5300.h"
-#include "ws_cst9217.h"
-#include "ws_qmi8658.h"
-#include "ws_gfx.h"
-#include "ws_es8311.h"
-#include "ws_wifi.h"
+#include "oe_i2c_bus.h"
+#include "oe_co5300.h"
+#include "oe_cst9217.h"
+#include "oe_qmi8658.h"
+#include "oe_gfx.h"
+#include "oe_es8311.h"
+#include "oe_wifi.h"
 
 #include "demos/demo_registry.h"
 
-static const char *TAG = "ws_optimi";
+static const char *TAG = "oe_optimi";
 
 // Dual PSRAM framebuffers enable zero-copy 10.35 ms horizontal carousel swipe transitions
-static ws_gfx_surface_t s_fb_cur  = {};
-static ws_gfx_surface_t s_fb_next = {};
+static oe_gfx_surface_t s_fb_cur  = {};
+static oe_gfx_surface_t s_fb_next = {};
 
 static int   s_cur_idx         = 0;
 static bool  s_sliding         = false;
@@ -48,7 +48,7 @@ typedef struct {
 } perf_bucket_t;
 
 static perf_bucket_t s_cur_perf   = {};
-static perf_bucket_t s_bench_perf[WS_DEMO_COUNT] = {};
+static perf_bucket_t s_bench_perf[OE_DEMO_COUNT] = {};
 static perf_bucket_t s_swipe_perf = {};
 
 static inline void perf_record(perf_bucket_t *b, float ms) {
@@ -59,7 +59,7 @@ static inline void perf_record(perf_bucket_t *b, float ms) {
 }
 
 static void start_transition(int target_idx, int dir, const demo_sys_ctx_t *sys) {
-    target_idx = ((target_idx % WS_DEMO_COUNT) + WS_DEMO_COUNT) % WS_DEMO_COUNT;
+    target_idx = ((target_idx % OE_DEMO_COUNT) + OE_DEMO_COUNT) % OE_DEMO_COUNT;
     if (target_idx == s_cur_idx || s_sliding) return;
 
     // Exit current demo cleanly (e.g., guaranteed pop-free ES8311 mute on Demo 8)
@@ -73,7 +73,7 @@ static void start_transition(int target_idx, int dir, const demo_sys_ctx_t *sys)
     if (g_demos[target_idx]->on_enter) {
         g_demos[target_idx]->on_enter(&s_fb_next, &next_sys);
     }
-    ws_touch_sample_t empty_tp = {};
+    oe_touch_sample_t empty_tp = {};
     g_demos[target_idx]->step_and_render(&s_fb_next, &empty_tp, false, &next_sys);
 
     s_slide_target = target_idx;
@@ -99,28 +99,28 @@ extern "C" void app_main(void) {
     ESP_ERROR_CHECK(nvs_err);
 
     // 2. Hardened bare-metal driver bring-up (zero LVGL, zero Arduino_GFX, zero BSP)
-    ws_board_info_t binfo = {};
-    ESP_ERROR_CHECK(ws_i2c_bus_init(&binfo));
-    ESP_ERROR_CHECK(ws_co5300_init(binfo.lcd_rst_gpio, 80));
-    ws_co5300_set_brightness(215);
+    oe_board_info_t binfo = {};
+    ESP_ERROR_CHECK(oe_i2c_bus_init(&binfo));
+    ESP_ERROR_CHECK(oe_co5300_init(binfo.lcd_rst_gpio, 80));
+    oe_co5300_set_brightness(215);
 
-    ws_cst9217_info_t tp_info = {};
-    ESP_ERROR_CHECK(ws_cst9217_init(binfo.tp_rst_gpio, &tp_info));
+    oe_cst9217_info_t tp_info = {};
+    ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));
     bool imu_ok = false;
-    ws_qmi8658_init(&imu_ok);
-    ESP_ERROR_CHECK(ws_es8311_init(72));
+    oe_qmi8658_init(&imu_ok);
+    ESP_ERROR_CHECK(oe_es8311_init(72));
 
-    ws_wifi_init_cfg_t wcfg = {};
-    ESP_ERROR_CHECK(ws_wifi_init(&wcfg));
+    oe_wifi_init_cfg_t wcfg = {};
+    ESP_ERROR_CHECK(oe_wifi_init(&wcfg));
 
     // 3. Allocate dual PSRAM surfaces + initialize all 8 adapted webdev.teknium.io demos
-    if (!ws_gfx_surface_alloc(&s_fb_cur) || !ws_gfx_surface_alloc(&s_fb_next)) {
+    if (!oe_gfx_surface_alloc(&s_fb_cur) || !oe_gfx_surface_alloc(&s_fb_next)) {
         ESP_LOGE(TAG, "Failed to allocate dual PSRAM framebuffers!");
         return;
     }
 
     demo_helpers_init();
-    for (int i = 0; i < WS_DEMO_COUNT; i++) {
+    for (int i = 0; i < OE_DEMO_COUNT; i++) {
         if (g_demos[i]->init) g_demos[i]->init();
     }
 
@@ -128,20 +128,20 @@ extern "C" void app_main(void) {
     sys.now_us     = esp_timer_get_time();
     sys.dt_s       = 0.016f;
     sys.demo_index = 0;
-    sys.demo_count = WS_DEMO_COUNT;
-    ws_pmic_read_status(&sys.pmic);
-    ws_wifi_get_status(&sys.wifi);
-    ws_qmi8658_read(&sys.imu);
+    sys.demo_count = OE_DEMO_COUNT;
+    oe_pmic_read_status(&sys.pmic);
+    oe_wifi_get_status(&sys.wifi);
+    oe_qmi8658_read(&sys.imu);
 
-    // Boot directly onto Demo 9 (ws-ui-kit) or Demo 0? Start on Demo 0 (Bayer Globe)
+    // Boot directly onto Demo 9 (oe-ui-kit) or Demo 0? Start on Demo 0 (Bayer Globe)
     if (g_demos[0]->on_enter) g_demos[0]->on_enter(&s_fb_cur, &sys);
-    ws_touch_sample_t init_tp = {};
+    oe_touch_sample_t init_tp = {};
     g_demos[0]->step_and_render(&s_fb_cur, &init_tp, false, &sys);
     int rects = 0;
-    ws_gfx_flush(&s_fb_cur, &rects);
+    oe_gfx_flush(&s_fb_cur, &rects);
 
     ESP_LOGI(TAG, "ws-optimi Gallery ready: %d demos @ 80 MHz QSPI (IMU=%s, cmds: n/p/0-9/a/c/b)",
-             WS_DEMO_COUNT, sys.imu.present ? "QMI8658" : "none");
+             OE_DEMO_COUNT, sys.imu.present ? "QMI8658" : "none");
 
     int64_t prev_us      = esp_timer_get_time();
     int64_t last_pmic_us = prev_us;
@@ -163,12 +163,12 @@ extern "C" void app_main(void) {
             start_transition(s_cur_idx + 1, +1, &sys);
         } else if (cmd == 'p' || cmd == 'P') {
             start_transition(s_cur_idx - 1, -1, &sys);
-        } else if (cmd >= '0' && cmd <= '9' && (cmd - '0') < WS_DEMO_COUNT) {
+        } else if (cmd >= '0' && cmd <= '9' && (cmd - '0') < OE_DEMO_COUNT) {
             int idx = cmd - '0';
             start_transition(idx, (idx >= s_cur_idx) ? +1 : -1, &sys);
-        } else if ((cmd == 'a' || cmd == 'A') && 10 < WS_DEMO_COUNT) {
+        } else if ((cmd == 'a' || cmd == 'A') && 10 < OE_DEMO_COUNT) {
             start_transition(10, (10 >= s_cur_idx) ? +1 : -1, &sys);
-        } else if ((cmd == 'c' || cmd == 'C') && 11 < WS_DEMO_COUNT) {
+        } else if ((cmd == 'c' || cmd == 'C') && 11 < OE_DEMO_COUNT) {
             start_transition(11, (11 >= s_cur_idx) ? +1 : -1, &sys);
         } else if (cmd == 'b' || cmd == 'B') {
             memset(s_bench_perf, 0, sizeof(s_bench_perf));
@@ -177,14 +177,14 @@ extern "C" void app_main(void) {
             s_bench_stage    = 0;
             s_bench_stage_t0 = f_start;
             if (s_cur_idx != 0) start_transition(0, +1, &sys);
-            ESP_LOGI(TAG, "[BENCH] Starting automated %d-demo 60 FPS sweep...", WS_DEMO_COUNT);
+            ESP_LOGI(TAG, "[BENCH] Starting automated %d-demo 60 FPS sweep...", OE_DEMO_COUNT);
         }
 
         // 2. Physical hardware buttons
-        if (ws_btn_pwr_edge()) {
+        if (oe_btn_pwr_edge()) {
             start_transition(s_cur_idx + 1, +1, &sys);
         }
-        if (ws_btn_boot_edge() && !s_sliding) {
+        if (oe_btn_boot_edge() && !s_sliding) {
             if (g_demos[s_cur_idx]->on_boot_btn) {
                 g_demos[s_cur_idx]->on_boot_btn();
             }
@@ -193,18 +193,18 @@ extern "C" void app_main(void) {
         // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz) + 50 Hz QMI8658 IMU burst read (~340 us)
         if (f_start - last_pmic_us >= 1000000LL) {
             last_pmic_us = f_start;
-            ws_pmic_read_status(&sys.pmic);
-            ws_wifi_poll_power_and_rssi(sys.pmic.usb_plugged || sys.pmic.charging);
-            ws_wifi_get_status(&sys.wifi);
+            oe_pmic_read_status(&sys.pmic);
+            oe_wifi_poll_power_and_rssi(sys.pmic.usb_plugged || sys.pmic.charging);
+            oe_wifi_get_status(&sys.wifi);
         }
         if (f_start - last_imu_us >= 20000LL) {
             last_imu_us = f_start;
-            ws_qmi8658_read(&sys.imu);
+            oe_qmi8658_read(&sys.imu);
         }
 
         // 4. Touch poll (0 I2C traffic when untouched)
-        ws_touch_sample_t tp = {};
-        ws_cst9217_poll(&tp);
+        oe_touch_sample_t tp = {};
+        oe_cst9217_poll(&tp);
 
         if (tp.just_pressed) {
             s_touch_is_nav = (tp.y < 74 || tp.y > 398);
@@ -225,13 +225,13 @@ extern "C" void app_main(void) {
         // 5. Automated benchmark progression (1.5 s per demo)
         if (s_bench_active && !s_sliding && (f_start - s_bench_stage_t0 >= 1500000LL)) {
             s_bench_stage++;
-            if (s_bench_stage < WS_DEMO_COUNT) {
+            if (s_bench_stage < OE_DEMO_COUNT) {
                 s_bench_stage_t0 = f_start;
                 start_transition(s_bench_stage, +1, &sys);
             } else {
                 s_bench_active = false;
-                ESP_LOGI(TAG, "=== [BENCH_SUMMARY] %d-Demo Hardware Benchmark ===", WS_DEMO_COUNT);
-                for (int i = 0; i < WS_DEMO_COUNT; i++) {
+                ESP_LOGI(TAG, "=== [BENCH_SUMMARY] %d-Demo Hardware Benchmark ===", OE_DEMO_COUNT);
+                for (int i = 0; i < OE_DEMO_COUNT; i++) {
                     const perf_bucket_t &b = s_bench_perf[i];
                     float avg = b.frames ? (float)(b.sum_ms / b.frames) : 0.0f;
                     ESP_LOGI(TAG, "  Demo %d %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
@@ -254,23 +254,23 @@ extern "C" void app_main(void) {
             if (t >= 1.0f) {
                 t = 1.0f;
                 // Swap framebuffers (zero memcpy!)
-                ws_gfx_surface_t tmp = s_fb_cur;
+                oe_gfx_surface_t tmp = s_fb_cur;
                 s_fb_cur  = s_fb_next;
                 s_fb_next = tmp;
                 s_cur_idx = s_slide_target;
                 s_sliding = false;
                 s_cur_perf = {};
-                ws_co5300_push_circle_full(s_fb_cur.px);
-                ws_gfx_clear_dirty(&s_fb_cur);
+                oe_co5300_push_circle_full(s_fb_cur.px);
+                oe_gfx_clear_dirty(&s_fb_cur);
                 if (s_bench_active) s_bench_stage_t0 = sw_t0;
             } else {
                 float inv  = 1.0f - t;
                 float ease = 1.0f - inv * inv * inv;
-                int scroll = (int)(ease * (float)WS_DISP_W);
+                int scroll = (int)(ease * (float)OE_DISP_W);
                 if (s_slide_dir > 0) {
-                    ws_co5300_push_circle_swipe(s_fb_cur.px, s_fb_next.px, scroll, WS_DISP_H, NULL);
+                    oe_co5300_push_circle_swipe(s_fb_cur.px, s_fb_next.px, scroll, OE_DISP_H, NULL);
                 } else {
-                    ws_co5300_push_circle_swipe(s_fb_next.px, s_fb_cur.px, WS_DISP_W - scroll, WS_DISP_H, NULL);
+                    oe_co5300_push_circle_swipe(s_fb_next.px, s_fb_cur.px, OE_DISP_W - scroll, OE_DISP_H, NULL);
                 }
             }
             drew = true;
@@ -281,7 +281,7 @@ extern "C" void app_main(void) {
             bool for_demo = !s_touch_is_nav;
             if (g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &tp, for_demo, &sys)) {
                 int r_cnt = 0;
-                ws_gfx_flush(&s_fb_cur, &r_cnt);
+                oe_gfx_flush(&s_fb_cur, &r_cnt);
                 drew = true;
                 float ms = (float)(esp_timer_get_time() - f_start) / 1000.0f;
                 sys.last_frame_ms = ms;

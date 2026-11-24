@@ -1,0 +1,628 @@
+#include "oe_wifi.h"
+#include "oe_i2c_bus.h"
+
+#include <string.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_log.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_sntp.h"
+#include "esp_timer.h"
+
+static const char *TAG = "oe_wifi";
+
+static constexpr uint64_t WIFI_SLEEP_HOLD_AFTER_SYNC_US = 8ULL * 1000000ULL;
+static constexpr uint64_t WIFI_WAKE_INTERVAL_US         = 6ULL * 3600ULL * 1000000ULL;
+static constexpr uint64_t WIFI_WAKE_RETRY_US            = 30ULL * 1000000ULL;
+
+static SemaphoreHandle_t  s_wifi_mutex       = NULL;
+static oe_wifi_fsm_t      s_fsm              = {};
+static esp_timer_handle_t s_backoff_timer    = NULL;
+static esp_timer_handle_t s_sleep_hold_timer = NULL;
+static esp_timer_handle_t s_wakeup_timer     = NULL;
+
+static oe_wifi_cred_t     s_active_cred      = {};
+static oe_wifi_cred_t     s_known[OE_WIFI_MAX_KNOWN_APS] = {};
+static int                s_known_count      = 0;
+
+static bool               s_ext_power        = true;
+static bool               s_ntp_synced       = false;
+static int                s_rssi             = -100;
+static char               s_ip_str[32]       = "Disconnected";
+
+static oe_wifi_event_cb_t s_on_status        = NULL;
+static oe_wifi_scan_cb_t  s_on_scan_done     = NULL;
+static void              *s_user_ctx         = NULL;
+
+static void wifi_manual_scan_task(void *arg);
+static void wifi_roam_scan_task(void *arg);
+
+static void notify_status_unlocked(void) {
+    if (!s_on_status) return;
+    oe_wifi_status_t st = {};
+    st.state      = s_fsm.state;
+    st.connected  = oe_wifi_fsm_is_connected(&s_fsm);
+    st.sleeping   = oe_wifi_fsm_is_sleeping(&s_fsm);
+    st.ntp_synced = s_ntp_synced;
+    st.rssi       = s_rssi;
+    strlcpy(st.ip_str, s_ip_str, sizeof(st.ip_str));
+    strlcpy(st.active_ssid, s_active_cred.ssid, sizeof(st.active_ssid));
+    s_on_status(&st, s_user_ctx);
+}
+
+static void populate_sta_config_locked(wifi_config_t *wifi_config) {
+    memset(wifi_config, 0, sizeof(*wifi_config));
+    strlcpy((char *)wifi_config->sta.ssid, s_active_cred.ssid, sizeof(wifi_config->sta.ssid));
+    strlcpy((char *)wifi_config->sta.password, s_active_cred.pass, sizeof(wifi_config->sta.password));
+    wifi_config->sta.scan_method        = WIFI_ALL_CHANNEL_SCAN;
+    wifi_config->sta.sort_method        = WIFI_CONNECT_AP_BY_SIGNAL;
+    wifi_config->sta.threshold.rssi     = -90;
+    wifi_config->sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    wifi_config->sta.pmf_cfg.capable    = false;
+    wifi_config->sta.pmf_cfg.required   = false;
+    wifi_config->sta.failure_retry_cnt  = 2;
+}
+
+static void remember_locked(const char *ssid, const char *pass) {
+    if (!ssid || !ssid[0] || !pass || !pass[0]) return;
+    int existing = -1;
+    for (int i = 0; i < s_known_count; i++) {
+        if (strcmp(s_known[i].ssid, ssid) == 0) {
+            existing = i;
+            break;
+        }
+    }
+    if (existing >= 0) {
+        if (existing > 0) {
+            memmove(&s_known[1], &s_known[0], (size_t)existing * sizeof(oe_wifi_cred_t));
+        }
+    } else {
+        int shift = (s_known_count < OE_WIFI_MAX_KNOWN_APS) ? s_known_count : (OE_WIFI_MAX_KNOWN_APS - 1);
+        if (shift > 0) {
+            memmove(&s_known[1], &s_known[0], (size_t)shift * sizeof(oe_wifi_cred_t));
+        }
+        if (s_known_count < OE_WIFI_MAX_KNOWN_APS) s_known_count++;
+    }
+    memset(&s_known[0], 0, sizeof(s_known[0]));
+    strlcpy(s_known[0].ssid, ssid, sizeof(s_known[0].ssid));
+    strlcpy(s_known[0].pass, pass, sizeof(s_known[0].pass));
+}
+
+static bool find_known_pass_locked(const char *ssid, char *out_pass, size_t out_len) {
+    if (!ssid || !ssid[0]) return false;
+    for (int i = 0; i < s_known_count; i++) {
+        if (strcmp(s_known[i].ssid, ssid) == 0 && s_known[i].pass[0] != '\0') {
+            strlcpy(out_pass, s_known[i].pass, out_len);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Execute FSM action flags outside the mutex where needed (timer & esp_wifi calls).
+static void execute_actions(const oe_wifi_step_result_t &res) {
+    if (res.actions & OE_WIFI_ACT_CANCEL_BACKOFF) {
+        if (s_backoff_timer) esp_timer_stop(s_backoff_timer);
+    }
+    if (res.actions & OE_WIFI_ACT_CANCEL_WAKE) {
+        if (s_wakeup_timer) esp_timer_stop(s_wakeup_timer);
+        if (s_sleep_hold_timer) esp_timer_stop(s_sleep_hold_timer);
+    }
+    if (res.actions & OE_WIFI_ACT_STOP_RADIO) {
+        esp_wifi_disconnect();
+        esp_wifi_stop();
+    }
+    if (res.actions & OE_WIFI_ACT_ARM_WAKE_6H) {
+        if (s_wakeup_timer) {
+            esp_timer_stop(s_wakeup_timer);
+            esp_timer_start_once(s_wakeup_timer, WIFI_WAKE_INTERVAL_US);
+        }
+    }
+    if (res.actions & OE_WIFI_ACT_ARM_WAKE_RETRY_30S) {
+        if (s_wakeup_timer) {
+            esp_timer_stop(s_wakeup_timer);
+            esp_timer_start_once(s_wakeup_timer, WIFI_WAKE_RETRY_US);
+        }
+    }
+    if (res.actions & OE_WIFI_ACT_ARM_BACKOFF) {
+        if (s_backoff_timer && res.backoff_ms > 0) {
+            esp_timer_stop(s_backoff_timer);
+            esp_timer_start_once(s_backoff_timer, (uint64_t)res.backoff_ms * 1000ULL);
+        }
+    }
+    if (res.actions & OE_WIFI_ACT_START_RADIO) {
+        wifi_config_t wc;
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        populate_sta_config_locked(&wc);
+        xSemaphoreGive(s_wifi_mutex);
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        esp_wifi_set_config(WIFI_IF_STA, &wc);
+        esp_wifi_disable_pmf_config(WIFI_IF_STA);
+        esp_wifi_start();
+    }
+    if (res.actions & OE_WIFI_ACT_APPLY_NEW_CREDS_CONNECT) {
+        wifi_config_t wc;
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        populate_sta_config_locked(&wc);
+        xSemaphoreGive(s_wifi_mutex);
+        esp_wifi_disconnect();
+        esp_wifi_set_config(WIFI_IF_STA, &wc);
+        esp_wifi_disable_pmf_config(WIFI_IF_STA);
+        esp_wifi_connect();
+    } else if (res.actions & OE_WIFI_ACT_CONNECT) {
+        esp_wifi_connect();
+    }
+    if (res.actions & OE_WIFI_ACT_RESTART_SNTP) {
+        if (esp_sntp_enabled()) esp_sntp_restart();
+    }
+    if (res.actions & OE_WIFI_ACT_SPAWN_MANUAL_SCAN) {
+        if (xTaskCreate(wifi_manual_scan_task, "oe_wifi_scan", 8192, NULL, 4, NULL) != pdPASS) {
+            oe_wifi_ev_params_t p = {};
+            xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+            p.has_ssid = (s_active_cred.ssid[0] != '\0');
+            oe_wifi_step_result_t r2 = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_SCAN_DONE, &p);
+            xSemaphoreGive(s_wifi_mutex);
+            execute_actions(r2);
+        }
+    }
+    if (res.actions & OE_WIFI_ACT_SPAWN_ROAM_SCAN) {
+        if (xTaskCreate(wifi_roam_scan_task, "oe_wifi_roam", 6144, NULL, 4, NULL) != pdPASS) {
+            oe_wifi_ev_params_t p = {};
+            xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+            p.has_ssid = (s_active_cred.ssid[0] != '\0');
+            oe_wifi_step_result_t r2 = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_SCAN_DONE, &p);
+            xSemaphoreGive(s_wifi_mutex);
+            execute_actions(r2);
+        }
+    }
+}
+
+static void enter_wifi_sleep_cb(void *arg) {
+    (void)arg;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_ev_params_t p = {};
+    p.ext_power = s_ext_power;
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_SLEEP_TIMER, &p);
+    if (res.actions & OE_WIFI_ACT_STOP_RADIO) {
+        strlcpy(s_ip_str, "Sleeping (6h sync)", sizeof(s_ip_str));
+        s_rssi = -100;
+    }
+    xSemaphoreGive(s_wifi_mutex);
+
+    execute_actions(res);
+    if (res.actions & OE_WIFI_ACT_STOP_RADIO) {
+        ESP_LOGI(TAG, "Battery power after NTP sync -> Wi-Fi radio powered down (6h wake timer armed)");
+        notify_status_unlocked();
+    }
+}
+
+static void wakeup_wifi_cb(void *arg) {
+    (void)arg;
+    ESP_LOGI(TAG, "Wake timer fired -> waking Wi-Fi radio");
+    oe_wifi_wake();
+}
+
+static void backoff_timer_cb(void *arg) {
+    (void)arg;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_ev_params_t p = {};
+    p.has_ssid = (s_active_cred.ssid[0] != '\0');
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_BACKOFF_TIMER, &p);
+    xSemaphoreGive(s_wifi_mutex);
+    execute_actions(res);
+}
+
+static void sntp_sync_cb(struct timeval *tv) {
+    s_ntp_synced = true;
+    oe_rtc_save_utc(tv->tv_sec);
+    bool ext = s_ext_power;
+    if (!ext && s_sleep_hold_timer) {
+        ESP_LOGI(TAG, "NTP synced on battery -> scheduling Wi-Fi sleep in 8s");
+        esp_timer_stop(s_sleep_hold_timer);
+        esp_timer_start_once(s_sleep_hold_timer, WIFI_SLEEP_HOLD_AFTER_SYNC_US);
+    } else {
+        ESP_LOGI(TAG, "NTP synced -> RTC updated (external power active, keeping Wi-Fi on)");
+    }
+    notify_status_unlocked();
+}
+
+static void wifi_event_handler(void *arg, esp_event_base_t event_base,
+                               int32_t event_id, void *event_data) {
+    (void)arg;
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+        esp_wifi_set_max_tx_power(52); // 13 dBm clean linear TX
+
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        oe_wifi_ev_params_t p = {};
+        p.has_ssid = (s_active_cred.ssid[0] != '\0');
+        oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_STA_START, &p);
+        xSemaphoreGive(s_wifi_mutex);
+
+        execute_actions(res);
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *dis = (wifi_event_sta_disconnected_t *)event_data;
+        int reason = dis ? dis->reason : -1;
+
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        oe_wifi_ev_params_t p = {};
+        p.is_no_ap_found = (reason == WIFI_REASON_NO_AP_FOUND);
+        p.has_known_aps  = (s_known_count > 0);
+        p.has_ssid       = (s_active_cred.ssid[0] != '\0');
+        oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_DISCONNECTED, &p);
+        if (!oe_wifi_fsm_is_sleeping(&s_fsm)) {
+            s_rssi = -100;
+            strlcpy(s_ip_str, "Disconnected", sizeof(s_ip_str));
+        }
+        xSemaphoreGive(s_wifi_mutex);
+
+        execute_actions(res);
+        notify_status_unlocked();
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
+        wifi_ap_record_t ap_info;
+        int rssi = -60;
+        if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+            rssi = ap_info.rssi;
+        }
+
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_GOT_IP, NULL);
+        if (oe_wifi_fsm_is_connected(&s_fsm)) {
+            snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&event->ip_info.ip));
+            s_rssi = rssi;
+            remember_locked(s_active_cred.ssid, s_active_cred.pass);
+        }
+        xSemaphoreGive(s_wifi_mutex);
+
+        execute_actions(res);
+        if (oe_wifi_fsm_is_connected(&s_fsm)) {
+            ESP_LOGI(TAG, "Connected: SSID='%s' IP=%s RSSI=%d dBm", s_active_cred.ssid, s_ip_str, s_rssi);
+            notify_status_unlocked();
+        }
+    }
+}
+
+static bool ssid_list_contains(const char *opts, const char *ssid) {
+    size_t slen = strlen(ssid);
+    if (slen == 0) return true;
+    const char *p = opts;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t llen = nl ? (size_t)(nl - p) : strlen(p);
+        if (llen == slen && strncmp(p, ssid, llen) == 0) return true;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return false;
+}
+
+static void wifi_manual_scan_task(void *arg) {
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    wifi_scan_config_t scan_cfg = {};
+    scan_cfg.show_hidden = false;
+    scan_cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+    scan_cfg.scan_time.active.min = 80;
+    scan_cfg.scan_time.active.max = 200;
+
+    esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    if (err == ESP_ERR_WIFI_STATE) {
+        esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(150));
+        err = esp_wifi_scan_start(&scan_cfg, true);
+    }
+
+    char *opts = (char *)calloc(1, 1024);
+    int unique_count = 0;
+
+    if (err == ESP_OK && opts) {
+        uint16_t ap_count = 0;
+        esp_wifi_scan_get_ap_num(&ap_count);
+        if (ap_count > 30) ap_count = 30;
+        wifi_ap_record_t *ap_list = (wifi_ap_record_t *)calloc(ap_count > 0 ? ap_count : 1, sizeof(wifi_ap_record_t));
+        if (ap_list && ap_count > 0) {
+            esp_wifi_scan_get_ap_records(&ap_count, ap_list);
+            for (int i = 0; i < ap_count; i++) {
+                const char *ssid = (const char *)ap_list[i].ssid;
+                if (ssid[0] == '\0' || ssid_list_contains(opts, ssid)) continue;
+                if (opts[0] != '\0') strlcat(opts, "\n", 1024);
+                strlcat(opts, ssid, 1024);
+                unique_count++;
+            }
+        }
+        free(ap_list);
+    }
+
+    if (s_on_scan_done) {
+        s_on_scan_done(opts ? opts : "", unique_count, s_user_ctx);
+    }
+    free(opts);
+
+    wifi_ap_record_t cur_ap;
+    bool still_conn = (esp_wifi_sta_get_ap_info(&cur_ap) == ESP_OK);
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_ev_params_t p = {};
+    p.matched_new_ap  = false;
+    p.still_connected = still_conn;
+    p.has_ssid        = (s_active_cred.ssid[0] != '\0');
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_SCAN_DONE, &p);
+    xSemaphoreGive(s_wifi_mutex);
+
+    execute_actions(res);
+    vTaskDelete(NULL);
+}
+
+static void wifi_roam_scan_task(void *arg) {
+    (void)arg;
+    wifi_scan_config_t scan_cfg = {};
+    scan_cfg.show_hidden = false;
+    scan_cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+    scan_cfg.scan_time.active.min = 60;
+    scan_cfg.scan_time.active.max = 160;
+
+    esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    if (err == ESP_ERR_WIFI_STATE) {
+        esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(120));
+        err = esp_wifi_scan_start(&scan_cfg, true);
+    }
+
+    char matched_ssid[33] = "";
+    char matched_pass[65] = "";
+    int  matched_rssi     = -127;
+
+    if (err == ESP_OK) {
+        uint16_t ap_count = 0;
+        esp_wifi_scan_get_ap_num(&ap_count);
+        if (ap_count > 30) ap_count = 30;
+        wifi_ap_record_t *ap_list = (wifi_ap_record_t *)calloc(ap_count > 0 ? ap_count : 1, sizeof(wifi_ap_record_t));
+        if (ap_list && ap_count > 0) {
+            esp_wifi_scan_get_ap_records(&ap_count, ap_list);
+            xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+            for (int i = 0; i < ap_count; i++) {
+                const char *ssid = (const char *)ap_list[i].ssid;
+                if (ssid[0] == '\0' || ap_list[i].authmode < WIFI_AUTH_WPA2_PSK) continue;
+                char pass_buf[65] = "";
+                if (find_known_pass_locked(ssid, pass_buf, sizeof(pass_buf))) {
+                    strlcpy(matched_ssid, ssid, sizeof(matched_ssid));
+                    strlcpy(matched_pass, pass_buf, sizeof(matched_pass));
+                    matched_rssi = ap_list[i].rssi;
+                    break;
+                }
+            }
+            xSemaphoreGive(s_wifi_mutex);
+        }
+        free(ap_list);
+    }
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    bool switched = false;
+    if (matched_ssid[0] != '\0' &&
+        (strcmp(s_active_cred.ssid, matched_ssid) != 0 || strcmp(s_active_cred.pass, matched_pass) != 0)) {
+        strlcpy(s_active_cred.ssid, matched_ssid, sizeof(s_active_cred.ssid));
+        strlcpy(s_active_cred.pass, matched_pass, sizeof(s_active_cred.pass));
+        switched = true;
+    }
+    oe_wifi_ev_params_t p = {};
+    p.matched_new_ap = switched;
+    p.has_ssid       = (s_active_cred.ssid[0] != '\0');
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_SCAN_DONE, &p);
+    xSemaphoreGive(s_wifi_mutex);
+
+    if (switched) {
+        ESP_LOGI(TAG, "Auto-roam matched remembered AP '%s' (%d dBm)", matched_ssid, matched_rssi);
+    }
+    execute_actions(res);
+    vTaskDelete(NULL);
+}
+
+esp_err_t oe_wifi_init(const oe_wifi_init_cfg_t *cfg) {
+    if (s_fsm.state != OE_WIFI_ST_UNINIT) {
+        return ESP_OK;
+    }
+
+    s_wifi_mutex = xSemaphoreCreateMutex();
+    if (!s_wifi_mutex) return ESP_ERR_NO_MEM;
+    oe_wifi_fsm_init(&s_fsm);
+
+    const char *ntp0 = "pool.ntp.org";
+    const char *ntp1 = "time.google.com";
+    if (cfg) {
+        if (cfg->initial_ssid && cfg->initial_ssid[0]) {
+            strlcpy(s_active_cred.ssid, cfg->initial_ssid, sizeof(s_active_cred.ssid));
+        }
+        if (cfg->initial_pass && cfg->initial_pass[0]) {
+            strlcpy(s_active_cred.pass, cfg->initial_pass, sizeof(s_active_cred.pass));
+        }
+        if (s_active_cred.ssid[0] && s_active_cred.pass[0]) {
+            remember_locked(s_active_cred.ssid, s_active_cred.pass);
+        }
+        if (cfg->ntp_server_0 && cfg->ntp_server_0[0]) ntp0 = cfg->ntp_server_0;
+        if (cfg->ntp_server_1 && cfg->ntp_server_1[0]) ntp1 = cfg->ntp_server_1;
+        s_on_status    = cfg->on_status;
+        s_on_scan_done = cfg->on_scan_done;
+        s_user_ctx     = cfg->user_ctx;
+    }
+
+    const esp_timer_create_args_t backoff_args = {
+        .callback = &backoff_timer_cb, .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK, .name = "oe_wifi_boff",
+        .skip_unhandled_events = true,
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&backoff_args, &s_backoff_timer));
+
+    const esp_timer_create_args_t sleep_args = {
+        .callback = &enter_wifi_sleep_cb, .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK, .name = "oe_wifi_slp",
+        .skip_unhandled_events = true,
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&sleep_args, &s_sleep_hold_timer));
+
+    const esp_timer_create_args_t wake_args = {
+        .callback = &wakeup_wifi_cb, .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK, .name = "oe_wifi_wake",
+        .skip_unhandled_events = true,
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&wake_args, &s_wakeup_timer));
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    esp_err_t loop_err = esp_event_loop_create_default();
+    if (loop_err != ESP_OK && loop_err != ESP_ERR_INVALID_STATE) {
+        return loop_err;
+    }
+    esp_netif_create_default_wifi_sta();
+
+    wifi_init_config_t wcfg = WIFI_INIT_CONFIG_DEFAULT();
+    // Force pure WPA2-PSK negotiation on WPA2/WPA3-transitional APs (prevents reason=15 EAPOL timeout)
+    wcfg.feature_caps &= ~CONFIG_FEATURE_WPA3_SAE_BIT;
+    ESP_ERROR_CHECK(esp_wifi_init(&wcfg));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, NULL));
+
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, ntp0);
+    esp_sntp_setservername(1, ntp1);
+    esp_sntp_set_time_sync_notification_cb(sntp_sync_cb);
+    esp_sntp_init();
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_INIT_OK, NULL);
+    xSemaphoreGive(s_wifi_mutex);
+
+    execute_actions(res);
+    return ESP_OK;
+}
+
+void oe_wifi_remember_network(const char *ssid, const char *pass) {
+    if (!s_wifi_mutex) return;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    remember_locked(ssid, pass);
+    xSemaphoreGive(s_wifi_mutex);
+}
+
+void oe_wifi_connect_credentials(const char *ssid, const char *pass) {
+    if (!s_wifi_mutex || !ssid) return;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    strlcpy(s_active_cred.ssid, ssid, sizeof(s_active_cred.ssid));
+    strlcpy(s_active_cred.pass, pass ? pass : "", sizeof(s_active_cred.pass));
+    remember_locked(s_active_cred.ssid, s_active_cred.pass);
+    bool was_sleeping = oe_wifi_fsm_is_sleeping(&s_fsm);
+    wifi_config_t wc;
+    populate_sta_config_locked(&wc);
+    xSemaphoreGive(s_wifi_mutex);
+
+    bool start_ok = true;
+    if (was_sleeping) {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        esp_wifi_set_config(WIFI_IF_STA, &wc);
+        esp_wifi_disable_pmf_config(WIFI_IF_STA);
+        start_ok = (esp_wifi_start() == ESP_OK);
+    }
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_ev_params_t p = {};
+    p.wake_start_ok = start_ok;
+    p.has_ssid      = (s_active_cred.ssid[0] != '\0');
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_MANUAL_RECONNECT, &p);
+    xSemaphoreGive(s_wifi_mutex);
+
+    execute_actions(res);
+    notify_status_unlocked();
+}
+
+void oe_wifi_wake(void) {
+    if (!s_wifi_mutex) return;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (!oe_wifi_fsm_is_sleeping(&s_fsm)) {
+        xSemaphoreGive(s_wifi_mutex);
+        return;
+    }
+    wifi_config_t wc;
+    populate_sta_config_locked(&wc);
+    xSemaphoreGive(s_wifi_mutex);
+
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    esp_wifi_disable_pmf_config(WIFI_IF_STA);
+    esp_err_t err = esp_wifi_start();
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(
+        &s_fsm, (err == ESP_OK) ? OE_WIFI_EV_WAKE_OK : OE_WIFI_EV_WAKE_FAIL, NULL);
+    if (err == ESP_OK) {
+        strlcpy(s_ip_str, "Connecting...", sizeof(s_ip_str));
+    }
+    xSemaphoreGive(s_wifi_mutex);
+
+    execute_actions(res);
+    notify_status_unlocked();
+}
+
+bool oe_wifi_start_manual_scan(void) {
+    if (!s_wifi_mutex) return false;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_USER_SCAN, NULL);
+    xSemaphoreGive(s_wifi_mutex);
+
+    execute_actions(res);
+    return (res.actions & OE_WIFI_ACT_SPAWN_MANUAL_SCAN) != 0;
+}
+
+void oe_wifi_poll_power_and_rssi(bool ext_power_active) {
+    s_ext_power = ext_power_active;
+    if (!s_wifi_mutex) return;
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_state_t st = s_fsm.state;
+    xSemaphoreGive(s_wifi_mutex);
+
+    if (ext_power_active) {
+        if (s_sleep_hold_timer) esp_timer_stop(s_sleep_hold_timer);
+        if (st == OE_WIFI_ST_STOPPED_SLEEP) {
+            oe_wifi_wake();
+            return;
+        }
+    } else if (s_ntp_synced && st == OE_WIFI_ST_CONNECTED) {
+        if (s_sleep_hold_timer && !esp_timer_is_active(s_sleep_hold_timer)) {
+            esp_timer_start_once(s_sleep_hold_timer, WIFI_SLEEP_HOLD_AFTER_SYNC_US);
+        }
+    }
+
+    if (st == OE_WIFI_ST_CONNECTED) {
+        wifi_ap_record_t ap_info;
+        if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+            xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+            s_rssi = ap_info.rssi;
+            xSemaphoreGive(s_wifi_mutex);
+        }
+    }
+}
+
+void oe_wifi_get_status(oe_wifi_status_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!s_wifi_mutex) {
+        out->state = OE_WIFI_ST_UNINIT;
+        strlcpy(out->ip_str, "Uninit", sizeof(out->ip_str));
+        return;
+    }
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    out->state      = s_fsm.state;
+    out->connected  = oe_wifi_fsm_is_connected(&s_fsm);
+    out->sleeping   = oe_wifi_fsm_is_sleeping(&s_fsm);
+    out->ntp_synced = s_ntp_synced;
+    out->rssi       = s_rssi;
+    strlcpy(out->ip_str, s_ip_str, sizeof(out->ip_str));
+    strlcpy(out->active_ssid, s_active_cred.ssid, sizeof(out->active_ssid));
+    xSemaphoreGive(s_wifi_mutex);
+}

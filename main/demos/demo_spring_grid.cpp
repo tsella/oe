@@ -64,10 +64,10 @@ static void spring_init(void) {
         0x881337, 0x7C2D12, 0x713F12, 0x064E3B,
     };
     for (int i = 0; i < 8; i++) {
-        s_pal_hi[i] = ws_rgb_to_be(ws_rgb_hex(hi_hex[i]));
-        s_pal_lo[i] = ws_rgb_to_be(ws_rgb_hex(lo_hex[i]));
+        s_pal_hi[i] = oe_rgb_to_be(oe_rgb_hex(hi_hex[i]));
+        s_pal_lo[i] = oe_rgb_to_be(oe_rgb_hex(lo_hex[i]));
     }
-    s_idle_tile_be = ws_rgb565_be(26, 36, 52);
+    s_idle_tile_be = oe_rgb565_be(26, 36, 52);
 
     for (int r = 0; r < SGRID; r++) {
         for (int c = 0; c < SGRID; c++) {
@@ -80,7 +80,7 @@ static void spring_init(void) {
     }
 }
 
-static void spring_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void spring_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     spring_init();
     demo_clear_circle_black(s);
     for (int r = 0; r < SGRID; r++) {
@@ -89,7 +89,7 @@ static void spring_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
         }
     }
     demo_draw_chrome(s, &g_demo_spring_grid, sys->demo_index, sys->demo_count, "SPRING WAVE ACTIVE");
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
     s_wave_hue = (uint8_t)((s_wave_hue + 2) & 7);
     launch_stagger_wave(233.0f, 233.0f, 1.35f, s_wave_hue);
 }
@@ -99,7 +99,7 @@ static void spring_on_boot(void) {
     launch_stagger_wave(233.0f, 233.0f, 1.45f, s_wave_hue);
 }
 
-static bool spring_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool spring_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                         bool touch_for_demo, const demo_sys_ctx_t *sys) {
     float dt = sys->dt_s;
     if (dt > 0.04f) dt = 0.04f;
@@ -164,7 +164,7 @@ static bool spring_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
     // Differential per-tile redraw (~0.4 ms CPU!)
     uint16_t *fb = s->px;
-    int min_x = WS_DISP_W, max_x = -1, min_y = WS_DISP_H, max_y = -1;
+    int min_x = OE_DISP_W, max_x = -1, min_y = OE_DISP_H, max_y = -1;
 
     for (int r = 0; r < SGRID; r++) {
         for (int c = 0; c < SGRID; c++) {
@@ -203,18 +203,18 @@ static bool spring_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     if (max_x >= min_x && max_y >= min_y) {
-        ws_gfx_mark_dirty(s, min_x, min_y, max_x, max_y);
+        oe_gfx_mark_dirty(s, min_x, min_y, max_x, max_y);
     }
 
     if (s_settled && !s_badge_sent) {
-        ws_gfx_fill_rect(s, 110, 40, 246, 22, ws_rgb(0, 0, 0));
-        ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 44, "SETTLED (0 FPS IDLE)", ws_rgb_hex(0x34D399));
+        oe_gfx_fill_rect(s, 110, 40, 246, 22, oe_rgb(0, 0, 0));
+        oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, "SETTLED (0 FPS IDLE)", oe_rgb_hex(0x34D399));
         s_badge_sent = true;
     }
-    return ws_gfx_is_dirty(s);
+    return oe_gfx_is_dirty(s);
 }
 
-const ws_demo_t g_demo_spring_grid = {
+const oe_demo_t g_demo_spring_grid = {
     .id              = "animejs-spring-ripple",
     .title           = "SPRING RIPPLE",
     .family          = "14 Motion & Springs",

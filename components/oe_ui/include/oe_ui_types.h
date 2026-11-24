@@ -1,0 +1,313 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "oe_gfx_dirty.h"
+#include "oe_cst9217_fsm.h"
+#include "oe_fonts.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// ============================================================================
+// oe_ui — Bare-Metal LVGL-Comparable Retained-Mode UI/UX Library
+// Designed for deterministic < 16 ms 60 FPS rendering & 0-frame idle on ESP32-S3
+// ============================================================================
+
+#define OE_UI_MAX_OBJECTS      64
+#define OE_UI_MAX_CHILDREN     16
+#define OE_UI_MAX_ANIMS        16
+#define OE_UI_TEXT_MAX         40
+#define OE_UI_CHART_MAX_PTS    32
+#define OE_UI_DROPDOWN_MAX_OPT 6
+#define OE_UI_DROPDOWN_OPT_LEN 20
+
+// Ordered dithering style option (applicable per-widget or globally via ctx->dither_mode)
+typedef enum {
+    OE_UI_DITHER_INHERIT = 0, // Inherit global ctx->dither_mode
+    OE_UI_DITHER_NONE,        // Force smooth solid fills
+    OE_UI_DITHER_BAYER4,      // 4x4 ordered Bayer halftone pattern
+    OE_UI_DITHER_BAYER4_GRAD, // 4x4 ordered Bayer vertical gradient halftone (dithercn style)
+} oe_ui_dither_t;
+
+// Portable RGB color (identical layout to oe_rgb_t)
+typedef struct {
+    uint8_t r, g, b;
+} oe_ui_color_t;
+
+static inline oe_ui_color_t oe_ui_rgb(uint8_t r, uint8_t g, uint8_t b) {
+    oe_ui_color_t c = { r, g, b };
+    return c;
+}
+
+static inline oe_ui_color_t oe_ui_hex(uint32_t hex) {
+    oe_ui_color_t c = {
+        (uint8_t)((hex >> 16) & 0xFF),
+        (uint8_t)((hex >> 8) & 0xFF),
+        (uint8_t)(hex & 0xFF),
+    };
+    return c;
+}
+
+// Widget types (12 LVGL-comparable primitives)
+typedef enum {
+    OE_UI_TYPE_SCREEN = 0,
+    OE_UI_TYPE_CARD,        // Rounded container with optional gradient, border & flex layout
+    OE_UI_TYPE_LABEL,       // 4-bit AA aligned text label
+    OE_UI_TYPE_BUTTON,      // Tactile pill/rounded button (press, click, long-press, double-tap)
+    OE_UI_TYPE_SWITCH,      // Animated spring toggle switch (OFF <-> ON)
+    OE_UI_TYPE_CHECKBOX,    // Interactive checkbox + label
+    OE_UI_TYPE_SLIDER,      // Horizontal scrubbable value slider
+    OE_UI_TYPE_ARC,         // Circular rotary gauge & draggable dial knob
+    OE_UI_TYPE_BAR,         // Smoothly animated progress / level meter
+    OE_UI_TYPE_ROLLER,      // Mechanical rolling odometer counter
+    OE_UI_TYPE_CHART,       // Ring-buffer telemetry bar/line sparkline
+    OE_UI_TYPE_SCROLL,      // Inertial vertical scroll container with rubber-band bounce
+    OE_UI_TYPE_TOAST,       // Auto-dismissing floating toast banner
+    OE_UI_TYPE_MODAL,       // Centered modal dialog intercepting background input
+    OE_UI_TYPE_DROPDOWN,    // Selectable dropdown pill + elevated popup option list
+    OE_UI_TYPE_TEXT_INPUT,  // Editable text / password input field (opens built-in QWERTY)
+    OE_UI_TYPE_KEYBOARD,    // Built-in round-AMOLED QWERTY + 123 keyboard overlay
+} oe_ui_type_t;
+
+// Widget state flags (LVGL-style bitmask)
+enum {
+    OE_UI_STATE_DEFAULT  = 0,
+    OE_UI_STATE_PRESSED  = (1u << 0),
+    OE_UI_STATE_CHECKED  = (1u << 1),
+    OE_UI_STATE_DISABLED = (1u << 2),
+    OE_UI_STATE_FOCUSED  = (1u << 3),
+};
+
+// Widget behavior flags
+enum {
+    OE_UI_FLAG_VISIBLE    = (1u << 0),
+    OE_UI_FLAG_CLICKABLE  = (1u << 1),
+    OE_UI_FLAG_DRAGGABLE  = (1u << 2),
+    OE_UI_FLAG_CLIP_CHILD = (1u << 3),
+    OE_UI_FLAG_HIDDEN     = (1u << 4),
+    OE_UI_FLAG_MODAL_TRAP = (1u << 5), // Intercepts all pointer hits while visible
+};
+
+// Flex layout modes
+typedef enum {
+    OE_UI_LAYOUT_NONE = 0,
+    OE_UI_LAYOUT_FLEX_COL,
+    OE_UI_LAYOUT_FLEX_ROW,
+} oe_ui_layout_t;
+
+typedef enum {
+    OE_UI_ALIGN_START = 0,
+    OE_UI_ALIGN_CENTER,
+    OE_UI_ALIGN_END,
+    OE_UI_ALIGN_SPACE_BETWEEN,
+} oe_ui_align_t;
+
+typedef enum {
+    OE_UI_TEXT_LEFT = 0,
+    OE_UI_TEXT_CENTER,
+    OE_UI_TEXT_RIGHT,
+} oe_ui_text_align_t;
+
+// Event codes
+typedef enum {
+    OE_UI_EV_PRESSED = 0,
+    OE_UI_EV_RELEASED,
+    OE_UI_EV_CLICKED,
+    OE_UI_EV_LONG_PRESSED,
+    OE_UI_EV_DOUBLE_CLICKED,
+    OE_UI_EV_VALUE_CHANGED,
+    OE_UI_EV_SCROLL,
+    OE_UI_EV_DISMISSED,
+} oe_ui_event_code_t;
+
+// Screen transition animations
+typedef enum {
+    OE_UI_TRANS_NONE = 0,
+    OE_UI_TRANS_SLIDE_LEFT,
+    OE_UI_TRANS_SLIDE_RIGHT,
+    OE_UI_TRANS_SLIDE_UP,
+    OE_UI_TRANS_SLIDE_DOWN,
+} oe_ui_trans_t;
+
+// Style descriptor (zero heap allocation, copy-by-value)
+typedef struct {
+    oe_ui_color_t      bg_color;
+    oe_ui_color_t      bg_grad_color;
+    bool               has_bg;
+    bool               has_grad;
+    oe_ui_color_t      border_color;
+    uint8_t            border_width;
+    uint8_t            radius;
+    oe_ui_color_t      text_color;
+    oe_ui_color_t      accent_color;
+    oe_ui_color_t      track_color;
+    int8_t             pad_x;
+    int8_t             pad_y;
+    int8_t             gap;
+    uint8_t            opacity;
+    oe_ui_dither_t     dither;
+    const oe_bm_font_t *font;
+    oe_ui_text_align_t text_align;
+} oe_ui_style_t;
+
+typedef struct {
+    oe_ui_color_t bg_canvas;
+    oe_ui_color_t bg_card;
+    oe_ui_color_t bg_card_elevated;
+    oe_ui_color_t border;
+    oe_ui_color_t primary;
+    oe_ui_color_t secondary;
+    oe_ui_color_t success;
+    oe_ui_color_t warning;
+    oe_ui_color_t danger;
+    oe_ui_color_t text_primary;
+    oe_ui_color_t text_muted;
+    oe_ui_color_t track;
+} oe_ui_theme_t;
+
+struct oe_ui_obj_s;
+typedef struct oe_ui_obj_s oe_ui_obj_t;
+
+typedef struct {
+    oe_ui_event_code_t code;
+    oe_ui_obj_t       *target;
+    int32_t            value;
+    int16_t            x;
+    int16_t            y;
+    void              *user_data;
+} oe_ui_event_t;
+
+typedef void (*oe_ui_event_cb_t)(const oe_ui_event_t *ev);
+
+// Explicit Pointer Capture & Gesture FSM (SM-7)
+typedef enum {
+    OE_UI_PTR_IDLE = 0,
+    OE_UI_PTR_PRESSED,       // Finger down on target widget, < drag threshold
+    OE_UI_PTR_DRAGGING,      // Interactive drag on slider/arc
+    OE_UI_PTR_SCROLLING,     // Handed off to enclosing scroll container
+} oe_ui_ptr_state_t;
+
+// Widget-specific compact union payload (zero extra heap allocations)
+typedef struct {
+    char    text[OE_UI_TEXT_MAX];
+    char    prev_text[OE_UI_TEXT_MAX]; // For OE_UI_TYPE_ROLLER mechanical roll
+    float   roll_progress;             // 0..1
+    int32_t value;
+    int32_t min_val;
+    int32_t max_val;
+    float   anim_val;                  // Smoothed spring/tween display value (switch thumb, bar fill)
+    float   anim_vel;                  // Spring velocity
+    // Arc geometry
+    int16_t arc_start_deg;
+    int16_t arc_end_deg;
+    uint8_t arc_thickness;
+    // Scroll state
+    float   scroll_y;
+    float   scroll_vy;
+    int16_t content_h;
+    // Chart ring buffer
+    float   chart_pts[OE_UI_CHART_MAX_PTS];
+    uint8_t chart_count;
+    uint8_t chart_head;
+    float   chart_min;
+    float   chart_max;
+    float   chart_warn_val;
+    // Toast auto-hide deadline
+    int64_t expire_us;
+    // Dropdown options (compact inline table)
+    char    dd_options[OE_UI_DROPDOWN_MAX_OPT][OE_UI_DROPDOWN_OPT_LEN];
+    uint8_t dd_count;
+    uint8_t dd_selected;
+    bool    dd_open;
+    // Text input & keyboard fields
+    char    placeholder[OE_UI_TEXT_MAX];
+    bool    is_password;
+    bool    kb_symbols; // false = A-Z, true = 0-9 & symbols
+    oe_ui_obj_t *kb_target;
+} oe_ui_data_t;
+
+// Retained-mode UI object node
+struct oe_ui_obj_s {
+    bool           in_use;
+    uint16_t       id;
+    oe_ui_type_t   type;
+    uint16_t       state;
+    uint16_t       flags;
+
+    // Local geometry (relative to parent content origin)
+    int16_t        x, y, w, h;
+    // Computed absolute screen coordinates & previous bounds for dirty invalidation
+    int16_t        abs_x, abs_y;
+    oe_gfx_rect_t  prev_bounds;
+    bool           has_prev_bounds;
+
+    // Flex container properties
+    oe_ui_layout_t layout;
+    oe_ui_align_t  align_main;
+    oe_ui_align_t  align_cross;
+
+    // Tree links (static child array -> zero heap fragmentation)
+    oe_ui_obj_t   *parent;
+    oe_ui_obj_t   *children[OE_UI_MAX_CHILDREN];
+    uint8_t        child_count;
+
+    // Styling & callback
+    oe_ui_style_t    style;
+    oe_ui_event_cb_t on_event;
+    void            *user_data;
+
+    // Widget payload
+    oe_ui_data_t     data;
+    bool             dirty;
+};
+
+// Generic property tween / spring animation slot
+typedef enum {
+    OE_UI_ANIM_EASE_OUT = 0,
+    OE_UI_ANIM_LINEAR,
+} oe_ui_anim_ease_t;
+
+typedef struct {
+    bool              active;
+    oe_ui_obj_t      *target;
+    float            *field_ptr;
+    float             start_val;
+    float             end_val;
+    int64_t           start_us;
+    int64_t           dur_us;
+    oe_ui_anim_ease_t ease;
+} oe_ui_anim_t;
+
+// Main UI context (holds pool, input FSM, dirty tracker, theme, active screen)
+typedef struct {
+    oe_ui_obj_t        pool[OE_UI_MAX_OBJECTS];
+    oe_ui_anim_t       anims[OE_UI_MAX_ANIMS];
+    oe_ui_theme_t      theme;
+    oe_ui_dither_t     dither_mode;  // Global default dither mode (NONE / BAYER4 / BAYER4_GRAD)
+    const oe_bm_font_t *default_font; // Global default UI font (NULL -> oe_font_ui_15)
+    oe_ui_obj_t       *active_screen;
+    oe_ui_obj_t       *active_dropdown; // Currently open dropdown popup (traps hits)
+    oe_ui_obj_t       *active_keyboard; // Built-in keyboard overlay (if open)
+
+    // Pointer capture FSM state (SM-7)
+    oe_ui_ptr_state_t  ptr_state;
+    oe_ui_obj_t       *captured_obj;
+    oe_ui_obj_t       *scroll_obj;
+    int16_t            press_x;
+    int16_t            press_y;
+    int64_t            press_t_us;
+    bool               long_press_fired;
+    oe_ui_obj_t       *last_click_obj;
+    int64_t            last_click_us;
+
+    // Layout & dirty tracking
+    bool               layout_dirty;
+    oe_dirty_tracker_t dirty; // Portable dirty-rect tracker (mirrored to oe_gfx_surface_t)
+} oe_ui_ctx_t;
+
+#ifdef __cplusplus
+}
+#endif

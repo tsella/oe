@@ -11,7 +11,7 @@ static constexpr int COLS    = 34;
 static constexpr int ROWS    = 27;
 static constexpr int CELL_W  = 10;
 static constexpr int CELL_H  = 12;
-static constexpr int GRID_X0 = (WS_DISP_W - COLS * CELL_W) / 2; // 63 -> align 62
+static constexpr int GRID_X0 = (OE_DISP_W - COLS * CELL_W) / 2; // 63 -> align 62
 static constexpr int GRID_Y0 = 74;
 
 static const uint8_t k_glyphs[16][7] = {
@@ -61,22 +61,22 @@ static void matrix_init(void) {
         int g0 = (i * 255) / 15;
         int r0 = (i >= 13) ? ((i - 12) * 80) : (i * 2);
         int b0 = (i >= 13) ? ((i - 12) * 75) : (i * 4);
-        s_ramp[0][i] = ws_rgb565_be((uint8_t)r0, (uint8_t)g0, (uint8_t)b0);
+        s_ramp[0][i] = oe_rgb565_be((uint8_t)r0, (uint8_t)g0, (uint8_t)b0);
 
         int r1 = (i * 255) / 15;
         int g1 = (i * 190) / 15 + (i >= 14 ? 50 : 0);
         int b1 = (i >= 13) ? ((i - 12) * 70) : 0;
-        s_ramp[1][i] = ws_rgb565_be((uint8_t)r1, (uint8_t)(g1 > 255 ? 255 : g1), (uint8_t)b1);
+        s_ramp[1][i] = oe_rgb565_be((uint8_t)r1, (uint8_t)(g1 > 255 ? 255 : g1), (uint8_t)b1);
 
         int r2 = (i >= 13) ? ((i - 12) * 75) : 0;
         int g2 = (i * 220) / 15 + (i >= 14 ? 30 : 0);
         int b2 = (i * 255) / 15;
-        s_ramp[2][i] = ws_rgb565_be((uint8_t)r2, (uint8_t)(g2 > 255 ? 255 : g2), (uint8_t)b2);
+        s_ramp[2][i] = oe_rgb565_be((uint8_t)r2, (uint8_t)(g2 > 255 ? 255 : g2), (uint8_t)b2);
 
         int r3 = (i * 240) / 15;
         int g3 = (i >= 12) ? ((i - 10) * 48) : (i * 4);
         int b3 = (i * 255) / 15;
-        s_ramp[3][i] = ws_rgb565_be((uint8_t)r3, (uint8_t)(g3 > 255 ? 255 : g3), (uint8_t)b3);
+        s_ramp[3][i] = oe_rgb565_be((uint8_t)r3, (uint8_t)(g3 > 255 ? 255 : g3), (uint8_t)b3);
     }
 
     for (int c = 0; c < COLS; c++) {
@@ -90,12 +90,12 @@ static void matrix_init(void) {
     memset(s_prev_q, 0xFF, sizeof(s_prev_q));
 }
 
-static void matrix_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void matrix_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     matrix_init();
     demo_clear_circle_black(s);
     demo_draw_chrome(s, &g_demo_matrix_rain, sys->demo_index, sys->demo_count, k_mode_names[s_mode]);
     memset(s_prev_q, 0, sizeof(s_prev_q));
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
     s_mode_dirty = false;
 }
 
@@ -104,7 +104,7 @@ static void matrix_on_boot(void) {
     s_mode_dirty = true;
 }
 
-static bool matrix_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool matrix_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                         bool touch_for_demo, const demo_sys_ctx_t *sys) {
     float dt = sys->dt_s;
     if (dt > 0.05f) dt = 0.05f;
@@ -130,8 +130,8 @@ static bool matrix_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     if (s_mode_dirty) {
-        ws_gfx_fill_rect(s, 110, 40, 246, 22, ws_rgb(0, 0, 0));
-        ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 44, k_mode_names[s_mode], ws_rgb_hex(0x64748B));
+        oe_gfx_fill_rect(s, 110, 40, 246, 22, oe_rgb(0, 0, 0));
+        oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, k_mode_names[s_mode], oe_rgb_hex(0x64748B));
         memset(s_prev_q, 0xFF, sizeof(s_prev_q));
         s_mode_dirty = false;
     }
@@ -186,7 +186,7 @@ static bool matrix_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
             if (lvl == 0) {
                 for (int gy = 0; gy < 7; gy++) {
-                    uint16_t *dst = &fb[(py + gy) * WS_DISP_W + px];
+                    uint16_t *dst = &fb[(py + gy) * OE_DISP_W + px];
                     dst[0] = 0; dst[1] = 0; dst[2] = 0; dst[3] = 0; dst[4] = 0;
                 }
             } else {
@@ -194,7 +194,7 @@ static bool matrix_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
                 const uint8_t *bm = k_glyphs[gi];
                 for (int gy = 0; gy < 7; gy++) {
                     uint8_t bits = bm[gy];
-                    uint16_t *dst = &fb[(py + gy) * WS_DISP_W + px];
+                    uint16_t *dst = &fb[(py + gy) * OE_DISP_W + px];
                     dst[0] = (bits & 0x10) ? col_be : 0;
                     dst[1] = (bits & 0x08) ? col_be : 0;
                     dst[2] = (bits & 0x04) ? col_be : 0;
@@ -206,12 +206,12 @@ static bool matrix_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     if (any_changed) {
-        ws_gfx_mark_dirty(s, GRID_X0, GRID_Y0, GRID_X0 + COLS * CELL_W - 1, GRID_Y0 + ROWS * CELL_H - 1);
+        oe_gfx_mark_dirty(s, GRID_X0, GRID_Y0, GRID_X0 + COLS * CELL_W - 1, GRID_Y0 + ROWS * CELL_H - 1);
     }
-    return ws_gfx_is_dirty(s);
+    return oe_gfx_is_dirty(s);
 }
 
-const ws_demo_t g_demo_matrix_rain = {
+const oe_demo_t g_demo_matrix_rain = {
     .id              = "matrix-digital-rain",
     .title           = "MATRIX RAIN",
     .family          = "02 Text-Mode & Braille",

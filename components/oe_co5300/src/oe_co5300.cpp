@@ -1,0 +1,434 @@
+#include "oe_co5300.h"
+
+#include <string.h>
+#include <math.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "driver/spi_master.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+
+static const char *TAG = "oe_co5300";
+
+static constexpr gpio_num_t PIN_LCD_CS  = GPIO_NUM_12;
+static constexpr gpio_num_t PIN_LCD_SCK = GPIO_NUM_38;
+static constexpr gpio_num_t PIN_LCD_D0  = GPIO_NUM_4;
+static constexpr gpio_num_t PIN_LCD_D1  = GPIO_NUM_5;
+static constexpr gpio_num_t PIN_LCD_D2  = GPIO_NUM_6;
+static constexpr gpio_num_t PIN_LCD_D3  = GPIO_NUM_7;
+
+static constexpr uint8_t OPCODE_WRITE_CMD   = 0x02;
+static constexpr uint8_t OPCODE_WRITE_COLOR = 0x32;
+
+static constexpr size_t DMA_BUF_PIXELS = 16384; // 32 KB x 2 ping-pong SRAM
+static constexpr size_t DMA_BUF_BYTES  = DMA_BUF_PIXELS * sizeof(uint16_t);
+
+static oe_co5300_state_t   s_state      = OE_DISP_ST_UNINIT;
+static SemaphoreHandle_t   s_disp_mutex = NULL;
+static spi_device_handle_t s_spi        = NULL;
+static uint16_t           *s_dma_buf[2] = { NULL, NULL };
+static int                 s_actual_hz  = 0;
+
+struct circle_band_t { int y0, y1, x0, x1; };
+static constexpr int NUM_CIRCLE_BANDS = 16;
+static circle_band_t s_circle_bands[NUM_CIRCLE_BANDS];
+
+static void init_circle_bands(void) {
+    static const int band_h[NUM_CIRCLE_BANDS] = {
+        22, 26, 28, 30, 32, 32, 32, 32,
+        32, 32, 32, 32, 30, 28, 26, 20
+    };
+    int y = 0;
+    const float r = 233.5f, cy = 232.5f;
+    for (int i = 0; i < NUM_CIRCLE_BANDS; i++) {
+        int y0 = y, y1 = y + band_h[i] - 1;
+        y += band_h[i];
+        float min_dy = 1e9f;
+        for (int yy = y0; yy <= y1; yy++) {
+            float dy = fabsf((float)yy - cy);
+            if (dy < min_dy) min_dy = dy;
+        }
+        float hw = (min_dy < r) ? sqrtf(r * r - min_dy * min_dy) : 0.0f;
+        oe_co5300_rect_t aligned = oe_co5300_align_rect(
+            (int)floorf(232.5f - hw) - 1, y0, (int)ceilf(232.5f + hw) + 1, y1);
+        s_circle_bands[i] = { aligned.y0, aligned.y1, aligned.x0, aligned.x1 };
+    }
+}
+
+static esp_err_t tx_cmd(uint8_t dcs_cmd, const uint8_t *params, size_t len) {
+    spi_transaction_t t = {};
+    t.cmd       = OPCODE_WRITE_CMD;
+    t.addr      = ((uint32_t)dcs_cmd) << 8;
+    t.length    = len * 8;
+    t.tx_buffer = (len > 0) ? params : NULL;
+    return spi_device_polling_transmit(s_spi, &t);
+}
+
+static inline void set_window(int x0, int y0, int x1, int y1) {
+    int cx0 = x0 + OE_DISP_X_GAP;
+    int cx1 = x1 + OE_DISP_X_GAP;
+    uint8_t caset[4] = { (uint8_t)(cx0 >> 8), (uint8_t)cx0, (uint8_t)(cx1 >> 8), (uint8_t)cx1 };
+    uint8_t raset[4] = { (uint8_t)(y0 >> 8),  (uint8_t)y0,  (uint8_t)(y1 >> 8),  (uint8_t)y1  };
+    tx_cmd(0x2A, caset, 4);
+    tx_cmd(0x2B, raset, 4);
+}
+
+esp_err_t oe_co5300_init(gpio_num_t rst_gpio, int pclk_mhz) {
+    // INV-D4: Idempotent initialization (prevents 64KB DMA SRAM leak on repeat calls)
+    if (s_state != OE_DISP_ST_UNINIT) return ESP_OK;
+
+    if (!s_disp_mutex) s_disp_mutex = xSemaphoreCreateMutex();
+    if (!s_disp_mutex) return ESP_ERR_NO_MEM;
+
+    init_circle_bands();
+
+    for (int i = 0; i < 2; i++) {
+        s_dma_buf[i] = (uint16_t *)heap_caps_aligned_alloc(32, DMA_BUF_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!s_dma_buf[i]) {
+            for (int j = 0; j < i; j++) { free(s_dma_buf[j]); s_dma_buf[j] = NULL; }
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
+    if (rst_gpio != GPIO_NUM_NC) {
+        gpio_config_t rst_cfg = {};
+        rst_cfg.pin_bit_mask = (1ULL << rst_gpio);
+        rst_cfg.mode = GPIO_MODE_OUTPUT;
+        gpio_config(&rst_cfg);
+        gpio_set_level(rst_gpio, 0);
+        vTaskDelay(pdMS_TO_TICKS(15));
+        gpio_set_level(rst_gpio, 1);
+        vTaskDelay(pdMS_TO_TICKS(150));
+    }
+
+    spi_bus_config_t bus_cfg = {};
+    bus_cfg.sclk_io_num     = PIN_LCD_SCK;
+    bus_cfg.data0_io_num    = PIN_LCD_D0;
+    bus_cfg.data1_io_num    = PIN_LCD_D1;
+    bus_cfg.data2_io_num    = PIN_LCD_D2;
+    bus_cfg.data3_io_num    = PIN_LCD_D3;
+    bus_cfg.max_transfer_sz = (int)DMA_BUF_BYTES + 16;
+    bus_cfg.flags           = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_QUAD | SPICOMMON_BUSFLAG_GPIO_PINS;
+
+    esp_err_t ret = spi_bus_initialize(SPI2_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK) {
+        for (int i = 0; i < 2; i++) { free(s_dma_buf[i]); s_dma_buf[i] = NULL; }
+        return ret;
+    }
+
+    spi_device_interface_config_t dev_cfg = {};
+    dev_cfg.command_bits   = 8;
+    dev_cfg.address_bits   = 24;
+    dev_cfg.mode           = 0;
+    dev_cfg.clock_speed_hz = pclk_mhz * 1000 * 1000;
+    dev_cfg.spics_io_num   = PIN_LCD_CS;
+    dev_cfg.flags          = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY;
+    dev_cfg.queue_size     = 4;
+
+    ret = spi_bus_add_device(SPI2_HOST, &dev_cfg, &s_spi);
+    if (ret != ESP_OK) {
+        spi_bus_free(SPI2_HOST);
+        for (int i = 0; i < 2; i++) { free(s_dma_buf[i]); s_dma_buf[i] = NULL; }
+        return ret;
+    }
+
+    int freq_khz = 0;
+    spi_device_get_actual_freq(s_spi, &freq_khz);
+    s_actual_hz = freq_khz * 1000;
+
+    struct init_cmd_t { uint8_t cmd; uint8_t data[4]; uint8_t len; uint16_t delay_ms; };
+    static const init_cmd_t seq[] = {
+        { 0xFE, { 0x20 }, 1, 0 },
+        { 0x19, { 0x10 }, 1, 0 },
+        { 0x1C, { 0xA0 }, 1, 0 },
+        { 0xFE, { 0x00 }, 1, 0 },
+        { 0xC4, { 0x80 }, 1, 0 },
+        { 0x36, { 0x00 }, 1, 0 },
+        { 0x3A, { 0x55 }, 1, 0 },
+        { 0x35, { 0x00 }, 1, 0 },
+        { 0x53, { 0x20 }, 1, 0 },
+        { 0x51, { 0xFF }, 1, 0 },
+        { 0x63, { 0xFF }, 1, 0 },
+        { 0x2A, { 0x00, 0x06, 0x01, 0xD7 }, 4, 0 },
+        { 0x2B, { 0x00, 0x00, 0x01, 0xD1 }, 4, 10 },
+        { 0x11, { 0 }, 0, 120 },
+        { 0x29, { 0 }, 0, 20 },
+    };
+
+    spi_device_acquire_bus(s_spi, portMAX_DELAY);
+    for (size_t i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
+        tx_cmd(seq[i].cmd, seq[i].data, seq[i].len);
+        if (seq[i].delay_ms) vTaskDelay(pdMS_TO_TICKS(seq[i].delay_ms));
+    }
+    spi_device_release_bus(s_spi);
+
+    s_state = OE_DISP_ST_ACTIVE;
+    ESP_LOGI(TAG, "CO5300 ready @ %.2f MHz (RST=GPIO%d)", s_actual_hz / 1e6f, (int)rst_gpio);
+    return ESP_OK;
+}
+
+oe_co5300_state_t oe_co5300_get_state(void) { return s_state; }
+int oe_co5300_get_actual_clock_hz(void) { return s_actual_hz; }
+
+void oe_co5300_set_brightness(uint8_t level) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (s_state == OE_DISP_ST_ACTIVE) {
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(0x51, &level, 1);
+        spi_device_release_bus(s_spi);
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
+void oe_co5300_set_sleep(bool sleep) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return;
+    if (sleep && s_state == OE_DISP_ST_ACTIVE) {
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(0x28, NULL, 0);
+        tx_cmd(0x10, NULL, 0);
+        spi_device_release_bus(s_spi);
+        s_state = OE_DISP_ST_SLEEPING;
+    } else if (!sleep && s_state == OE_DISP_ST_SLEEPING) {
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(0x11, NULL, 0);
+        vTaskDelay(pdMS_TO_TICKS(120));
+        tx_cmd(0x29, NULL, 0);
+        spi_device_release_bus(s_spi);
+        s_state = OE_DISP_ST_ACTIVE;
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
+struct rect_dma_ctx_t {
+    const uint16_t       *fb_be;
+    oe_co5300_rect_t      r;
+    int                   rows_per_chunk;
+    spi_transaction_ext_t tx[2];
+    uint32_t              pushed_px;
+};
+
+static bool rect_dma_queue_cb(int cur_buf, int chunk_idx, bool first, bool has_more, void *vctx) {
+    rect_dma_ctx_t *c = (rect_dma_ctx_t *)vctx;
+    int row = chunk_idx * c->rows_per_chunk;
+    int chunk_rows = c->r.h - row;
+    if (chunk_rows > c->rows_per_chunk) chunk_rows = c->rows_per_chunk;
+
+    uint16_t *dst = s_dma_buf[cur_buf];
+    if (c->r.w == OE_DISP_W) {
+        memcpy(dst, c->fb_be + (size_t)(c->r.y0 + row) * OE_DISP_W,
+               (size_t)chunk_rows * OE_DISP_W * sizeof(uint16_t));
+    } else {
+        const uint16_t *src = c->fb_be + (size_t)(c->r.y0 + row) * OE_DISP_W + c->r.x0;
+        const size_t rb = (size_t)c->r.w * sizeof(uint16_t);
+        for (int r = 0; r < chunk_rows; r++) {
+            memcpy(dst, src, rb);
+            dst += c->r.w;
+            src += OE_DISP_W;
+        }
+    }
+
+    spi_transaction_ext_t *t = &c->tx[cur_buf];
+    memset(t, 0, sizeof(*t));
+    t->base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR |
+                    (has_more ? SPI_TRANS_CS_KEEP_ACTIVE : 0);
+    if (first) {
+        t->command_bits = 8;
+        t->address_bits = 24;
+        t->base.cmd     = OPCODE_WRITE_COLOR;
+        t->base.addr    = 0x002C00;
+    }
+    t->base.tx_buffer = s_dma_buf[cur_buf];
+    t->base.length    = (size_t)chunk_rows * (size_t)c->r.w * 16;
+
+    esp_err_t err = spi_device_queue_trans(s_spi, &t->base, portMAX_DELAY);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DMA queue failed (%s); aborting burst safely", esp_err_to_name(err));
+        return false;
+    }
+    c->pushed_px += (uint32_t)(chunk_rows * c->r.w);
+    return true;
+}
+
+static bool rect_dma_wait_cb(void *vctx) {
+    (void)vctx;
+    spi_transaction_t *done = NULL;
+    return spi_device_get_trans_result(s_spi, &done, portMAX_DELAY) == ESP_OK;
+}
+
+uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int y1) {
+    if (!fb_be || !s_disp_mutex) return 0;
+    oe_co5300_rect_t r = oe_co5300_align_rect(x0, y0, x1, y1);
+    if (!r.valid) return 0;
+
+    if (xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return 0;
+    if (!oe_co5300_can_push(s_state)) {
+        xSemaphoreGive(s_disp_mutex);
+        return 0;
+    }
+
+    int rpc = (int)(DMA_BUF_PIXELS / (size_t)r.w);
+    if (rpc < 1) rpc = 1;
+    if (rpc > r.h) rpc = r.h;
+    int num_chunks = (r.h + rpc - 1) / rpc;
+
+    rect_dma_ctx_t ctx = {};
+    ctx.fb_be = fb_be;
+    ctx.r = r;
+    ctx.rows_per_chunk = rpc;
+
+    spi_device_acquire_bus(s_spi, portMAX_DELAY);
+    set_window(r.x0, r.y0, r.x1, r.y1);
+    oe_co5300_run_pingpong_dma(num_chunks, rect_dma_queue_cb, rect_dma_wait_cb, &ctx);
+    spi_device_release_bus(s_spi);
+
+    xSemaphoreGive(s_disp_mutex);
+    return ctx.pushed_px;
+}
+
+static uint32_t push_bands_generic(void (*fill_band)(uint16_t *dst, const circle_band_t *bd, void *arg), void *arg) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return 0;
+    if (!oe_co5300_can_push(s_state)) {
+        xSemaphoreGive(s_disp_mutex);
+        return 0;
+    }
+
+    uint32_t total_px = 0;
+    spi_transaction_ext_t tx[2];
+    memset(tx, 0, sizeof(tx));
+    int cur_buf = 0;
+    bool dma_busy = false;
+
+    spi_device_acquire_bus(s_spi, portMAX_DELAY);
+    for (int b = 0; b < NUM_CIRCLE_BANDS; b++) {
+        const circle_band_t *bd = &s_circle_bands[b];
+        const int w = bd->x1 - bd->x0 + 1;
+        const int h = bd->y1 - bd->y0 + 1;
+
+        fill_band(s_dma_buf[cur_buf], bd, arg);
+
+        if (dma_busy) {
+            spi_transaction_t *done = NULL;
+            spi_device_get_trans_result(s_spi, &done, portMAX_DELAY);
+            dma_busy = false;
+        }
+        set_window(bd->x0, bd->y0, bd->x1, bd->y1);
+
+        spi_transaction_ext_t *t = &tx[cur_buf];
+        memset(t, 0, sizeof(*t));
+        t->base.flags     = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR;
+        t->command_bits   = 8;
+        t->address_bits   = 24;
+        t->base.cmd       = OPCODE_WRITE_COLOR;
+        t->base.addr      = 0x002C00;
+        t->base.tx_buffer = s_dma_buf[cur_buf];
+        t->base.length    = (size_t)w * (size_t)h * 16;
+
+        if (spi_device_queue_trans(s_spi, &t->base, portMAX_DELAY) != ESP_OK) {
+            break; // INV-D2: Do not mark dma_busy on queue error
+        }
+        dma_busy = true;
+        cur_buf ^= 1;
+        total_px += (uint32_t)(w * h);
+    }
+    if (dma_busy) {
+        spi_transaction_t *done = NULL;
+        spi_device_get_trans_result(s_spi, &done, portMAX_DELAY);
+    }
+    spi_device_release_bus(s_spi);
+    xSemaphoreGive(s_disp_mutex);
+    return total_px;
+}
+
+uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be) {
+    if (!fb_be) return 0;
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *arg) {
+        const uint16_t *fb = (const uint16_t *)arg;
+        int w = bd->x1 - bd->x0 + 1;
+        int h = bd->y1 - bd->y0 + 1;
+        const uint16_t *src = fb + (size_t)bd->y0 * OE_DISP_W + bd->x0;
+        if (w == OE_DISP_W) {
+            memcpy(dst, src, (size_t)h * OE_DISP_W * sizeof(uint16_t));
+        } else {
+            size_t rb = (size_t)w * sizeof(uint16_t);
+            for (int r = 0; r < h; r++) { memcpy(dst, src, rb); dst += w; src += OE_DISP_W; }
+        }
+    };
+    return push_bands_generic(fill, (void *)fb_be);
+}
+
+uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx) {
+    if (!cb) return 0;
+    struct stream_arg_t {
+        oe_co5300_stream_cb_t cb;
+        void *user_ctx;
+    } a = { cb, user_ctx };
+
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
+        const stream_arg_t *sa = (const stream_arg_t *)varg;
+        int w = bd->x1 - bd->x0 + 1;
+        int h = bd->y1 - bd->y0 + 1;
+        sa->cb(dst, bd->x0, bd->y0, w, h, sa->user_ctx);
+    };
+    return push_bands_generic(fill, &a);
+}
+
+uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be, const uint16_t *screen_r_be,
+                                     int scroll_px, int bottom_bar_y, const uint16_t *overlay_bar_be) {
+    if (!screen_l_be || !screen_r_be) return 0;
+    if (scroll_px < 0) scroll_px = 0;
+    if (scroll_px > OE_DISP_W) scroll_px = OE_DISP_W;
+    // Issue #2D: bounds-guard overlay bar
+    if (!overlay_bar_be || bottom_bar_y < 0 || bottom_bar_y >= OE_DISP_H) {
+        bottom_bar_y = OE_DISP_H;
+        overlay_bar_be = NULL;
+    }
+    struct swipe_arg_t {
+        const uint16_t *l, *r, *ov;
+        int scroll_px, split_x, ov_y;
+    } a = { screen_l_be, screen_r_be, overlay_bar_be, scroll_px, OE_DISP_W - scroll_px, bottom_bar_y };
+
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
+        const swipe_arg_t *s = (const swipe_arg_t *)varg;
+        int bx0 = bd->x0, bx1 = bd->x1, w = bx1 - bx0 + 1;
+        for (int y = bd->y0; y <= bd->y1; y++) {
+            const uint16_t *rl = s->l + (size_t)y * OE_DISP_W;
+            const uint16_t *rr = s->r + (size_t)y * OE_DISP_W;
+            if (s->ov && y >= s->ov_y) {
+                memcpy(dst, s->ov + (size_t)(y - s->ov_y) * OE_DISP_W + bx0, (size_t)w * sizeof(uint16_t));
+            } else if (s->split_x <= bx0) {
+                memcpy(dst, rr + (bx0 - s->split_x), (size_t)w * sizeof(uint16_t));
+            } else if (s->split_x > bx1) {
+                memcpy(dst, rl + (bx0 + s->scroll_px), (size_t)w * sizeof(uint16_t));
+            } else {
+                int lw = s->split_x - bx0;
+                memcpy(dst, rl + (bx0 + s->scroll_px), (size_t)lw * sizeof(uint16_t));
+                memcpy(dst + lw, rr, (size_t)(w - lw) * sizeof(uint16_t));
+            }
+            dst += w;
+        }
+    };
+    return push_bands_generic(fill, &a);
+}
+
+uint32_t oe_co5300_push_circle_vslide(const uint16_t *top_be, const uint16_t *bot_be, int slide_y) {
+    if (!top_be || !bot_be) return 0;
+    if (slide_y < 0) slide_y = 0;
+    if (slide_y > OE_DISP_H) slide_y = OE_DISP_H;
+    struct vslide_arg_t { const uint16_t *top, *bot; int slide_y, split_y; } a = {
+        top_be, bot_be, slide_y, OE_DISP_H - slide_y
+    };
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
+        const vslide_arg_t *v = (const vslide_arg_t *)varg;
+        int bx0 = bd->x0, w = bd->x1 - bx0 + 1;
+        size_t rb = (size_t)w * sizeof(uint16_t);
+        for (int y = bd->y0; y <= bd->y1; y++) {
+            const uint16_t *src = (y < v->split_y)
+                ? (v->top + (size_t)(y + v->slide_y) * OE_DISP_W + bx0)
+                : (v->bot + (size_t)(y - v->split_y) * OE_DISP_W + bx0);
+            memcpy(dst, src, rb);
+            dst += w;
+        }
+    };
+    return push_bands_generic(fill, &a);
+}

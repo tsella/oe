@@ -18,7 +18,7 @@ Zero LVGL. Zero `Arduino_GFX`. Zero Waveshare BSP. Every driver is written direc
 
 * **[AGENTS.md](AGENTS.md)** — Master performance-engineering & hardware rules for engineers and AI agents.
 * **[docs/benchmarks/BENCHMARK_REPORT.md](docs/benchmarks/BENCHMARK_REPORT.md)** — Stock Waveshare BSP + LVGL vs. `ws-optimi` performance benchmark report with 5 generated charts, exact ELF sizes, and reproducible micro-benchmarks.
-* **[docs/WS_UI.md](docs/WS_UI.md)** — `ws_ui` bare-metal LVGL-comparable UI/UX library (12 primitives, Flex layout, pointer capture FSM, spring animations, ~16.6 KB flash, 0-frame idle).
+* **[docs/OE_UI.md](docs/OE_UI.md)** — `oe_ui` bare-metal LVGL-comparable UI/UX library (12 primitives, Flex layout, pointer capture FSM, spring animations, ~16.6 KB flash, 0-frame idle).
 * **[docs/DEMOS.md](docs/DEMOS.md)** — Evaluation of all 23 families (462 demos) from `webdev.teknium.io`, include/drop decisions, and verified 60 FPS hardware benchmarks (`0 slow frames`).
 * **[docs/STATE_MACHINES.md](docs/STATE_MACHINES.md)** — Complete explicit & implicit state machine audit (`SM-1`–`SM-7`), invariants, transition tables, prioritized bugs, and 20-test regression matrix (`T01`–`T20`).
 * **[docs/optimizations/README.md](docs/optimizations/README.md)** — Per-driver optimization deep dives (CO5300 QSPI DMA, CST9217 IRQ touch, 2D dirty-rect engine, direct ES8311 audio).

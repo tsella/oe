@@ -2,18 +2,18 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_BIN="/tmp/ws_optimi_test_sm"
+OUT_BIN="/tmp/oe_optimi_test_sm"
 
 CXX="${CXX:-clang++}"
 "$CXX" -std=c++20 -O2 -Wall -Wextra -Werror \
-  -I"$ROOT_DIR/components/ws_wifi/include" \
-  -I"$ROOT_DIR/components/ws_co5300/include" \
-  -I"$ROOT_DIR/components/ws_cst9217/include" \
-  -I"$ROOT_DIR/components/ws_es8311/include" \
-  -I"$ROOT_DIR/components/ws_gfx/include" \
-  -I"$ROOT_DIR/components/ws_ui/include" \
-  "$ROOT_DIR/components/ws_ui/src/ws_ui_core.cpp" \
-  "$ROOT_DIR/components/ws_ui/src/ws_ui_widgets.cpp" \
+  -I"$ROOT_DIR/components/oe_wifi/include" \
+  -I"$ROOT_DIR/components/oe_co5300/include" \
+  -I"$ROOT_DIR/components/oe_cst9217/include" \
+  -I"$ROOT_DIR/components/oe_es8311/include" \
+  -I"$ROOT_DIR/components/oe_gfx/include" \
+  -I"$ROOT_DIR/components/oe_ui/include" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/tests/test_state_machines.cpp" \
   -o "$OUT_BIN"
 

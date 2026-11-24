@@ -75,20 +75,20 @@ static void globe_init(void) {
     s_built = true;
 
     s_pals[0] = { "AURORA",
-                  ws_rgb565_be(36, 16, 72),   ws_rgb565_be(112, 46, 178),
-                  ws_rgb565_be(48, 38, 86),   ws_rgb565_be(249, 115, 22),
-                  ws_rgb565_be(254, 215, 170), ws_rgb565_be(251, 146, 60),
-                  ws_rgb565_be(255, 255, 255) };
+                  oe_rgb565_be(36, 16, 72),   oe_rgb565_be(112, 46, 178),
+                  oe_rgb565_be(48, 38, 86),   oe_rgb565_be(249, 115, 22),
+                  oe_rgb565_be(254, 215, 170), oe_rgb565_be(251, 146, 60),
+                  oe_rgb565_be(255, 255, 255) };
     s_pals[1] = { "CYBER",
-                  ws_rgb565_be(8, 42, 62),    ws_rgb565_be(14, 116, 144),
-                  ws_rgb565_be(22, 78, 99),   ws_rgb565_be(56, 189, 248),
-                  ws_rgb565_be(224, 242, 254), ws_rgb565_be(52, 211, 153),
-                  ws_rgb565_be(255, 255, 255) };
+                  oe_rgb565_be(8, 42, 62),    oe_rgb565_be(14, 116, 144),
+                  oe_rgb565_be(22, 78, 99),   oe_rgb565_be(56, 189, 248),
+                  oe_rgb565_be(224, 242, 254), oe_rgb565_be(52, 211, 153),
+                  oe_rgb565_be(255, 255, 255) };
     s_pals[2] = { "SOLAR",
-                  ws_rgb565_be(58, 16, 20),   ws_rgb565_be(153, 27, 27),
-                  ws_rgb565_be(75, 32, 32),   ws_rgb565_be(250, 204, 21),
-                  ws_rgb565_be(254, 249, 195), ws_rgb565_be(244, 63, 94),
-                  ws_rgb565_be(255, 255, 255) };
+                  oe_rgb565_be(58, 16, 20),   oe_rgb565_be(153, 27, 27),
+                  oe_rgb565_be(75, 32, 32),   oe_rgb565_be(250, 204, 21),
+                  oe_rgb565_be(254, 249, 195), oe_rgb565_be(244, 63, 94),
+                  oe_rgb565_be(255, 255, 255) };
 
     const float golden = 2.39996323f;
     for (int i = 0; i < NUM_GLOBE_PTS; i++) {
@@ -123,16 +123,16 @@ static void globe_init(void) {
     }
 }
 
-static void globe_draw_static(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void globe_draw_static(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     demo_clear_circle_black(s);
     char badge[32];
     snprintf(badge, sizeof(badge), "BAYER + COBE  [%s]", s_pals[s_palette].name);
     demo_draw_chrome(s, &g_demo_bayer_globe, sys->demo_index, sys->demo_count, badge);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
     s_chrome_dirty = false;
 }
 
-static void globe_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void globe_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     globe_init();
     globe_draw_static(s, sys);
 }
@@ -142,7 +142,7 @@ static void globe_on_boot(void) {
     s_chrome_dirty = true;
 }
 
-static bool globe_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool globe_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                        bool touch_for_demo, const demo_sys_ctx_t *sys) {
     float dt = sys->dt_s;
     if (dt > 0.05f) dt = 0.05f;
@@ -173,10 +173,10 @@ static bool globe_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     if (s_pitch < -1.15f) s_pitch = -1.15f;
 
     if (s_chrome_dirty) {
-        ws_gfx_fill_rect(s, 96, 40, 274, 22, ws_rgb(0, 0, 0));
+        oe_gfx_fill_rect(s, 96, 40, 274, 22, oe_rgb(0, 0, 0));
         char badge[32];
         snprintf(badge, sizeof(badge), "BAYER + COBE  [%s]", s_pals[s_palette].name);
-        ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 44, badge, ws_rgb_hex(0x64748B));
+        oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, badge, oe_rgb_hex(0x64748B));
         s_chrome_dirty = false;
     }
 
@@ -185,7 +185,7 @@ static bool globe_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
     // 1. Clear ONLY the 320x320 viewport (~1.5 ms PSRAM sequential memset)
     for (int y = VP_Y0; y < VP_Y0 + VP_H; y++) {
-        memset(&fb[y * WS_DISP_W + VP_X0], 0, VP_W * sizeof(uint16_t));
+        memset(&fb[y * OE_DISP_W + VP_X0], 0, VP_W * sizeof(uint16_t));
     }
 
     // 2. 4x4 ordered Bayer dithered aurora ring inside the 80x80 coarse grid (~0.4 ms)
@@ -201,10 +201,10 @@ static bool globe_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
         int py = VP_Y0 + (gy << 2);
         const uint8_t *brow = k_bayer4[gy & 3];
         int wy = wave_y[gy];
-        uint16_t *r0 = &fb[(py + 0) * WS_DISP_W + VP_X0];
-        uint16_t *r1 = &fb[(py + 1) * WS_DISP_W + VP_X0];
-        uint16_t *r2 = &fb[(py + 2) * WS_DISP_W + VP_X0];
-        uint16_t *r3 = &fb[(py + 3) * WS_DISP_W + VP_X0];
+        uint16_t *r0 = &fb[(py + 0) * OE_DISP_W + VP_X0];
+        uint16_t *r1 = &fb[(py + 1) * OE_DISP_W + VP_X0];
+        uint16_t *r2 = &fb[(py + 2) * OE_DISP_W + VP_X0];
+        uint16_t *r3 = &fb[(py + 3) * OE_DISP_W + VP_X0];
 
         for (int gx = 0; gx < 80; gx++) {
             int dx_c = gx - 40;
@@ -282,11 +282,11 @@ static bool globe_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
         }
     }
 
-    ws_gfx_mark_dirty(s, VP_X0, VP_Y0, VP_X0 + VP_W - 1, VP_Y0 + VP_H - 1);
+    oe_gfx_mark_dirty(s, VP_X0, VP_Y0, VP_X0 + VP_W - 1, VP_Y0 + VP_H - 1);
     return true;
 }
 
-const ws_demo_t g_demo_bayer_globe = {
+const oe_demo_t g_demo_bayer_globe = {
     .id              = "dithercn-bayer-globe",
     .title           = "DITHERED GLOBE",
     .family          = "01 Dither + 05 Cobe",

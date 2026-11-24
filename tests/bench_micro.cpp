@@ -1,5 +1,5 @@
 // Reproducible micro-benchmark comparing naive/stock algorithms vs ws-optimi production implementations.
-// Compiles directly against ws_gfx_dirty.h, ws_co5300_fsm.h, ws_ui_core.cpp, and ws_ui_widgets.cpp.
+// Compiles directly against oe_gfx_dirty.h, oe_co5300_fsm.h, oe_ui_core.cpp, and oe_ui_widgets.cpp.
 
 #include <cstdio>
 #include <cstdint>
@@ -8,15 +8,15 @@
 #include <chrono>
 #include <vector>
 
-#include "ws_co5300_fsm.h"
-#include "ws_gfx_dirty.h"
-#include "ws_ui_core.h"
+#include "oe_co5300_fsm.h"
+#include "oe_gfx_dirty.h"
+#include "oe_ui_core.h"
 
 using Clock = std::chrono::steady_clock;
 
 // Baseline naive non-transitive dirty-rect tracker (mirrors original single-pass bug #5A)
 struct NaiveDirty {
-    ws_gfx_rect_t rects[16];
+    oe_gfx_rect_t rects[16];
     int count = 0;
     bool full = false;
 
@@ -62,8 +62,8 @@ int main() {
 
     for (int f = 0; f < FRAMES; f++) {
         NaiveDirty nd;
-        ws_dirty_tracker_t od;
-        ws_dirty_init(&od, 466, 466);
+        oe_dirty_tracker_t od;
+        oe_dirty_init(&od, 466, 466);
 
         // Simulate 5 widgets invalidating overlapping/bridging boxes (e.g. toast + slider + label + chart)
         int bx = 60 + (int)(rnd() % 180);
@@ -77,16 +77,16 @@ int main() {
         };
         for (int k = 0; k < 5; k++) {
             nd.mark(boxes[k][0], boxes[k][1], boxes[k][2], boxes[k][3]);
-            ws_dirty_mark(&od, boxes[k][0], boxes[k][1], boxes[k][2], boxes[k][3]);
+            oe_dirty_mark(&od, boxes[k][0], boxes[k][1], boxes[k][2], boxes[k][3]);
         }
 
-        auto calc_px = [](const ws_gfx_rect_t *r, int n, bool full, int &ov_cnt) -> uint64_t {
+        auto calc_px = [](const oe_gfx_rect_t *r, int n, bool full, int &ov_cnt) -> uint64_t {
             if (full) return 182668ULL;
             uint64_t s = 0;
             for (int i = 0; i < n; i++) {
                 s += (uint64_t)(r[i].x1 - r[i].x0 + 1) * (uint64_t)(r[i].y1 - r[i].y0 + 1);
                 for (int j = i + 1; j < n; j++) {
-                    if (ws_rect_overlaps(&r[i], &r[j])) ov_cnt++;
+                    if (oe_rect_overlaps(&r[i], &r[j])) ov_cnt++;
                 }
             }
             return s;
@@ -123,25 +123,25 @@ int main() {
         }
     }
 
-    // 3. ws_ui Retained-Mode Core Throughput (Layout + Hit-Test + Anim Tick)
-    ws_ui_ctx_t ui;
-    ws_ui_ctx_init(&ui, 466, 466);
-    auto *scr = ws_ui_screen_create(&ui);
-    auto *sc  = ws_ui_scroll_create(&ui, scr, 344, 330);
-    ws_ui_set_pos(&ui, sc, 61, 66);
+    // 3. oe_ui Retained-Mode Core Throughput (Layout + Hit-Test + Anim Tick)
+    oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, 466, 466);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *sc  = oe_ui_scroll_create(&ui, scr, 344, 330);
+    oe_ui_set_pos(&ui, sc, 61, 66);
     for (int i = 0; i < 6; i++) {
-        auto *card = ws_ui_card_create(&ui, sc, 310, 84);
-        ws_ui_set_layout(&ui, card, WS_UI_LAYOUT_FLEX_ROW, WS_UI_ALIGN_SPACE_BETWEEN, WS_UI_ALIGN_CENTER, 8);
-        ws_ui_label_create(&ui, card, "ROW ITEM");
-        ws_ui_switch_create(&ui, card, (i & 1) != 0);
+        auto *card = oe_ui_card_create(&ui, sc, 310, 84);
+        oe_ui_set_layout(&ui, card, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 8);
+        oe_ui_label_create(&ui, card, "ROW ITEM");
+        oe_ui_switch_create(&ui, card, (i & 1) != 0);
     }
-    ws_ui_screen_load(&ui, scr);
+    oe_ui_screen_load(&ui, scr);
 
     constexpr int ITERS = 50000;
     auto t0 = Clock::now();
     for (int i = 0; i < ITERS; i++) {
         ui.layout_dirty = true;
-        ws_ui_update_layout(&ui);
+        oe_ui_update_layout(&ui);
     }
     auto t1 = Clock::now();
     double layout_us = std::chrono::duration<double, std::micro>(t1 - t0).count() / ITERS;
@@ -149,7 +149,7 @@ int main() {
     volatile uintptr_t sink = 0;
     auto t2 = Clock::now();
     for (int i = 0; i < ITERS; i++) {
-        sink ^= (uintptr_t)ws_ui_hit_test(&ui, 230, 150 + (i % 180));
+        sink ^= (uintptr_t)oe_ui_hit_test(&ui, 230, 150 + (i % 180));
     }
     auto t3 = Clock::now();
     double hit_us = std::chrono::duration<double, std::micro>(t3 - t2).count() / ITERS;
@@ -164,9 +164,9 @@ int main() {
     std::printf("ARC_BBOX_EVALS=%d\n", bbox_evals);
     std::printf("ARC_ANNULAR_EVALS=%d\n", annular_evals);
     std::printf("ARC_REDUCTION_PCT=%.1f\n", 100.0 * (1.0 - (double)annular_evals / (double)bbox_evals));
-    std::printf("WS_UI_LAYOUT_US=%.3f\n", layout_us);
-    std::printf("WS_UI_HITTEST_US=%.3f\n", hit_us);
-    std::printf("WS_UI_CTX_BYTES=%zu\n", sizeof(ws_ui_ctx_t));
-    std::printf("WS_UI_OBJ_BYTES=%zu\n", sizeof(ws_ui_obj_t));
+    std::printf("OE_UI_LAYOUT_US=%.3f\n", layout_us);
+    std::printf("OE_UI_HITTEST_US=%.3f\n", hit_us);
+    std::printf("OE_UI_CTX_BYTES=%zu\n", sizeof(oe_ui_ctx_t));
+    std::printf("OE_UI_OBJ_BYTES=%zu\n", sizeof(oe_ui_obj_t));
     return 0;
 }

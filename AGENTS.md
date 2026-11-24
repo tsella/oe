@@ -20,12 +20,12 @@ Read the relevant subsystem guide before touching hardware-facing code:
 ```text
 ws-optimi/
 ├── components/
-│   ├── ws_i2c_bus/   # Shared I2C_NUM_0 (400kHz) + mutex, AXP2101 PMIC, -1.75C/-1.75 auto-detect, PCF85063 RTC, BOOT/PWR buttons
-│   ├── ws_co5300/    # 80 MHz QSPI CO5300 driver, 2x32KB ping-pong SRAM DMA, 16-band circular chord push, zero-copy swipe/slide
-│   ├── ws_cst9217/   # IRQ-gated CST9217 touch (0us idle), 0xAB handshake, velocity ring, ESD reset recovery
-│   ├── ws_gfx/       # PSRAM dirty-rect engine (transitive merge), annular-chord AA primitives, 4-bit fonts, rolling digits
-│   ├── ws_es8311/    # Direct I2S_NUM_0 (MCLK=GPIO16/42) + 22-reg ES8311 DAC + pop-free NS4150B PA state machine
-│   └── ws_wifi/      # Hardened WPA2-PSK (no-PMF) STA, SNTP->RTC, 6h sleep, CAS-guarded scan/roam, exponential backoff
+│   ├── oe_i2c_bus/   # Shared I2C_NUM_0 (400kHz) + mutex, AXP2101 PMIC, -1.75C/-1.75 auto-detect, PCF85063 RTC, BOOT/PWR buttons
+│   ├── oe_co5300/    # 80 MHz QSPI CO5300 driver, 2x32KB ping-pong SRAM DMA, 16-band circular chord push, zero-copy swipe/slide
+│   ├── oe_cst9217/   # IRQ-gated CST9217 touch (0us idle), 0xAB handshake, velocity ring, ESD reset recovery
+│   ├── oe_gfx/       # PSRAM dirty-rect engine (transitive merge), annular-chord AA primitives, 4-bit fonts, rolling digits
+│   ├── oe_es8311/    # Direct I2S_NUM_0 (MCLK=GPIO16/42) + 22-reg ES8311 DAC + pop-free NS4150B PA state machine
+│   └── oe_wifi/      # Hardened WPA2-PSK (no-PMF) STA, SNTP->RTC, 6h sleep, CAS-guarded scan/roam, exponential backoff
 ├── main/             # Baseline 60 FPS hardware benchmark & verification app + serial telemetry
 ├── tests/            # Host C++ regression test suite (verifies all state-machine invariants without hardware)
 ├── tools/            # Font generator (4-bit nibble-packed AA) & USB-Serial RLE screencap client
@@ -46,7 +46,7 @@ ws-optimi/
    * **Big-endian RGB565**: Store pre-swapped big-endian RGB565 directly in PSRAM framebuffers (`0` CPU swap cost at flush time).
    * **No backlight PWM pin**: Brightness is MIPI DCS `0x51` (`0x00`–`0xFF`) over 1-wire QSPI (`0x02`).
 4. **AXP2101 PMIC Rail Safety**: Never blindly rewrite `1.8V`/`1.2V` rails or disable `DCDC1`. Initialize AXP2101 *first* (`ALDO1=3.3V`, `ALDO2=3.3V`, `ALDO1..4` enabled) before probing display/touch/codecs.
-5. **Shared I²C Concurrency (`GPIO 14/15`)**: Every I²C transaction on `I2C_NUM_0` **must** hold `ws_i2c_lock()`. Never poll I²C in tight loops; gate CST9217 reads on `GPIO 11` falling-edge ISR.
+5. **Shared I²C Concurrency (`GPIO 14/15`)**: Every I²C transaction on `I2C_NUM_0` **must** hold `oe_i2c_lock()`. Never poll I²C in tight loops; gate CST9217 reads on `GPIO 11` falling-edge ISR.
 6. **ES8311 Clock-Before-I²C & Pop Suppression**: Output `4.096 MHz` MCLK on `I2S_NUM_0` *before* writing ES8311 I²C registers; keep `PA_CTRL` (`GPIO 46`) `LOW` except during active audio output, and always mute → flush trailing silence → `PA_CTRL=LOW`.
 7. **WPA2/WPA3-Transitional Router Fix**: Clear `CONFIG_FEATURE_WPA3_SAE_BIT` before `esp_wifi_init()`, call `esp_wifi_disable_pmf_config(WIFI_IF_STA)` *after* `esp_wifi_set_config()`, set `tx_power = 52` (`13 dBm`), `WIFI_BW_HT20`, `WIFI_PS_NONE`.
 

@@ -1,0 +1,67 @@
+# `oe_ui` — Bare-Metal LVGL-Comparable UI/UX Primitive Library
+
+`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **15 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **~5% of LVGL's flash footprint** (`~24 KB` vs `450+ KB`).
+
+---
+
+## 1. Comparison with LVGL
+
+| Capability | LVGL v9 | `oe_ui` (`ws-optimi`) |
+| :--- | :--- | :--- |
+| **Flash footprint** | `~450 KB – 700 KB` | **`~24 KB`** (`liboe_ui.a`) |
+| **Memory allocation** | Dynamic `lv_malloc` / `lv_free` heap | **Fixed zero-fragmentation pool** (`oe_ui_ctx_t` in PSRAM, `0 B` internal DMA SRAM!) |
+| **Idle CPU & SPI traffic** | Periodic `lv_timer_handler` ticks | **True 0-frame idle** (`0` CPU paint, `0` SPI bytes when dirty tracker & springs settle) |
+| **Dirty-region rendering** | Partial invalidation areas | **Iterative transitive fixed-point dirty rects** (`oe_gfx_dirty.h`) + strict widget culling |
+| **Ordered Dithering Style** | Manual custom draw hooks | **Built-in 32-bit aligned 4×4 Bayer dithering** (`NONE`, `BAYER4`, `BAYER4_GRAD`) globally or per widget |
+| **Live Font Switching** | Per-style rebuild | **1-call `oe_ui_set_default_font()`** across 8 bundled 4-bit AA fonts (`SF Rounded`, `Mono`, `Serif`, `Pixel 1-bit`, `Large 20/26`, tabular numerals) |
+| **Layout engine** | Flex & Grid | **Flex Row & Column** (`START`, `CENTER`, `END`, `SPACE_BETWEEN`, `pad`, `gap`) |
+| **Input & Gesture FSM** | `lv_indev` | **Explicit Pointer Capture FSM (`SM-7`)**: press, click, double-click, long-press, drag-to-scroll handoff, modal/dropdown/keyboard traps (`INV-U1..U7`) |
+| **Host unit testing** | Requires SDL/simulator setup | **Zero-dependency C++20 host tests** compiling real `oe_ui_core.cpp` + `oe_ui_widgets.cpp` in `< 1 s` (`T15`–`T24`) |
+
+---
+
+## 2. Widget Catalog (15 Primitives)
+
+| Widget | Constructor | LVGL Equivalent | Highlights |
+| :--- | :--- | :--- | :--- |
+| **Screen** | `oe_ui_screen_create()` | `lv_obj_create(NULL)` | Root container; supports zero-copy transitions via `oe_ui_render_screen_full()` + `oe_co5300_push_circle_swipe()`. |
+| **Card / Container** | `oe_ui_card_create()` | `lv_obj` | Rounded rectangle with border, padding, radius, optional 4×4 Bayer dithering, and Flex Row/Col layout. |
+| **Label** | `oe_ui_label_create()` | `lv_label` | 4-bit AA bitmap text (`LEFT`/`CENTER`/`RIGHT`), `oe_ui_label_set_text_fmt()`, inherits live `default_font`. |
+| **Button** | `oe_ui_button_create()` | `lv_button` | Tactile press inset/tint feedback, `CLICKED`, `LONG_PRESSED` (`550 ms`), `DOUBLE_CLICKED`, Bayer dither fill. |
+| **Switch** | `oe_ui_switch_create()` | `lv_switch` | Critically damped spring-sliding thumb (`OFF ↔ ON`) with color interpolation & `VALUE_CHANGED`. |
+| **Checkbox** | `oe_ui_checkbox_create()` | `lv_checkbox` | Rounded check box with anti-aliased checkmark stroke + aligned label (supports Bayer dither fill). |
+| **Dropdown** | `oe_ui_dropdown_create()` | `lv_dropdown` | Selectable pill with chevron + top-level dimmed-backdrop popup option list trapping background hits (`INV-U6`). |
+| **Text Input** | `oe_ui_text_input_create()` | `lv_textarea` | Editable text / password (`*`) field with placeholder, caret, focus border; automatically opens built-in keyboard on tap. |
+| **QWERTY Keyboard** | `oe_ui_keyboard_create()` | `lv_keyboard` | Round-AMOLED 4-row `QWERTY` + `123`/symbols overlay with preview input box positioned cleanly above keys (`y=92..140`) and `< 3 ms` partial dirty-rect keystrokes (`INV-U7`). |
+| **Slider** | `oe_ui_slider_create()` | `lv_slider` | Live horizontal touch scrubbing (`min..max`), Bayer-dithered fill bar, glowing knob, `VALUE_CHANGED`. |
+| **Radial Arc Dial** | `oe_ui_arc_create()` | `lv_arc` | Circular AMOLED rotary gauge & draggable angle-tracked knob (`start_deg..end_deg`, Bayer mask option). |
+| **Progress Bar** | `oe_ui_bar_create()` | `lv_bar` | Smooth spring-eased horizontal level meter (`oe_ui_bar_set_value(..., animate)`). |
+| **Rolling Counter** | `oe_ui_roller_create()` | `lv_roller` / odometer | Mechanical per-digit rolling odometer powered by `oe_gfx_draw_rolling_digits()`. |
+| **Sparkline Chart** | `oe_ui_chart_create()` | `lv_chart` | Ring-buffer telemetry bar chart (`oe_ui_chart_push()`) with threshold red-line & Bayer gradient bars. |
+| **Inertial Scroll** | `oe_ui_scroll_create()` | scrollable `lv_obj` | Clipped vertical viewport with flick velocity (`vy`), exponential decay, rubber-band bounce, and thumb indicator. |
+| **Toast & Modal** | `oe_ui_toast_create()` / `oe_ui_modal_create()` | toast / `lv_msgbox` | Auto-dismissing timed toast pill + dimmed-backdrop modal dialog that traps background pointer hits (`INV-U5`). |
+
+---
+
+## 3. Dithering & Multi-Family Font APIs
+
+```cpp
+// Global or per-widget 4x4 Ordered Bayer Dithering
+oe_ui_set_global_dither(ui, OE_UI_DITHER_BAYER4_GRAD); // Vertical halftone gradient
+oe_ui_set_dither(ui, card, OE_UI_DITHER_NONE);         // Override single widget to solid
+
+// Live Multi-Family Font Selection (updates all widgets with style.font == NULL)
+oe_ui_set_default_font(ui, &oe_font_ui_15);    // SF Compact Rounded 15
+oe_ui_set_default_font(ui, &oe_font_mono_15);  // SF Mono 15 (terminal/dither aesthetic)
+oe_ui_set_default_font(ui, &oe_font_serif_16); // New York Serif 16
+oe_ui_set_default_font(ui, &oe_font_pixel_14); // Crisp 1-bit Pixel 14
+oe_ui_set_default_font(ui, &oe_font_ui_20);    // Large SF Rounded 20
+```
+
+See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 15 primitives, Bayer dithering, and live font switching together.
+
+---
+
+## 4. State Machine & Memory Discipline Notes
+* **Allocate `oe_ui_ctx_t` in PSRAM (`MALLOC_CAP_SPIRAM`)**: Keeping retained widget pools out of internal DRAM preserves `140–167+ KB` of internal DMA-capable SRAM for `oe_co5300`, `oe_es8311`, `oe_wifi`, and Internal-SRAM fluid kernels.
+* **Pointer Capture & Overlay Invariants (`SM-7`)**: Documented in [docs/STATE_MACHINES.md](STATE_MACHINES.md) and verified by host regression tests **`T15`–`T24`** (`./tests/run_tests.sh`).

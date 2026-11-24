@@ -129,11 +129,11 @@ static void d3_init(void) {
     if (s_nverts == 0) build_mesh(s_mesh_idx);
 }
 
-static void d3_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void d3_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     d3_init();
     demo_clear_circle_black(s);
     demo_draw_chrome(s, &g_demo_3d_imu, sys->demo_index, sys->demo_count, k_mesh_names[s_mesh_idx]);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
 }
 
 static void d3_on_boot(void) {
@@ -166,7 +166,7 @@ static void fill_tri_bayer(uint16_t *fb, int x0, int y0, int x1, int y1, int x2,
         if (xb >= D3_X0 + D3_W) xb = D3_X0 + D3_W - 1;
         if (xa > xb) continue;
 
-        uint16_t *row = &fb[y * WS_DISP_W];
+        uint16_t *row = &fb[y * OE_DISP_W];
         if (!dither) {
             demo_hline_be(fb, xa, xb, y, hi_be);
         } else {
@@ -190,7 +190,7 @@ typedef struct {
     float ndotl;
 } draw_face_t;
 
-static bool d3_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool d3_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                     bool touch_for_demo, const demo_sys_ctx_t *sys) {
     // 1. Update rotation from QMI8658 6-axis IMU + touch drag
     if (touch_for_demo && tp && tp->pressed) {
@@ -222,7 +222,7 @@ static bool d3_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     // 2. Clear ONLY the 280x280 active 3D viewport (zero full-frame clear!)
     uint16_t *fb = s->px;
     for (int y = D3_Y0; y < D3_Y0 + D3_H; y++) {
-        memset(&fb[y * WS_DISP_W + D3_X0], 0, (size_t)D3_W * sizeof(uint16_t));
+        memset(&fb[y * OE_DISP_W + D3_X0], 0, (size_t)D3_W * sizeof(uint16_t));
     }
 
     // 3. Transform vertices
@@ -295,15 +295,15 @@ static bool d3_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     // 5. Rasterize faces (4x4 Bayer halftone shading + glowing wireframe rim)
-    uint16_t edge_be = ws_rgb565_be(125, 211, 252);
+    uint16_t edge_be = oe_rgb565_be(125, 211, 252);
     for (int i = 0; i < nfaces; i++) {
         const tri_t &t = s_tris[faces[i].tri_idx];
         float lum = faces[i].ndotl;
         uint8_t r = (uint8_t)(24.0f  + lum * 40.0f);
         uint8_t g = (uint8_t)(135.0f + lum * 115.0f);
         uint8_t b = (uint8_t)(185.0f + lum * 70.0f);
-        uint16_t hi = ws_rgb565_be(r, g, b);
-        uint16_t lo = ws_rgb565_be((uint8_t)(r >> 2), (uint8_t)(g >> 2), (uint8_t)(b >> 2));
+        uint16_t hi = oe_rgb565_be(r, g, b);
+        uint16_t lo = oe_rgb565_be((uint8_t)(r >> 2), (uint8_t)(g >> 2), (uint8_t)(b >> 2));
         int thr = (int)(lum * 16.0f);
         fill_tri_bayer(fb, px[t.a], py[t.a], px[t.b], py[t.b], px[t.c], py[t.c],
                        hi, lo, thr, s_dither_shade);
@@ -316,15 +316,15 @@ static bool d3_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     if (sys->imu.present) {
         int gx = D3_CX + (int)(sys->imu.tilt_x * 26.0f);
         int gy = D3_Y0 + D3_H - 18 + (int)(sys->imu.tilt_y * 10.0f);
-        demo_hline_be(fb, D3_CX - 30, D3_CX + 30, D3_Y0 + D3_H - 18, ws_rgb565_be(51, 65, 85));
-        demo_disc_be(fb, gx, gy, 4, ws_rgb565_be(56, 189, 248));
+        demo_hline_be(fb, D3_CX - 30, D3_CX + 30, D3_Y0 + D3_H - 18, oe_rgb565_be(51, 65, 85));
+        demo_disc_be(fb, gx, gy, 4, oe_rgb565_be(56, 189, 248));
     }
 
-    ws_gfx_mark_dirty(s, D3_X0, D3_Y0, D3_X0 + D3_W - 1, D3_Y0 + D3_H - 1);
+    oe_gfx_mark_dirty(s, D3_X0, D3_Y0, D3_X0 + D3_W - 1, D3_Y0 + D3_H - 1);
     return true;
 }
 
-const ws_demo_t g_demo_3d_imu = {
+const oe_demo_t g_demo_3d_imu = {
     .id              = "3d-imu-engine",
     .title           = "3D IMU ENGINE",
     .family          = "3D Raster + QMI8658",

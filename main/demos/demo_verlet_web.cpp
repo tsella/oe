@@ -85,11 +85,11 @@ static void web_init(void) {
     web_build();
 }
 
-static void web_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void web_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     web_build();
     demo_clear_circle_black(s);
     demo_draw_chrome(s, &g_demo_verlet_web, sys->demo_index, sys->demo_count, NULL);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
     // Welcoming pluck on enter
     s_nodes[0].x += 18.0f;
     s_nodes[0].y -= 14.0f;
@@ -101,7 +101,7 @@ static void web_on_boot(void) {
     s_nodes[0].y += 16.0f;
 }
 
-static bool web_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool web_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                      bool touch_for_demo, const demo_sys_ctx_t *sys) {
     float dt = sys->dt_s;
     if (dt > 0.03f) dt = 0.03f;
@@ -195,16 +195,16 @@ static bool web_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
     // 3. Draw updated web strands & dewdrops (~0.6 ms!)
     static const uint16_t k_silk[3] = {
-        ws_rgb565_be(71, 105, 138), ws_rgb565_be(52, 140, 118), ws_rgb565_be(148, 92, 168),
+        oe_rgb565_be(71, 105, 138), oe_rgb565_be(52, 140, 118), oe_rgb565_be(148, 92, 168),
     };
     static const uint16_t k_taut[3] = {
-        ws_rgb565_be(186, 230, 253), ws_rgb565_be(167, 243, 208), ws_rgb565_be(240, 171, 252),
+        oe_rgb565_be(186, 230, 253), oe_rgb565_be(167, 243, 208), oe_rgb565_be(240, 171, 252),
     };
     static const uint16_t k_dew[3] = {
-        ws_rgb565_be(56, 189, 248), ws_rgb565_be(52, 211, 153), ws_rgb565_be(244, 114, 182),
+        oe_rgb565_be(56, 189, 248), oe_rgb565_be(52, 211, 153), oe_rgb565_be(244, 114, 182),
     };
-    uint16_t white_be  = ws_rgb565_be(255, 255, 255);
-    uint16_t anchor_be = ws_rgb565_be(51, 65, 85);
+    uint16_t white_be  = oe_rgb565_be(255, 255, 255);
+    uint16_t anchor_be = oe_rgb565_be(51, 65, 85);
 
     for (int i = 0; i < WEB_NODES; i++) {
         s_nodes[i].draw_x = (int16_t)s_nodes[i].x;
@@ -235,11 +235,11 @@ static bool web_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
     }
 
     s_has_prev = true;
-    ws_gfx_mark_dirty(s, VP_X0, VP_Y0, VP_X1, VP_Y1);
+    oe_gfx_mark_dirty(s, VP_X0, VP_Y0, VP_X1, VP_Y1);
     return true;
 }
 
-const ws_demo_t g_demo_verlet_web = {
+const oe_demo_t g_demo_verlet_web = {
     .id              = "verlet-spider-web",
     .title           = "VERLET SPIDER WEB",
     .family          = "16 Physics & Simulation",

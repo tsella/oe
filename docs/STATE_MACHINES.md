@@ -8,15 +8,15 @@ Single source of truth for all **explicit and implicit state machines** in `ws-o
 
 | Priority | Issue | Subsystem | Confirmed Reachable Bug(s) | Status | Regression Tests |
 | :---: | :---: | :--- | :--- | :---: | :--- |
-| **P0** | **#1** | `ws_wifi` | **6-boolean state explosion**: (1A) Concurrent `wifi_scan_task` + `wifi_roam_scan_task` double-spawn race (no atomic CAS before `xTaskCreate`); (1B) `enter_wifi_sleep_cb` (timer task) vs `GOT_IP` (event task) race yielding `CONNECTED && SLEEPING`; (1C) Failed `esp_wifi_start()` in `net_time_wake()` leaves Wi-Fi permanently dead (`!sleeping && !started`, no timer); (1D) Duplicate `esp_wifi_connect()` on boot (`E wifi: sta is connecting`) + 2s infinite roam/reconnect battery drain loop. | Fixed | `T01`, `T02`, `T03`, `T04` |
-| **P0** | **#2** | `ws_co5300` | **DMA deadlock & sleep/concurrency hazards**: (2A) Unchecked `spi_device_queue_trans()` error still increments `in_flight`, deadlocking `spi_device_get_trans_result(portMAX_DELAY)` forever while holding `SPI2_HOST`; (2B) Missing panel power state (`SLEEPING`) & mutex allows `RAMWR` bursts during panel sleep or concurrent brightness calls; (2C) Re-entrant `co5300_init()` leaks `64 KB` internal DMA SRAM; (2D) Unchecked `bottom_bar_y < 0` OOB read in `co5300_push_circle_swipe()`. | Fixed | `T05`, `T06`, `T07` |
-| **P0** | **#3** | `ws_cst9217` | **Stuck touch, ghost velocity & unrecovered ESD wedge**: (3A) I²C mutex contention (`board_i2c_lock(15)` timeout) or transient NACK splits swipes or drops release events; (3B) Non-atomic ISR flag + zero hardware reset recovery on consecutive I²C failures permanently wedges touch after ESD/brownout; (3C) `s_vx`/`s_vy` never cleared after `just_released`, leaking ghost flick velocity onto subsequent idle frames. | Fixed | `T08`, `T09`, `T10` |
-| **P0** | **#4** | `ws_es8311` | **PA stuck HIGH & unguarded init/error paths**: (4A) `PA_CTRL` (`GPIO 46`) pulled `HIGH` even when `es8311_set_volume_and_mute()` fails I²C lock/NACK, and mid-stream I²S errors lack guaranteed `mute → silence flush → PA LOW` teardown; (4B) Calling `init()` twice leaks mutex, I²S channel, and flash mmap handle. | Fixed | `T11`, `T12` |
-| **P1** | **#5** | `ws_gfx` | **Non-transitive dirty-rect merge & tall-surface flush hazard**: (5A) Merging rect `C` into `r[0]` returns immediately without re-checking intersections with `r[1..N-1]`, causing duplicate overlapping QSPI pushes; (5B) `gfx_flush()` on tall surfaces (`height > DISP_H`) passes out-of-range `y1` or wrong height to `co5300_push_circle_full()`. | Fixed | `T13`, `T14` |
+| **P0** | **#1** | `oe_wifi` | **6-boolean state explosion**: (1A) Concurrent `wifi_scan_task` + `wifi_roam_scan_task` double-spawn race (no atomic CAS before `xTaskCreate`); (1B) `enter_wifi_sleep_cb` (timer task) vs `GOT_IP` (event task) race yielding `CONNECTED && SLEEPING`; (1C) Failed `esp_wifi_start()` in `net_time_wake()` leaves Wi-Fi permanently dead (`!sleeping && !started`, no timer); (1D) Duplicate `esp_wifi_connect()` on boot (`E wifi: sta is connecting`) + 2s infinite roam/reconnect battery drain loop. | Fixed | `T01`, `T02`, `T03`, `T04` |
+| **P0** | **#2** | `oe_co5300` | **DMA deadlock & sleep/concurrency hazards**: (2A) Unchecked `spi_device_queue_trans()` error still increments `in_flight`, deadlocking `spi_device_get_trans_result(portMAX_DELAY)` forever while holding `SPI2_HOST`; (2B) Missing panel power state (`SLEEPING`) & mutex allows `RAMWR` bursts during panel sleep or concurrent brightness calls; (2C) Re-entrant `co5300_init()` leaks `64 KB` internal DMA SRAM; (2D) Unchecked `bottom_bar_y < 0` OOB read in `co5300_push_circle_swipe()`. | Fixed | `T05`, `T06`, `T07` |
+| **P0** | **#3** | `oe_cst9217` | **Stuck touch, ghost velocity & unrecovered ESD wedge**: (3A) I²C mutex contention (`board_i2c_lock(15)` timeout) or transient NACK splits swipes or drops release events; (3B) Non-atomic ISR flag + zero hardware reset recovery on consecutive I²C failures permanently wedges touch after ESD/brownout; (3C) `s_vx`/`s_vy` never cleared after `just_released`, leaking ghost flick velocity onto subsequent idle frames. | Fixed | `T08`, `T09`, `T10` |
+| **P0** | **#4** | `oe_es8311` | **PA stuck HIGH & unguarded init/error paths**: (4A) `PA_CTRL` (`GPIO 46`) pulled `HIGH` even when `es8311_set_volume_and_mute()` fails I²C lock/NACK, and mid-stream I²S errors lack guaranteed `mute → silence flush → PA LOW` teardown; (4B) Calling `init()` twice leaks mutex, I²S channel, and flash mmap handle. | Fixed | `T11`, `T12` |
+| **P1** | **#5** | `oe_gfx` | **Non-transitive dirty-rect merge & tall-surface flush hazard**: (5A) Merging rect `C` into `r[0]` returns immediately without re-checking intersections with `r[1..N-1]`, causing duplicate overlapping QSPI pushes; (5B) `gfx_flush()` on tall surfaces (`height > DISP_H`) passes out-of-range `y1` or wrong height to `co5300_push_circle_full()`. | Fixed | `T13`, `T14` |
 
 ---
 
-## SM-1: `ws_wifi` — Wi-Fi Station, Sleep, Manual Scan & Auto-Roam
+## SM-1: `oe_wifi` — Wi-Fi Station, Sleep, Manual Scan & Auto-Roam
 
 ### Baseline Evidence (Implicit 6-Boolean State Machine in `ws-millim/main/net_time.cpp`)
 The original driver tracked state across **6 independent unprotected `volatile` variables** (`g_wifi_connected`, `g_wifi_sleeping`, `s_wifi_started`, `s_scanning`, `s_manual_reconnecting`, `s_fail_count` — $2^6 = 64$ combinations, of which only 7 are physically valid):
@@ -25,7 +25,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 * **Evidence 1C (Permanent Radio Death on Failed Wake)**: `net_time_wake()` (`net_time.cpp:253`) cleared `g_wifi_sleeping = false` *before* verifying `esp_wifi_start() == ESP_OK`. If `esp_wifi_start()` failed, the radio remained `!sleeping && !started` with both `s_wakeup_timer` and `s_reconnect_timer` stopped—permanently dead until reboot.
 * **Evidence 1D (Observed in Live Serial Log)**: `I (1335) net_time: Wi-Fi STA started, connecting...` followed immediately by `E (1335) wifi: sta is connecting, return error` (duplicate `esp_wifi_connect()` on duplicate `STA_START` delivery), plus fixed 2s `schedule_reconnect(2000)` ping-pong when out of AP range.
 
-### Explicit Hardened State Machine (`ws_wifi_fsm_t`)
+### Explicit Hardened State Machine (`oe_wifi_fsm_t`)
 * **States**: `WIFI_ST_UNINIT`, `WIFI_ST_STOPPED_SLEEP`, `WIFI_ST_STARTING`, `WIFI_ST_CONNECTING`, `WIFI_ST_CONNECTED`, `WIFI_ST_BACKOFF`, `WIFI_ST_SCANNING_MANUAL`, `WIFI_ST_SCANNING_ROAM`.
 * **Invariants**:
   * `INV-W1`: At most **one** scan task (`SCANNING_MANUAL` or `SCANNING_ROAM`) can exist at any instant (enforced under mutex *before* spawning).
@@ -53,7 +53,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
-## SM-2: `ws_co5300` — Display Power & Ping-Pong QSPI DMA Pipeline
+## SM-2: `oe_co5300` — Display Power & Ping-Pong QSPI DMA Pipeline
 
 ### Baseline Evidence (`ws-millim/main/co5300_drv.cpp`)
 * **Evidence 2A (DMA Queue Failure Deadlock)**: `co5300_drv.cpp:316-325` ignored the return value of `spi_device_queue_trans()` and unconditionally incremented `in_flight++`. Any queued error leaves `spi_device_get_trans_result(..., portMAX_DELAY)` blocked forever while holding `SPI2_HOST`.
@@ -61,7 +61,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 * **Evidence 2C (Double-Init Leak)**: Calling `co5300_init()` twice re-allocated `2 × 32 KB` internal DMA buffers without freeing prior handles.
 * **Evidence 2D (Overlay Bounds)**: `co5300_push_circle_swipe()` did not validate `bottom_bar_y >= 0 && bottom_bar_y <= DISP_H` before indexing `overlay_bar_be + (y - bottom_bar_y) * DISP_W`.
 
-### Explicit Hardened State Machine (`ws_co5300_state_t`)
+### Explicit Hardened State Machine (`oe_co5300_state_t`)
 * **States**: `DISP_ST_UNINIT`, `DISP_ST_ACTIVE`, `DISP_ST_SLEEPING`.
 * **Invariants**:
   * `INV-D1`: Every SPI transaction (`0x02` cmd or `0x32` DMA burst) holds `s_disp_mutex` and requires `s_state == DISP_ST_ACTIVE` (except wake command `SLPOUT → DISPON`).
@@ -82,14 +82,14 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
-## SM-3: `ws_cst9217` — Touch IRQ, Debounce, Velocity & ESD Recovery
+## SM-3: `oe_cst9217` — Touch IRQ, Debounce, Velocity & ESD Recovery
 
 ### Baseline Evidence (`ws-millim/main/cst9217_drv.cpp`)
 * **Evidence 3A (I²C Lock Contention Split)**: When `board_i2c_lock(15)` timed out during an audio/RTC transaction, `cst9217_poll()` fell through to `else if (s_was_pressed && now - last_touch < 35000)`, dropping press state prematurely after 35 ms of bus contention instead of distinguishing **bus busy** from **finger lifted**.
 * **Evidence 3B (No ESD Wedge Recovery & Plain `volatile` ISR Flag)**: `s_tp_irq_flag` used plain `volatile bool` (non-atomic on dual-core Xtensa), and persistent I²C NACKs never triggered `cst_hw_reset()`—permanently wedging touch if the IC glitched.
 * **Evidence 3C (Ghost Velocity After Release)**: `cst9217_drv.cpp:320` left `s_vx`/`s_vy` populated after `just_released`, returning stale non-zero velocity on every subsequent idle frame.
 
-### Explicit Hardened State Machine (`ws_touch_fsm_t`)
+### Explicit Hardened State Machine (`oe_touch_fsm_t`)
 * **States**: `TP_ST_IDLE`, `TP_ST_PRESSED`, `TP_ST_DEBOUNCE_HOLD`, `TP_ST_RECOVERING`.
 * **Invariants**:
   * `INV-T1`: `just_pressed` and `just_released` are mutually exclusive single-frame pulses; `IDLE` frames ALWAYS report `vx == 0, vy == 0, dx == 0, dy == 0`.
@@ -112,13 +112,13 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
-## SM-4: `ws_es8311` — Audio Codec, I²S Clocks & PA Pop-Suppression
+## SM-4: `oe_es8311` — Audio Codec, I²S Clocks & PA Pop-Suppression
 
 ### Baseline Evidence (`ws-millim/main/hal_board.cpp`)
 * **Evidence 4A (PA Stuck HIGH / Unverified Unmute)**: `hal_board.cpp:259` (`es8311_set_volume_and_mute`) ignored `board_i2c_lock` timeout and I²C errors, then unconditionally pulled `PA_CTRL = 1`. No state guard ensured `mute → silence flush → PA LOW` on I²S write errors.
 * **Evidence 4B (Double-Init Resource Leak)**: Calling `hal_audio_init()` twice overwrote `s_audio_mutex`, `s_i2s_tx`, and `s_voice_mmap_handle`.
 
-### Explicit Hardened State Machine (`ws_audio_state_t`)
+### Explicit Hardened State Machine (`oe_audio_state_t`)
 * **States**: `AUD_ST_UNINIT`, `AUD_ST_IDLE_MUTED`, `AUD_ST_PLAYING`.
 * **Invariants**:
   * `INV-A1`: `PA_CTRL == HIGH` **iff** `s_state == AUD_ST_PLAYING`.
@@ -128,13 +128,13 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
-## SM-5: `ws_gfx` — Dirty-Rectangle Tracker & Surface Flush
+## SM-5: `oe_gfx` — Dirty-Rectangle Tracker & Surface Flush
 
 ### Baseline Evidence (`ws-millim/main/gfx.cpp`)
 * **Evidence 5A (Non-Transitive Merge → Duplicate QSPI Pushes)**: `gfx.cpp:104` merged a newly added rect `C` into `r[0]` and returned immediately. If the expanded `r[0]` now overlapped `r[1]`, `r[0]` and `r[1]` remained as two overlapping rects and pushed the overlapping pixels **twice** in one frame.
 * **Evidence 5B (Tall-Surface Flush Hazard)**: `gfx_flush()` did not check `s->height == DISP_H`, so accidentally calling `gfx_flush()` on a tall `466 × 1680` Settings surface passed out-of-bounds `y1` or assumed 466px height.
 
-### Explicit Hardened State Machine (`ws_dirty_state_t`)
+### Explicit Hardened State Machine (`oe_dirty_state_t`)
 * **States**: `DIRTY_CLEAN` (`count == 0 && !full`), `DIRTY_RECTS` (`1 <= count <= 16 && !full`), `DIRTY_FULL` (`full == true && count == 0`).
 * **Invariants**:
   * `INV-G1`: In `DIRTY_CLEAN`, `gfx_flush()` performs **0** SPI transactions and returns `0`.
@@ -144,35 +144,35 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
-## SM-6: `ws_i2c_bus` — Shared I²C Bus, PMIC Rails & Board Variant
+## SM-6: `oe_i2c_bus` — Shared I²C Bus, PMIC Rails & Board Variant
 
 * **States**: `BUS_UNINIT` → `BUS_READY` (idempotent initialization).
 * **Invariants**:
   * `INV-B1`: `AXP2101` (`0x34`) peripheral 3.3V rails (`ALDO1`/`ALDO2`) are powered *before* scanning or initializing downstream I²C/QSPI chips.
-  * `INV-B2`: `TCA9554` (`0x20`) probe result is latched once at boot and determines immutable board pinout (`-1.75C` vs `-1.75`) for `ws_co5300`, `ws_cst9217`, and `ws_es8311`.
-  * `INV-B3`: Every bus transaction acquires `s_i2c_mutex` via `ws_i2c_lock(timeout_ms)` and releases via `ws_i2c_unlock()`.
+  * `INV-B2`: `TCA9554` (`0x20`) probe result is latched once at boot and determines immutable board pinout (`-1.75C` vs `-1.75`) for `oe_co5300`, `oe_cst9217`, and `oe_es8311`.
+  * `INV-B3`: Every bus transaction acquires `s_i2c_mutex` via `oe_i2c_lock(timeout_ms)` and releases via `oe_i2c_unlock()`.
 
 ---
 
-## SM-7: `ws_ui` — Retained-Mode Pointer Capture, Gestures & Dirty-Idle FSM
+## SM-7: `oe_ui` — Retained-Mode Pointer Capture, Gestures & Dirty-Idle FSM
 
-* **States**: `WS_UI_PTR_IDLE`, `WS_UI_PTR_PRESSED`, `WS_UI_PTR_DRAGGING`, `WS_UI_PTR_SCROLLING`.
+* **States**: `OE_UI_PTR_IDLE`, `OE_UI_PTR_PRESSED`, `OE_UI_PTR_DRAGGING`, `OE_UI_PTR_SCROLLING`.
 * **Invariants**:
-  * `INV-U1`: Pointer capture locks onto the hit widget on `just_pressed` and **always** clears `WS_UI_STATE_PRESSED` on drag-off or `just_released` (no stuck pressed buttons).
-  * `INV-U2`: Vertical drag `> 10 px` on a child inside a `WS_UI_TYPE_SCROLL` cancels `PRESSED` on the child, hands off to `WS_UI_PTR_SCROLLING`, and suppresses child `WS_UI_EV_CLICKED`.
-  * `INV-U3`: Holding `>= 550 ms` within `10 px` fires `WS_UI_EV_LONG_PRESSED` **exactly once** and suppresses `WS_UI_EV_CLICKED` on release.
-  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `ws_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `WS_DIRTY_CLEAN` (**0-frame idle**).
-  * `INV-U5`: Any visible `WS_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
-  * `INV-U6`: An open `WS_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `WS_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
-  * `INV-U7`: An open `WS_UI_TYPE_KEYBOARD` overlay (`ctx->active_keyboard`) traps all pointer hits, renders opaquely on top (skipping occluded background widget repaints), clears `WS_UI_STATE_FOCUSED` on `OK`, and emits `WS_UI_EV_VALUE_CHANGED`.
+  * `INV-U1`: Pointer capture locks onto the hit widget on `just_pressed` and **always** clears `OE_UI_STATE_PRESSED` on drag-off or `just_released` (no stuck pressed buttons).
+  * `INV-U2`: Vertical drag `> 10 px` on a child inside a `OE_UI_TYPE_SCROLL` cancels `PRESSED` on the child, hands off to `OE_UI_PTR_SCROLLING`, and suppresses child `OE_UI_EV_CLICKED`.
+  * `INV-U3`: Holding `>= 550 ms` within `10 px` fires `OE_UI_EV_LONG_PRESSED` **exactly once** and suppresses `OE_UI_EV_CLICKED` on release.
+  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `oe_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `OE_DIRTY_CLEAN` (**0-frame idle**).
+  * `INV-U5`: Any visible `OE_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
+  * `INV-U6`: An open `OE_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `OE_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
+  * `INV-U7`: An open `OE_UI_TYPE_KEYBOARD` overlay (`ctx->active_keyboard`) traps all pointer hits, renders opaquely on top (skipping occluded background widget repaints), clears `OE_UI_STATE_FOCUSED` on `OK`, and emits `OE_UI_EV_VALUE_CHANGED`.
 
 ---
 
-## SM-8: `ws_qmi8658` — 6-Axis IMU (Accelerometer + Gyroscope @ `0x6B`)
+## SM-8: `oe_qmi8658` — 6-Axis IMU (Accelerometer + Gyroscope @ `0x6B`)
 * **States**: `IMU_UNINIT`, `IMU_ABSENT`, `IMU_READY`.
 * **Invariants**:
-  * `INV-I1`: Every I²C transaction acquires `ws_i2c_lock()` and reads all 12 bytes (`0x35..0x40`, Accel + Gyro) in a single atomic burst (`< 350 µs` @ 400 kHz).
-  * `INV-I2`: If `WHO_AM_I != 0x05` or I²C fails at init, `ws_qmi8658_read()` transitions to `IMU_ABSENT` and returns deterministic fallback gravity `(0, 0, 1g)` with `present = false` so demos degrade gracefully without crashing or stalling.
+  * `INV-I1`: Every I²C transaction acquires `oe_i2c_lock()` and reads all 12 bytes (`0x35..0x40`, Accel + Gyro) in a single atomic burst (`< 350 µs` @ 400 kHz).
+  * `INV-I2`: If `WHO_AM_I != 0x05` or I²C fails at init, `oe_qmi8658_read()` transitions to `IMU_ABSENT` and returns deterministic fallback gravity `(0, 0, 1g)` with `present = false` so demos degrade gracefully without crashing or stalling.
 
 ---
 
@@ -182,48 +182,48 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 
 | Test ID | Target SM | Bug Verified |
 | :---: | :--- | :--- |
-| `T01` | `ws_wifi` | Concurrent manual scan + roam disconnect cannot spawn two scans (`INV-W1`) |
-| `T02` | `ws_wifi` | `enter_sleep` vs concurrent `GOT_IP` cannot reach `CONNECTED && SLEEPING` (`INV-W2`) |
-| `T03` | `ws_wifi` | Failed `esp_wifi_start()` during wake rolls back to `STOPPED_SLEEP` with retry timer (`INV-W3`) |
-| `T04` | `ws_wifi` | Duplicate `STA_START` ignores second `connect()` + exponential backoff caps at 60s (`INV-W4`, `INV-W5`) |
-| `T05` | `ws_co5300` | `spi_device_queue_trans()` error mid-burst drains only queued chunks and never deadlocks (`INV-D2`) |
-| `T06` | `ws_co5300` | `push_rect` / `push_circle_full` while `SLEEPING` sends 0 SPI transactions (`INV-D1`) |
-| `T07` | `ws_co5300` | Even-boundary alignment + `+6` X-gap + idempotent double-init (`INV-D3`, `INV-D4`) |
-| `T08` | `ws_cst9217` | Release emits final velocity once, then zeroes stored velocity on subsequent idle frames (`INV-T1`) |
-| `T09` | `ws_cst9217` | Transient I²C mutex contention holds `PRESSED` cleanly without splitting swipe (`INV-T2`) |
-| `T10` | `ws_cst9217` | 5 consecutive I²C NACKs trigger hardware `TP_RST` recovery & release stuck touch (`INV-T3`) |
-| `T11` | `ws_es8311` | Failed ES8311 I²C unmute aborts playback and keeps `PA_CTRL == LOW` (`INV-A1`, `INV-A2`) |
-| `T12` | `ws_es8311` | Mid-stream I²S write error still runs `silence → mute → PA LOW` teardown (`INV-A3`) |
-| `T13` | `ws_gfx` | Transitive dirty-rect merge eliminates overlapping duplicates (`A`, `B`, bridge `C` → single merged rect) (`INV-G2`) |
-| `T14` | `ws_gfx` | Clean surface flushes 0 bytes; tall surface rejects direct `gfx_flush` safely (`INV-G1`, `INV-G4`) |
-| `T15` | `ws_ui` | Flex layout engine (`FLEX_COL`/`FLEX_ROW`, padding, gap, alignment) computes exact non-overlapping bounds |
-| `T16` | `ws_ui` | Pointer capture clears `PRESSED` on drag-off & never leaves stuck buttons (`INV-U1`) |
-| `T17` | `ws_ui` | Drag-to-scroll handoff (`> 10 px`) cancels child `PRESSED` and suppresses stray `CLICKED` (`INV-U2`) |
-| `T18` | `ws_ui` | Long-press (`>= 550 ms`) fires once and suppresses `CLICKED`; short tap fires `CLICKED` (`INV-U3`) |
-| `T19` | `ws_ui` | Switch spring animation converges cleanly to `WS_DIRTY_CLEAN` (0-frame idle) (`INV-U4`) |
-| `T20` | `ws_ui` | Visible modal overlay traps all background hits while keeping modal child buttons clickable (`INV-U5`) |
-| `T21` | `ws_ui` | Dropdown popup opens, traps background hits, updates selection + fires `VALUE_CHANGED`, and closes (`INV-U6`) |
-| `T22` | `ws_ui` | Text input tap opens QWERTY keyboard, types/deletes chars, `OK` commits & clears focus (`INV-U7`) |
-| `T23` | `ws_ui` | Global & per-widget 4×4 Bayer dither resolution + 0-dirty idle preservation |
-| `T24` | `ws_ui` | Global default font selection invalidates cleanly & settles to 0-dirty idle |
+| `T01` | `oe_wifi` | Concurrent manual scan + roam disconnect cannot spawn two scans (`INV-W1`) |
+| `T02` | `oe_wifi` | `enter_sleep` vs concurrent `GOT_IP` cannot reach `CONNECTED && SLEEPING` (`INV-W2`) |
+| `T03` | `oe_wifi` | Failed `esp_wifi_start()` during wake rolls back to `STOPPED_SLEEP` with retry timer (`INV-W3`) |
+| `T04` | `oe_wifi` | Duplicate `STA_START` ignores second `connect()` + exponential backoff caps at 60s (`INV-W4`, `INV-W5`) |
+| `T05` | `oe_co5300` | `spi_device_queue_trans()` error mid-burst drains only queued chunks and never deadlocks (`INV-D2`) |
+| `T06` | `oe_co5300` | `push_rect` / `push_circle_full` while `SLEEPING` sends 0 SPI transactions (`INV-D1`) |
+| `T07` | `oe_co5300` | Even-boundary alignment + `+6` X-gap + idempotent double-init (`INV-D3`, `INV-D4`) |
+| `T08` | `oe_cst9217` | Release emits final velocity once, then zeroes stored velocity on subsequent idle frames (`INV-T1`) |
+| `T09` | `oe_cst9217` | Transient I²C mutex contention holds `PRESSED` cleanly without splitting swipe (`INV-T2`) |
+| `T10` | `oe_cst9217` | 5 consecutive I²C NACKs trigger hardware `TP_RST` recovery & release stuck touch (`INV-T3`) |
+| `T11` | `oe_es8311` | Failed ES8311 I²C unmute aborts playback and keeps `PA_CTRL == LOW` (`INV-A1`, `INV-A2`) |
+| `T12` | `oe_es8311` | Mid-stream I²S write error still runs `silence → mute → PA LOW` teardown (`INV-A3`) |
+| `T13` | `oe_gfx` | Transitive dirty-rect merge eliminates overlapping duplicates (`A`, `B`, bridge `C` → single merged rect) (`INV-G2`) |
+| `T14` | `oe_gfx` | Clean surface flushes 0 bytes; tall surface rejects direct `gfx_flush` safely (`INV-G1`, `INV-G4`) |
+| `T15` | `oe_ui` | Flex layout engine (`FLEX_COL`/`FLEX_ROW`, padding, gap, alignment) computes exact non-overlapping bounds |
+| `T16` | `oe_ui` | Pointer capture clears `PRESSED` on drag-off & never leaves stuck buttons (`INV-U1`) |
+| `T17` | `oe_ui` | Drag-to-scroll handoff (`> 10 px`) cancels child `PRESSED` and suppresses stray `CLICKED` (`INV-U2`) |
+| `T18` | `oe_ui` | Long-press (`>= 550 ms`) fires once and suppresses `CLICKED`; short tap fires `CLICKED` (`INV-U3`) |
+| `T19` | `oe_ui` | Switch spring animation converges cleanly to `OE_DIRTY_CLEAN` (0-frame idle) (`INV-U4`) |
+| `T20` | `oe_ui` | Visible modal overlay traps all background hits while keeping modal child buttons clickable (`INV-U5`) |
+| `T21` | `oe_ui` | Dropdown popup opens, traps background hits, updates selection + fires `VALUE_CHANGED`, and closes (`INV-U6`) |
+| `T22` | `oe_ui` | Text input tap opens QWERTY keyboard, types/deletes chars, `OK` commits & clears focus (`INV-U7`) |
+| `T23` | `oe_ui` | Global & per-widget 4×4 Bayer dither resolution + 0-dirty idle preservation |
+| `T24` | `oe_ui` | Global default font selection invalidates cleanly & settles to 0-dirty idle |
 
 ---
 
 ## Verification Record
 
 ### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers and `ws_ui_core.cpp` + `ws_ui_widgets.cpp` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+Compiled directly against production FSM headers and `oe_ui_core.cpp` + `oe_ui_widgets.cpp` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
 ```text
 === ws-optimi State Machine Regression Suite (T01..T24) ===
-[PASS] T01..T20 (ws_wifi, ws_co5300, ws_cst9217, ws_es8311, ws_gfx, ws_ui core)
-[PASS] T21 ws_ui     dropdown select & background hit trap (INV-U6)
-[PASS] T22 ws_ui     text input + QWERTY keyboard flow (INV-U7)
-[PASS] T23 ws_ui     Bayer dither resolution & 0-dirty idle
-[PASS] T24 ws_ui     global default font selection & idle
+[PASS] T01..T20 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui core)
+[PASS] T21 oe_ui     dropdown select & background hit trap (INV-U6)
+[PASS] T22 oe_ui     text input + QWERTY keyboard flow (INV-U7)
+[PASS] T23 oe_ui     Bayer dither resolution & 0-dirty idle
+[PASS] T24 oe_ui     global default font selection & idle
 === Summary: 24 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)
 * **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`)
-* **Result**: `ws_optimi.bin` = `0xe7f70` bytes (`950,128` bytes; `77%` free in `0x3e0000` app partition; `ws_ui` library adds only `~20 KB` flash and `0 B` internal DMA SRAM when allocated in PSRAM), **0 warnings** across all `components/` and `main/`.
+* **Result**: `oe_optimi.bin` = `0xe7f70` bytes (`950,128` bytes; `77%` free in `0x3e0000` app partition; `oe_ui` library adds only `~20 KB` flash and `0 B` internal DMA SRAM when allocated in PSRAM), **0 warnings** across all `components/` and `main/`.
 

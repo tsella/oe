@@ -52,55 +52,55 @@ static void format_telemetry(char *main_out, size_t mlen, char *lt_out, size_t l
     snprintf(lt_out, llen, "%02d:%02d:%02d", hh, mm, ss);
 }
 
-static void draw_static_voyager(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
-    ws_gfx_clear(s, ws_rgb(0, 0, 0));
+static void draw_static_voyager(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+    oe_gfx_clear(s, oe_rgb(0, 0, 0));
 
     // Concentric deep-space orbital rings
-    ws_gfx_draw_ring_aa(s, 233.0f, 233.0f, 218.0f, 2.5f, ws_rgb_hex(0x1E293B));
-    ws_gfx_draw_arc_aa(s, 233.0f, 233.0f, 218.0f, 4.0f, -65.0f, 65.0f, ws_rgb_hex(0xF59E0B), true);
-    ws_gfx_draw_arc_aa(s, 233.0f, 233.0f, 204.0f, 2.0f, 120.0f, 240.0f, ws_rgb_hex(0x38BDF8), true);
+    oe_gfx_draw_ring_aa(s, 233.0f, 233.0f, 218.0f, 2.5f, oe_rgb_hex(0x1E293B));
+    oe_gfx_draw_arc_aa(s, 233.0f, 233.0f, 218.0f, 4.0f, -65.0f, 65.0f, oe_rgb_hex(0xF59E0B), true);
+    oe_gfx_draw_arc_aa(s, 233.0f, 233.0f, 204.0f, 2.0f, 120.0f, 240.0f, oe_rgb_hex(0x38BDF8), true);
 
     static const char *k_unit_lbl[3] = { "MILLION KM FROM EARTH", "MILLION MI FROM EARTH", "ASTRONOMICAL UNITS (AU)" };
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 126, k_unit_lbl[s_unit], ws_rgb_hex(0x94A3B8));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 126, k_unit_lbl[s_unit], oe_rgb_hex(0x94A3B8));
 
     // Recessed telemetry pill behind rolling digits
-    ws_gfx_fill_rounded_rect_aa(s, 46, 154, 374, 82, 22, ws_rgb_hex(0x0B1220), ws_rgb_hex(0x1E293B), true);
+    oe_gfx_fill_rounded_rect_aa(s, 46, 154, 374, 82, 22, oe_rgb_hex(0x0B1220), oe_rgb_hex(0x1E293B), true);
 
     // Light-time & warp status cards
-    ws_gfx_fill_rounded_rect_aa(s, 68, 254, 156, 78, 18, ws_rgb_hex(0x0B1220), ws_rgb_hex(0x1E293B), true);
-    ws_gfx_fill_rounded_rect_aa(s, 242, 254, 156, 78, 18, ws_rgb_hex(0x0B1220), ws_rgb_hex(0x1E293B), true);
+    oe_gfx_fill_rounded_rect_aa(s, 68, 254, 156, 78, 18, oe_rgb_hex(0x0B1220), oe_rgb_hex(0x1E293B), true);
+    oe_gfx_fill_rounded_rect_aa(s, 242, 254, 156, 78, 18, oe_rgb_hex(0x0B1220), oe_rgb_hex(0x1E293B), true);
 
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 146, 266, "ONE-WAY LIGHT", ws_rgb_hex(0x64748B));
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 320, 266, "TIME WARP", ws_rgb_hex(0x64748B));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 146, 266, "ONE-WAY LIGHT", oe_rgb_hex(0x64748B));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 320, 266, "TIME WARP", oe_rgb_hex(0x64748B));
 
     static const char *k_warp_str[3] = { "1x REAL", "100x", "10,000x" };
-    ws_gfx_draw_text_centered(s, &ws_font_ui_26, 320, 290, k_warp_str[s_warp_idx], ws_rgb_hex(0xF59E0B));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_26, 320, 290, k_warp_str[s_warp_idx], oe_rgb_hex(0xF59E0B));
 
-    ws_gfx_draw_text_centered(s, &ws_font_ui_15, 233, 354, "VELOCITY  16.9995 KM/S", ws_rgb_hex(0x38BDF8));
+    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 354, "VELOCITY  16.9995 KM/S", oe_rgb_hex(0x38BDF8));
 
     format_telemetry(s_curr_main, sizeof(s_curr_main), s_curr_lt, sizeof(s_curr_lt));
     strlcpy(s_prev_main, s_curr_main, sizeof(s_prev_main));
     strlcpy(s_prev_lt, s_curr_lt, sizeof(s_prev_lt));
 
-    int wm = ws_gfx_text_width(&ws_font_num_44, s_curr_main);
-    ws_gfx_draw_rolling_digits(s, &ws_font_num_44, 233 - (wm >> 1), 170,
+    int wm = oe_gfx_text_width(&oe_font_num_44, s_curr_main);
+    oe_gfx_draw_rolling_digits(s, &oe_font_num_44, 233 - (wm >> 1), 170,
                                s_prev_main, s_curr_main, 1.0f,
-                               ws_rgb_hex(0xF8FAFC), ws_rgb_hex(0x0B1220), true);
+                               oe_rgb_hex(0xF8FAFC), oe_rgb_hex(0x0B1220), true);
 
-    int wl = ws_gfx_text_width(&ws_font_ui_26, s_curr_lt);
-    ws_gfx_draw_rolling_digits(s, &ws_font_ui_26, 146 - (wl >> 1), 290,
+    int wl = oe_gfx_text_width(&oe_font_ui_26, s_curr_lt);
+    oe_gfx_draw_rolling_digits(s, &oe_font_ui_26, 146 - (wl >> 1), 290,
                                s_prev_lt, s_curr_lt, 1.0f,
-                               ws_rgb_hex(0x38BDF8), ws_rgb_hex(0x0B1220), true);
+                               oe_rgb_hex(0x38BDF8), oe_rgb_hex(0x0B1220), true);
 
     demo_draw_chrome(s, &g_demo_voyager, sys->demo_index, sys->demo_count, NULL);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
     s_need_full = false;
     s_rolling   = false;
 }
 
 static void voyager_init(void) {}
 
-static void voyager_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void voyager_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     s_last_tick_us = sys->now_us;
     s_need_full    = true;
     draw_static_voyager(s, sys);
@@ -111,7 +111,7 @@ static void voyager_on_boot(void) {
     s_need_full = true;
 }
 
-static bool voyager_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool voyager_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                          bool touch_for_demo, const demo_sys_ctx_t *sys) {
     if (touch_for_demo && tp->just_released) {
         if (abs(tp->x - tp->start_x) < 12 && abs(tp->y - tp->start_y) < 12) {
@@ -164,20 +164,20 @@ static bool voyager_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
         s_rolling = false;
     }
 
-    int wm = ws_gfx_text_width(&ws_font_num_44, s_curr_main);
-    ws_gfx_draw_rolling_digits(s, &ws_font_num_44, 233 - (wm >> 1), 170,
+    int wm = oe_gfx_text_width(&oe_font_num_44, s_curr_main);
+    oe_gfx_draw_rolling_digits(s, &oe_font_num_44, 233 - (wm >> 1), 170,
                                s_prev_main, s_curr_main, prog,
-                               ws_rgb_hex(0xF8FAFC), ws_rgb_hex(0x0B1220), false);
+                               oe_rgb_hex(0xF8FAFC), oe_rgb_hex(0x0B1220), false);
 
-    int wl = ws_gfx_text_width(&ws_font_ui_26, s_curr_lt);
-    ws_gfx_draw_rolling_digits(s, &ws_font_ui_26, 146 - (wl >> 1), 290,
+    int wl = oe_gfx_text_width(&oe_font_ui_26, s_curr_lt);
+    oe_gfx_draw_rolling_digits(s, &oe_font_ui_26, 146 - (wl >> 1), 290,
                                s_prev_lt, s_curr_lt, prog,
-                               ws_rgb_hex(0x38BDF8), ws_rgb_hex(0x0B1220), false);
+                               oe_rgb_hex(0x38BDF8), oe_rgb_hex(0x0B1220), false);
 
-    return ws_gfx_is_dirty(s);
+    return oe_gfx_is_dirty(s);
 }
 
-const ws_demo_t g_demo_voyager = {
+const oe_demo_t g_demo_voyager = {
     .id              = "numberflow-voyager",
     .title           = "VOYAGER 1 LIVE",
     .family          = "04 NumberFlow + 17 Odometer",

@@ -14,8 +14,8 @@ static constexpr int SM_N    = 44;
 static constexpr int SM_CELL = SM_N * SM_N; // 1936 cells
 static constexpr int SM_SC   = 6;
 static constexpr int SM_W    = SM_N * SM_SC; // 264
-static constexpr int SM_X0   = (WS_DISP_W - SM_W) / 2; // 101
-static constexpr int SM_Y0   = (WS_DISP_H - SM_W) / 2; // 101
+static constexpr int SM_X0   = (OE_DISP_W - SM_W) / 2; // 101
+static constexpr int SM_Y0   = (OE_DISP_H - SM_W) / 2; // 101
 
 // Fixed-point Q8.8 (256 = 1.0 cell/frame, density 0..4095 -> 0..255 via >> 4)
 typedef struct {
@@ -78,26 +78,26 @@ static void smoke_init(void) {
         uint8_t r0 = (uint8_t)fminf(255.0f, t * 440.0f);
         uint8_t g0 = (uint8_t)fminf(255.0f, fmaxf(0.0f, (t - 0.25f) * 350.0f));
         uint8_t b0 = (uint8_t)fminf(255.0f, fmaxf(0.0f, (t - 0.65f) * 620.0f));
-        s_pal[0][i] = ws_rgb565_be(r0, g0, b0);
+        s_pal[0][i] = oe_rgb565_be(r0, g0, b0);
 
         // 1: Arctic Cyan / Violet Nebula Vapor
         uint8_t r1 = (uint8_t)fminf(255.0f, fmaxf(0.0f, (t - 0.55f) * 480.0f));
         uint8_t g1 = (uint8_t)fminf(255.0f, t * 290.0f);
         uint8_t b1 = (uint8_t)fminf(255.0f, t * 380.0f);
-        s_pal[1][i] = ws_rgb565_be(r1, g1, b1);
+        s_pal[1][i] = oe_rgb565_be(r1, g1, b1);
 
         // 2: Silver / Phosphor Mist
         uint8_t g2 = (uint8_t)fminf(255.0f, t * 255.0f);
-        s_pal[2][i] = ws_rgb565_be((uint8_t)(g2 * 0.85f), g2, (uint8_t)fminf(255.0f, g2 * 1.1f));
+        s_pal[2][i] = oe_rgb565_be((uint8_t)(g2 * 0.85f), g2, (uint8_t)fminf(255.0f, g2 * 1.1f));
     }
 }
 
-static void smoke_on_enter(ws_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
+static void smoke_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     smoke_init();
     if (s_sm) memset(s_sm, 0, sizeof(*s_sm));
     demo_clear_circle_black(s);
     demo_draw_chrome(s, &g_demo_smoke, sys->demo_index, sys->demo_count, k_smoke_names[s_mode]);
-    ws_gfx_mark_full(s);
+    oe_gfx_mark_full(s);
 }
 
 static void smoke_on_boot(void) {
@@ -125,7 +125,7 @@ static void inject_puff(int cx, int cy, int dvx_q8, int dvy_q8, int amount_q4) {
     }
 }
 
-static bool smoke_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
+static bool smoke_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                        bool touch_for_demo, const demo_sys_ctx_t *sys) {
     if (!s_sm) return false;
     s_time += sys->dt_s;
@@ -237,7 +237,7 @@ static bool smoke_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
 
         // Fill each of the 6 scanlines sequentially (maximizes Octal PSRAM write burst!)
         for (int sy = 0; sy < SM_SC; sy++) {
-            uint16_t *row = &fb[(py0 + sy) * WS_DISP_W];
+            uint16_t *row = &fb[(py0 + sy) * OE_DISP_W];
             if (!use_dither) {
                 for (int gx = gx0; gx <= gx1; gx++) {
                     int idx = drow[gx] >> 4;
@@ -262,11 +262,11 @@ static bool smoke_step(ws_gfx_surface_t *s, const ws_touch_sample_t *tp,
         }
     }
 
-    ws_gfx_mark_dirty(s, SM_X0, SM_Y0, SM_X0 + SM_W - 1, SM_Y0 + SM_W - 1);
+    oe_gfx_mark_dirty(s, SM_X0, SM_Y0, SM_X0 + SM_W - 1, SM_Y0 + SM_W - 1);
     return true;
 }
 
-const ws_demo_t g_demo_smoke = {
+const oe_demo_t g_demo_smoke = {
     .id              = "smoke-imu",
     .title           = "TURBULENT SMOKE",
     .family          = "Fluid Sim + IMU",

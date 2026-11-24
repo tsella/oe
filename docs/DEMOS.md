@@ -34,7 +34,7 @@ This document records the engineering evaluation of all **23 families (462 demos
 | **12** | **Retro OS & themed CSS** (25) | **DROP** | — | Win98/XP/Mac6/Winamp desktop chrome requires mouse pointers and rectangular windows; awkward on a 466px circular watch face. |
 | **13** | **CSS-only & stylesheets** (15) | **INCLUDE** | **Demo 7: LCARS / Arwes Circular Ops HUD** (`lcars-ops-console` + `arwes-hud-console`) | Radial sci-fi bridge consoles map *natively* onto a round OLED and let us display **live hardware telemetry** (AXP2101 battery, Wi-Fi state, real frame-time sparkline). |
 | **14** | **Motion, physics & interaction** (42) | **INCLUDE** | **Demo 6: Stagger Spring Ripple Grid** (`animejs-stagger-ripple` + `motion-spring-field`) | 121-node spring-mass grid inside the circular bezel launches touch-triggered chromatic ripples and drops to **0 FPS (0 SPI bytes)** when settled. |
-| **15** | **Scroll, pages & transitions** (16) | **PARTIAL** | Core **Zero-Copy Swipe Carousel** (`ssgoi` / `transition.css`) | Vertical scroll-linked websites don't fit a dial, but smooth native-app horizontal swipe transitions power the entire demo gallery via `ws_co5300_push_circle_swipe()`. |
+| **15** | **Scroll, pages & transitions** (16) | **PARTIAL** | Core **Zero-Copy Swipe Carousel** (`ssgoi` / `transition.css`) | Vertical scroll-linked websites don't fit a dial, but smooth native-app horizontal swipe transitions power the entire demo gallery via `oe_co5300_push_circle_swipe()`. |
 | **16** | **Physics & simulation** (10) | **INCLUDE** | **Demo 4: Verlet Dewy Spider Web** (`verlet-js-spider-web`) | 84-node circular spider web anchored to the 466px round bezel runs in `< 0.4 ms` physics + `< 3 ms` AA render and feels extraordinarily tactile to pluck and stretch. |
 | **17** | **Tactile & odd widgets** (46) | **PARTIAL** | Odometer/Solari feel folded into **Demo 3** (`NumberFlow` / `Odometer`) | Hover-tilt trading cards and mouse followers lack hover input on capacitive touch; mechanical rolling digits shine natively. |
 | **18** | **React component registries** (9) | **DROP** | — | Web/React DOM component wrappers (already represented by underlying effects in Families 01, 04, 14). |
@@ -53,7 +53,7 @@ Because demos like **Globe**, **Verlet Web**, **Sandspiel**, and **Spring Grid**
 * **In-Demo Canvas (`y = 74 .. 392`)**: 100% owned by the active demo (tap, drag, flick).
 * **Switch Demos**:
   * Tap **`<`** or **`>`** in the bottom bezel pill (`y = 408..456`), **OR**
-  * Swipe horizontally in the **top header (`y < 74`)** or **bottom nav (`y > 392`)** for a live zero-copy `10.35 ms` horizontal slide transition (`ws_co5300_push_circle_swipe`), **OR**
+  * Swipe horizontally in the **top header (`y < 74`)** or **bottom nav (`y > 392`)** for a live zero-copy `10.35 ms` horizontal slide transition (`oe_co5300_push_circle_swipe`), **OR**
   * Short-press the physical **`PWR`** button to advance to the next demo.
 * **Physical `BOOT` Button**: Context-sensitive secondary action (cycle palette / clear sand bowl / toggle live ES8311 Bytebeat speaker audio).
 
@@ -72,8 +72,8 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 | **5** | `sandspiel-falling-sand` | 23 Games & Sandboxes (`Sandspiel`) | **`2.10 ms`** | **`2.67 ms`** | **`0`** | Zero-clear differential 4×4 cell blit + tight dirty bbox (0 FPS when settled) |
 | **6** | `animejs-spring-ripple` | 14 Motion & Springs (`anime.js`) | **`3.67 ms`** | **`6.58 ms`** | **`0`** | Per-tile differential size/color dirty rect; auto-drops to **0 FPS idle** on settle |
 | **7** | `lcars-arwes-hud` | 13 LCARS + Arwes | **`5.95 ms`** | **`6.01 ms`** | **`0`** | Static orbital bezel drawn once; 4 Hz dirty-rect refresh of PMIC/Wi-Fi/sparkline |
-| **8** | `bytebeat-phosphor-scope` | 08 AV + 21 Elementary + 22 Bytebeat | **`7.31 ms`** | **`7.98 ms`** | **`0`** | Static pills + 342×208 scope viewport + Core 0 `ws_es8311_stream_run()` synth |
-| — | `zero-copy-circle-swipe` | 15 Transitions (`SSGOI`) | **`10.35 ms`** | **`10.61 ms`** | **`0`** | Dual PSRAM framebuffer pointer swap + `ws_co5300_push_circle_swipe()` |
+| **8** | `bytebeat-phosphor-scope` | 08 AV + 21 Elementary + 22 Bytebeat | **`7.31 ms`** | **`7.98 ms`** | **`0`** | Static pills + 342×208 scope viewport + Core 0 `oe_es8311_stream_run()` synth |
+| — | `zero-copy-circle-swipe` | 15 Transitions (`SSGOI`) | **`10.35 ms`** | **`10.61 ms`** | **`0`** | Dual PSRAM framebuffer pointer swap + `oe_co5300_push_circle_swipe()` |
 
 ### Key Hardware Findings During Optimization
 1. **PSRAM Clear Bandwidth Wall**: Clearing the full circular 466×466 PSRAM framebuffer (`365 KB`) every frame costs `~7.5 ms` of cache write-back traffic—putting `7.5 ms + 10.35 ms QSPI = 17.85 ms` over the 16 ms budget before drawing a single pixel. Eliminating full-frame clears via **differential cell/strand updates** and **tight dirty-rect viewports** cut frame times by **2×–9×** across all demos (`19–33 ms` → `0.33–13.53 ms`).
