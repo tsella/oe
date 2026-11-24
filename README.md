@@ -135,8 +135,8 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 ### 🌈 Zero-PSRAM `oe_shader` Procedural Shaders
 | # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
-| **13** | `shader-tunnel` | `d` | `11.15 / 13.66 ms` | Inspired by classic polar-LUT demoscene tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
-| **14** | `shader-metaballs` | `e` | `11.09 / 13.63 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D SDF metaballs (division-free `1/r²` LUT). |
+| **13** | `shader-tunnel` | `d` | `12.64 / 15.22 ms` | Inspired by classic polar-LUT demoscene tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
+| **14** | `shader-metaballs` | `e` | `12.86 / 15.47 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D SDF metaballs (division-free `1/r²` LUT). |
 | **15** | `shader-voronoi` | `f` | `12.16 / 14.79 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
 
 ### 🧭 6-Axis IMU, 3D & Real-Time Physics

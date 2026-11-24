@@ -42,7 +42,7 @@ typedef void (*oe_shader_row_fn_t)(uint32_t *dst_pairs,
 
 typedef struct {
     const char         *name;
-    uint8_t             scale;    // Pixel block size: 2 (233x233 grid) or 4 (117x117 grid); 0 defaults to 2
+    uint8_t             scale;    // Pixel block size: 2 (233x233), 3 (156x156) or 4 (117x117) grid; 0 -> 2
     oe_shader_row_fn_t  eval_row;
 } oe_shader_t;
 

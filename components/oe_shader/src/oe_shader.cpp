@@ -10,11 +10,68 @@ typedef struct {
     const uint16_t             *chrome_fb;
 } stream_wrap_t;
 
+static inline int shader_scale(const oe_shader_t *sh) {
+    return (sh->scale == 4 || sh->scale == 3) ? sh->scale : 2;
+}
+
+// Composite crisp navigation chrome (non-zero overlay pixels) onto rows outside y = 64..416
+static inline void IRAM_ATTR composite_chrome_rows(uint16_t *dst, int x0, int w, int py, int r,
+                                                   int span_h, const uint16_t *chrome_fb) {
+    for (int sy = 0; sy < span_h; sy++) {
+        int y = py + sy;
+        if (y >= 64 && y <= 416) continue;
+        uint16_t *out_r = dst + (r + sy) * w;
+        const uint16_t *ov = &chrome_fb[y * OE_DISP_W + x0];
+        for (int x = 0; x < w; x++) {
+            if (ov[x] != 0) out_r[x] = ov[x];
+        }
+    }
+}
+
 static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int h, void *vctx) {
     const stream_wrap_t *wctx = (const stream_wrap_t *)vctx;
-    const int scale = (wctx->sh->scale == 4) ? 4 : 2;
+    const int scale = shader_scale(wctx->sh);
 
-    if (scale == 2) {
+    if (scale == 3) {
+        // 3x3 shading (156x156 grid): 2.25x the 4x4 evaluations, 0.56x of 2x2. Band x0/y0 are
+        // arbitrary w.r.t. the 3-px cell grid, so the first cell may be partial on both axes.
+        // (One `/ 3` per cell row only -> never inside the pixel loop.)
+        const int gx0     = x0 / 3;
+        const int cells   = (x0 + w - 1) / 3 - gx0 + 1;  // <= 157 per 466 px row
+        const int x_first = 3 - (x0 - gx0 * 3);          // Width of leading partial cell (1..3)
+        uint32_t cell_buf[160];
+        int r = 0;
+        while (r < h) {
+            int py     = y0 + r;
+            int gy     = py / 3;
+            int span_h = 3 - (py - gy * 3);
+            if (r + span_h > h) span_h = h - r;
+
+            wctx->sh->eval_row(cell_buf, gx0, cells, gy, wctx->u);
+
+            uint16_t *row0 = dst + r * w;
+            int x = 0, c = 0;
+            uint16_t v = (uint16_t)cell_buf[c++];
+            for (; x < x_first && x < w; x++) row0[x] = v;
+            while (x + 3 <= w) {
+                v = (uint16_t)cell_buf[c++];
+                row0[x] = v; row0[x + 1] = v; row0[x + 2] = v;
+                x += 3;
+            }
+            if (x < w) {
+                v = (uint16_t)cell_buf[c];
+                for (; x < w; x++) row0[x] = v;
+            }
+            size_t row_bytes = (size_t)w * sizeof(uint16_t);
+            for (int sy = 1; sy < span_h; sy++) {
+                memcpy(dst + (r + sy) * w, row0, row_bytes);
+            }
+            if (wctx->chrome_fb && (py < 64 || py + span_h > 417)) {
+                composite_chrome_rows(dst, x0, w, py, r, span_h, wctx->chrome_fb);
+            }
+            r += span_h;
+        }
+    } else if (scale == 2) {
         const int gx0   = x0 >> 1;
         const int pairs = w >> 1;
         for (int r = 0; r < h; r += 2) {
@@ -106,7 +163,7 @@ void oe_shader_render_surface(const oe_shader_t *sh,
                               oe_gfx_surface_t *dst) {
     if (!sh || !sh->eval_row || !u || !dst || !dst->px) return;
     stream_wrap_t wctx = { sh, u, NULL };
-    int step = (sh->scale == 4) ? 4 : 2;
+    int step = shader_scale(sh);
     // Code Review P1-7: never write past a shorter destination surface, and mark it dirty
     int rows = (dst->height < OE_DISP_H) ? (int)dst->height : OE_DISP_H;
     if (rows <= 0) return;

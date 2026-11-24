@@ -8,6 +8,12 @@
 #include <math.h>
 #include <string.h>
 
+// Shader grid block size: 2 (233x233 cells), 3 (156x156) or 4 (117x117). Constants below were
+// tuned on the 4x4 grid: positions scale by KF = 4/SH_SCALE, and distances map back to the
+// original 0..255 LUT range via `* SH_SCALE / 4` (integer mul + shift, no per-pixel divide).
+static constexpr int   SH_SCALE = 3;
+static constexpr float KF       = 4.0f / (float)SH_SCALE;
+
 static constexpr int MB_COUNT = 5;
 
 typedef struct {
@@ -51,23 +57,23 @@ static void metaballs_eval_row(uint32_t *dst, int gx0, int count, int gy, const 
         int gx = gx0 + i;
 
         int ax0 = gx - bx0; if (ax0 < 0) ax0 = -ax0;
-        int d0  = ((ax0 > dy0) ? (ax0 + ((dy0 * 3) >> 3)) : (dy0 + ((ax0 * 3) >> 3))) << 1;
+        int d0  = (((ax0 > dy0) ? (ax0 + ((dy0 * 3) >> 3)) : (dy0 + ((ax0 * 3) >> 3))) * SH_SCALE) >> 1;
         if (d0 > 255) d0 = 255;
 
         int ax1 = gx - bx1; if (ax1 < 0) ax1 = -ax1;
-        int d1  = ((ax1 > dy1) ? (ax1 + ((dy1 * 3) >> 3)) : (dy1 + ((ax1 * 3) >> 3))) << 1;
+        int d1  = (((ax1 > dy1) ? (ax1 + ((dy1 * 3) >> 3)) : (dy1 + ((ax1 * 3) >> 3))) * SH_SCALE) >> 1;
         if (d1 > 255) d1 = 255;
 
         int ax2 = gx - bx2; if (ax2 < 0) ax2 = -ax2;
-        int d2  = ((ax2 > dy2) ? (ax2 + ((dy2 * 3) >> 3)) : (dy2 + ((ax2 * 3) >> 3))) << 1;
+        int d2  = (((ax2 > dy2) ? (ax2 + ((dy2 * 3) >> 3)) : (dy2 + ((ax2 * 3) >> 3))) * SH_SCALE) >> 1;
         if (d2 > 255) d2 = 255;
 
         int ax3 = gx - bx3; if (ax3 < 0) ax3 = -ax3;
-        int d3  = ((ax3 > dy3) ? (ax3 + ((dy3 * 3) >> 3)) : (dy3 + ((ax3 * 3) >> 3))) << 1;
+        int d3  = (((ax3 > dy3) ? (ax3 + ((dy3 * 3) >> 3)) : (dy3 + ((ax3 * 3) >> 3))) * SH_SCALE) >> 1;
         if (d3 > 255) d3 = 255;
 
         int ax4 = gx - bx4; if (ax4 < 0) ax4 = -ax4;
-        int d4  = ((ax4 > dy4) ? (ax4 + ((dy4 * 3) >> 3)) : (dy4 + ((ax4 * 3) >> 3))) << 1;
+        int d4  = (((ax4 > dy4) ? (ax4 + ((dy4 * 3) >> 3)) : (dy4 + ((ax4 * 3) >> 3))) * SH_SCALE) >> 1;
         if (d4 > 255) d4 = 255;
 
         uint32_t field = (uint32_t)g_oe_sh_inv_r2[d0]
@@ -93,7 +99,7 @@ static void metaballs_eval_row(uint32_t *dst, int gx0, int count, int gy, const 
 
 static const oe_shader_t s_mb_shader = {
     .name     = "metaballs",
-    .scale    = 4,
+    .scale    = SH_SCALE,
     .eval_row = metaballs_eval_row,
 };
 
@@ -120,24 +126,24 @@ static void fill_uniforms(oe_shader_uniforms_t *u, metaball_priv_t *p) {
     float ox = 58.0f + s_grav_x * 17.0f;
     float oy = 58.0f + s_grav_y * 17.0f;
 
-    p->bx[0] = (int)(ox + sinf(s_time * 1.15f) * 28.0f);
-    p->by[0] = (int)(oy + cosf(s_time * 0.85f) * 26.0f);
+    p->bx[0] = (int)(KF * (ox + sinf(s_time * 1.15f) * 28.0f));
+    p->by[0] = (int)(KF * (oy + cosf(s_time * 0.85f) * 26.0f));
 
-    p->bx[1] = (int)(ox + cosf(s_time * 0.92f + 1.2f) * 29.0f);
-    p->by[1] = (int)(oy + sinf(s_time * 1.28f + 0.4f) * 24.0f);
+    p->bx[1] = (int)(KF * (ox + cosf(s_time * 0.92f + 1.2f) * 29.0f));
+    p->by[1] = (int)(KF * (oy + sinf(s_time * 1.28f + 0.4f) * 24.0f));
 
-    p->bx[2] = (int)(ox + sinf(s_time * 1.41f + 2.6f) * 23.0f);
-    p->by[2] = (int)(oy + cosf(s_time * 1.07f + 1.9f) * 28.0f);
+    p->bx[2] = (int)(KF * (ox + sinf(s_time * 1.41f + 2.6f) * 23.0f));
+    p->by[2] = (int)(KF * (oy + cosf(s_time * 1.07f + 1.9f) * 28.0f));
 
-    p->bx[3] = (int)(ox + cosf(s_time * 0.73f + 4.1f) * 31.0f);
-    p->by[3] = (int)(oy + sinf(s_time * 0.66f + 3.0f) * 22.0f);
+    p->bx[3] = (int)(KF * (ox + cosf(s_time * 0.73f + 4.1f) * 31.0f));
+    p->by[3] = (int)(KF * (oy + sinf(s_time * 0.66f + 3.0f) * 22.0f));
 
     if (s_touch_active) {
-        p->bx[4] = (int)(s_touch_x * 0.5f);
-        p->by[4] = (int)(s_touch_y * 0.5f);
+        p->bx[4] = (int)(KF * (s_touch_x * 0.5f));
+        p->by[4] = (int)(KF * (s_touch_y * 0.5f));
     } else {
-        p->bx[4] = (int)(ox + sinf(s_time * 0.62f + 5.0f) * 16.0f);
-        p->by[4] = (int)(oy + cosf(s_time * 1.53f + 2.1f) * 16.0f);
+        p->bx[4] = (int)(KF * (ox + sinf(s_time * 0.62f + 5.0f) * 16.0f));
+        p->by[4] = (int)(KF * (oy + cosf(s_time * 1.53f + 2.1f) * 16.0f));
     }
 
     memset(u, 0, sizeof(*u));

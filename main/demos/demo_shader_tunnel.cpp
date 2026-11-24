@@ -7,14 +7,20 @@
 #include <math.h>
 #include <string.h>
 
+// Shader grid block size: 2 (233x233 cells), 3 (156x156) or 4 (117x117). Constants below were
+// tuned on the 4x4 grid: positions scale by KF = 4/SH_SCALE, and distances map back to the
+// original 0..255 LUT range via `* SH_SCALE / 4` (integer mul + shift, no per-pixel divide).
+static constexpr int   SH_SCALE = 3;
+static constexpr float KF       = 4.0f / (float)SH_SCALE;
+
 static uint32_t s_pal[4][256];
 static bool     s_inited       = false;
 static bool     s_first_frame  = false;
 static bool     s_chrome_dirty = true;
 static int      s_mode         = 0;
 static float    s_time         = 0.0f;
-static float    s_cx           = 58.0f;
-static float    s_cy           = 58.0f;
+static float    s_cx           = 58.0f * KF;
+static float    s_cy           = 58.0f * KF;
 
 static const char * const k_tunnel_modes[4] = {
     "HYPER TUNNEL",
@@ -39,7 +45,7 @@ static void tunnel_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe_
     for (int i = 0; i < count; i++) {
         int gx = gx0 + i;
         int dx = gx - p->cx;
-        int r  = oe_sh_dist(dx, dy) << 1; // Scale to 0..255 LUT space
+        int r  = (oe_sh_dist(dx, dy) * SH_SCALE) >> 1; // Scale to 0..255 LUT space (sub-cell precision at K=2)
         if (r > 255) r = 255;
 
         uint8_t ang = oe_sh_atan2(dy, dx);
@@ -92,7 +98,7 @@ static void tunnel_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe_
 
 static const oe_shader_t s_tunnel_shader = {
     .name     = "warp-tunnel",
-    .scale    = 4,
+    .scale    = SH_SCALE,
     .eval_row = tunnel_eval_row,
 };
 
@@ -152,11 +158,11 @@ static bool tunnel_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
 
     s_time += sys->dt_s;
 
-    float tx = 58.0f + (sys->imu.present ? (sys->imu.tilt_x * 34.0f) : (sinf(s_time * 0.8f) * 18.0f));
-    float ty = 58.0f + (sys->imu.present ? (sys->imu.tilt_y * 34.0f) : (cosf(s_time * 0.6f) * 18.0f));
+    float tx = KF * (58.0f + (sys->imu.present ? (sys->imu.tilt_x * 34.0f) : (sinf(s_time * 0.8f) * 18.0f)));
+    float ty = KF * (58.0f + (sys->imu.present ? (sys->imu.tilt_y * 34.0f) : (cosf(s_time * 0.6f) * 18.0f)));
     if (touch_for_demo && tp && tp->pressed) {
-        tx = (float)tp->x * 0.25f;
-        ty = (float)tp->y * 0.25f;
+        tx = (float)tp->x * (0.25f * KF);
+        ty = (float)tp->y * (0.25f * KF);
     }
     s_cx += (tx - s_cx) * 0.20f;
     s_cy += (ty - s_cy) * 0.20f;

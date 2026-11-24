@@ -7,6 +7,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+* **Higher-resolution shaders**: `oe_shader` gains a `.scale = 3` path (3×3 px cells, 156×156 grid, exact partial-cell handling at arbitrary band offsets). `shader-tunnel` and `shader-metaballs` now render at 3×3 instead of 4×4, which is 2.25× more shaded cells (`12.64 / 15.22 ms` and `12.86 / 15.47 ms` avg/max, `0` slow frames over ~1,400-frame soaks). 2×2 measured `21.3 ms`, over budget. `shader-voronoi` stays at 4×4 (3×3 measured `18.6 ms`). Demo constants are now scale-parametric (`SH_SCALE`).
+
 ### Added
 * **Demo 18 `rgb-cube` — RGB565 Palette Cube**: a spinning RGB color-space cube whose white corner is carved back and forth. Every one of the panel's 65,536 colors streams to the AMOLED each sweep, with a live distinct-color census badge. It uses an affine per-face fixed-point raster, painter's order without a z-buffer, and bounding-box `push_rect_stream` (`10.76 ms` avg / `13.78 ms` max, `0` slow frames in the `b` sweep). Serial key `j`.
 

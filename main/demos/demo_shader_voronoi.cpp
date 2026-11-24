@@ -8,6 +8,12 @@
 #include <math.h>
 #include <string.h>
 
+// Shader grid block size: 2 (233x233 cells), 3 (156x156) or 4 (117x117). Constants below were
+// tuned on the 4x4 grid: positions scale by KF = 4/SH_SCALE, and distances map back to the
+// original 0..255 LUT range via `* SH_SCALE / 4` (integer mul + shift, no per-pixel divide).
+static constexpr int   SH_SCALE = 4; // 3x3 measured 18.6 ms avg (6-site search) -> stays 4x4
+static constexpr float KF       = 4.0f / (float)SH_SCALE;
+
 static constexpr int VN_COUNT = 6;
 
 typedef struct {
@@ -65,14 +71,14 @@ static void voronoi_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe
             }
         }
 
-        int edge = (d2 - d1) << 1; // Scale to match 0..255 dynamic range
+        int edge = ((d2 - d1) * SH_SCALE) >> 1; // Scale to match 0..255 dynamic range
         int idx;
         if (mode == 0) {
             idx = 255 - (edge * 7);
             if (idx < 0) idx = 0;
         } else if (mode == 1) {
             int ridge = 255 - (edge * 9);
-            int core  = 180 - (d1 * 8);
+            int core  = 180 - ((d1 * SH_SCALE) << 1);
             idx = (ridge > core) ? ridge : core;
             if (idx < 0) idx = 0;
         } else if (mode == 2) {
@@ -80,7 +86,7 @@ static void voronoi_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe
                 dst[i] = 0u;
                 continue;
             }
-            idx = ((best_k * 42) + (d1 << 2)) & 255;
+            idx = ((best_k * 42) + (d1 * SH_SCALE)) & 255;
         } else {
             int val = 255 - (edge * 7);
             if (val < 0) val = 0;
@@ -95,7 +101,7 @@ static void voronoi_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe
 
 static const oe_shader_t s_vn_shader = {
     .name     = "voronoi-caustics",
-    .scale    = 4,
+    .scale    = SH_SCALE,
     .eval_row = voronoi_eval_row,
 };
 
@@ -128,12 +134,12 @@ static void fill_uniforms(oe_shader_uniforms_t *u, voronoi_priv_t *p) {
     float oy = 58.0f + s_drift_y * 14.0f;
 
     for (int k = 0; k < VN_COUNT; k++) {
-        p->sx[k] = (int)(ox + sinf(s_time * freq_x[k] + ph_x[k]) * 39.0f);
-        p->sy[k] = (int)(oy + cosf(s_time * freq_y[k] + ph_y[k]) * 39.0f);
+        p->sx[k] = (int)(KF * (ox + sinf(s_time * freq_x[k] + ph_x[k]) * 39.0f));
+        p->sy[k] = (int)(KF * (oy + cosf(s_time * freq_y[k] + ph_y[k]) * 39.0f));
     }
     if (s_touch_active) {
-        p->sx[0] = (int)(s_touch_x * 0.5f);
-        p->sy[0] = (int)(s_touch_y * 0.5f);
+        p->sx[0] = (int)(KF * (s_touch_x * 0.5f));
+        p->sy[0] = (int)(KF * (s_touch_y * 0.5f));
     }
 
     memset(u, 0, sizeof(*u));
