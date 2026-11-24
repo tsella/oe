@@ -35,3 +35,29 @@ CXX="${CXX:-clang++}"
   -o "$OUT_BIN"
 
 "$OUT_BIN"
+
+# ---------------------------------------------------------------------------
+# Host render suite (Code Review P3-2): real oe_gfx + oe_ui render code against a host
+# surface; tests/host_stubs shadows ESP-IDF heap/log and the CO5300 panel driver.
+# ---------------------------------------------------------------------------
+CC="${CC:-clang}"
+RENDER_BIN="${OUT_BIN}_render"
+FONTS_OBJ="${OUT_BIN}_fonts.o"
+"$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Werror -c \
+  -I"$ROOT_DIR/components/oe_gfx/include" \
+  "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FONTS_OBJ"
+"$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror \
+  -I"$ROOT_DIR/tests/host_stubs" \
+  -I"$ROOT_DIR/components/oe_co5300/include" \
+  -I"$ROOT_DIR/components/oe_cst9217/include" \
+  -I"$ROOT_DIR/components/oe_gfx/include" \
+  -I"$ROOT_DIR/components/oe_ui/include" \
+  "$ROOT_DIR/components/oe_gfx/src/oe_gfx.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
+  "$ROOT_DIR/tests/test_render.cpp" \
+  "$FONTS_OBJ" \
+  -o "$RENDER_BIN"
+
+"$RENDER_BIN"
