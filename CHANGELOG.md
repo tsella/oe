@@ -5,7 +5,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.2.1] — Code Review Completion, RGB Cube Demo & 3×3 Shaders (2026-11-24)
 
 ### Changed
 * `oe_ui_data_t` widget payloads share a union keyed by type (560 → 240 B per object on host); type-specific setters ignore other widget types (P2-1).

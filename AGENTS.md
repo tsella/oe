@@ -19,7 +19,7 @@ Read the relevant subsystem guide before touching hardware-facing code:
 | **60 FPS Optimizations** | [`docs/optimizations/README.md`](docs/optimizations/README.md), [`display_co5300.md`](docs/optimizations/display_co5300.md), [`touch_cst9217.md`](docs/optimizations/touch_cst9217.md), [`graphics_and_ui.md`](docs/optimizations/graphics_and_ui.md), [`audio_es8311.md`](docs/optimizations/audio_es8311.md) |
 | **Board Hardware Guides** | [`docs/hardware/display.md`](docs/hardware/display.md), [`controls.md`](docs/hardware/controls.md), [`audio.md`](docs/hardware/audio.md), [`power.md`](docs/hardware/power.md), [`espressif.md`](docs/hardware/espressif.md), [`lessons.md`](docs/hardware/lessons.md) |
 
-### Component Architecture (`v0.2.0` — 11 Standalone `oe_*` Libraries)
+### Component Architecture (`v0.2.1` — 11 Standalone `oe_*` Libraries)
 ```text
 ws-optimi/
 ├── components/
