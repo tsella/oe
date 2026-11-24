@@ -47,10 +47,10 @@ static oe_ui_obj_t *s_kb           = NULL;
 static int64_t s_last_chart_us = 0;
 static int64_t s_cur_now_us    = 0;
 
-static volatile uint16_t s_click_hz = 0;
-
-static void click_audio_task(void *arg) {
-    uint16_t hz = (uint16_t)(uintptr_t)arg;
+// Code Review P2-7: clicks play on the shared persistent oe_es8311 worker. A new click preempts
+// the previous one (no per-click task spawn/delete, no 2.5-4 KB transient stacks).
+static void play_ui_click(uint16_t hz) {
+    if (!s_cb_audio || !oe_ui_switch_is_checked(s_cb_audio)) return;
     int16_t pcm[240];
     for (int i = 0; i < 240; i++) {
         float env = 1.0f - (float)i / 240.0f;
@@ -58,19 +58,7 @@ static void click_audio_task(void *arg) {
         int16_t sq = (phase & 1) ? 4200 : -4200;
         pcm[i] = (int16_t)((float)sq * env * env);
     }
-    oe_es8311_play_pcm_mono(pcm, 240, 58);
-    s_click_hz = 0;
-    vTaskDelete(NULL);
-}
-
-static void play_ui_click(uint16_t hz) {
-    if (!s_cb_audio || !oe_ui_switch_is_checked(s_cb_audio)) return;
-    if (s_click_hz != 0) return; // Non-blocking guard: skip overlapping click
-    s_click_hz = hz;
-    if (xTaskCreatePinnedToCore(click_audio_task, "ui_clk", 4096,
-                                (void *)(uintptr_t)hz, 2, NULL, 1) != pdPASS) {
-        s_click_hz = 0;
-    }
+    oe_es8311_async_pcm(pcm, 240, 58); // Copied internally; returns immediately
 }
 
 static void on_switch_dither(const oe_ui_event_t *ev) {

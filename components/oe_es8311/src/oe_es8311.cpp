@@ -6,6 +6,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "freertos/queue.h"
+#include <atomic>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_partition.h"
@@ -35,6 +37,9 @@ static uint32_t                    s_voice_pack_size   = 0;
 // 1-1.5 KB of per-call stack arrays, so small caller tasks (UI click, synth) cannot overflow.
 static int16_t                     s_scratch_stereo[512];
 static int16_t                     s_scratch_mono[256];
+
+// Code Review P2-7: abort flag polled by every streaming/playback loop (per 16 ms chunk)
+static std::atomic<bool>           s_abort{false};
 
 typedef struct __attribute__((packed)) {
     uint32_t offset;
@@ -285,6 +290,7 @@ static bool write_mono_stream(const int16_t *mono, size_t sample_count) {
     int16_t *stereo = s_scratch_stereo;
     size_t idx = 0;
     while (idx < sample_count) {
+        if (s_abort.load(std::memory_order_acquire)) return true; // Preempted: stop cleanly
         size_t batch = sample_count - idx;
         if (batch > 256) batch = 256;
         for (size_t k = 0; k < batch; k++) {
@@ -338,6 +344,7 @@ esp_err_t oe_es8311_play_voice_tokens(const uint16_t *tokens, int count, int voi
     bool ok = true;
 
     for (int i = 0; i < count && ok; i++) {
+        if (s_abort.load(std::memory_order_acquire)) break;
         uint16_t tok = tokens[i];
         if (tok >= num_tokens) continue;
         const voice_entry_t *ent = &index_base[(size_t)vid * num_tokens + tok];
@@ -458,6 +465,7 @@ esp_err_t oe_es8311_stream_run(oe_audio_stream_cb_t fill_cb, void *user_ctx, int
     bool ok = true;
 
     while (ok) {
+        if (s_abort.load(std::memory_order_acquire)) break; // Preempted by stop / new command
         size_t n = fill_cb(mono, 256, user_ctx);
         if (n == 0) break;
         if (n > 256) n = 256;
@@ -476,3 +484,92 @@ esp_err_t oe_es8311_stream_run(oe_audio_stream_cb_t fill_cb, void *user_ctx, int
     xSemaphoreGive(s_audio_mutex);
     return ok ? ESP_OK : ESP_FAIL;
 }
+
+// ============================================================================
+// Code Review P2-7: persistent async playback worker (single pinned Core 0 task)
+// Replaces per-demo xTaskCreate/vTaskDelete audio tasks. A one-slot command queue is
+// overwritten by newer requests; any new request or oe_es8311_stop() raises s_abort so the
+// running stream/clip ends at its next 16 ms chunk and the pop-free teardown
+// (silence -> mute -> PA LOW, INV-A3) always completes before the next playback starts.
+// ============================================================================
+static constexpr size_t OE_ES8311_ASYNC_PCM_MAX = 2048; // 128 ms @ 16 kHz
+
+typedef enum { AUD_CMD_STREAM = 0, AUD_CMD_PCM } aud_cmd_kind_t;
+typedef struct {
+    aud_cmd_kind_t       kind;
+    oe_audio_stream_cb_t cb;
+    void                *ctx;
+    int                  volume_pct;
+    size_t               pcm_count;
+} aud_cmd_t;
+
+static QueueHandle_t     s_aud_queue = NULL;
+static TaskHandle_t      s_aud_task  = NULL;
+static std::atomic<bool> s_aud_busy{false};
+static int16_t           s_async_pcm[2][OE_ES8311_ASYNC_PCM_MAX]; // Double buffer: queued vs playing
+static int               s_async_pcm_slot = 0;
+
+static void audio_worker(void *arg) {
+    (void)arg;
+    aud_cmd_t cmd;
+    for (;;) {
+        if (xQueueReceive(s_aud_queue, &cmd, portMAX_DELAY) != pdTRUE) continue;
+        s_aud_busy.store(true, std::memory_order_release);
+        s_abort.store(false, std::memory_order_release);
+        if (cmd.kind == AUD_CMD_STREAM) {
+            oe_es8311_stream_run(cmd.cb, cmd.ctx, cmd.volume_pct);
+        } else {
+            oe_es8311_play_pcm_mono((const int16_t *)cmd.ctx, cmd.pcm_count, cmd.volume_pct);
+        }
+        s_aud_busy.store(uxQueueMessagesWaiting(s_aud_queue) > 0, std::memory_order_release);
+    }
+}
+
+static esp_err_t ensure_worker(void) {
+    if (s_aud_task) return ESP_OK;
+    if (s_fsm.state == OE_AUD_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    if (!s_aud_queue) {
+        s_aud_queue = xQueueCreate(1, sizeof(aud_cmd_t));
+        if (!s_aud_queue) return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreatePinnedToCore(audio_worker, "oe_audio", 3584, NULL, 4, &s_aud_task, 0) != pdPASS) {
+        s_aud_task = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t submit(const aud_cmd_t *cmd) {
+    esp_err_t err = ensure_worker();
+    if (err != ESP_OK) return err;
+    s_abort.store(true, std::memory_order_release); // Preempt whatever is playing now
+    s_aud_busy.store(true, std::memory_order_release);
+    xQueueOverwrite(s_aud_queue, cmd);
+    return ESP_OK;
+}
+
+esp_err_t oe_es8311_async_stream(oe_audio_stream_cb_t fill_cb, void *user_ctx, int volume_pct) {
+    if (!fill_cb) return ESP_ERR_INVALID_ARG;
+    aud_cmd_t cmd = { AUD_CMD_STREAM, fill_cb, user_ctx, volume_pct, 0 };
+    return submit(&cmd);
+}
+
+esp_err_t oe_es8311_async_pcm(const int16_t *mono_pcm, size_t sample_count, int volume_pct) {
+    if (!mono_pcm || sample_count == 0) return ESP_ERR_INVALID_ARG;
+    if (sample_count > OE_ES8311_ASYNC_PCM_MAX) sample_count = OE_ES8311_ASYNC_PCM_MAX;
+    // Copy into the slot the worker is NOT currently playing from (caller buffer may be stack)
+    s_async_pcm_slot ^= 1;
+    memcpy(s_async_pcm[s_async_pcm_slot], mono_pcm, sample_count * sizeof(int16_t));
+    aud_cmd_t cmd = { AUD_CMD_PCM, NULL, s_async_pcm[s_async_pcm_slot], volume_pct, sample_count };
+    return submit(&cmd);
+}
+
+void oe_es8311_stop(void) {
+    if (s_aud_queue) xQueueReset(s_aud_queue); // Drop any not-yet-started request
+    s_abort.store(true, std::memory_order_release);
+}
+
+bool oe_es8311_is_busy(void) {
+    return s_aud_busy.load(std::memory_order_acquire);
+}
+

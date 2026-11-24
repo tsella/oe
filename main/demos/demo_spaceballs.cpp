@@ -167,7 +167,7 @@ static constexpr uint32_t AUD_SR           = 16000;
 static constexpr uint32_t SAMPLES_PER_16TH = 1791; // 134.0 BPM @ 16th-note grid
 
 static std::atomic<bool>     s_audio_on{false};
-static std::atomic<bool>     s_task_running{false};
+static std::atomic<bool>     s_synth_reset_req{false}; // Applied on the audio worker's first callback
 static std::atomic<uint32_t> s_music_step{0};
 static std::atomic<uint8_t>  s_music_energy{128};
 
@@ -273,6 +273,7 @@ static void synth_trigger_step(uint32_t step64) {
 static size_t spaceballs_audio_cb(int16_t *out_mono, size_t max_samples, void *ctx) {
     (void)ctx;
     if (!s_audio_on.load(std::memory_order_acquire)) return 0;
+    if (s_synth_reset_req.exchange(false, std::memory_order_acq_rel)) synth_reset();
 
     float sum_sq = 0.0f;
     for (size_t i = 0; i < max_samples; i++) {
@@ -374,27 +375,19 @@ static size_t spaceballs_audio_cb(int16_t *out_mono, size_t max_samples, void *c
     return max_samples;
 }
 
-static void spaceballs_audio_task(void *arg) {
-    (void)arg;
-    synth_reset();
-    oe_es8311_stream_run(spaceballs_audio_cb, NULL, 74);
-    s_task_running.store(false, std::memory_order_release);
-    vTaskDelete(NULL);
-}
-
+// Code Review P2-7: music streams on the shared persistent oe_es8311 worker. The synth state is
+// reset on the worker itself (first callback) so it never races an in-flight callback.
 static void start_music(void) {
     if (s_audio_on.load(std::memory_order_acquire)) return;
-    if (s_task_running.load(std::memory_order_acquire)) return;
+    s_synth_reset_req.store(true, std::memory_order_release);
     s_audio_on.store(true, std::memory_order_release);
-    s_task_running.store(true, std::memory_order_release);
-    if (xTaskCreatePinnedToCore(spaceballs_audio_task, "oe_sota_aud", 4096, NULL, 4, NULL, 0) != pdPASS) {
+    if (oe_es8311_async_stream(spaceballs_audio_cb, NULL, 74) != ESP_OK) {
         s_audio_on.store(false, std::memory_order_release);
-        s_task_running.store(false, std::memory_order_release);
     }
 }
 
 static void stop_music(void) {
-    s_audio_on.store(false, std::memory_order_release);
+    if (s_audio_on.exchange(false, std::memory_order_acq_rel)) oe_es8311_stop();
 }
 
 // ============================================================================

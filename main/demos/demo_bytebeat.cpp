@@ -19,7 +19,6 @@ static constexpr int SC_H  = 208;
 static constexpr int SC_CY = SC_Y0 + SC_H / 2; // 200
 
 static std::atomic<bool>     s_audio_on{false};
-static std::atomic<bool>     s_task_running{false};
 static std::atomic<int>      s_formula{0};
 static std::atomic<uint32_t> s_rate_q8{256};
 static std::atomic<uint8_t>  s_mod_shift{0};
@@ -75,23 +74,16 @@ static size_t bytebeat_audio_cb(int16_t *out_mono, size_t max_samples, void *ctx
     return max_samples;
 }
 
-static void bytebeat_audio_task(void *arg) {
-    (void)arg;
-    oe_es8311_stream_run(bytebeat_audio_cb, NULL, 70);
-    s_task_running.store(false, std::memory_order_release);
-    vTaskDelete(NULL);
-}
-
+// Code Review P2-7: playback runs on the shared persistent oe_es8311 worker (no per-demo task)
 static void toggle_audio(void) {
     bool cur = s_audio_on.load(std::memory_order_acquire);
     if (cur) {
         s_audio_on.store(false, std::memory_order_release);
-    } else if (!s_task_running.load(std::memory_order_acquire)) {
+        oe_es8311_stop();
+    } else {
         s_audio_on.store(true, std::memory_order_release);
-        s_task_running.store(true, std::memory_order_release);
-        if (xTaskCreatePinnedToCore(bytebeat_audio_task, "oe_bytebeat", 4096, NULL, 4, NULL, 0) != pdPASS) {
+        if (oe_es8311_async_stream(bytebeat_audio_cb, NULL, 70) != ESP_OK) {
             s_audio_on.store(false, std::memory_order_release);
-            s_task_running.store(false, std::memory_order_release);
         }
     }
     s_ui_dirty = true;
@@ -137,7 +129,7 @@ static void bytebeat_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
 }
 
 static void bytebeat_on_exit(void) {
-    s_audio_on.store(false, std::memory_order_release);
+    if (s_audio_on.exchange(false, std::memory_order_acq_rel)) oe_es8311_stop();
 }
 
 static void bytebeat_on_boot(void) {

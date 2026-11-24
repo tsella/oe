@@ -32,6 +32,17 @@ typedef size_t (*oe_audio_stream_cb_t)(int16_t *out_mono, size_t max_samples, vo
 // Blocks calling task until fill_cb returns 0 or an I2S error occurs, then runs pop-free teardown.
 esp_err_t oe_es8311_stream_run(oe_audio_stream_cb_t fill_cb, void *user_ctx, int volume_pct);
 
+// ---- Non-blocking playback via the persistent oe_audio worker (Core 0, created on first use) ----
+// Each call preempts the current playback: it ends at its next 16 ms chunk, runs the pop-free
+// teardown, then the new request starts. fill_cb runs on the worker task.
+esp_err_t oe_es8311_async_stream(oe_audio_stream_cb_t fill_cb, void *user_ctx, int volume_pct);
+// Copies up to 2048 samples (128 ms) internally, so `mono_pcm` may live on the caller's stack.
+esp_err_t oe_es8311_async_pcm(const int16_t *mono_pcm, size_t sample_count, int volume_pct);
+// Stop async playback (non-blocking; teardown completes on the worker within ~30 ms).
+void oe_es8311_stop(void);
+// True while a request is queued or playing.
+bool oe_es8311_is_busy(void);
+
 #ifdef __cplusplus
 }
 #endif
