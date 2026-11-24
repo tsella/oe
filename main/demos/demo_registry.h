@@ -21,8 +21,10 @@ extern const oe_demo_t g_demo_3d_imu;
 extern const oe_demo_t g_demo_shader_tunnel;
 extern const oe_demo_t g_demo_shader_metaballs;
 extern const oe_demo_t g_demo_shader_voronoi;
+extern const oe_demo_t g_demo_spaceballs;
+extern const oe_demo_t g_demo_dot_cube;
 
-#define OE_DEMO_COUNT 15
+#define OE_DEMO_COUNT 17
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];
 
 #ifdef __cplusplus

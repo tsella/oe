@@ -158,8 +158,9 @@ extern "C" void app_main(void) {
         if (sys.dt_s > 0.050f) sys.dt_s = 0.050f;
         prev_us = f_start;
         sys.demo_index = s_cur_idx;
+        sys.bench_mode = s_bench_active;
 
-        // 1. Optional non-blocking USB-Serial control (n/p, 0-9/a/c/d/e/f, s=power profile, m=power status, i=imu, b=bench)
+        // 1. Optional non-blocking USB-Serial control (n/p, 0-9/a/c/d/e/f/g/h, s=power profile, m=power status, i=imu, b=bench)
         int cmd = poll_serial_cmd();
         if (cmd >= 0) oe_power_notify_activity();
         if (cmd == 'n' || cmd == 'N') {
@@ -179,6 +180,10 @@ extern "C" void app_main(void) {
             start_transition(13, (13 >= s_cur_idx) ? +1 : -1, &sys);
         } else if ((cmd == 'f' || cmd == 'F') && 14 < OE_DEMO_COUNT) {
             start_transition(14, (14 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'g' || cmd == 'G') && 15 < OE_DEMO_COUNT) {
+            start_transition(15, (15 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if ((cmd == 'h' || cmd == 'H') && 16 < OE_DEMO_COUNT) {
+            start_transition(16, (16 >= s_cur_idx) ? +1 : -1, &sys);
         } else if (cmd == 's' || cmd == 'S') {
             oe_pwr_profile_t nxt = (oe_pwr_profile_t)(((int)oe_power_get_profile() + 1) % 3);
             oe_power_set_profile(nxt);

@@ -27,6 +27,7 @@ typedef struct {
     oe_imu_sample_t  imu;
     int              demo_index;
     int              demo_count;
+    bool             bench_mode;
 } demo_sys_ctx_t;
 
 // Unified bare-metal demo interface

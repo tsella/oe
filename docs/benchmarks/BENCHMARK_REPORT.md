@@ -16,7 +16,7 @@ An apples-to-apples systems engineering evaluation comparing the **Stock Wavesha
 | **Tiny Dirty Update (60s Dot)** | `~4.20 ms` | **`0.26 ms avg / 0.33 ms max`** | **16.2× faster** |
 | **Static / Idle Screen** | `5–10 ms` periodic wake & poll | **`0.00 ms` (`0` SPI bytes, `0` I²C polls)** | **∞ (100% idle elimination)** |
 | **Active Touch I²C Latency** | `2.2–5.0 ms` (`vTaskDelay(2ms)`) | **`0.35 ms`** (single 400 kHz tx/rx) | **~10× faster** |
-| **60 FPS Compliance (15 Demos + Swipe)** | Fails 60 FPS on full-screen motion | **`1,516 / 1,516` frames `< 16.00 ms` (`0` slow)** | **100.0% 60 FPS pass rate** |
+| **60 FPS Compliance (17 Demos + Swipe)** | Fails 60 FPS on full-screen motion | **`1,765 / 1,765` frames `< 16.00 ms` (`0` slow)** | **100.0% 60 FPS pass rate** |
 | **Total SDK Flash Footprint** | `~495 KB` (BSP + LVGL + Codec) | **`97.6 KB` exact ELF** (10 `oe_*` libs, 15 widgets, Bayer dither, 8 fonts, shaders, IMU, power) | **5.1× smaller stack (`14×` smaller UI lib)** |
 | **Static Internal DRAM (10 `oe_*` libs)** | `~48–75 KB` (LVGL strips + tasks) | **`3.07 KB`** (`0 B` for `oe_ui` & `oe_gfx`) | **> 15× lower static DRAM** |
 | **State-Machine Regression Suite** | None | **`34 / 34` host tests PASS** (`T01`–`T34`) | **Zero known races/deadlocks** |
@@ -50,7 +50,7 @@ At `40 MHz` QSPI (`20 MB/s` peak wire rate), transmitting `466 × 466 × 2 = 434
 
 ---
 
-## 4. Real Silicon Benchmark: All 15 Interactive Demos + Zero-Copy Swipe
+## 4. Real Silicon Benchmark: All 17 Interactive Demos + Zero-Copy Swipe
 
 ![All 15 Demos 60 FPS Benchmark](charts/02_all_demos_60fps_budget.png)
 
@@ -58,23 +58,25 @@ Measured directly on `/dev/cu.usbmodem1101` via the automated serial sweep (`b`)
 
 | Demo / Workload | Technique / Driver Path | Avg Frame | Max Frame | Frames | Slow (`> 16 ms`) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **1. `dithercn-bayer-globe`** | 3D shaded sphere + 4×4 Bayer dithering | **`13.78 ms`** | `14.65 ms` | `107` | **`0`** |
-| **2. `matrix-digital-rain`** | Differential zero-clear glyph columns | **`6.88 ms`** | `7.34 ms` | `105` | **`0`** |
-| **3. `numberflow-voyager`** | Dirty-rect mechanical rolling odometer | **`0.54 ms`** | `0.82 ms` | `55` | **`0`** |
-| **4. `verlet-spider-web`** | O(N) prior-strand erase + Verlet mesh | **`12.01 ms`** | `12.87 ms` | `107` | **`0`** |
-| **5. `sandspiel-falling-sand`** | 4×4 CA bowl + dirty-cell blit | **`2.28 ms`** | `3.37 ms` | `107` | **`0`** |
-| **6. `animejs-spring-ripple`** | Differential spring tiles + 0-frame idle | **`3.86 ms`** | `7.01 ms` | `42` | **`0`** |
-| **7. `lcars-arwes-hud`** | Live PMIC/Wi-Fi telemetry + sparkline | **`6.21 ms`** | `6.46 ms` | `6` | **`0`** |
-| **8. `bytebeat-phosphor-scope`** | Dirty oscilloscope + live `oe_es8311` synth | **`7.53 ms`** | `7.98 ms` | `107` | **`0`** |
+| **1. `dithercn-bayer-globe`** | 3D shaded sphere + 4×4 Bayer dithering | **`13.76 ms`** | `14.67 ms` | `108` | **`0`** |
+| **2. `matrix-digital-rain`** | Differential zero-clear glyph columns | **`6.91 ms`** | `7.62 ms` | `105` | **`0`** |
+| **3. `numberflow-voyager`** | Dirty-rect mechanical rolling odometer | **`0.57 ms`** | `1.05 ms` | `55` | **`0`** |
+| **4. `verlet-spider-web`** | O(N) prior-strand erase + Verlet mesh | **`12.01 ms`** | `12.92 ms` | `107` | **`0`** |
+| **5. `sandspiel-falling-sand`** | 4×4 CA bowl + dirty-cell blit | **`2.28 ms`** | `3.23 ms` | `107` | **`0`** |
+| **6. `animejs-spring-ripple`** | Differential spring tiles + 0-frame idle | **`3.89 ms`** | `7.01 ms` | `42` | **`0`** |
+| **7. `lcars-arwes-hud`** | Live PMIC/Wi-Fi telemetry + sparkline | **`6.19 ms`** | `6.47 ms` | `6` | **`0`** |
+| **8. `bytebeat-phosphor-scope`** | Dirty oscilloscope + live `oe_es8311` synth | **`7.52 ms`** | `8.00 ms` | `107` | **`0`** |
 | **9. `oe-ui-kit`** | 15 dithered widgets + fonts + power profile | **`0.00 ms`** | `0.00 ms` | `0` (idle) | **`0`** |
-| **10. `plasma-imu`** | Full-screen `466×466` zero-PSRAM stripe DMA + IMU | **`11.69 ms`** | `14.19 ms` | `107` | **`0`** |
-| **11. `smoke-imu`** | `44×44` Q8.8 Internal-SRAM fluid + 360° IMU gravity | **`7.47 ms`** | `7.93 ms` | `107` | **`0`** |
-| **12. `3d-imu-engine`** | 3D Bayer triangle rasterizer + 6-axis IMU tilt/gyro | **`9.56 ms`** | `10.42 ms` | `107` | **`0`** |
-| **13. `shader-tunnel`** | `oe_shader` full-screen 3D polar warp tunnel + IMU | **`11.07 ms`** | `13.57 ms` | `107` | **`0`** |
-| **14. `shader-metaballs`** | `oe_shader` 5-blob SDF metaballs (`0` div) + IMU | **`11.01 ms`** | `13.56 ms` | `107` | **`0`** |
-| **15. `shader-voronoi`** | `oe_shader` 6-site Voronoi caustics (`d2-d1`) + IMU | **`12.10 ms`** | `14.70 ms` | `107` | **`0`** |
-| **Zero-Copy Circle Swipe** | `oe_co5300_push_circle_swipe` (all 15 transitions) | **`10.35 ms`** | `10.62 ms` | `238` | **`0`** |
-| **Total / Aggregate** | **All 15 Demos + Zero-Copy Swipes** | **`8.42 ms` active mean** | **`14.70 ms` worst** | **`1,516`** | **`0 (0.0%)`** |
+| **10. `plasma-imu`** | Full-screen `466×466` zero-PSRAM stripe DMA + IMU | **`11.77 ms`** | `14.20 ms` | `107` | **`0`** |
+| **11. `smoke-imu`** | `44×44` Q8.8 Internal-SRAM fluid + 360° IMU gravity | **`7.79 ms`** | `8.24 ms` | `107` | **`0`** |
+| **12. `3d-imu-engine`** | 3D Bayer triangle rasterizer + 6-axis IMU tilt/gyro | **`9.63 ms`** | `10.51 ms` | `107` | **`0`** |
+| **13. `shader-tunnel`** | `oe_shader` full-screen 3D polar warp tunnel + IMU | **`11.07 ms`** | `13.56 ms` | `107` | **`0`** |
+| **14. `shader-metaballs`** | `oe_shader` 5-blob SDF metaballs (`0` div) + IMU | **`11.02 ms`** | `13.55 ms` | `107` | **`0`** |
+| **15. `shader-voronoi`** | `oe_shader` 6-site Voronoi caustics (`d2-d1`) + IMU | **`12.10 ms`** | `14.71 ms` | `107` | **`0`** |
+| **16. `spaceballs-sota`** | 156×156 1-bit mask ring + L1 SRAM stream + 134 BPM synth | **`12.95 ms`** | `14.94 ms` | `107` | **`0`** |
+| **17. `dot-cube-zoom`** | 4,056-dot L1-SRAM strip-bucketed zoom/burst stream | **`12.21 ms`** | `14.17 ms` | `107` | **`0`** |
+| **Zero-Copy Circle Swipe** | `oe_co5300_push_circle_swipe` (all 17 transitions) | **`10.34 ms`** | `10.62 ms` | `272` | **`0`** |
+| **Total / Aggregate** | **All 17 Demos + Zero-Copy Swipes** | **`8.95 ms` active mean** | **`14.94 ms` worst** | **`1,765`** | **`0 (0.0%)`** |
 
 ---
 
