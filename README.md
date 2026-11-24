@@ -157,7 +157,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 | **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` spring fields). |
 | **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
 | **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
-| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** | Original `oe_ui` 15-widget showcase (QWERTY keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. |
+| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 15-widget showcase (QWERTY keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** shows the Phase 1 M1 animation engine: 7 easing curves, staggered delays, 3 cycles with playback, `done_cb` completion, then back to 0-frame idle. Serial key `l` scrolls to the card and plays it. |
 | — | `zero-copy-circle-swipe` | `< >` | **`10.43 / 10.69 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
 
 ---

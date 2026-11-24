@@ -26,6 +26,9 @@ extern const oe_demo_t g_demo_dot_cube;
 extern const oe_demo_t g_demo_rgb_cube;
 
 #define OE_DEMO_COUNT 18
+
+// Hands-free test hook: scroll oe-ui-kit to its Easing Lab card and play it (serial 'l')
+void demo_ui_kit_play_easing_lab(void);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];
 
 #ifdef __cplusplus

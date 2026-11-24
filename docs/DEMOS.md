@@ -81,7 +81,14 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 
 ---
 
-## 5. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
+## 5. `oe-ui-kit` Card 5: Easing Lab (LVGL Pro Parity Phase 1 M1)
+
+* Seven tracks, one per built-in Q15 easing path (`linear`, `ease_in`, `ease_out`, `ease_in_out`, `overshoot`, `bounce`, `step`). **PLAY** (or serial `l`, which also scrolls the card into view) starts all seven through `oe_ui_anim_start_ex()`: an integer `exec` setter moving each dot, a 90 ms stagger, 900 ms per sweep, 3 cycles with playback and a 120 ms repeat delay.
+* Each dot's `done_cb` counts in; when all seven finish (~6.2 s), the title reads `RUN n DONE, IDLE` and the kit returns to 0-frame idle. Pressing PLAY mid-run restarts every dot (LVGL replace semantics: same target + setter).
+* **Silicon**: `1.4 ms` avg per frame while playing (dirty rects ≤ ~11k px/frame), 0 slow frames from the animation itself.
+* **Known issue, not caused by the lab**: any *full-screen* repaint of the UI kit (for example the scroll jump done by serial `l`, or theme, dither and font changes) measures 27–29 ms. Tracked as a follow-up.
+
+## 6. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
 
 * **Idea**: The RGB565 color space is a cube (`R` 5 bit × `G` 6 bit × `B` 5 bit), so the demo shows it as one. Object point `(x, y, z) ∈ [0,1]³` maps to exactly one panel color (`R = ⌊32x⌋`, `G = ⌊64y⌋`, `B = ⌊32z⌋`, no dithering), so each face is a 32 × 64 grid of distinct native colors.
 * **SWEEP mode** (default): the white `(1,1,1)` corner is cut back to depth `d`, and `d` sweeps `1 → 0 → 1` (7 s each way). The three exposed cavity faces lie on the planes `R = d`, `G = d`, `B = d`, so every color appears when `d = min(R, G, B)`. The cube spins about its white–black diagonal, which faces the viewer, so the cavity stays visible. The subtitle shows a live census from a 64 Kbit "seen" bitmap (8 KB in the shared SRAM arena) of the distinct colors actually streamed. It reaches `65,536 / 65,536` on every sweep (verified on the host harness) and resets at each sweep.

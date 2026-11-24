@@ -175,6 +175,84 @@ static void on_btn_sleep_now(const oe_ui_event_t *ev) {
     }
 }
 
+// ============================================================================
+// Card 5: EASING LAB — LVGL Pro parity Phase 1 M1 integer exec animation engine
+// Seven dots, one per built-in Q15 easing path. PLAY starts all seven with a staggered
+// delay, 3 cycles each with playback (start -> end -> start). Every dot's done_cb counts in;
+// when all seven land, the title reports the run and the kit returns to 0-frame idle.
+// Pressing PLAY mid-run restarts everything (LVGL replace semantics: same target + setter).
+// ============================================================================
+static constexpr int LAB_N       = 7;
+static constexpr int LAB_TRACK_W = 292;
+static constexpr int LAB_DOT     = 14;
+static constexpr int LAB_X0      = 92;                       // Dot travel starts after the name
+static constexpr int LAB_X1      = LAB_TRACK_W - LAB_DOT - 24; // Room for the ~10% overshoot
+static const char * const k_lab_names[LAB_N] = {
+    "LINEAR", "EASE IN", "EASE OUT", "IN-OUT", "OVERSHOOT", "BOUNCE", "STEP",
+};
+static const oe_ui_anim_path_cb_t k_lab_paths[LAB_N] = {
+    oe_ui_anim_path_linear, oe_ui_anim_path_ease_in, oe_ui_anim_path_ease_out,
+    oe_ui_anim_path_ease_in_out, oe_ui_anim_path_overshoot, oe_ui_anim_path_bounce,
+    oe_ui_anim_path_step,
+};
+static oe_ui_obj_t *s_lab_title = NULL;
+static oe_ui_obj_t *s_lab_dot[LAB_N] = {};
+static int          s_lab_done = 0;
+static int          s_lab_runs = 0;
+
+static void lab_set_x(oe_ui_obj_t *dot, int32_t x, void *user) {
+    (void)user;
+    oe_ui_set_pos(s_ui, dot, (int16_t)x, dot->y);
+}
+
+static void lab_dot_done(oe_ui_obj_t *dot, void *user) {
+    (void)dot; (void)user;
+    if (++s_lab_done == LAB_N) {
+        oe_ui_label_set_text_fmt(s_ui, s_lab_title, "EASING LAB: RUN %d DONE, IDLE", s_lab_runs);
+        play_ui_click(1800);
+    }
+}
+
+static void lab_play(void) {
+    if (!s_ui || !s_lab_title) return;
+    s_lab_done = 0;
+    s_lab_runs++;
+    oe_ui_label_set_text_fmt(s_ui, s_lab_title, "EASING LAB: RUN %d PLAYING", s_lab_runs);
+    for (int i = 0; i < LAB_N; i++) {
+        oe_ui_anim_cfg_t c = {};
+        c.target       = s_lab_dot[i];
+        c.exec_cb      = lab_set_x;
+        c.start        = LAB_X0;
+        c.end          = LAB_X1;
+        c.duration_us  = 900000;
+        c.delay_us     = (int64_t)i * 90000;   // Staggered start
+        c.repeat_count = 3;
+        c.repeat_delay_us = 120000;
+        c.playback     = true;
+        c.path         = k_lab_paths[i];
+        c.done_cb      = lab_dot_done;
+        oe_ui_anim_start_ex(s_ui, &c, s_cur_now_us);
+    }
+}
+
+static void on_btn_lab_play(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED || !s_ui) return;
+    play_ui_click(1300);
+    lab_play();
+}
+
+// Serial 'l' (main.cpp): scroll the lab card into view and play it, for hands-free benchmarking.
+static oe_ui_obj_t *s_lab_card = NULL;
+void demo_ui_kit_play_easing_lab(void) {
+    if (!s_ui || !s_scroll || !s_lab_card) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    s_scroll->data.scroll_y  = (max_s > 0.0f) ? max_s : 0.0f;
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    lab_play();
+}
+
 static void on_btn_toast(const oe_ui_event_t *ev) {
     if (!s_ui) return;
     if (ev->code == OE_UI_EV_CLICKED) {
@@ -335,6 +413,39 @@ static void ui_kit_build(void) {
     s_chart = oe_ui_chart_create(s_ui, s_card4, 290, 70, 0.0f, 16.0f);
     oe_ui_chart_set_warn(s_ui, s_chart, 14.0f);
     for (int i = 0; i < 16; i++) oe_ui_chart_push(s_ui, s_chart, 2.5f + (float)(i % 4) * 0.6f);
+
+    // --- Card 5: Easing Lab (Phase 1 M1 animation engine) ---
+    oe_ui_obj_t *card5 = oe_ui_card_create(s_ui, s_scroll, 320, 254);
+    s_lab_card = card5;
+    oe_ui_set_layout(s_ui, card5, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 5);
+
+    s_lab_title = oe_ui_label_create(s_ui, card5, "EASING LAB: TAP PLAY");
+    oe_ui_set_size(s_ui, s_lab_title, 290, 20);
+    s_lab_title->style.text_color = s_ui->theme.text_muted;
+
+    for (int i = 0; i < LAB_N; i++) {
+        oe_ui_obj_t *track = oe_ui_card_create(s_ui, card5, LAB_TRACK_W, 20);
+        oe_ui_set_layout(s_ui, track, OE_UI_LAYOUT_NONE, OE_UI_ALIGN_START, OE_UI_ALIGN_START, 0);
+        oe_ui_set_padding(s_ui, track, 0, 0);
+        track->style.radius       = 10;
+        track->style.border_width = 0;
+        track->style.bg_color     = s_ui->theme.track;
+
+        oe_ui_obj_t *name = oe_ui_label_create(s_ui, track, k_lab_names[i]);
+        oe_ui_set_size(s_ui, name, 84, 20);
+        oe_ui_set_pos(s_ui, name, 8, 0);
+        name->style.text_align = OE_UI_TEXT_LEFT;
+        name->style.text_color = s_ui->theme.text_muted;
+
+        s_lab_dot[i] = oe_ui_card_create(s_ui, track, LAB_DOT, LAB_DOT);
+        oe_ui_set_pos(s_ui, s_lab_dot[i], LAB_X0, 3);
+        s_lab_dot[i]->style.radius       = LAB_DOT / 2;
+        s_lab_dot[i]->style.border_width = 0;
+        s_lab_dot[i]->style.bg_color     = s_ui->theme.primary;
+    }
+
+    oe_ui_obj_t *b_play = oe_ui_button_create(s_ui, card5, "PLAY (7 CURVES x3)", 292, 38);
+    oe_ui_set_event_cb(b_play, on_btn_lab_play, NULL);
 
     // --- Floating Toast, Modal & Built-in QWERTY Keyboard Overlays ---
     s_toast = oe_ui_toast_create(s_ui, s_scr);
