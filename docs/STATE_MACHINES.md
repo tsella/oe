@@ -126,6 +126,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-A2`: Entering `PLAYING` requires `ES8311` I²C unmute + volume write to succeed first; if I²C fails, abort and remain `IDLE_MUTED` with `PA_CTRL == LOW`.
   * `INV-A3`: Exiting `PLAYING` (normal completion OR I²S error) **always** runs the pop-free teardown: write trailing silence → mute `ES8311` (`0x31 = 0x60`) → `PA_CTRL = LOW` → `IDLE_MUTED`.
   * `INV-A4`: `init()` is idempotent (`AUD_ST_UNINIT` guard) and validates `WSMV` voice pack bounds + 16-bit alignment before exposing mmap pointer.
+  * `INV-A5`: Async playback runs on ONE persistent worker task. A new request or `oe_es8311_stop()` raises an abort flag that every stream / clip / voice loop checks per 16 ms chunk, so the running playback leaves `PLAYING` through the normal `INV-A3` teardown before the next request starts (a one-slot queue keeps only the newest request).
 
 ---
 
@@ -243,6 +244,11 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T45` | `oe_ui` | Full-parent allocation guard (no zombie slot) + self-delete inside `PRESSED` callback (`INV-U8`, P1-8) |
 | `T46` | `oe_lvgl` | `lv_obj_del` zeroes pool-index side tables; recycled slot inherits no callbacks (P1-2) |
 | `T47` | `oe_lvgl_ext` | BMP decoder rejects `INT32_MIN` height, 32-bit-wrapping dimensions, and truncated pixel data (P0-6) |
+| `T48` | `oe_ui` render | Scroll viewport clips checkbox checkmark, dropdown chevron, arc and roller digits (P1-1) |
+| `T49` | `oe_ui` render | `max == min` slider / arc / bar render exactly like fraction 0, never `NaN` (P1-8) |
+| `T50` | `oe_ui` render | Card / canvas image blit is pixel-exact (P1-9) |
+| `T51` | `oe_gfx` | Flush rejected by the panel keeps the dirty state for retry (`INV-G1`, P1-6) |
+| `T52` | `oe_ui` | Type-specific setters are no-ops on other widget types (union safety, P2-1) |
 
 ---
 
@@ -261,6 +267,9 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
+=== ws-optimi Host Render Suite (T48..T52) ===
+[PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
+=== Summary: 5 PASSED, 0 FAILED ===
 ```
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0`)

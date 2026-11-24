@@ -8,10 +8,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+* `oe_ui_data_t` widget payloads share a union keyed by type (560 → 240 B per object on host); type-specific setters ignore other widget types (P2-1).
+* `oe_power` Kconfig moved into the component; `OE_LVGL_EXT_*` now default to `n` (the showcase enables them in `sdkconfig.defaults`) (P2-3).
+* Shader LUTs are compile-time constants (−1,536 B DRAM); `oe_shader_math_init()` is a no-op (P2-6).
+* 1 Hz PMIC / Wi-Fi polling moved to a background task; one shared chrome overlay replaces two private 434 KB surfaces (P2-4, P2-5).
 * **Higher-resolution shaders**: `oe_shader` gains a `.scale = 3` path (3×3 px cells, 156×156 grid, exact partial-cell handling at arbitrary band offsets). `shader-tunnel` and `shader-metaballs` now render at 3×3 instead of 4×4, which is 2.25× more shaded cells (`12.64 / 15.22 ms` and `12.86 / 15.47 ms` avg/max, `0` slow frames over ~1,400-frame soaks). 2×2 measured `21.3 ms`, over budget. `shader-voronoi` stays at 4×4 (3×3 measured `18.6 ms`). Demo constants are now scale-parametric (`SH_SCALE`).
 
 ### Added
+* **Async audio worker**: `oe_es8311_async_stream()`, `oe_es8311_async_pcm()`, `oe_es8311_stop()` and `oe_es8311_is_busy()` on one persistent Core 0 task with per-chunk abort; demos no longer spawn audio tasks (P2-7).
+* **Board config structs**: `oe_co5300_cfg_t`, `oe_cst9217_cfg_t`, `oe_es8311_cfg_t` with `*_init_cfg()` and Waveshare default macros; `oe_shader_render_stream_ex()` with chrome bands as parameters (P2-2).
+* **Button wake ISRs**: `oe_btn_enable_wake_isr()` latches BOOT / PWR presses and calls an ISR hook, so short taps are never missed while idle (P2-5).
+* `oe_co5300_set_stream_capture()`: stream demos now swipe out (and wake) with their live frame (P2-4).
+* `oe_qmi8658_is_active()`; host render suite `T48`–`T52`; GitHub Actions CI.
 * **Demo 18 `rgb-cube` — RGB565 Palette Cube**: a spinning RGB color-space cube whose white corner is carved back and forth. Every one of the panel's 65,536 colors streams to the AMOLED each sweep, with a live distinct-color census badge. It uses an affine per-face fixed-point raster, painter's order without a z-buffer, and bounding-box `push_rect_stream` (`10.76 ms` avg / `13.78 ms` max, `0` slow frames in the `b` sweep). Serial key `j`.
+
+### Fixed
+* `oe_wifi_init()` no longer aborts on errors; it propagates them and rolls back (P1-5).
+* `oe_qmi8658` retries after a transient probe failure and only records an IMU gate change once the chip acknowledges it; `oe_power` re-asserts the gate (P1-9).
+* `oe_co5300` idle-mode flag is only touched under the display mutex, and CS is released after a mid-burst DMA queue failure (P1-9).
+* `demo_bytebeat` scope index is atomic; `demo_sandspiel` handles a failed PSRAM allocation (P1-9).
+* `oe_shader` 2×2 path no longer skips chrome on row 417.
 
 ---
 

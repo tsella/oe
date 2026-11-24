@@ -339,7 +339,7 @@ static void IRAM_ATTR my_plasma_row(uint32_t *dst_pairs, int gx0, int count, int
 static const oe_shader_t s_my_shader = { "plasma", 4, my_plasma_row };
 
 void shader_setup(void) {
-    oe_shader_math_init(); // Populates fixed-point sin / inv_r / log_r LUTs
+    oe_shader_math_init(); // No-op since the LUTs became compile-time constants (safe to keep)
     oe_shader_build_cosine_palette(s_pal,
         0.5f, 0.5f, 0.5f,  0.5f, 0.5f, 0.5f,
         1.0f, 1.0f, 1.0f,  0.00f, 0.33f, 0.67f);
