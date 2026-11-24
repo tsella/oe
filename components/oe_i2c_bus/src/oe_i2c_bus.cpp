@@ -7,6 +7,9 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_attr.h"
+#include <atomic>
 
 static const char *TAG = "oe_i2c_bus";
 
@@ -26,6 +29,29 @@ static i2c_master_dev_handle_t s_rtc_dev   = NULL;
 static i2c_master_dev_handle_t s_tca_dev   = NULL;
 static bool                    s_prev_boot = false;
 static bool                    s_prev_pwr  = false;
+
+// Wake ISR state (Code Review P2-5)
+static std::atomic<bool>       s_boot_latched{false};
+static std::atomic<bool>       s_pwr_latched{false};
+static TaskHandle_t            s_btn_notify   = NULL;
+static bool                    s_btn_isr_on   = false;
+static int64_t                 s_boot_last_us = 0;
+static int64_t                 s_pwr_last_us  = 0;
+static constexpr int64_t       BTN_DEBOUNCE_US = 30000;
+
+static void IRAM_ATTR btn_isr(void *arg) {
+    const bool is_pwr = (arg != NULL);
+    const int64_t now = esp_timer_get_time();
+    int64_t *last = is_pwr ? &s_pwr_last_us : &s_boot_last_us;
+    if (now - *last < BTN_DEBOUNCE_US) return; // Contact bounce
+    *last = now;
+    (is_pwr ? s_pwr_latched : s_boot_latched).store(true, std::memory_order_release);
+    if (s_btn_notify) {
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(s_btn_notify, &woken);
+        if (woken) portYIELD_FROM_ISR();
+    }
+}
 static oe_pmic_status_t        s_last_pmic = { 0, 0, false, false, false };
 
 // Howard Hinnant pure-integer UTC epoch conversion (zero global TZ env mutation!)
@@ -225,7 +251,39 @@ bool oe_btn_boot_edge(void) {
     bool down = (gpio_get_level(GPIO_NUM_0) == 0);
     bool edge = (down && !s_prev_boot);
     s_prev_boot = down;
-    return edge;
+    // ISR latch catches taps released before this poll; OR-ing keeps one report per press
+    bool latched = s_boot_latched.exchange(false, std::memory_order_acq_rel);
+    return edge || latched;
+}
+
+esp_err_t oe_btn_enable_wake_isr(TaskHandle_t notify_task) {
+    if (s_state != BUS_READY) return ESP_ERR_INVALID_STATE;
+    s_btn_notify = notify_task;
+    gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_NEGEDGE);               // BOOT: active low
+    // Install the shared GPIO ISR service only if nobody did yet (oe_cst9217 usually has;
+    // a second install succeeds but logs an error line).
+    esp_err_t err = gpio_isr_handler_add(GPIO_NUM_0, btn_isr, NULL);
+    if (err == ESP_ERR_INVALID_STATE) {
+        err = gpio_install_isr_service(0);
+        if (err == ESP_OK) err = gpio_isr_handler_add(GPIO_NUM_0, btn_isr, NULL);
+    }
+    if (err != ESP_OK) return err;
+    if (!s_info.has_tca9554) {
+        gpio_set_intr_type(GPIO_NUM_3, GPIO_INTR_POSEDGE);           // -1.75C PWR: active high
+        err = gpio_isr_handler_add(GPIO_NUM_3, btn_isr, (void *)1);
+        if (err != ESP_OK) {
+            gpio_isr_handler_remove(GPIO_NUM_0);
+            return err;
+        }
+    }
+    s_btn_isr_on = true;
+    return ESP_OK;
+}
+
+void oe_btn_rearm_isr(void) {
+    if (!s_btn_isr_on) return;
+    gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_NEGEDGE);
+    if (!s_info.has_tca9554) gpio_set_intr_type(GPIO_NUM_3, GPIO_INTR_POSEDGE);
 }
 
 bool oe_btn_pwr_edge(void) {
@@ -244,6 +302,7 @@ bool oe_btn_pwr_edge(void) {
         bool down = (gpio_get_level(GPIO_NUM_3) == 1);
         if (down && !s_prev_pwr) triggered = true;
         s_prev_pwr = down;
+        if (s_pwr_latched.exchange(false, std::memory_order_acq_rel)) triggered = true;
     }
     return triggered;
 }

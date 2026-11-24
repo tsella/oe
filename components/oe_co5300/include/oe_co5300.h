@@ -33,7 +33,7 @@ uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be);
 
 // Zero-PSRAM stripe-streamed callback: synthesizes each circular band directly into
 // Internal SRAM ping-pong DMA buffers while the previous band transmits over QSPI (~10.3 ms)!
-// Runs dual-core (Core 0 + Core 1 split) automatically when h >= 8 for ~1.8x CPU headroom.
+// Single-core: a measured dual-core band split cost 0.40-1.08 ms of IPI overhead and was reverted.
 typedef void (*oe_co5300_stream_cb_t)(uint16_t *dst_be, int x0, int y0, int w, int h, void *user_ctx);
 uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx);
 

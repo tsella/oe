@@ -36,7 +36,45 @@ static constexpr float SLIDE_DUR_US = 220000.0f;
 // Conflict-free touch ownership: top/bottom bezel controls carousel; central canvas belongs 100% to demo
 static bool s_touch_is_nav = false;
 
-// Serial-triggered automated 8-demo 60 FPS benchmark sweep ('b' over USB-Serial/JTAG)
+// Code Review P2-5: 1 Hz PMIC (AXP2101 I2C) + Wi-Fi housekeeping runs on a low-priority Core 1
+// task so its I2C / Wi-Fi mutex stalls can never land inside a render frame. The render loop
+// only copies the latest snapshot (~100 B under a spinlock).
+static portMUX_TYPE     s_tel_mux  = portMUX_INITIALIZER_UNLOCKED;
+static oe_pmic_status_t s_tel_pmic = {};
+static oe_wifi_status_t s_tel_wifi = {};
+static uint32_t         s_tel_seq  = 0;
+
+static void telemetry_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        oe_pmic_status_t pmic = {};
+        oe_pmic_read_status(&pmic);
+        bool allow_wifi = (pmic.usb_plugged || pmic.charging) &&
+                          (oe_power_get_profile() != OE_PWR_PROFILE_SAVER);
+        oe_wifi_poll_power_and_rssi(allow_wifi);
+        oe_wifi_status_t wifi = {};
+        oe_wifi_get_status(&wifi);
+        taskENTER_CRITICAL(&s_tel_mux);
+        s_tel_pmic = pmic;
+        s_tel_wifi = wifi;
+        s_tel_seq++;
+        taskEXIT_CRITICAL(&s_tel_mux);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+// Copy the latest telemetry snapshot if it changed since `*seen_seq`.
+static void telemetry_fetch(demo_sys_ctx_t *sys, uint32_t *seen_seq) {
+    taskENTER_CRITICAL(&s_tel_mux);
+    if (s_tel_seq != *seen_seq) {
+        sys->pmic = s_tel_pmic;
+        sys->wifi = s_tel_wifi;
+        *seen_seq = s_tel_seq;
+    }
+    taskEXIT_CRITICAL(&s_tel_mux);
+}
+
+// Serial-triggered automated all-demo (OE_DEMO_COUNT) 60 FPS benchmark sweep ('b' over USB-Serial/JTAG)
 static bool    s_bench_active    = false;
 static int     s_bench_stage     = 0;
 static int64_t s_bench_stage_t0  = 0;
@@ -108,6 +146,10 @@ extern "C" void app_main(void) {
     oe_cst9217_info_t tp_info = {};
     ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));
     oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());
+    // BOOT / PWR(-1.75C) presses wake the idle/sleep loop instantly (no missed short taps)
+    if (oe_btn_enable_wake_isr(xTaskGetCurrentTaskHandle()) != ESP_OK) {
+        ESP_LOGW(TAG, "Button wake ISRs unavailable; falling back to polling");
+    }
     bool imu_ok = false;
     oe_qmi8658_init(&imu_ok);
     ESP_ERROR_CHECK(oe_power_init());
@@ -116,7 +158,7 @@ extern "C" void app_main(void) {
     oe_wifi_init_cfg_t wcfg = {};
     ESP_ERROR_CHECK(oe_wifi_init(&wcfg));
 
-    // 3. Allocate dual PSRAM surfaces + initialize all 8 adapted webdev.teknium.io demos
+    // 3. Allocate dual PSRAM surfaces + initialize all OE_DEMO_COUNT showcase demos
     if (!oe_gfx_surface_alloc(&s_fb_cur) || !oe_gfx_surface_alloc(&s_fb_next)) {
         ESP_LOGE(TAG, "Failed to allocate dual PSRAM framebuffers!");
         return;
@@ -147,8 +189,13 @@ extern "C" void app_main(void) {
              OE_DEMO_COUNT, sys.imu.present ? "QMI8658" : "none");
 
     int64_t prev_us      = esp_timer_get_time();
-    int64_t last_pmic_us = prev_us;
     int64_t last_imu_us  = prev_us;
+    uint32_t tel_seen    = 0;
+    s_tel_pmic = sys.pmic;
+    s_tel_wifi = sys.wifi;
+    if (xTaskCreatePinnedToCore(telemetry_task, "oe_tel", 4096, NULL, tskIDLE_PRIORITY + 1, NULL, 1) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start telemetry task");
+    }
     int64_t last_log_us  = prev_us;
 
     while (true) {
@@ -225,15 +272,8 @@ extern "C" void app_main(void) {
             }
         }
 
-        // 3. Periodic PMIC & Wi-Fi housekeeping (1 Hz)
-        if (f_start - last_pmic_us >= 1000000LL) {
-            last_pmic_us = f_start;
-            oe_pmic_read_status(&sys.pmic);
-            bool allow_wifi = (sys.pmic.usb_plugged || sys.pmic.charging) &&
-                              (oe_power_get_profile() != OE_PWR_PROFILE_SAVER);
-            oe_wifi_poll_power_and_rssi(allow_wifi);
-            oe_wifi_get_status(&sys.wifi);
-        }
+        // 3. PMIC & Wi-Fi housekeeping snapshot (polled at 1 Hz by the background oe_tel task)
+        telemetry_fetch(&sys, &tel_seen);
 
         // 4. Touch poll (0 I2C traffic when untouched)
         oe_touch_sample_t tp = {};

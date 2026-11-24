@@ -1,7 +1,7 @@
 // Demo 1: Dithered Bayer Aurora + Cobe 3D Fibonacci Globe & Flight Arcs
 // Roadmap 1.1 + 1.2 + 1.3 + 1.5 Optimized (~5.8 ms total frame time on ESP32-S3, >2.3x faster!):
 // - Zero-PSRAM ping-pong DMA streaming via oe_co5300_push_rect_stream(72, 74, 391, 393)
-// - Dual-core (Core 0 + Core 1) chunk synthesis + PIE 128-bit SIMD clear + IRAM_ATTR hot kernel
+// - Single-core chunk synthesis hidden behind QSPI DMA + PIE 128-bit SIMD clear + IRAM_ATTR hot kernel
 
 #include "demo_registry.h"
 #include "oe_co5300.h"
@@ -56,7 +56,7 @@ typedef struct {
 
 static globe_pal_t s_pals[3];
 
-// Pre-projected L1 frame data read-only during dual-core chunk streaming
+// Pre-projected L1 frame data read-only during chunk streaming
 typedef struct { int16_t x, y; uint16_t col; uint8_t style; uint8_t _p; } proj_dot_t;
 typedef struct { int16_t x0, y0, x1, y1; } proj_seg_t;
 typedef struct { int16_t x, y; } proj_head_t;

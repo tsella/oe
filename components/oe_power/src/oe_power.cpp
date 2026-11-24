@@ -226,6 +226,7 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
         gpio_wakeup_disable(WAKE_TP_INT_GPIO);
         gpio_wakeup_disable(WAKE_BOOT_GPIO);
         gpio_set_intr_type(WAKE_TP_INT_GPIO, GPIO_INTR_NEGEDGE);
+        oe_btn_rearm_isr(); // BOOT/PWR edge ISRs (P2-5) were overridden by GPIO wake levels
 
         if (slp_err == ESP_OK) {
             oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());

@@ -1,6 +1,5 @@
 #include "oe_co5300.h"
 
-#include <atomic>
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -345,7 +344,7 @@ uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int 
     return ctx.pushed_px;
 }
 
-// Roadmap 1.1: Zero-PSRAM ping-pong DMA streaming over any dirty rectangle (with dual-core split!)
+// Roadmap 1.1: Zero-PSRAM ping-pong DMA streaming over any dirty rectangle (single-core; the dual-core band split was measured slower and reverted)
 struct rect_stream_ctx_t {
     oe_co5300_stream_cb_t cb;
     void                 *user_ctx;

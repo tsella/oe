@@ -19,6 +19,11 @@ extern "C" {
 
 // ============================================================================
 // ESP32-S3 Xtensa LX7 PIE 128-bit SIMD Pixel Kernels (Roadmap 1.2 + 1.5)
+// Register note: these kernels overwrite PIE vector register q0 without saving it (GCC cannot
+// express a q-register clobber). Cross-task safety relies on the ESP-IDF FreeRTOS port's PIE
+// coprocessor context switching. Never call them in the middle of your own asm/intrinsic
+// sequence (e.g. an esp-dsp kernel) that keeps a live value in q0. The "memory" clobber orders
+// them against surrounding loads/stores.
 // Writes 8 RGB565 pixels (16 bytes) per ee.vst.128.ip instruction on ESP32-S3;
 // falls back cleanly to 32-bit paired writes on host / non-S3 targets.
 // ============================================================================

@@ -1,7 +1,7 @@
 // Demo 4: Verlet Dewy Circular Spider Web
 // Roadmap 1.1 + 1.2 + 1.3 + 1.5 Optimized (~6.1 ms total frame time on ESP32-S3, ~2x faster!):
 // - Zero-PSRAM ping-pong DMA streaming via oe_co5300_push_rect_stream(68, 74, 397, 395)
-// - Dual-core (Core 0 + Core 1) strand & dewdrop chunk rasterization + PIE 128-bit SIMD clear
+// - Strand & dewdrop chunk rasterization hidden behind QSPI DMA + PIE 128-bit SIMD clear
 
 #include "demo_registry.h"
 #include "oe_co5300.h"
@@ -309,7 +309,7 @@ static bool web_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
         lk.stretched = (dx * dx + dy * dy) > (lk.rest_len * lk.rest_len * 1.18f);
     }
 
-    // 2. Zero-PSRAM dual-core ping-pong DMA viewport stream!
+    // 2. Zero-PSRAM ping-pong DMA viewport stream!
     web_render_ctx_t rc;
     web_make_ctx(&rc);
     oe_co5300_push_rect_stream(VP_X0, VP_Y0, VP_X1, VP_Y1, web_fill_chunk, &rc);
