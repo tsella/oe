@@ -33,7 +33,8 @@ static bool                    s_prev_pwr  = false;
 // Wake ISR state (Code Review P2-5)
 static std::atomic<bool>       s_boot_latched{false};
 static std::atomic<bool>       s_pwr_latched{false};
-static TaskHandle_t            s_btn_notify   = NULL;
+static oe_btn_isr_cb_t         s_btn_cb       = NULL;
+static void                   *s_btn_cb_ctx   = NULL;
 static bool                    s_btn_isr_on   = false;
 static int64_t                 s_boot_last_us = 0;
 static int64_t                 s_pwr_last_us  = 0;
@@ -46,11 +47,7 @@ static void IRAM_ATTR btn_isr(void *arg) {
     if (now - *last < BTN_DEBOUNCE_US) return; // Contact bounce
     *last = now;
     (is_pwr ? s_pwr_latched : s_boot_latched).store(true, std::memory_order_release);
-    if (s_btn_notify) {
-        BaseType_t woken = pdFALSE;
-        vTaskNotifyGiveFromISR(s_btn_notify, &woken);
-        if (woken) portYIELD_FROM_ISR();
-    }
+    if (s_btn_cb) s_btn_cb(s_btn_cb_ctx);
 }
 static oe_pmic_status_t        s_last_pmic = { 0, 0, false, false, false };
 
@@ -256,9 +253,10 @@ bool oe_btn_boot_edge(void) {
     return edge || latched;
 }
 
-esp_err_t oe_btn_enable_wake_isr(TaskHandle_t notify_task) {
+esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx) {
     if (s_state != BUS_READY) return ESP_ERR_INVALID_STATE;
-    s_btn_notify = notify_task;
+    s_btn_cb     = on_press;
+    s_btn_cb_ctx = ctx;
     gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_NEGEDGE);               // BOOT: active low
     // Install the shared GPIO ISR service only if nobody did yet (oe_cst9217 usually has;
     // a second install succeeds but logs an error line).

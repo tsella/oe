@@ -98,6 +98,13 @@ static inline void perf_record(perf_bucket_t *b, float ms) {
 }
 
 // Render one frame of the current demo into s_fb_cur, teeing any streamed chunks into it.
+// BOOT/PWR press ISR hook: wake the render loop (it may be blocked in ulTaskNotifyTake)
+static void IRAM_ATTR btn_wake_isr(void *ctx) {
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR((TaskHandle_t)ctx, &woken);
+    if (woken) portYIELD_FROM_ISR();
+}
+
 static void capture_live_frame(const demo_sys_ctx_t *sys) {
     oe_touch_sample_t empty_tp = {};
     oe_co5300_set_stream_capture(s_fb_cur.px);
@@ -160,7 +167,7 @@ extern "C" void app_main(void) {
     ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));
     oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());
     // BOOT / PWR(-1.75C) presses wake the idle/sleep loop instantly (no missed short taps)
-    if (oe_btn_enable_wake_isr(xTaskGetCurrentTaskHandle()) != ESP_OK) {
+    if (oe_btn_enable_wake_isr(btn_wake_isr, (void *)xTaskGetCurrentTaskHandle()) != ESP_OK) {
         ESP_LOGW(TAG, "Button wake ISRs unavailable; falling back to polling");
     }
     bool imu_ok = false;

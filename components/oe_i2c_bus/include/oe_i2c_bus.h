@@ -2,8 +2,6 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include <time.h>
 #include "esp_err.h"
 #include "driver/gpio.h"
@@ -50,10 +48,12 @@ bool oe_btn_boot_edge(void);
 bool oe_btn_pwr_edge(void);
 
 // Code Review P2-5: attach edge ISRs to BOOT (GPIO 0) and, on -1.75C, PWR (GPIO 3). Each
-// accepted press (30 ms debounce) latches the edge and calls vTaskNotifyGiveFromISR(notify_task),
-// waking an idle/sleeping render loop in microseconds instead of on its next 100 ms poll.
+// accepted press (30 ms debounce) latches the edge and then calls `on_press(ctx)` FROM ISR
+// CONTEXT (place it in IRAM; e.g. vTaskNotifyGiveFromISR to wake an idle render loop in
+// microseconds instead of on its next 100 ms poll). `on_press` may be NULL (latch only).
 // (-1.75 bare board: PWR sits behind TCA9554 EXIO4 and is still polled.)
-esp_err_t oe_btn_enable_wake_isr(TaskHandle_t notify_task);
+typedef void (*oe_btn_isr_cb_t)(void *ctx);
+esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx);
 // Re-arm the button edge interrupts (call after light sleep reconfigured GPIO wake levels).
 void oe_btn_rearm_isr(void);
 
