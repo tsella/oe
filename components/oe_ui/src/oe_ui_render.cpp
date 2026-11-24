@@ -67,15 +67,8 @@ static inline void fill_span_clipped(oe_gfx_surface_t *s, int x0, int x1, int y,
     if (x0 < clip->x0) x0 = clip->x0;
     if (x1 > clip->x1) x1 = clip->x1;
     if (x0 > x1) return;
-    uint16_t *row = &s->px[y * OE_DISP_W];
-    int x = x0;
-    if ((x & 1) && x <= x1) row[x++] = c_be;
-    uint32_t pair = ((uint32_t)c_be << 16) | c_be;
-    uint32_t *p32 = (uint32_t *)(row + x);
-    int pairs = (x1 - x + 1) >> 1;
-    for (int i = 0; i < pairs; i++) p32[i] = pair;
-    x += pairs << 1;
-    if (x <= x1) row[x] = c_be;
+    // Code Review P2-6: PIE 128-bit SIMD fill (handles unaligned heads/tails; no aliasing casts)
+    oe_simd_fill_u16(&s->px[y * OE_DISP_W + x0], c_be, (size_t)(x1 - x0 + 1));
 }
 
 // Fast 32-bit aligned 4x4 Bayer ordered-dithered span fill (zero per-pixel branches)

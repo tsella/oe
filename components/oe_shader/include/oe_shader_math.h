@@ -13,12 +13,13 @@
 extern "C" {
 #endif
 
-// Precomputed L1-resident LUTs (initialized once by oe_shader_math_init())
-extern int8_t   g_oe_sh_sin[256];     // sin(2*pi*i/256) * 127
-extern uint16_t g_oe_sh_inv_r[256];   // (4096 / max(r, 1)) for 3D tunnel depth
-extern uint16_t g_oe_sh_inv_r2[256];  // (65535 / max(r^2/4, 1)) for metaballs
-extern uint8_t  g_oe_sh_log_r[256];   // log2(r+1) * 32 for spiral/vortex shaders
+// Precomputed constant LUTs (flash .rodata, generated offline; see oe_shader_math.cpp)
+extern const int8_t   g_oe_sh_sin[256];     // sin(2*pi*i/256) * 127
+extern const uint16_t g_oe_sh_inv_r[256];   // (2048 / max(r, 1)) for 3D tunnel depth
+extern const uint16_t g_oe_sh_inv_r2[256];  // (36000 / max(r^2/3, 1)) for metaballs
+extern const uint8_t  g_oe_sh_log_r[256];   // log2(r+1) * 32 for spiral/vortex shaders
 
+// No-op since v0.3: tables are compile-time constants. Retained for source compatibility.
 void oe_shader_math_init(void);
 
 // 1-cycle trig LUTs (angle 0..255 = 0..2*pi)
