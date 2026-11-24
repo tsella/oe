@@ -1,0 +1,412 @@
+#include "ws_es8311.h"
+#include "ws_i2c_bus.h"
+
+#include <string.h>
+#include <math.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_partition.h"
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
+
+static const char *TAG = "ws_es8311";
+
+static constexpr gpio_num_t PIN_I2S_BCLK = GPIO_NUM_9;
+static constexpr gpio_num_t PIN_I2S_WS   = GPIO_NUM_45;
+static constexpr gpio_num_t PIN_I2S_DOUT = GPIO_NUM_8;
+static constexpr gpio_num_t PIN_PA_CTRL  = GPIO_NUM_46;
+static constexpr uint8_t    ADDR_ES8311  = 0x18;
+
+static ws_audio_fsm_t              s_fsm               = {};
+static SemaphoreHandle_t           s_audio_mutex       = NULL;
+static i2c_master_dev_handle_t     s_es8311_dev        = NULL;
+static i2s_chan_handle_t           s_i2s_tx            = NULL;
+static const uint8_t              *s_voice_mmap_ptr    = NULL;
+static esp_partition_mmap_handle_t s_voice_mmap_handle = 0;
+static uint16_t                    s_voice_num_voices  = 0;
+static uint16_t                    s_voice_num_tokens  = 0;
+static uint32_t                    s_voice_pack_size   = 0;
+
+typedef struct __attribute__((packed)) {
+    uint32_t offset;
+    uint32_t length;
+} voice_entry_t;
+
+static constexpr uint32_t VOICE_HEADER_SIZE = 8;
+
+static esp_err_t es_write_reg(uint8_t reg, uint8_t val) {
+    if (!s_es8311_dev) return ESP_ERR_INVALID_STATE;
+    uint8_t buf[2] = { reg, val };
+    return i2c_master_transmit(s_es8311_dev, buf, 2, 40);
+}
+
+static esp_err_t es_read_reg(uint8_t reg, uint8_t *out) {
+    if (!s_es8311_dev) return ESP_ERR_INVALID_STATE;
+    return i2c_master_transmit_receive(s_es8311_dev, &reg, 1, out, 1, 40);
+}
+
+static uint8_t es8311_vol_from_percent(int vol_pct) {
+    if (vol_pct <= 0) return 0x00;
+    if (vol_pct > 100) vol_pct = 100;
+    // Maps 20..100% -> 0x70..0xDF (0xBF = 0 dB, 0xD0 = +8.5 dB)
+    return (uint8_t)(0x55 + (vol_pct * 138) / 100);
+}
+
+static bool voice_pack_validate(const uint8_t *bytes, uint32_t size) {
+    if (size < VOICE_HEADER_SIZE) return false;
+    if (memcmp(bytes, "WSMV", 4) != 0) return false;
+    uint16_t n_voices = (uint16_t)(bytes[4] | (bytes[5] << 8));
+    uint16_t n_tokens = (uint16_t)(bytes[6] | (bytes[7] << 8));
+    if (n_voices == 0 || n_tokens == 0) return false;
+
+    uint64_t index_bytes = (uint64_t)VOICE_HEADER_SIZE +
+                           (uint64_t)n_voices * n_tokens * sizeof(voice_entry_t);
+    if (index_bytes > size) return false;
+
+    const voice_entry_t *entries = (const voice_entry_t *)(bytes + VOICE_HEADER_SIZE);
+    const int count = (int)n_voices * (int)n_tokens;
+    for (int i = 0; i < count; i++) {
+        uint32_t off = entries[i].offset;
+        uint32_t len = entries[i].length;
+        if (len == 0) continue;
+        if (off < index_bytes || (off & 1u) != 0 || (uint64_t)off + len > size) return false;
+    }
+
+    s_voice_num_voices = n_voices;
+    s_voice_num_tokens = n_tokens;
+    s_voice_pack_size  = size;
+    ESP_LOGI(TAG, "Voice pack validated: %u voices x %u tokens", n_voices, n_tokens);
+    return true;
+}
+
+// Hardware callbacks wired into ws_audio_fsm_t
+static bool hw_codec_unmute(int vol_pct, void *ctx) {
+    (void)ctx;
+    if (!s_es8311_dev) return false;
+    if (!ws_i2c_lock(100)) return false;
+    esp_err_t e1 = es_write_reg(0x31, 0x00);
+    esp_err_t e2 = es_write_reg(0x32, es8311_vol_from_percent(vol_pct));
+    ws_i2c_unlock();
+    return (e1 == ESP_OK && e2 == ESP_OK);
+}
+
+static bool hw_codec_mute(void *ctx) {
+    (void)ctx;
+    if (!s_es8311_dev) return false;
+    if (!ws_i2c_lock(100)) return false;
+    esp_err_t e1 = es_write_reg(0x31, 0x60);
+    ws_i2c_unlock();
+    return (e1 == ESP_OK);
+}
+
+static void hw_set_pa(bool high, void *ctx) {
+    (void)ctx;
+    gpio_set_level(PIN_PA_CTRL, high ? 1 : 0);
+}
+
+static bool hw_write_silence(void *ctx) {
+    (void)ctx;
+    if (!s_i2s_tx) return false;
+    int16_t zeros[512];
+    memset(zeros, 0, sizeof(zeros));
+    bool ok = true;
+    for (int p = 0; p < 6; p++) {
+        size_t written = 0;
+        if (i2s_channel_write(s_i2s_tx, zeros, sizeof(zeros), &written, pdMS_TO_TICKS(100)) != ESP_OK) {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+static const ws_audio_ops_t s_hw_ops = {
+    .codec_unmute  = hw_codec_unmute,
+    .codec_mute    = hw_codec_mute,
+    .set_pa        = hw_set_pa,
+    .write_silence = hw_write_silence,
+};
+
+esp_err_t ws_es8311_init(int initial_volume_pct) {
+    // INV-A4: Idempotent init
+    if (s_fsm.state != WS_AUD_ST_UNINIT) {
+        return ESP_OK;
+    }
+    ws_audio_fsm_init(&s_fsm);
+
+    i2c_master_bus_handle_t bus = ws_i2c_get_bus();
+    if (!bus) {
+        ESP_LOGE(TAG, "ws_i2c_bus_init() must be called before ws_es8311_init()");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!s_audio_mutex) {
+        s_audio_mutex = xSemaphoreCreateMutex();
+        if (!s_audio_mutex) return ESP_ERR_NO_MEM;
+    }
+
+    // 1. Optional WSMV voice pack mmap + strict bounds validation
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "voice");
+    if (part) {
+        const void *ptr = NULL;
+        if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &ptr, &s_voice_mmap_handle) == ESP_OK) {
+            if (voice_pack_validate((const uint8_t *)ptr, part->size)) {
+                s_voice_mmap_ptr = (const uint8_t *)ptr;
+            } else {
+                esp_partition_munmap(s_voice_mmap_handle);
+                s_voice_mmap_handle = 0;
+            }
+        }
+    }
+
+    // 2. Drive PA_CTRL (GPIO 46) LOW first to eliminate boot pop (INV-A1)
+    gpio_config_t pa_cfg = {};
+    pa_cfg.pin_bit_mask = (1ULL << PIN_PA_CTRL);
+    pa_cfg.mode         = GPIO_MODE_OUTPUT;
+    gpio_config(&pa_cfg);
+    gpio_set_level(PIN_PA_CTRL, 0);
+
+    // 3. Start I2S TX channel FIRST so 4.096 MHz MCLK is actively clocking ES8311 before I2C setup!
+    gpio_num_t mclk_pin = ws_board_get_info()->i2s_mclk_gpio;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.auto_clear = true;
+    esp_err_t ret = i2s_new_channel(&chan_cfg, &s_i2s_tx, NULL);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "i2s_new_channel failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    i2s_std_config_t std_cfg = {};
+    std_cfg.clk_cfg.sample_rate_hz = 16000;
+    std_cfg.clk_cfg.clk_src        = I2S_CLK_SRC_DEFAULT;
+    std_cfg.clk_cfg.mclk_multiple  = I2S_MCLK_MULTIPLE_256; // 4.096 MHz
+    std_cfg.slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    std_cfg.gpio_cfg.mclk = mclk_pin;
+    std_cfg.gpio_cfg.bclk = PIN_I2S_BCLK;
+    std_cfg.gpio_cfg.ws   = PIN_I2S_WS;
+    std_cfg.gpio_cfg.dout = PIN_I2S_DOUT;
+    std_cfg.gpio_cfg.din  = I2S_GPIO_UNUSED;
+
+    ret = i2s_channel_init_std_mode(s_i2s_tx, &std_cfg);
+    if (ret == ESP_OK) ret = i2s_channel_enable(s_i2s_tx);
+    if (ret != ESP_OK) {
+        i2s_del_channel(s_i2s_tx);
+        s_i2s_tx = NULL;
+        return ret;
+    }
+    vTaskDelay(pdMS_TO_TICKS(15));
+
+    // 4. Configure ES8311 DAC over shared I2C (0x18), leaving DAC muted until playback begins
+    if (!ws_i2c_lock(500)) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    i2c_device_config_t es_cfg = {};
+    es_cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    es_cfg.device_address  = ADDR_ES8311;
+    es_cfg.scl_speed_hz    = 400000;
+    ret = i2c_master_bus_add_device(bus, &es_cfg, &s_es8311_dev);
+    if (ret == ESP_OK) {
+        es_write_reg(0x00, 0x1F); // Soft reset
+        vTaskDelay(pdMS_TO_TICKS(15));
+        es_write_reg(0x00, 0x00);
+        es_write_reg(0x00, 0x80); // CSM power on (slave mode)
+        es_write_reg(0x01, 0x3F); // Enable all clocks from external MCLK pin
+        es_write_reg(0x02, 0x00); // pre_div=1, pre_multi=1 (4.096 MHz)
+        es_write_reg(0x03, 0x10); // single speed, adc_osr=64
+        es_write_reg(0x04, 0x10); // dac_osr=64
+        es_write_reg(0x05, 0x00); // adc_div=1, dac_div=1 (16 kHz = MCLK/256)
+        es_write_reg(0x06, 0x03); // bclk_div=4
+        es_write_reg(0x07, 0x00); // lrck_h=0
+        es_write_reg(0x08, 0xFF); // lrck_l=255 (256 cycles/frame)
+        es_write_reg(0x09, 0x0C); // SDP IN: 16-bit Philips I2S
+        es_write_reg(0x0A, 0x0C); // SDP OUT: 16-bit Philips I2S
+        es_write_reg(0x0B, 0x00);
+        es_write_reg(0x0C, 0x00);
+        es_write_reg(0x0D, 0x01); // Power up analog / VMID
+        es_write_reg(0x0E, 0x02); // Enable analog DAC ref
+        es_write_reg(0x12, 0x00); // Power UP DAC
+        es_write_reg(0x13, 0x10); // Enable HP/SPK output drive
+        es_write_reg(0x14, 0x1A);
+        es_write_reg(0x31, 0x60); // Keep DAC muted in IDLE_MUTED (INV-A1)
+        es_write_reg(0x32, es8311_vol_from_percent(initial_volume_pct));
+        es_write_reg(0x37, 0x08); // Soft ramp
+
+        uint8_t r00 = 0, r01 = 0, r31 = 0, r32 = 0, r37 = 0;
+        es_read_reg(0x00, &r00);
+        es_read_reg(0x01, &r01);
+        es_read_reg(0x31, &r31);
+        es_read_reg(0x32, &r32);
+        es_read_reg(0x37, &r37);
+        ESP_LOGI(TAG, "Direct ES8311 ready (MCLK=GPIO%d, 16kHz): 00:%02X 01:%02X 31:%02X 32:%02X 37:%02X",
+                 (int)mclk_pin, r00, r01, r31, r32, r37);
+    }
+    ws_i2c_unlock();
+
+    if (ret != ESP_OK) return ret;
+    ws_audio_fsm_mark_ready(&s_fsm);
+    return ESP_OK;
+}
+
+ws_audio_state_t ws_es8311_get_state(void) {
+    return s_fsm.state;
+}
+
+static bool write_mono_stream(const int16_t *mono, size_t sample_count) {
+    int16_t stereo[512];
+    size_t idx = 0;
+    while (idx < sample_count) {
+        size_t batch = sample_count - idx;
+        if (batch > 256) batch = 256;
+        for (size_t k = 0; k < batch; k++) {
+            int16_t s = mono[idx + k];
+            stereo[2 * k]     = s;
+            stereo[2 * k + 1] = s;
+        }
+        size_t written = 0;
+        esp_err_t err = i2s_channel_write(s_i2s_tx, stereo, batch * 4, &written, pdMS_TO_TICKS(200));
+        if (err != ESP_OK) {
+            return false;
+        }
+        idx += batch;
+    }
+    return true;
+}
+
+esp_err_t ws_es8311_play_pcm_mono(const int16_t *mono_pcm, size_t sample_count, int volume_pct) {
+    if (!mono_pcm || sample_count == 0) return ESP_ERR_INVALID_ARG;
+    if (s_fsm.state == WS_AUD_ST_UNINIT || !s_audio_mutex) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_audio_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+
+    if (!ws_audio_fsm_begin_play(&s_fsm, volume_pct, &s_hw_ops, NULL)) {
+        xSemaphoreGive(s_audio_mutex);
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(15));
+
+    bool ok = write_mono_stream(mono_pcm, sample_count);
+    ws_audio_fsm_end_play(&s_fsm, !ok, &s_hw_ops, NULL);
+
+    xSemaphoreGive(s_audio_mutex);
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t ws_es8311_play_voice_tokens(const uint16_t *tokens, int count, int voice_id, int volume_pct) {
+    if (!tokens || count <= 0) return ESP_ERR_INVALID_ARG;
+    if (!s_voice_mmap_ptr || s_fsm.state == WS_AUD_ST_UNINIT || !s_audio_mutex) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_audio_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+
+    if (!ws_audio_fsm_begin_play(&s_fsm, volume_pct, &s_hw_ops, NULL)) {
+        xSemaphoreGive(s_audio_mutex);
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(15));
+
+    int vid = (voice_id >= 0 && voice_id < (int)s_voice_num_voices) ? voice_id : 0;
+    const uint16_t num_tokens = s_voice_num_tokens;
+    const voice_entry_t *index_base = (const voice_entry_t *)(s_voice_mmap_ptr + VOICE_HEADER_SIZE);
+
+    bool ok = true;
+    int16_t gap[512];
+    memset(gap, 0, sizeof(gap));
+
+    for (int i = 0; i < count && ok; i++) {
+        uint16_t tok = tokens[i];
+        if (tok >= num_tokens) continue;
+        const voice_entry_t *ent = &index_base[(size_t)vid * num_tokens + tok];
+        if (ent->length > 0 && ent->offset >= VOICE_HEADER_SIZE && (ent->offset & 1u) == 0 &&
+            (uint64_t)ent->offset + ent->length <= s_voice_pack_size) {
+            const int16_t *mono = (const int16_t *)(s_voice_mmap_ptr + ent->offset);
+            size_t total_samples = ent->length / sizeof(int16_t);
+            if (!write_mono_stream(mono, total_samples)) {
+                ok = false;
+                break;
+            }
+            size_t written = 0;
+            for (int g = 0; g < 2 && ok; g++) {
+                if (i2s_channel_write(s_i2s_tx, gap, sizeof(gap), &written, pdMS_TO_TICKS(100)) != ESP_OK) {
+                    ok = false;
+                }
+            }
+        }
+    }
+
+    ws_audio_fsm_end_play(&s_fsm, !ok, &s_hw_ops, NULL);
+    xSemaphoreGive(s_audio_mutex);
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t ws_es8311_play_chime(int volume_pct) {
+    if (s_fsm.state == WS_AUD_ST_UNINIT || !s_audio_mutex) return ESP_ERR_INVALID_STATE;
+
+    static int16_t *s_chime_pcm = NULL;
+    static constexpr int CHIME_WIND_SAMPLES  = 9200;
+    static constexpr int CHIME_BELL_SAMPLES  = 56000;
+    static constexpr int CHIME_TOTAL_SAMPLES = CHIME_WIND_SAMPLES + CHIME_BELL_SAMPLES;
+
+    if (!s_chime_pcm) {
+        s_chime_pcm = (int16_t *)heap_caps_calloc(CHIME_TOTAL_SAMPLES, sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        if (!s_chime_pcm) return ESP_ERR_NO_MEM;
+
+        const float sr = 16000.0f;
+        const float two_pi = 6.283185307f;
+        const int click_offsets[11] = {
+            200, 920, 1600, 2240, 2860, 3480, 4120, 4780, 5480, 6220, 7040
+        };
+        for (int c = 0; c < 11; c++) {
+            int start = click_offsets[c];
+            for (int dt = 0; dt < 360 && (start + dt) < CHIME_WIND_SAMPLES; dt++) {
+                float t = dt / sr;
+                float env = expf(-t * 170.0f);
+                float gear = sinf(two_pi * 2450.0f * t) * 0.60f +
+                             sinf(two_pi * 3820.0f * t) * 0.30f +
+                             sinf(two_pi * 1180.0f * t) * 0.25f;
+                int32_t v = s_chime_pcm[start + dt] + (int32_t)(env * gear * 22000.0f);
+                if (v > 32000) v = 32000;
+                if (v < -32000) v = -32000;
+                s_chime_pcm[start + dt] = (int16_t)v;
+            }
+        }
+
+        struct bell_note_t { float freq; int start_sample; int dur_samples; };
+        const bell_note_t notes[4] = {
+            { 659.25f,     0, 18000 },
+            { 587.33f,  8800, 18000 },
+            { 523.25f, 17600, 18000 },
+            { 392.00f, 26400, 29600 },
+        };
+        const float ratios[5] = { 1.000f, 2.000f, 2.756f, 4.070f, 5.410f };
+        const float decays[5] = { 2.4f,   4.5f,   8.0f,   15.0f,  95.0f  };
+        const float amps[5]   = { 0.52f,  0.24f,  0.14f,  0.08f,  0.18f  };
+        int16_t *bell_dst = s_chime_pcm + CHIME_WIND_SAMPLES;
+        for (int b = 0; b < 4; b++) {
+            float re[5], im[5], m_re[5], m_im[5];
+            for (int p = 0; p < 5; p++) {
+                re[p] = 0.0f; im[p] = amps[p];
+                float w = two_pi * (notes[b].freq * ratios[p]) / sr;
+                float d = expf(-decays[p] / sr);
+                m_re[p] = d * cosf(w); m_im[p] = d * sinf(w);
+            }
+            for (int dn = 0; dn < notes[b].dur_samples && (notes[b].start_sample + dn) < CHIME_BELL_SAMPLES; dn++) {
+                float sum = 0.0f;
+                for (int p = 0; p < 5; p++) {
+                    float nr = re[p] * m_re[p] - im[p] * m_im[p];
+                    float ni = re[p] * m_im[p] + im[p] * m_re[p];
+                    re[p] = nr; im[p] = ni; sum += nr;
+                }
+                float attack = (dn < 64) ? (dn / 64.0f) : 1.0f;
+                int32_t v = bell_dst[notes[b].start_sample + dn] + (int32_t)(attack * sum * 26000.0f);
+                if (v > 32000) v = 32000;
+                if (v < -32000) v = -32000;
+                bell_dst[notes[b].start_sample + dn] = (int16_t)v;
+            }
+        }
+        vTaskDelay(1);
+    }
+
+    return ws_es8311_play_pcm_mono(s_chime_pcm, CHIME_TOTAL_SAMPLES, volume_pct);
+}

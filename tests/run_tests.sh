@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_BIN="/tmp/ws_optimi_test_sm"
+
+CXX="${CXX:-clang++}"
+"$CXX" -std=c++20 -O2 -Wall -Wextra -Werror \
+  -I"$ROOT_DIR/components/ws_wifi/include" \
+  -I"$ROOT_DIR/components/ws_co5300/include" \
+  -I"$ROOT_DIR/components/ws_cst9217/include" \
+  -I"$ROOT_DIR/components/ws_es8311/include" \
+  -I"$ROOT_DIR/components/ws_gfx/include" \
+  "$ROOT_DIR/tests/test_state_machines.cpp" \
+  -o "$OUT_BIN"
+
+"$OUT_BIN"

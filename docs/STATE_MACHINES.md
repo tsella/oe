@@ -1,0 +1,206 @@
+# State Machines, Invariants, Reachable Bugs & Regression Matrix
+
+Single source of truth for all **explicit and implicit state machines** in `ws-optimi` (ported and hardened from `ws-millim`). Every driver state machine is formally specified below with its states, invariants, valid transitions, audited invalid/reachable failure modes from the baseline code, prioritized issues, and automated regression test coverage.
+
+---
+
+## Executive Triage Summary (Prioritized by Impact)
+
+| Priority | Issue | Subsystem | Confirmed Reachable Bug(s) | Status | Regression Tests |
+| :---: | :---: | :--- | :--- | :---: | :--- |
+| **P0** | **#1** | `ws_wifi` | **6-boolean state explosion**: (1A) Concurrent `wifi_scan_task` + `wifi_roam_scan_task` double-spawn race (no atomic CAS before `xTaskCreate`); (1B) `enter_wifi_sleep_cb` (timer task) vs `GOT_IP` (event task) race yielding `CONNECTED && SLEEPING`; (1C) Failed `esp_wifi_start()` in `net_time_wake()` leaves Wi-Fi permanently dead (`!sleeping && !started`, no timer); (1D) Duplicate `esp_wifi_connect()` on boot (`E wifi: sta is connecting`) + 2s infinite roam/reconnect battery drain loop. | Fixed | `T01`, `T02`, `T03`, `T04` |
+| **P0** | **#2** | `ws_co5300` | **DMA deadlock & sleep/concurrency hazards**: (2A) Unchecked `spi_device_queue_trans()` error still increments `in_flight`, deadlocking `spi_device_get_trans_result(portMAX_DELAY)` forever while holding `SPI2_HOST`; (2B) Missing panel power state (`SLEEPING`) & mutex allows `RAMWR` bursts during panel sleep or concurrent brightness calls; (2C) Re-entrant `co5300_init()` leaks `64 KB` internal DMA SRAM; (2D) Unchecked `bottom_bar_y < 0` OOB read in `co5300_push_circle_swipe()`. | Fixed | `T05`, `T06`, `T07` |
+| **P0** | **#3** | `ws_cst9217` | **Stuck touch, ghost velocity & unrecovered ESD wedge**: (3A) I²C mutex contention (`board_i2c_lock(15)` timeout) or transient NACK splits swipes or drops release events; (3B) Non-atomic ISR flag + zero hardware reset recovery on consecutive I²C failures permanently wedges touch after ESD/brownout; (3C) `s_vx`/`s_vy` never cleared after `just_released`, leaking ghost flick velocity onto subsequent idle frames. | Fixed | `T08`, `T09`, `T10` |
+| **P0** | **#4** | `ws_es8311` | **PA stuck HIGH & unguarded init/error paths**: (4A) `PA_CTRL` (`GPIO 46`) pulled `HIGH` even when `es8311_set_volume_and_mute()` fails I²C lock/NACK, and mid-stream I²S errors lack guaranteed `mute → silence flush → PA LOW` teardown; (4B) Calling `init()` twice leaks mutex, I²S channel, and flash mmap handle. | Fixed | `T11`, `T12` |
+| **P1** | **#5** | `ws_gfx` | **Non-transitive dirty-rect merge & tall-surface flush hazard**: (5A) Merging rect `C` into `r[0]` returns immediately without re-checking intersections with `r[1..N-1]`, causing duplicate overlapping QSPI pushes; (5B) `gfx_flush()` on tall surfaces (`height > DISP_H`) passes out-of-range `y1` or wrong height to `co5300_push_circle_full()`. | Fixed | `T13`, `T14` |
+
+---
+
+## SM-1: `ws_wifi` — Wi-Fi Station, Sleep, Manual Scan & Auto-Roam
+
+### Baseline Evidence (Implicit 6-Boolean State Machine in `ws-millim/main/net_time.cpp`)
+The original driver tracked state across **6 independent unprotected `volatile` variables** (`g_wifi_connected`, `g_wifi_sleeping`, `s_wifi_started`, `s_scanning`, `s_manual_reconnecting`, `s_fail_count` — $2^6 = 64$ combinations, of which only 7 are physically valid):
+* **Evidence 1A (Concurrent Scan Race)**: `net_time.cpp:135` (`wifi_event_handler`) and `net_time.cpp:493` (`net_time_start_scan`) checked `if (s_scanning)` without atomic CAS, while `s_scanning = true` was only set *inside* the spawned FreeRTOS task (`net_time.cpp:348`, `net_time.cpp:422`). Two rapid disconnects or a simultaneous UI scan spawn two concurrent scan tasks racing on `esp_wifi_scan_start()`.
+* **Evidence 1B (`CONNECTED && SLEEPING` Race)**: `enter_wifi_sleep_cb()` (`net_time.cpp:54`) executed on `esp_timer` task while `wifi_event_handler(IP_EVENT_STA_GOT_IP)` (`net_time.cpp:147`) executed on `sys_evt` task with no mutex—allowing `GOT_IP` to set `g_wifi_connected = true` concurrently with `g_wifi_sleeping = true`.
+* **Evidence 1C (Permanent Radio Death on Failed Wake)**: `net_time_wake()` (`net_time.cpp:253`) cleared `g_wifi_sleeping = false` *before* verifying `esp_wifi_start() == ESP_OK`. If `esp_wifi_start()` failed, the radio remained `!sleeping && !started` with both `s_wakeup_timer` and `s_reconnect_timer` stopped—permanently dead until reboot.
+* **Evidence 1D (Observed in Live Serial Log)**: `I (1335) net_time: Wi-Fi STA started, connecting...` followed immediately by `E (1335) wifi: sta is connecting, return error` (duplicate `esp_wifi_connect()` on duplicate `STA_START` delivery), plus fixed 2s `schedule_reconnect(2000)` ping-pong when out of AP range.
+
+### Explicit Hardened State Machine (`ws_wifi_fsm_t`)
+* **States**: `WIFI_ST_UNINIT`, `WIFI_ST_STOPPED_SLEEP`, `WIFI_ST_STARTING`, `WIFI_ST_CONNECTING`, `WIFI_ST_CONNECTED`, `WIFI_ST_BACKOFF`, `WIFI_ST_SCANNING_MANUAL`, `WIFI_ST_SCANNING_ROAM`.
+* **Invariants**:
+  * `INV-W1`: At most **one** scan task (`SCANNING_MANUAL` or `SCANNING_ROAM`) can exist at any instant (enforced under mutex *before* spawning).
+  * `INV-W2`: `is_connected() && is_sleeping()` is **impossible** (single `enum` state).
+  * `INV-W3`: From `STOPPED_SLEEP`, a failed `esp_wifi_start()` rolls back cleanly to `STOPPED_SLEEP` and re-arms a retry wake timer (never stranded).
+  * `INV-W4`: `esp_wifi_connect()` is issued **only** on transition into `CONNECTING` (duplicate `STA_START` while already `CONNECTING` is a no-op).
+  * `INV-W5`: Repeated `NO_AP_FOUND` / disconnect failures back off exponentially (`1.5s → 3s → 6s → 12s → 30s → 60s` cap) to protect battery life.
+
+### Transition Table
+
+| From State | Event / Guard | To State | Action / Invariant Enforcement |
+| :--- | :--- | :--- | :--- |
+| `UNINIT` | `EV_INIT_OK` | `STARTING` | Configure WPA2-PSK (no-PMF), `esp_wifi_start()` |
+| `STARTING` | `EV_STA_START` | `CONNECTING` | Issue single `esp_wifi_connect()` (`INV-W4`) |
+| `CONNECTING` | `EV_STA_START` (duplicate) | `CONNECTING` | No-op (prevents `sta is connecting` error) |
+| `CONNECTING` | `EV_GOT_IP` | `CONNECTED` | Reset `fail_count = 0`, `backoff = 1500 ms`, restart SNTP |
+| `CONNECTING` / `CONNECTED` | `EV_DISCONNECTED` (fail < 2 & not `NO_AP_FOUND`) | `BACKOFF` | Arm exponential backoff timer (`INV-W5`) |
+| `CONNECTING` / `CONNECTED` | `EV_DISCONNECTED` (`NO_AP_FOUND` or fail ≥ 2, has known APs) | `SCANNING_ROAM` | Atomically claim scan slot under mutex before spawn (`INV-W1`) |
+| `CONNECTED` | `EV_SLEEP_TIMER` (`!ext_power`) | `STOPPED_SLEEP` | Stop reconnect timer, `esp_wifi_stop()`, arm 6h wake timer (`INV-W2`) |
+| `STOPPED_SLEEP` | `EV_WAKE` (`start_ok`) | `STARTING` | Start STA, cancel 6h timer |
+| `STOPPED_SLEEP` | `EV_WAKE` (`start_fail`) | `STOPPED_SLEEP` | Roll back cleanly, arm 30s retry wake timer (`INV-W3`) |
+| Any (except `UNINIT`, `SCANNING_*`) | `EV_USER_SCAN` | `SCANNING_MANUAL` | Atomically claim scan slot under mutex (`INV-W1`) |
+| `SCANNING_MANUAL` / `SCANNING_ROAM` | `EV_SCAN_DONE` (matched new AP) | `CONNECTING` | Apply new creds & reconnect |
+| `SCANNING_MANUAL` / `SCANNING_ROAM` | `EV_SCAN_DONE` (no switch) | `BACKOFF` | Arm exponential backoff timer (`INV-W5`) |
+
+---
+
+## SM-2: `ws_co5300` — Display Power & Ping-Pong QSPI DMA Pipeline
+
+### Baseline Evidence (`ws-millim/main/co5300_drv.cpp`)
+* **Evidence 2A (DMA Queue Failure Deadlock)**: `co5300_drv.cpp:316-325` ignored the return value of `spi_device_queue_trans()` and unconditionally incremented `in_flight++`. Any queued error leaves `spi_device_get_trans_result(..., portMAX_DELAY)` blocked forever while holding `SPI2_HOST`.
+* **Evidence 2B (Unguarded Sleep & Concurrency)**: `co5300_set_sleep(true)` put CO5300 into `DISPOFF + SLPIN`, yet `co5300_push_rect()` / `co5300_push_circle_full()` had no mutex and no `SLEEPING` check—allowing pixel writes to a sleeping panel or concurrent `0x51` brightness commands colliding on `SPI2_HOST`.
+* **Evidence 2C (Double-Init Leak)**: Calling `co5300_init()` twice re-allocated `2 × 32 KB` internal DMA buffers without freeing prior handles.
+* **Evidence 2D (Overlay Bounds)**: `co5300_push_circle_swipe()` did not validate `bottom_bar_y >= 0 && bottom_bar_y <= DISP_H` before indexing `overlay_bar_be + (y - bottom_bar_y) * DISP_W`.
+
+### Explicit Hardened State Machine (`ws_co5300_state_t`)
+* **States**: `DISP_ST_UNINIT`, `DISP_ST_ACTIVE`, `DISP_ST_SLEEPING`.
+* **Invariants**:
+  * `INV-D1`: Every SPI transaction (`0x02` cmd or `0x32` DMA burst) holds `s_disp_mutex` and requires `s_state == DISP_ST_ACTIVE` (except wake command `SLPOUT → DISPON`).
+  * `INV-D2`: `in_flight` equals the **exact** number of transactions for which `spi_device_queue_trans() == ESP_OK`; on any queue error, all successfully queued transactions are drained and `spi_device_release_bus()` is guaranteed to run.
+  * `INV-D3`: Every `CASET`/`RASET` window satisfies `0 <= x0 < x1 < 466`, `0 <= y0 < y1 < 466`, `(x0 & 1) == 0`, `(y0 & 1) == 0`, `(x1 & 1) == 1`, `(y1 & 1) == 1`, and `CASET` includes `+6` X-gap.
+  * `INV-D4`: `co5300_init()` is idempotent (calling when already initialized returns `ESP_OK` without leaking DMA SRAM).
+
+### Transition Table
+
+| From State | Event / Guard | To State | Action |
+| :--- | :--- | :--- | :--- |
+| `UNINIT` | `init()` (alloc + SPI + init seq OK) | `ACTIVE` | Allocate `2×32 KB` DMA SRAM, 80 MHz QSPI, vendor init |
+| `UNINIT` | `init()` (any step fails) | `UNINIT` | Free partial DMA buffers / SPI bus cleanly |
+| `ACTIVE` | `push_*()` | `ACTIVE` | Lock mutex, enforce `INV-D2`/`INV-D3`, ping-pong DMA |
+| `ACTIVE` | `set_sleep(true)` | `SLEEPING` | Lock mutex, send `0x28` (`DISPOFF`), `0x10` (`SLPIN`) |
+| `SLEEPING` | `push_*()` | `SLEEPING` | Return `0` immediately (0 SPI bytes while asleep!) |
+| `SLEEPING` | `set_sleep(false)` | `ACTIVE` | Lock mutex, send `0x11` (`SLPOUT`), wait `120 ms`, `0x29` (`DISPON`) |
+
+---
+
+## SM-3: `ws_cst9217` — Touch IRQ, Debounce, Velocity & ESD Recovery
+
+### Baseline Evidence (`ws-millim/main/cst9217_drv.cpp`)
+* **Evidence 3A (I²C Lock Contention Split)**: When `board_i2c_lock(15)` timed out during an audio/RTC transaction, `cst9217_poll()` fell through to `else if (s_was_pressed && now - last_touch < 35000)`, dropping press state prematurely after 35 ms of bus contention instead of distinguishing **bus busy** from **finger lifted**.
+* **Evidence 3B (No ESD Wedge Recovery & Plain `volatile` ISR Flag)**: `s_tp_irq_flag` used plain `volatile bool` (non-atomic on dual-core Xtensa), and persistent I²C NACKs never triggered `cst_hw_reset()`—permanently wedging touch if the IC glitched.
+* **Evidence 3C (Ghost Velocity After Release)**: `cst9217_drv.cpp:320` left `s_vx`/`s_vy` populated after `just_released`, returning stale non-zero velocity on every subsequent idle frame.
+
+### Explicit Hardened State Machine (`ws_touch_fsm_t`)
+* **States**: `TP_ST_IDLE`, `TP_ST_PRESSED`, `TP_ST_DEBOUNCE_HOLD`, `TP_ST_RECOVERING`.
+* **Invariants**:
+  * `INV-T1`: `just_pressed` and `just_released` are mutually exclusive single-frame pulses; `IDLE` frames ALWAYS report `vx == 0, vy == 0, dx == 0, dy == 0`.
+  * `INV-T2`: Transient I²C lock contention (`ESP_ERR_TIMEOUT`) during `PRESSED` holds state cleanly (`DEBOUNCE_HOLD` up to `45 ms`) without incrementing hardware fault counter or emitting spurious release/press edges.
+  * `INV-T3`: `5` consecutive genuine I²C NACK/transfer failures transition to `RECOVERING` → hardware reset (`TP_RST` low 10 ms → high 60 ms) → `IDLE` (releasing any stuck press cleanly).
+  * `INV-T4`: IRQ flag uses atomic `exchange(false)` so an edge arriving *during* an I²C read is never lost.
+
+### Transition Table
+
+| From State | Event / Guard | To State | Action |
+| :--- | :--- | :--- | :--- |
+| `IDLE` | I²C read: `points > 0 && status == 0x06` | `PRESSED` | Emit `just_pressed = true`, reset velocity ring, `dx=dy=0` |
+| `IDLE` | No IRQ & `INT == HIGH` | `IDLE` | Zero I²C traffic, `vx = vy = 0` (`INV-T1`) |
+| `PRESSED` | I²C read: still pressed | `PRESSED` | Update `(x, y)`, `dx, dy`, timestamped velocity ring |
+| `PRESSED` | I²C read: valid ACK & `points == 0` | `IDLE` | Emit `just_released = true`, report final `(vx, vy)` once, then zero stored `(s_vx, s_vy)` (`INV-T1`) |
+| `PRESSED` | I²C busy / non-ACK (`< 45 ms`) | `DEBOUNCE_HOLD` | Hold `pressed = true`, `dx = dy = 0` (`INV-T2`) |
+| `DEBOUNCE_HOLD` | Valid pressed read | `PRESSED` | Resume drag seamlessly, reset error streak |
+| `DEBOUNCE_HOLD` | Valid release or timeout (`>= 45 ms`) | `IDLE` | Emit `just_released = true`, zero velocity |
+| Any | `consec_i2c_errors >= 5` | `RECOVERING` → `IDLE` | Pulse `TP_RST`, re-exit cmd mode, release stuck press (`INV-T3`) |
+
+---
+
+## SM-4: `ws_es8311` — Audio Codec, I²S Clocks & PA Pop-Suppression
+
+### Baseline Evidence (`ws-millim/main/hal_board.cpp`)
+* **Evidence 4A (PA Stuck HIGH / Unverified Unmute)**: `hal_board.cpp:259` (`es8311_set_volume_and_mute`) ignored `board_i2c_lock` timeout and I²C errors, then unconditionally pulled `PA_CTRL = 1`. No state guard ensured `mute → silence flush → PA LOW` on I²S write errors.
+* **Evidence 4B (Double-Init Resource Leak)**: Calling `hal_audio_init()` twice overwrote `s_audio_mutex`, `s_i2s_tx`, and `s_voice_mmap_handle`.
+
+### Explicit Hardened State Machine (`ws_audio_state_t`)
+* **States**: `AUD_ST_UNINIT`, `AUD_ST_IDLE_MUTED`, `AUD_ST_PLAYING`.
+* **Invariants**:
+  * `INV-A1`: `PA_CTRL == HIGH` **iff** `s_state == AUD_ST_PLAYING`.
+  * `INV-A2`: Entering `PLAYING` requires `ES8311` I²C unmute + volume write to succeed first; if I²C fails, abort and remain `IDLE_MUTED` with `PA_CTRL == LOW`.
+  * `INV-A3`: Exiting `PLAYING` (normal completion OR I²S error) **always** runs the pop-free teardown: write trailing silence → mute `ES8311` (`0x31 = 0x60`) → `PA_CTRL = LOW` → `IDLE_MUTED`.
+  * `INV-A4`: `init()` is idempotent (`AUD_ST_UNINIT` guard) and validates `WSMV` voice pack bounds + 16-bit alignment before exposing mmap pointer.
+
+---
+
+## SM-5: `ws_gfx` — Dirty-Rectangle Tracker & Surface Flush
+
+### Baseline Evidence (`ws-millim/main/gfx.cpp`)
+* **Evidence 5A (Non-Transitive Merge → Duplicate QSPI Pushes)**: `gfx.cpp:104` merged a newly added rect `C` into `r[0]` and returned immediately. If the expanded `r[0]` now overlapped `r[1]`, `r[0]` and `r[1]` remained as two overlapping rects and pushed the overlapping pixels **twice** in one frame.
+* **Evidence 5B (Tall-Surface Flush Hazard)**: `gfx_flush()` did not check `s->height == DISP_H`, so accidentally calling `gfx_flush()` on a tall `466 × 1680` Settings surface passed out-of-bounds `y1` or assumed 466px height.
+
+### Explicit Hardened State Machine (`ws_dirty_state_t`)
+* **States**: `DIRTY_CLEAN` (`count == 0 && !full`), `DIRTY_RECTS` (`1 <= count <= 16 && !full`), `DIRTY_FULL` (`full == true && count == 0`).
+* **Invariants**:
+  * `INV-G1`: In `DIRTY_CLEAN`, `gfx_flush()` performs **0** SPI transactions and returns `0`.
+  * `INV-G2`: In `DIRTY_RECTS`, **no two rects overlap or sit within merge tolerance** (iterative transitive merge loop until fixed point).
+  * `INV-G3`: Every stored rect satisfies CO5300 2px even alignment and `0 <= x0 <= x1 < DISP_W`, `0 <= y0 <= y1 < s->height`.
+  * `INV-G4`: `gfx_flush()` enforces `s->height == DISP_H` (returns `0` safely if invoked on an offscreen tall surface; use `gfx_flush_viewport(s, scroll_y)` for tall surfaces).
+
+---
+
+## SM-6: `ws_i2c_bus` — Shared I²C Bus, PMIC Rails & Board Variant
+
+* **States**: `BUS_UNINIT` → `BUS_READY` (idempotent initialization).
+* **Invariants**:
+  * `INV-B1`: `AXP2101` (`0x34`) peripheral 3.3V rails (`ALDO1`/`ALDO2`) are powered *before* scanning or initializing downstream I²C/QSPI chips.
+  * `INV-B2`: `TCA9554` (`0x20`) probe result is latched once at boot and determines immutable board pinout (`-1.75C` vs `-1.75`) for `ws_co5300`, `ws_cst9217`, and `ws_es8311`.
+  * `INV-B3`: Every bus transaction acquires `s_i2c_mutex` via `ws_i2c_lock(timeout_ms)` and releases via `ws_i2c_unlock()`.
+
+---
+
+## Regression Test Matrix (`tests/test_state_machines.cpp`)
+
+Run locally with `./tests/run_tests.sh` (compiles and executes the real state-machine logic with deterministic mocks on macOS/Linux in `< 1 s`):
+
+| Test ID | Target SM | Bug Verified |
+| :---: | :--- | :--- |
+| `T01` | `ws_wifi` | Concurrent manual scan + roam disconnect cannot spawn two scans (`INV-W1`) |
+| `T02` | `ws_wifi` | `enter_sleep` vs concurrent `GOT_IP` cannot reach `CONNECTED && SLEEPING` (`INV-W2`) |
+| `T03` | `ws_wifi` | Failed `esp_wifi_start()` during wake rolls back to `STOPPED_SLEEP` with retry timer (`INV-W3`) |
+| `T04` | `ws_wifi` | Duplicate `STA_START` ignores second `connect()` + exponential backoff caps at 60s (`INV-W4`, `INV-W5`) |
+| `T05` | `ws_co5300` | `spi_device_queue_trans()` error mid-burst drains only queued chunks and never deadlocks (`INV-D2`) |
+| `T06` | `ws_co5300` | `push_rect` / `push_circle_full` while `SLEEPING` sends 0 SPI transactions (`INV-D1`) |
+| `T07` | `ws_co5300` | Even-boundary alignment + `+6` X-gap + idempotent double-init (`INV-D3`, `INV-D4`) |
+| `T08` | `ws_cst9217` | Release emits final velocity once, then zeroes stored velocity on subsequent idle frames (`INV-T1`) |
+| `T09` | `ws_cst9217` | Transient I²C mutex contention holds `PRESSED` cleanly without splitting swipe (`INV-T2`) |
+| `T10` | `ws_cst9217` | 5 consecutive I²C NACKs trigger hardware `TP_RST` recovery & release stuck touch (`INV-T3`) |
+| `T11` | `ws_es8311` | Failed ES8311 I²C unmute aborts playback and keeps `PA_CTRL == LOW` (`INV-A1`, `INV-A2`) |
+| `T12` | `ws_es8311` | Mid-stream I²S write error still runs `silence → mute → PA LOW` teardown (`INV-A3`) |
+| `T13` | `ws_gfx` | Transitive dirty-rect merge eliminates overlapping duplicates (`A`, `B`, bridge `C` → single merged rect) (`INV-G2`) |
+| `T14` | `ws_gfx` | Clean surface flushes 0 bytes; tall surface rejects direct `gfx_flush` safely (`INV-G1`, `INV-G4`) |
+
+---
+
+## Verification Record
+
+### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
+Compiled directly against production FSM headers (`ws_wifi_fsm.h`, `ws_co5300_fsm.h`, `ws_cst9217_fsm.h`, `ws_es8311_fsm.h`, `ws_gfx_dirty.h`) with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror`:
+```text
+=== ws-optimi State Machine Regression Suite (T01..T14) ===
+[PASS] T01 ws_wifi   concurrent scan guard (INV-W1)
+[PASS] T02 ws_wifi   sleep vs late GOT_IP race (INV-W2)
+[PASS] T03 ws_wifi   failed wake rollback + 30s retry (INV-W3)
+[PASS] T04 ws_wifi   duplicate STA_START + exp backoff (INV-W4/W5)
+[PASS] T05 ws_co5300 DMA queue error no deadlock (INV-D2)
+[PASS] T06 ws_co5300 sleep state push gate (INV-D1)
+[PASS] T07 ws_co5300 2px alignment + 6px X-gap (INV-D3/D4)
+[PASS] T08 ws_cst9217 zero ghost velocity after release (INV-T1)
+[PASS] T09 ws_cst9217 I2C contention debounce hold (INV-T2)
+[PASS] T10 ws_cst9217 5-error ESD hardware reset recovery (INV-T3)
+[PASS] T11 ws_es8311 failed unmute keeps PA LOW (INV-A1/A2/A4)
+[PASS] T12 ws_es8311 I2S error silence->mute->PA LOW teardown (INV-A3)
+[PASS] T13 ws_gfx    transitive dirty-rect fixed-point merge (INV-G2/G3)
+[PASS] T14 ws_gfx    clean 0-flush + tall surface guard (INV-G1/G4)
+=== Summary: 14 PASSED, 0 FAILED ===
+```
+
+### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`)
+* **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`)
+* **Result**: `ws_optimi.bin` = `0xdbe10` bytes (`900,624` bytes; `78%` free in `0x3e0000` app partition), **0 warnings** across all `components/` and `main/`.
+

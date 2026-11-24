@@ -1,0 +1,270 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Explicit Touch Controller State Machine (SM-3)
+typedef enum {
+    WS_TP_ST_IDLE = 0,
+    WS_TP_ST_PRESSED,
+    WS_TP_ST_DEBOUNCE_HOLD,
+    WS_TP_ST_RECOVERING,
+} ws_touch_state_enum_t;
+
+typedef enum {
+    WS_TP_READ_PRESSED = 0,   // Valid 0xAB frame with points > 0 && status == 0x06
+    WS_TP_READ_RELEASED,      // Valid 0xAB frame with points == 0 (or non-down status)
+    WS_TP_READ_BUS_BUSY,      // Shared I2C mutex timeout (NOT a touch chip fault)
+    WS_TP_READ_I2C_ERR,       // Genuine I2C NACK / bus error / invalid frame
+} ws_touch_read_res_t;
+
+typedef struct {
+    bool     pressed;
+    bool     just_pressed;
+    bool     just_released;
+    int16_t  x;
+    int16_t  y;
+    int16_t  start_x;
+    int16_t  start_y;
+    int16_t  dx;
+    int16_t  dy;
+    float    vx;              // px/sec
+    float    vy;              // px/sec
+    uint32_t i2c_us;
+} ws_touch_sample_t;
+
+typedef struct {
+    int16_t x;
+    int16_t y;
+    int64_t t_us;
+} ws_touch_vel_point_t;
+
+#define WS_TP_DEBOUNCE_US          45000LL   // 45 ms hold across I2C contention
+#define WS_TP_LIFT_PAUSE_ZERO_US   70000LL   // Zero flick velocity if paused > 70 ms before lift
+#define WS_TP_ERR_RESET_THRESH     5         // 5 consecutive genuine I2C errors -> TP_RST recovery
+#define WS_TP_VEL_HIST_CAP         5
+
+typedef struct {
+    ws_touch_state_enum_t state;
+    int16_t  cur_x;
+    int16_t  cur_y;
+    int16_t  start_x;
+    int16_t  start_y;
+    int64_t  last_touch_us;
+    float    vx;
+    float    vy;
+    ws_touch_vel_point_t hist[WS_TP_VEL_HIST_CAP];
+    int      hist_cnt;
+    int      consec_i2c_errors;
+    uint32_t recovery_count;
+} ws_touch_fsm_t;
+
+static inline void ws_touch_fsm_init(ws_touch_fsm_t *fsm) {
+    memset(fsm, 0, sizeof(*fsm));
+    fsm->state = WS_TP_ST_IDLE;
+    fsm->cur_x = 233;
+    fsm->cur_y = 233;
+    fsm->start_x = 233;
+    fsm->start_y = 233;
+}
+
+// Fast-path output when no I2C read was needed this frame (0 I2C traffic when idle).
+// INV-T1: IDLE frames ALWAYS report vx == 0, vy == 0, dx == 0, dy == 0.
+static inline void ws_touch_fsm_idle_frame(const ws_touch_fsm_t *fsm, ws_touch_sample_t *out) {
+    memset(out, 0, sizeof(*out));
+    bool is_down = (fsm->state == WS_TP_ST_PRESSED || fsm->state == WS_TP_ST_DEBOUNCE_HOLD);
+    out->pressed = is_down;
+    out->x       = fsm->cur_x;
+    out->y       = fsm->cur_y;
+    out->start_x = fsm->start_x;
+    out->start_y = fsm->start_y;
+    out->vx      = is_down ? fsm->vx : 0.0f;
+    out->vy      = is_down ? fsm->vy : 0.0f;
+    out->i2c_us  = 0;
+}
+
+// Step the touch state machine with the outcome of an I2C poll.
+// Sets *out_need_hw_reset = true when 5 consecutive genuine I2C errors occur (INV-T3).
+static inline void ws_touch_fsm_step(ws_touch_fsm_t *fsm,
+                                     ws_touch_read_res_t read_res,
+                                     int16_t nx, int16_t ny,
+                                     int64_t now_us,
+                                     ws_touch_sample_t *out,
+                                     bool *out_need_hw_reset) {
+    memset(out, 0, sizeof(*out));
+    if (out_need_hw_reset) *out_need_hw_reset = false;
+
+    const bool was_down = (fsm->state == WS_TP_ST_PRESSED || fsm->state == WS_TP_ST_DEBOUNCE_HOLD);
+
+    if (read_res == WS_TP_READ_PRESSED) {
+        fsm->consec_i2c_errors = 0;
+        fsm->last_touch_us = now_us;
+
+        if (!was_down) {
+            fsm->state   = WS_TP_ST_PRESSED;
+            fsm->start_x = nx;
+            fsm->start_y = ny;
+            fsm->cur_x   = nx;
+            fsm->cur_y   = ny;
+            fsm->hist_cnt = 1;
+            fsm->hist[0].x = nx;
+            fsm->hist[0].y = ny;
+            fsm->hist[0].t_us = now_us;
+            fsm->vx = 0.0f;
+            fsm->vy = 0.0f;
+            out->just_pressed = true;
+        } else {
+            int16_t prev_x = fsm->cur_x;
+            int16_t prev_y = fsm->cur_y;
+            fsm->state = WS_TP_ST_PRESSED;
+            fsm->cur_x = nx;
+            fsm->cur_y = ny;
+            out->dx = (int16_t)(nx - prev_x);
+            out->dy = (int16_t)(ny - prev_y);
+
+            if (fsm->hist_cnt < WS_TP_VEL_HIST_CAP) {
+                fsm->hist[fsm->hist_cnt].x    = nx;
+                fsm->hist[fsm->hist_cnt].y    = ny;
+                fsm->hist[fsm->hist_cnt].t_us = now_us;
+                fsm->hist_cnt++;
+            } else {
+                memmove(&fsm->hist[0], &fsm->hist[1],
+                        (WS_TP_VEL_HIST_CAP - 1) * sizeof(ws_touch_vel_point_t));
+                fsm->hist[WS_TP_VEL_HIST_CAP - 1].x    = nx;
+                fsm->hist[WS_TP_VEL_HIST_CAP - 1].y    = ny;
+                fsm->hist[WS_TP_VEL_HIST_CAP - 1].t_us = now_us;
+            }
+            if (fsm->hist_cnt >= 2) {
+                int oldest = 0;
+                while (oldest < fsm->hist_cnt - 2 && (now_us - fsm->hist[oldest].t_us) > 80000LL) {
+                    oldest++;
+                }
+                int64_t dt_us = now_us - fsm->hist[oldest].t_us;
+                if (dt_us >= 4000LL) {
+                    float inst_vx = (float)(nx - fsm->hist[oldest].x) * 1000000.0f / (float)dt_us;
+                    float inst_vy = (float)(ny - fsm->hist[oldest].y) * 1000000.0f / (float)dt_us;
+                    fsm->vx = fsm->vx * 0.35f + inst_vx * 0.65f;
+                    fsm->vy = fsm->vy * 0.35f + inst_vy * 0.65f;
+                }
+            }
+        }
+
+        out->pressed = true;
+        out->x       = fsm->cur_x;
+        out->y       = fsm->cur_y;
+        out->start_x = fsm->start_x;
+        out->start_y = fsm->start_y;
+        out->vx      = fsm->vx;
+        out->vy      = fsm->vy;
+        return;
+    }
+
+    if (read_res == WS_TP_READ_RELEASED) {
+        fsm->consec_i2c_errors = 0;
+        fsm->state = WS_TP_ST_IDLE;
+        float rel_vx = 0.0f;
+        float rel_vy = 0.0f;
+        if (was_down) {
+            out->just_released = true;
+            // If finger paused > 70 ms before lift, zero velocity so we don't accidentally flick
+            if (fsm->hist_cnt >= 1 && (now_us - fsm->hist[fsm->hist_cnt - 1].t_us) <= WS_TP_LIFT_PAUSE_ZERO_US) {
+                rel_vx = fsm->vx;
+                rel_vy = fsm->vy;
+            }
+        }
+        // INV-T1: Emit final flick velocity ONCE on just_released, then zero stored velocity!
+        fsm->vx = 0.0f;
+        fsm->vy = 0.0f;
+        fsm->hist_cnt = 0;
+
+        out->pressed = false;
+        out->x       = fsm->cur_x;
+        out->y       = fsm->cur_y;
+        out->start_x = fsm->start_x;
+        out->start_y = fsm->start_y;
+        out->vx      = rel_vx;
+        out->vy      = rel_vy;
+        return;
+    }
+
+    if (read_res == WS_TP_READ_BUS_BUSY) {
+        // INV-T2: Shared I2C mutex contention is NOT a hardware fault.
+        if (was_down && (now_us - fsm->last_touch_us < WS_TP_DEBOUNCE_US)) {
+            fsm->state   = WS_TP_ST_DEBOUNCE_HOLD;
+            out->pressed = true;
+            out->x       = fsm->cur_x;
+            out->y       = fsm->cur_y;
+            out->start_x = fsm->start_x;
+            out->start_y = fsm->start_y;
+            out->vx      = fsm->vx;
+            out->vy      = fsm->vy;
+            return;
+        }
+        // Debounce window expired -> release cleanly with zero velocity
+        fsm->state    = WS_TP_ST_IDLE;
+        fsm->vx       = 0.0f;
+        fsm->vy       = 0.0f;
+        fsm->hist_cnt = 0;
+        out->just_released = was_down;
+        out->pressed = false;
+        out->x       = fsm->cur_x;
+        out->y       = fsm->cur_y;
+        out->start_x = fsm->start_x;
+        out->start_y = fsm->start_y;
+        return;
+    }
+
+    // WS_TP_READ_I2C_ERR: Genuine I2C NACK / bus error / invalid ACK byte
+    fsm->consec_i2c_errors++;
+    if (fsm->consec_i2c_errors >= WS_TP_ERR_RESET_THRESH) {
+        // INV-T3: Escalate to RECOVERING -> hardware TP_RST -> IDLE
+        fsm->state = WS_TP_ST_RECOVERING;
+        if (out_need_hw_reset) *out_need_hw_reset = true;
+        fsm->recovery_count++;
+        fsm->consec_i2c_errors = 0;
+        fsm->state    = WS_TP_ST_IDLE;
+        fsm->vx       = 0.0f;
+        fsm->vy       = 0.0f;
+        fsm->hist_cnt = 0;
+        out->just_released = was_down;
+        out->pressed = false;
+        out->x       = fsm->cur_x;
+        out->y       = fsm->cur_y;
+        out->start_x = fsm->start_x;
+        out->start_y = fsm->start_y;
+        return;
+    }
+
+    // Below recovery threshold: hold briefly if finger was down within debounce window
+    if (was_down && (now_us - fsm->last_touch_us < WS_TP_DEBOUNCE_US)) {
+        fsm->state   = WS_TP_ST_DEBOUNCE_HOLD;
+        out->pressed = true;
+        out->x       = fsm->cur_x;
+        out->y       = fsm->cur_y;
+        out->start_x = fsm->start_x;
+        out->start_y = fsm->start_y;
+        out->vx      = fsm->vx;
+        out->vy      = fsm->vy;
+        return;
+    }
+
+    fsm->state    = WS_TP_ST_IDLE;
+    fsm->vx       = 0.0f;
+    fsm->vy       = 0.0f;
+    fsm->hist_cnt = 0;
+    out->just_released = was_down;
+    out->pressed = false;
+    out->x       = fsm->cur_x;
+    out->y       = fsm->cur_y;
+    out->start_x = fsm->start_x;
+    out->start_y = fsm->start_y;
+}
+
+#ifdef __cplusplus
+}
+#endif
