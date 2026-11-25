@@ -15,6 +15,7 @@
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
 [![Regression Tests](https://img.shields.io/badge/Host%20FSM%20Tests-36%2F36%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
 [![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
 </div>
 
@@ -190,3 +191,11 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
 * 🛡️ **[Formal State Machines (`SM-1`–`SM-9`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 36 regression tests (`T01`–`T36`).
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
+
+---
+
+## Contributing & License
+
+Contributions are welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first: it covers setup, the 16 ms frame and zero-frame idle laws, required tests and hardware numbers, and how to submit a pull request. Every PR runs the CI and PR policy checks and needs maintainer review before merge.
+
+Released under the **[MIT License](LICENSE)**.

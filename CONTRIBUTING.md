@@ -1,0 +1,102 @@
+# Contributing to `ws-optimi`
+
+Thanks for helping. `ws-optimi` is a bare-metal ESP-IDF driver SDK for the Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C, with a hard performance contract. Its rules are stricter than most projects', so please read this page before opening a pull request.
+
+By contributing you agree that your work is released under the project's [MIT License](LICENSE).
+
+---
+
+## 1. Before You Start
+
+* **Open an issue first** for anything bigger than a small fix (a new driver, widget, demo, or public API change). It saves you rework if the design needs to change.
+* **Read the guide for the area you touch.** [`AGENTS.md`](AGENTS.md) is the single source of truth for hardware rules and the performance laws. [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) is required reading before changing any stateful driver.
+* **One concern per pull request.** A bug fix, a feature, and a refactor are three PRs.
+
+## 2. Development Setup
+
+| Tool | Version | Used for |
+| :--- | :--- | :--- |
+| ESP-IDF | v5.5.x | Firmware build (`idf.py`) |
+| clang / clang++ | 14+ (C++20) | Host regression suites |
+| Board (optional but recommended) | Waveshare ESP32-S3-Touch-AMOLED-1.75 or -1.75C | Frame-time and hardware verification |
+
+```bash
+git clone https://github.com/tsella/ws-optimi.git
+cd ws-optimi
+./tests/run_tests.sh                       # host suites (< 10 s)
+source ~/esp/esp-idf/export.sh
+idf.py set-target esp32s3
+idf.py build
+```
+
+## 3. Branches & Commits
+
+* Branch from the latest `main` and name the branch `<type>/<short-topic>`, for example `fix/boot-button-debounce`, `feat/lv-subjects`, `docs/power-guide`.
+* Commit subject: imperative mood, **72 characters or fewer**, no trailing period (`Fix BOOT button reporting a second press on release`).
+* Commit body: explain **why** and what changed; include measured numbers for performance work (`UI kit 29.6 ms -> 11.9 ms worst frame`).
+* Do not push `WIP`, `fixup!` or `squash!` commits to a PR branch you mark ready for review. Rebase them away first.
+* Never commit `build/`, `sdkconfig`, credentials, Wi-Fi passwords, or binary blobs. Configuration defaults belong in `sdkconfig.defaults` or a component `Kconfig`.
+
+## 4. Engineering Rules (Non-Negotiable)
+
+These come from [`AGENTS.md`](AGENTS.md). A pull request that breaks one is not merged.
+
+1. **Frame law:** every rendered and pushed frame finishes in **< 16.00 ms** on real hardware. Any `[SLOW_FRAME]` your change introduces must be fixed, not ignored.
+2. **Zero-frame idle law:** when nothing moves, there are 0 rasterized pixels, 0 DMA copies, 0 SPI transactions and 0 touch I²C polls.
+3. **No third-party UI stacks:** no LVGL, `Arduino_GFX`, Waveshare BSP or `esp_lcd` panel drivers. `oe_lvgl_compat` is a clean-room API shim, not a copy of LVGL source.
+4. **Pixel loops:** no integer `/` or `%` and no PSRAM read-modify-write on solid or opaque pixels. Push only merged, 2-pixel-aligned dirty rectangles.
+5. **Hardware rules:** respect the variant pinouts, CO5300 offset and alignment, AXP2101 rail safety, shared I²C locking (`oe_i2c_lock()`), and ES8311 clock-before-I²C (all in `AGENTS.md` §2).
+6. **State machines:** every stateful driver uses one explicit `enum` state with a transition helper, never a set of loose booleans. ISR and task boundaries use atomics or a mutex, and every error path leaves the machine recoverable.
+7. **Memory:** prefer PSRAM for cold or large data. New internal-DRAM `.bss` must be justified in the PR.
+8. **Warnings are errors** in host builds (`-Wall -Wextra -Werror`), and new firmware code must not add compiler warnings.
+
+## 5. Tests & Verification
+
+Every pull request must pass the following locally **before** you request review. CI runs the same checks.
+
+```bash
+./tests/run_tests.sh                    # all host suites, 100 % pass
+OE_SANITIZE=1 ./tests/run_tests.sh      # ASan + UBSan
+idf.py build                            # ESP-IDF v5.5, esp32s3
+```
+
+In addition:
+
+* **Behavior changes need a regression test.** Add it to `tests/test_state_machines.cpp` (FSM and logic) or `tests/test_render.cpp` (pixels), with the next free `Txx` id. Check that the test fails without your fix.
+* **State changes need docs.** If a state, invariant, or bug status changes, update [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md), including the test matrix.
+* **Render, display, touch, or power changes need hardware numbers.** Flash a board and run the serial benchmark (`b` in `idf.py monitor`). Paste the summary into the PR, which must show `slow(>16ms)=0` for every demo you could affect. State which board variant you used (`-1.75` or `-1.75C`).
+* **No board?** Say so in the PR. A maintainer will run the hardware pass before merging.
+
+## 6. Documentation & Changelog
+
+* Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) (`Added` / `Changed` / `Fixed` / `Removed`) for every user-visible change. CI enforces this for code changes. Pure docs, CI, or test-only PRs can carry the `skip-changelog` label.
+* Update the relevant guide in `docs/` when you change a public API, a Kconfig option, or a hardware behavior.
+* Public headers document every new function: what it does, which task or ISR context may call it, and its ownership rules.
+
+## 7. Submitting a Pull Request
+
+1. Push your branch and open a PR against `main`. The [PR template](.github/pull_request_template.md) loads automatically; fill in every section.
+2. Title: same rules as a commit subject (imperative, ≤ 72 characters).
+3. Description: **Summary** (what and why), **Testing** (commands run, test ids added, hardware results), and the **Checklist**.
+4. Keep the PR as a draft until all checks pass locally.
+5. CI must be green: host tests, sanitizers, firmware build, and PR policy checks.
+6. **Every PR needs an approving review from the code owner (@tsella) before it can merge.** Address review comments with new commits, and reply to each thread. Don't force-push while a review is in progress unless asked.
+7. PRs are merged with **squash merge** by a maintainer, using the PR title as the commit subject.
+
+### What CI Checks on Every PR
+
+| Check | Fails when |
+| :--- | :--- |
+| Host regression suite | Any host test fails, or any warning appears with `-Werror` |
+| Host suite under ASan + UBSan | Any memory error or undefined behavior |
+| ESP-IDF firmware build | The esp32s3 firmware does not build |
+| PR policy: commits | A commit subject is longer than 72 characters, or a `WIP` / `fixup!` / `squash!` commit remains |
+| PR policy: diff hygiene | Whitespace errors, conflict markers, committed `build/` or `sdkconfig`, or files over 1 MB |
+| PR policy: dependencies | LVGL, `Arduino_GFX`, or a Waveshare BSP is added as a dependency |
+| PR policy: changelog | Code changed without a `CHANGELOG.md` entry (unless labeled `skip-changelog`) |
+| PR policy: description | The PR description's `Summary` or `Testing` section is empty |
+
+## 8. Reporting Bugs & Security Issues
+
+* **Bugs:** open an issue with the board variant, ESP-IDF version, commit hash, steps to reproduce, and the serial log (including any `[SLOW_FRAME]` or panic backtrace).
+* **Security issues** (for example in `oe_wifi`): don't open a public issue. Use GitHub's private vulnerability reporting on this repository, or contact the maintainer directly.

@@ -2,11 +2,19 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   host-tests:
-    name: Host regression suite (T01..T47)
+    name: Host regression suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,6 +22,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: Host tests (-O2 -Wall -Wextra -Werror)
         run: ./tests/run_tests.sh
+
+  host-tests-sanitized:
+    name: Host suite (ASan + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang
       - name: Host tests under ASan + UBSan
         run: OE_SANITIZE=1 ./tests/run_tests.sh
 

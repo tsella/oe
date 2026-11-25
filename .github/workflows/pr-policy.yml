@@ -1,0 +1,102 @@
+name: PR policy
+
+# Validation rules for every pull request (see CONTRIBUTING.md §7). Runs on `pull_request`
+# (never `pull_request_target`), so fork PRs get a read-only token and no secrets.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: PR policy checks
+    runs-on: ubuntu-latest
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Commit messages
+        run: |
+          fail=0
+          while IFS= read -r line; do
+            sha="${line%% *}"; subject="${line#* }"
+            if [ "${#subject}" -gt 72 ]; then
+              echo "::error::Commit ${sha:0:8} subject is ${#subject} chars (max 72): $subject"; fail=1
+            fi
+            if printf '%s' "$subject" | grep -qiE '^(wip\b|fixup!|squash!|amend!)'; then
+              echo "::error::Commit ${sha:0:8} is a WIP/fixup commit; rebase it away: $subject"; fail=1
+            fi
+          done < <(git log --no-merges --format='%H %s' "$BASE_SHA..$HEAD_SHA")
+          exit $fail
+
+      - name: Diff hygiene
+        run: |
+          fail=0
+          if ! git diff --check "$BASE_SHA...$HEAD_SHA"; then
+            echo "::error::Whitespace errors or conflict markers in the diff (git diff --check)"; fail=1
+          fi
+          while IFS= read -r f; do
+            case "$f" in
+              build/*|sdkconfig|sdkconfig.old|*.bin|*.elf|*.map)
+                echo "::error file=$f::Build output / generated config must not be committed"; fail=1 ;;
+            esac
+            if [ -f "$f" ] && [ "$(wc -c < "$f")" -gt 1048576 ]; then
+              echo "::error file=$f::File is larger than 1 MB"; fail=1
+            fi
+          done < <(git diff --name-only --diff-filter=AM "$BASE_SHA...$HEAD_SHA")
+          exit $fail
+
+      - name: No third-party UI stacks
+        run: |
+          fail=0
+          for f in main/idf_component.yml dependencies.lock $(git ls-files '*/idf_component.yml'); do
+            [ -f "$f" ] || continue
+            if grep -qiE 'lvgl/lvgl|arduino_gfx|arduino-gfx|waveshare' "$f"; then
+              echo "::error file=$f::LVGL, Arduino_GFX and Waveshare BSP dependencies are not allowed (AGENTS.md)"; fail=1
+            fi
+          done
+          if git diff "$BASE_SHA...$HEAD_SHA" -- '*.c' '*.cpp' '*.h' '*.hpp' | grep -E '^\+' |
+             grep -qE '#include[[:space:]]*[<"](Arduino_GFX|Arduino\.h|lvgl/lvgl\.h|bsp/)'; then
+            echo "::error::New #include of Arduino_GFX / Arduino / upstream LVGL / BSP headers"; fail=1
+          fi
+          exit $fail
+
+      - name: Changelog entry
+        env:
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+          code=$(printf '%s\n' "$changed" | grep -E '^(components|main|tools)/|^(CMakeLists\.txt|sdkconfig\.defaults|partitions\.csv)$' || true)
+          if [ -z "$code" ]; then echo "No code changes; changelog not required."; exit 0; fi
+          if [ "$SKIP" = "true" ]; then echo "skip-changelog label set."; exit 0; fi
+          if ! printf '%s\n' "$changed" | grep -qx 'CHANGELOG.md'; then
+            echo "::error::Code changed but CHANGELOG.md was not updated. Add an entry under [Unreleased] or apply the skip-changelog label."
+            exit 1
+          fi
+
+      - name: PR description
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          body = os.environ.get("BODY") or ""
+          body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          fail = False
+          for section in ("Summary", "Testing"):
+              m = re.search(rf"^##\s*{section}\s*$(.*?)(?=^##\s|\Z)", body, flags=re.M | re.S)
+              if not m or not m.group(1).strip():
+                  print(f"::error::PR description needs a non-empty '## {section}' section (see the PR template)")
+                  fail = True
+          sys.exit(1 if fail else 0)
+          PY
