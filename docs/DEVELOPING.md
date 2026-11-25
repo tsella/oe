@@ -16,7 +16,7 @@ Read the relevant guide before touching hardware-facing code:
 
 | Area | Files |
 | :--- | :--- |
-| **State Machines & Invariants** | [`STATE_MACHINES.md`](STATE_MACHINES.md). **Mandatory read.** It covers the formal state machines (`SM-1`–`SM-14`), invariants, transition tables, audited bugs, and the regression matrix (`T01`–`T72`). |
+| **State Machines & Invariants** | [`STATE_MACHINES.md`](STATE_MACHINES.md). **Mandatory read.** It covers the formal state machines (`SM-1`–`SM-14`), invariants, transition tables, audited bugs, and the regression matrix (`T01`–`T76`). |
 | **Code Review** | [`CODE_REVIEW.md`](CODE_REVIEW.md) (prioritized holistic audit and its fix status) |
 | **Benchmarks & Roadmap** | [`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md), [`OPTIMIZATION_ROADMAP.md`](OPTIMIZATION_ROADMAP.md) |
 | **Plans in Progress** | [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md), [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md) |
@@ -30,7 +30,7 @@ Read the relevant guide before touching hardware-facing code:
 ws-optimi/
 ├── components/         # The 11 standalone oe_* libraries (see AGENTS.md §2 for what each does)
 ├── main/               # 18-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')
-├── tests/              # C++20 host suites: FSM T01..T47 + render T48..T72 (OE_SANITIZE=1 for ASan/UBSan) + micro-benchmarks
+├── tests/              # C++20 host suites: FSM T01..T47 + render T48..T76 (OE_SANITIZE=1 for ASan/UBSan) + micro-benchmarks
 ├── tools/              # Font generator (4-bit AA), dark-mode benchmark chart generator, serial screencap client
 ├── docs/               # Usage guide, benchmark report, roadmap, state machine audit, porting guides, hardware manuals
 └── .github/            # CI (host tests, sanitizers, firmware build) and PR policy checks

@@ -1808,6 +1808,201 @@ static bool test_T72_value_only_redraws() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M1 helpers
+// ---------------------------------------------------------------------------
+static long dirty_area(const oe_ui_ctx_t *ui) {
+    long a = 0;
+    for (int i = 0; i < ui->dirty.count; i++) {
+        const oe_gfx_rect_t &r = ui->dirty.rects[i];
+        a += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+    }
+    return a;
+}
+static bool same_frame(const HostSurface &a, const HostSurface &b) {
+    return std::memcmp(a.s.px, b.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0;
+}
+
+// ---------------------------------------------------------------------------
+// T73: spinner. The segment stretches and shrinks once per turn and is periodic; each frame
+// repaints only the arc spans its tail and head swept (pixel-identical to a full render, far
+// less than its box); a hidden spinner costs 0 frames.
+// ---------------------------------------------------------------------------
+static bool test_T73_spinner() {
+    int16_t t, h, t2, h2;
+    int max_len = 0, min_len = 1000;
+    for (uint32_t ms = 0; ms < 1000; ms += 5) {
+        oe_ui_spinner_angles(1000, 200, ms, &t, &h);
+        ASSERT_TRUE(t >= 0 && t < 360 && h > t, "tail in 0..359, head ahead of it");
+        max_len = std::max(max_len, (int)(h - t));
+        min_len = std::min(min_len, (int)(h - t));
+        oe_ui_spinner_angles(1000, 200, ms + 3000, &t2, &h2);
+        ASSERT_TRUE(t == t2 && h == h2, "periodic");
+        oe_ui_spinner_angles(1000, 200, ms + 5, &t2, &h2);
+        int dt = t2 - t; if (dt < -180) dt += 360;
+        ASSERT_TRUE(dt >= 0 && dt <= 12, "tail moves forward in small steps");
+    }
+    ASSERT_TRUE(max_len >= 195 && max_len <= 200, "segment reaches arc_deg mid-turn");
+    ASSERT_TRUE(min_len <= 40, "and shrinks near the turn boundary");
+
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *sp = oe_ui_spinner_create(&ui, scr, 96);
+    oe_ui_set_pos(&ui, sp, 185, 185);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live, ref;
+    int64_t now = 1000000;
+    oe_ui_tick_anims(&ui, now, 0.016f);
+    oe_ui_render(&ui, &live.s);
+    long box = 100L * 100, worst = 0;
+    for (int f = 0; f < 80; f++) {
+        now += 16000;
+        ASSERT_TRUE(oe_ui_tick_anims(&ui, now, 0.016f), "a visible spinner keeps the loop awake");
+        ASSERT_TRUE(!ui.dirty.full, "never a full invalidation");
+        worst = std::max(worst, dirty_area(&ui));
+        oe_ui_render(&ui, &live.s);
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(live, ref), "partial spinner frame == full render");
+    }
+    ASSERT_TRUE(worst < box / 2, "each frame repaints well under half the spinner's box");
+
+    oe_ui_set_visible(&ui, sp, false);
+    oe_ui_render(&ui, &live.s);
+    now += 16000;
+    oe_touch_sample_t none = {};
+    ASSERT_TRUE(!oe_ui_step_and_render(&ui, &live.s, &none, now, 0.016f), "hidden spinner: 0 frames");
+    ASSERT_TRUE(!oe_ui_step_and_render(&ui, &live.s, &none, now + 16000, 0.016f), "still idle");
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// T74: LED. Full brightness paints the exact colour at the centre with a glow that blends into
+// the parent's background; LV_LED_BRIGHT_MIN dims the core and drops the glow; on/off/toggle
+// follow LVGL; a brightness change dirties only the LED.
+// ---------------------------------------------------------------------------
+static bool test_T74_led() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    lv_obj_t *led = lv_led_create(scr);
+    lv_obj_set_size(led, 40, 40);
+    lv_obj_set_pos(led, 200, 200);
+    lv_led_set_color(led, lv_color_hex(0xFF2020));
+    HostSurface s;
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &s.s);
+    const uint16_t red = oe_rgb565_be(0xFF, 0x20, 0x20);
+    const uint16_t bg  = oe_rgb_to_be(oe_rgb(ui.theme.bg_canvas.r, ui.theme.bg_canvas.g, ui.theme.bg_canvas.b));
+    ASSERT_TRUE(px_at(&s.s, 220, 220) == red, "lit core is the LED colour");
+    uint16_t glow_on = px_at(&s.s, 220, 202); // Between the core (r 11.8) and the edge (r 19)
+    ASSERT_TRUE(glow_on != bg && glow_on != red, "glow between core and edge");
+    ASSERT_TRUE(px_at(&s.s, 198, 220) == bg, "nothing outside the box");
+
+    lv_led_off(led);
+    ASSERT_TRUE(lv_led_get_brightness(led) == LV_LED_BRIGHT_MIN, "off = BRIGHT_MIN");
+    ASSERT_TRUE(!ui.dirty.full && dirty_area(&ui) <= 46L * 46, "brightness change dirties only the LED");
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 220, 220) != red, "dimmed core");
+    ASSERT_TRUE(px_at(&s.s, 220, 202) == bg, "no glow when off");
+    lv_led_toggle(led);
+    ASSERT_TRUE(lv_led_get_brightness(led) == LV_LED_BRIGHT_MAX, "toggle from off -> on");
+    lv_led_toggle(led);
+    ASSERT_TRUE(lv_led_get_brightness(led) == LV_LED_BRIGHT_MIN, "toggle from on -> off");
+    oe_lvgl_bind_ctx(nullptr);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// T75: line. LVGL 8 and 9 point arrays draw an AA polyline sized to its points; thick strokes
+// past the box are drawn and cleaned up when the line moves (extra draw margin); y_invert flips.
+// ---------------------------------------------------------------------------
+static bool test_T75_line() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    static const lv_point_precise_t pts[] = { { 0, 0 }, { 100, 0 }, { 100, 50 } };
+    lv_point_t v8pts[2] = { { 0, 10 }, { 40, 10 } }; // LVGL 8 spelling compiles to the same type
+    lv_obj_t *ln = lv_line_create(scr);
+    lv_line_set_points(ln, pts, 3);
+    lv_obj_set_style_line_width(ln, 8, 0);
+    lv_obj_set_style_line_color(ln, lv_color_hex(0x00FF00), 0);
+    lv_obj_set_pos(ln, 150, 150);
+    ASSERT_TRUE(ln->w == 101 && ln->h == 51, "sized to its points (LV_SIZE_CONTENT)");
+    HostSurface live, ref;
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &live.s);
+    const uint16_t green = oe_rgb565_be(0, 0xFF, 0);
+    ASSERT_TRUE(px_at(&live.s, 200, 150) == green, "on the first segment");
+    ASSERT_TRUE(px_at(&live.s, 250, 175) == green, "on the second segment");
+    ASSERT_TRUE(px_at(&live.s, 200, 147) == green, "thick stroke drawn above the box");
+    ASSERT_TRUE(px_at(&live.s, 200, 175) != green, "nothing inside the corner");
+
+    lv_obj_set_pos(ln, 150, 260); // Move: the old stroke (incl. outside the box) must be erased
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &live.s);
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "moving a thick line leaves no trail");
+
+    lv_line_set_y_invert(ln, true);
+    oe_ui_render(&ui, &live.s);
+    ASSERT_TRUE(px_at(&live.s, 200, 260 + 50) == green, "y_invert: first segment at the bottom");
+    ASSERT_TRUE(px_at(&live.s, 200, 260) != green, "and not at the top");
+
+    lv_obj_t *l8 = lv_line_create(scr);
+    lv_line_set_points(l8, v8pts, 2);
+    ASSERT_TRUE(l8->w == 41 && l8->h == 11, "v8 points");
+    oe_lvgl_bind_ctx(nullptr);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// T76: small updates during a banded repaint (found on the board: a spinner animating while the
+// kit scrolled a card into view pushed 17 ms frames). The spinner's rects must join the band
+// cycle instead of being painted beside the band, where the flush merged both into one tall
+// rect. Each frame stays within one band's pixels and the result converges pixel-exact.
+// ---------------------------------------------------------------------------
+static bool test_T76_small_updates_during_bands() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *card = oe_ui_card_create(&ui, scr, 380, 380);
+    oe_ui_set_pos(&ui, card, 43, 43);
+    auto *sp = oe_ui_spinner_create(&ui, scr, 64);
+    oe_ui_set_pos(&ui, sp, 201, 120); // Straddles the first band's bottom edge
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live, ref;
+    int64_t t = 1000000;
+    oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+    oe_ui_render_complete(&ui, &live.s);
+    const int band_rows = (((OE_DISP_H + OE_UI_FULL_REPAINT_BANDS - 1) / OE_UI_FULL_REPAINT_BANDS) + 1) & ~1;
+    const long band_px  = (long)OE_DISP_W * band_rows;
+    for (int cycle = 0; cycle < 3; cycle++) {
+        oe_ui_invalidate_all(&ui);
+        for (int f = 0; f < OE_UI_FULL_REPAINT_BANDS + 2; f++) {
+            t += 16000;
+            oe_gfx_clear_dirty(&live.s);
+            oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+            long px = 0;
+            for (int i = 0; i < live.s.dirty.count; i++) {
+                const oe_gfx_rect_t &r = live.s.dirty.rects[i];
+                px += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+            }
+            ASSERT_TRUE(!live.s.dirty.full && px <= band_px, "a frame never exceeds one band's pixels");
+        }
+    }
+    oe_ui_set_visible(&ui, sp, false); // Stop the motion so the frame settles
+    for (int f = 0; f < 4 * OE_UI_FULL_REPAINT_BANDS && oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f); f++)
+        t += 16000;
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "settles pixel-identical to a one-shot render");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -1835,6 +2030,10 @@ int main() {
     RUN_TEST("T70 oe_ui     screen load composites: every direction, 50% split, fades", test_T70_screen_load_composites);
     RUN_TEST("T71 oe_ui     large partial updates are banded, no band starvation", test_T71_large_partial_updates_are_banded);
     RUN_TEST("T72 oe_ui     value-only redraws: slider / arc / bar, pixel-identical", test_T72_value_only_redraws);
+    RUN_TEST("T73 oe_ui     spinner: periodic stretch, swept-span redraws, hidden = 0 frames", test_T73_spinner);
+    RUN_TEST("T74 lvgl      LED: colour, glow, on/off/toggle, LED-only dirty", test_T74_led);
+    RUN_TEST("T75 lvgl      line: v8/v9 points, content size, thick-stroke trail, y_invert", test_T75_line);
+    RUN_TEST("T76 oe_ui     small updates during a banded repaint stay within one band", test_T76_small_updates_during_bands);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

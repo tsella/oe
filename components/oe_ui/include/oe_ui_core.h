@@ -102,6 +102,29 @@ oe_ui_obj_t *oe_ui_dropdown_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_
 oe_ui_obj_t *oe_ui_text_input_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w, int16_t h, const char *placeholder);
 oe_ui_obj_t *oe_ui_keyboard_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 
+// LVGL Pro parity Phase 2, M1. A spinner animates while it is visible on the active screen
+// (it keeps the frame loop awake then); hidden, it costs 0 frames.
+oe_ui_obj_t *oe_ui_spinner_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size);
+void oe_ui_spinner_set_anim_params(oe_ui_ctx_t *ctx, oe_ui_obj_t *sp, uint32_t period_ms, uint32_t arc_deg);
+// Segment at time t (ms since its phase origin): tail and head in degrees clockwise from 12:00,
+// head >= tail. Host-testable; used by the tick.
+void oe_ui_spinner_angles(uint32_t period_ms, uint32_t arc_deg, uint32_t t_ms, int16_t *tail, int16_t *head);
+// LED: style.accent_color is the lit colour; brightness 0..255 (LVGL: off = 80, on = 255)
+#define OE_UI_LED_BRIGHT_MIN 80
+#define OE_UI_LED_BRIGHT_MAX 255
+oe_ui_obj_t *oe_ui_led_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size);
+void    oe_ui_led_set_brightness(oe_ui_ctx_t *ctx, oe_ui_obj_t *led, uint8_t bright);
+uint8_t oe_ui_led_get_brightness(const oe_ui_obj_t *led);
+// Line: style.accent_color is the stroke colour. `pts` is not copied.
+oe_ui_obj_t *oe_ui_line_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+void oe_ui_line_set_points(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, const oe_ui_point_t *pts, uint16_t count);
+void oe_ui_line_set_width(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, uint8_t width, bool round_caps);
+void oe_ui_line_set_y_invert(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, bool invert);
+// Pixels an object may draw outside its box (thick lines); invalidation and culling include it
+static inline int oe_ui_obj_ext(const oe_ui_obj_t *o) {
+    return (o && o->type == OE_UI_TYPE_LINE) ? (o->data.line_width + 1) / 2 + 1 : 0;
+}
+
 // Typed widget mutators (all auto-invalidate only affected bounds)
 void oe_ui_label_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *text);
 void oe_ui_label_set_text_fmt(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *fmt, ...);

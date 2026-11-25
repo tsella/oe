@@ -326,6 +326,9 @@ static inline void lv_obj_clear_flag(lv_obj_t *o, uint16_t flag) {
     else { o->flags &= (uint16_t)~flag; oe_ui_invalidate(ctx, o); }
 }
 static inline void lv_obj_remove_flag(lv_obj_t *o, uint16_t flag) { lv_obj_clear_flag(o, flag); }
+static inline bool lv_obj_has_flag(const lv_obj_t *o, uint16_t flag) {
+    return o ? ((o->flags & flag) == flag) : false;
+}
 
 // Programmatic state changes re-cascade state styles (and start style transitions) like input
 // does; the switch/enable helpers already notify for the bits they own.
@@ -703,6 +706,117 @@ static inline void lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, 
     (void)ser;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx && o) oe_ui_chart_push(ctx, o, (float)v);
+}
+
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M1: spinner, LED, line (+ arc / line style setters)
+// ----------------------------------------------------------------------------
+// Spinner: LVGL 9 lv_spinner_create(parent) and LVGL 8 lv_spinner_create(parent, time, arc_len)
+static inline lv_obj_t *oe_lv_spinner_create1(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_spinner_create(ctx, parent, 48) : NULL;
+}
+static inline void lv_spinner_set_anim_params(lv_obj_t *o, uint32_t time_ms, uint32_t arc_deg) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_spinner_set_anim_params(ctx, o, time_ms, arc_deg);
+}
+static inline lv_obj_t *oe_lv_spinner_create3(lv_obj_t *parent, uint32_t time_ms, uint32_t arc_deg) {
+    lv_obj_t *o = oe_lv_spinner_create1(parent);
+    lv_spinner_set_anim_params(o, time_ms, arc_deg);
+    return o;
+}
+#define OE_LV_SPINNER_PICK(_1, _2, _3, NAME, ...) NAME
+#define lv_spinner_create(...) \
+    OE_LV_SPINNER_PICK(__VA_ARGS__, oe_lv_spinner_create3, oe_lv_spinner_create2_invalid, \
+                       oe_lv_spinner_create1, 0)(__VA_ARGS__)
+
+// LED
+#define LV_LED_BRIGHT_MIN OE_UI_LED_BRIGHT_MIN
+#define LV_LED_BRIGHT_MAX OE_UI_LED_BRIGHT_MAX
+static inline lv_obj_t *lv_led_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_led_create(ctx, parent, 24) : NULL;
+}
+static inline void lv_led_set_color(lv_obj_t *o, lv_color_t c) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || o->type != OE_UI_TYPE_LED) return;
+    o->style.accent_color = c;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_led_set_brightness(lv_obj_t *o, uint8_t bright) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_led_set_brightness(ctx, o, bright);
+}
+static inline uint8_t lv_led_get_brightness(const lv_obj_t *o) { return oe_ui_led_get_brightness(o); }
+static inline void lv_led_on(lv_obj_t *o)  { lv_led_set_brightness(o, LV_LED_BRIGHT_MAX); }
+static inline void lv_led_off(lv_obj_t *o) { lv_led_set_brightness(o, LV_LED_BRIGHT_MIN); }
+static inline void lv_led_toggle(lv_obj_t *o) {
+    if (lv_led_get_brightness(o) <= (LV_LED_BRIGHT_MAX + LV_LED_BRIGHT_MIN) / 2) lv_led_on(o);
+    else                                                                         lv_led_off(o);
+}
+
+// Line. lv_point_t (LVGL 8) and lv_point_precise_t (LVGL 9) are one 32-bit type, so point arrays
+// from either version work with the LVGL 9 signature. The array is not copied (as in LVGL).
+typedef oe_ui_point_t lv_point_t;
+typedef oe_ui_point_t lv_point_precise_t;
+static inline lv_obj_t *lv_line_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_line_create(ctx, parent) : NULL;
+}
+static inline void lv_line_set_points(lv_obj_t *o, const lv_point_precise_t points[], uint32_t cnt) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_line_set_points(ctx, o, points, (uint16_t)(cnt > 0xFFFF ? 0xFFFF : cnt));
+}
+static inline void lv_line_set_points_mutable(lv_obj_t *o, lv_point_precise_t points[], uint32_t cnt) {
+    lv_line_set_points(o, points, cnt);
+}
+static inline void lv_line_set_y_invert(lv_obj_t *o, bool en) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_line_set_y_invert(ctx, o, en);
+}
+static inline bool lv_line_get_y_invert(const lv_obj_t *o) {
+    return (o && o->type == OE_UI_TYPE_LINE) ? o->data.line_y_invert : false;
+}
+static inline void lv_obj_set_style_line_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_LINE)
+        oe_ui_line_set_width(ctx, o, (uint8_t)(w < 1 ? 1 : (w > 255 ? 255 : w)), o->data.line_round);
+}
+static inline void lv_obj_set_style_line_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_LINE) oe_ui_line_set_width(ctx, o, o->data.line_width, en);
+}
+static inline void lv_obj_set_style_line_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    o->style.accent_color = c;
+    oe_ui_invalidate(ctx, o);
+}
+
+// Arc styles for lv_arc and lv_spinner: LV_PART_MAIN is the track, LV_PART_INDICATOR the
+// value / moving segment. Arcs are always drawn with round caps (arc_rounded is accepted).
+static inline void lv_obj_set_style_arc_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    uint8_t t = (uint8_t)(w < 1 ? 1 : (w > 255 ? 255 : w));
+    if (o->type == OE_UI_TYPE_ARC)          o->data.arc_thickness  = t;
+    else if (o->type == OE_UI_TYPE_SPINNER) o->data.spin_thickness = t;
+    else return;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_arc_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    if ((sel & 0xFF0000) == LV_PART_INDICATOR) o->style.accent_color = c;
+    else                                       o->style.track_color  = c;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_obj_set_style_arc_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) {
+    (void)o; (void)en; (void)sel;
 }
 
 // Bonus OE-native superpower accessible right from ported LVGL apps:

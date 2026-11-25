@@ -20,7 +20,7 @@
 
 ---
 
-## 2. Widget Catalog (15 Primitives)
+## 2. Widget Catalog (18 Primitives)
 
 | Widget | Constructor | LVGL Equivalent | Highlights |
 | :--- | :--- | :--- | :--- |
@@ -39,6 +39,9 @@
 | **Rolling Counter** | `oe_ui_roller_create()` | `lv_roller` / odometer | Mechanical per-digit rolling odometer powered by `oe_gfx_draw_rolling_digits()`. |
 | **Sparkline Chart** | `oe_ui_chart_create()` | `lv_chart` | Ring-buffer telemetry bar chart (`oe_ui_chart_push()`) with threshold red-line & Bayer gradient bars. |
 | **Inertial Scroll** | `oe_ui_scroll_create()` | scrollable `lv_obj` | Clipped vertical viewport with flick velocity (`vy`), exponential decay, rubber-band bounce, and thumb indicator. |
+| **Spinner** | `oe_ui_spinner_create()` | `lv_spinner` | Arc segment that stretches and shrinks as it turns (`oe_ui_spinner_set_anim_params(period_ms, arc_deg)`). Animates only while visible on the active screen; each frame repaints just the arc spans its ends swept. |
+| **LED** | `oe_ui_led_create()` | `lv_led` | Indicator disc, brightness `0..255` (`OE_UI_LED_BRIGHT_MIN` 80 = off), with a glow blended into the parent's background colour (no framebuffer reads). |
+| **Line** | `oe_ui_line_create()` | `lv_line` | AA polyline through caller-owned `oe_ui_point_t` points, width, `y_invert`; sizes itself to its points unless given a size. Thick strokes may extend past the box (`oe_ui_obj_ext()`). |
 | **Toast & Modal** | `oe_ui_toast_create()` / `oe_ui_modal_create()` | toast / `lv_msgbox` | Auto-dismissing timed toast pill + dimmed-backdrop modal dialog that traps background pointer hits (`INV-U5`). |
 
 ---
@@ -58,7 +61,7 @@ oe_ui_set_default_font(ui, &oe_font_pixel_14); // Crisp 1-bit Pixel 14
 oe_ui_set_default_font(ui, &oe_font_ui_20);    // Large SF Rounded 20
 ```
 
-See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 15 primitives, Bayer dithering, and live font switching together.
+See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 18 primitives, Bayer dithering, and live font switching together.
 
 ### Gradient backgrounds (`CONFIG_OE_UI_GRADIENTS`)
 

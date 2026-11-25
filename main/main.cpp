@@ -291,6 +291,8 @@ extern "C" void app_main(void) {
             continue;                      // The bench is not a UI frame: don't time this iteration
         } else if ((cmd == 'w' || cmd == 'W') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_next_screen_anim(); // Phase 1 M6 lv_screen_load_anim showcase
+        } else if ((cmd == 'v' || cmd == 'V') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_widgets_load();     // Phase 2 M1 spinner / LED / line card
         } else if (cmd == 'i' || cmd == 'I') {
             ESP_LOGI(TAG, "[IMU] present=%d screen_a=(%.2f, %.2f, %.2f)g tilt=(%.2f, %.2f) g=(%.2f, %.2f, %.2f)rad/s",
                      (int)sys.imu.present, sys.imu.ax, sys.imu.ay, sys.imu.az,

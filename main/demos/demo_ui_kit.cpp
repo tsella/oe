@@ -654,6 +654,105 @@ static void on_btn_close_modal(const oe_ui_event_t *ev) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Card 9: WIDGETS+ — LVGL Pro parity Phase 2 M1 (lv_spinner, lv_led, lv_line)
+// ---------------------------------------------------------------------------
+// LOAD shows a spinner for 2 s (it animates only while shown, so the kit still idles at 0
+// frames), then steps the LED row; the line is a static sparkline. Serial 'v' scrolls here and
+// presses LOAD.
+static oe_ui_obj_t *s_w_card    = NULL;
+static lv_obj_t    *s_w_spin    = NULL;
+static lv_obj_t    *s_w_led[3]  = {};
+static oe_ui_obj_t *s_w_status  = NULL;
+static int          s_w_step    = 0;
+static const lv_point_precise_t k_w_line[] = {
+    { 0, 34 }, { 30, 12 }, { 60, 26 }, { 90, 4 }, { 120, 22 }, { 150, 14 }, { 180, 30 },
+    { 210, 8 }, { 240, 18 }, { 270, 2 },
+};
+
+static void w_noop(oe_ui_obj_t *o, int32_t v, void *u) { (void)o; (void)v; (void)u; }
+static void w_load_done(oe_ui_obj_t *o, void *u) {
+    (void)o; (void)u;
+    lv_obj_add_flag(s_w_spin, LV_OBJ_FLAG_HIDDEN);
+    s_w_step++;
+    for (int i = 0; i < 3; i++) {
+        if (i == s_w_step % 3) lv_led_on(s_w_led[i]);
+        else                   lv_led_off(s_w_led[i]);
+    }
+    oe_ui_label_set_text_fmt(s_ui, s_w_status, "LOADED %d, IDLE", s_w_step);
+}
+
+static void w_load(void) {
+    if (!s_ui || !s_w_spin || !lv_obj_has_flag(s_w_spin, LV_OBJ_FLAG_HIDDEN)) return;
+    lv_obj_remove_flag(s_w_spin, LV_OBJ_FLAG_HIDDEN);
+    oe_ui_label_set_text(s_ui, s_w_status, "LOADING...");
+    oe_ui_anim_cfg_t c = {};
+    c.exec_cb     = w_noop;
+    c.start       = 0;
+    c.end         = 1;
+    c.duration_us = 2000000;
+    c.done_cb     = w_load_done;
+    oe_ui_anim_start_ex(s_ui, &c, s_cur_now_us);
+}
+
+static void on_btn_w_load(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1250);
+    w_load();
+}
+
+void demo_ui_kit_widgets_load(void) {
+    if (!s_ui || !s_scroll || !s_w_card) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    float want  = (float)(s_w_card->y - 8);
+    s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    w_load();
+}
+
+static void build_widgets_card(void) {
+    s_w_card = oe_ui_card_create(s_ui, s_scroll, 320, 214);
+    if (!s_w_card) return;
+    oe_ui_set_layout(s_ui, s_w_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_w_card, "SPINNER + LED + LINE");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    oe_ui_obj_t *row = oe_ui_card_create(s_ui, s_w_card, 292, 56);
+    if (row) {
+        row->style.has_bg = false;
+        row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, row, 0, 0);
+        oe_ui_set_layout(s_ui, row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 6);
+        s_w_spin = lv_spinner_create(row, 1000, 240);
+        if (s_w_spin) {
+            lv_obj_set_size(s_w_spin, 52, 52);
+            lv_obj_add_flag(s_w_spin, LV_OBJ_FLAG_HIDDEN);
+        }
+        static const uint32_t k_cols[3] = { 0xEF4444, 0xF59E0B, 0x22C55E };
+        for (int i = 0; i < 3; i++) {
+            s_w_led[i] = lv_led_create(row);
+            if (!s_w_led[i]) break;
+            lv_obj_set_size(s_w_led[i], 34, 34);
+            lv_led_set_color(s_w_led[i], lv_color_hex(k_cols[i]));
+            if (i != 0) lv_led_off(s_w_led[i]);
+        }
+        oe_ui_obj_t *load = oe_ui_button_create(s_ui, row, "LOAD", 84, 40);
+        if (load) oe_ui_set_event_cb(load, on_btn_w_load, NULL);
+    }
+    lv_obj_t *ln = lv_line_create(s_w_card);
+    if (ln) {
+        lv_line_set_points(ln, k_w_line, sizeof(k_w_line) / sizeof(k_w_line[0]));
+        lv_obj_set_style_line_width(ln, 4, 0);
+        lv_obj_set_style_line_color(ln, lv_color_hex(0x38BDF8), 0);
+    }
+    s_w_status = oe_ui_label_create(s_ui, s_w_card, "TAP LOAD");
+    if (s_w_status) {
+        oe_ui_set_size(s_ui, s_w_status, 290, 20);
+        s_w_status->style.text_color = s_ui->theme.text_muted;
+    }
+}
+
 static void ui_kit_build(void) {
     if (s_ui_built) return;
     s_ui = (oe_ui_ctx_t *)heap_caps_calloc(1, sizeof(oe_ui_ctx_t), MALLOC_CAP_SPIRAM);
@@ -911,6 +1010,9 @@ static void ui_kit_build(void) {
     // --- Card 8: Gradients + style transitions (Phase 1 M5) ---
     build_grad_card();
 
+    // --- Card 9: Spinner, LED, line (Phase 2 M1) ---
+    build_widgets_card();
+
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();
 
@@ -946,7 +1048,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
-    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "15 PRIMITIVES + DITHER");
+    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "18 PRIMITIVES + DITHER");
     oe_gfx_mark_full(s);
 }
 
@@ -1031,7 +1133,7 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                 : s->dirty.rects[i];
             if (r.y0 < 64 || r.y1 > 416) {
                 demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
-                                         "15 PRIMITIVES + DITHER", &r);
+                                         "18 PRIMITIVES + DITHER", &r);
             }
         }
     }

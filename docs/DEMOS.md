@@ -107,6 +107,12 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 
   A plain PSRAM clear of the same area costs ≈ 7.5 ms, so linear is at the write floor. Behind a radial backdrop a full repaint takes 4 bands, behind a conical one 5, so with the Easing Lab and timeline running over each backdrop the kit drew 1,456 frames, max **14.11 ms**, 0 slow.
 
+### Card 9: spinner + LED + line (LVGL Pro Parity Phase 2 M1)
+
+* **LOAD** (or serial `v`, which also scrolls the card into view) shows a 52 px `lv_spinner` for 2 s, then hides it and steps the row of three `lv_led`s (red, amber, green; the others drop to `LV_LED_BRIGHT_MIN`). Under the row an `lv_line` sparkline (10 points, 4 px) sizes itself to its points.
+* The spinner animates only while shown, so the kit returns to **0 frames** when it hides. Each spinner frame repaints only the arc spans its tail and head swept.
+* **Silicon**: three `v` runs (scroll into view, then 2 s of spinner each), max **14.64 ms** (a scroll band with card 8's gradient swatches in view), 0 slow; idle afterwards: 0 frames.
+
 ### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
 
 * Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.

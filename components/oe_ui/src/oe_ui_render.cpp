@@ -234,6 +234,18 @@ static void draw_disc_clipped(oe_gfx_surface_t *s, int cx, int cy, int r, uint16
     }
 }
 
+// Full AA ring / disc limited to clip. A single 360-degree clipped arc leaves a 1 px seam at
+// 12:00 where its end caps meet, so draw two half rings that share their diameter.
+static void ring_aa_clipped(oe_gfx_surface_t *s, float cx, float cy, float r_mid, float th, oe_rgb_t c,
+                            const oe_gfx_rect_t *clip) {
+    oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, th, 0.0f, 180.0f, c, false, clip);
+    oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, th, 180.0f, 360.0f, c, false, clip);
+}
+static void disc_aa_clipped(oe_gfx_surface_t *s, float cx, float cy, float r, oe_rgb_t c,
+                            const oe_gfx_rect_t *clip) {
+    ring_aa_clipped(s, cx, cy, r * 0.5f, r, c, clip);
+}
+
 // Code Review P1-8: max == min (or inverted range) must yield 0, never NaN/Inf that bypasses clamps
 static inline float range_frac(float v, int32_t min_v, int32_t max_v) {
     float span = (float)max_v - (float)min_v;
@@ -510,11 +522,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
         dim_surface_region(s, clip);
     }
 
+    const int ext = oe_ui_obj_ext(o);
     oe_gfx_rect_t ob = {
-        (int16_t)(o->abs_x - 2),
-        (int16_t)(o->abs_y - 2),
-        (int16_t)(o->abs_x + o->w + 1),
-        (int16_t)(o->abs_y + o->h + 1),
+        (int16_t)(o->abs_x - 2 - ext),
+        (int16_t)(o->abs_y - 2 - ext),
+        (int16_t)(o->abs_x + o->w + 1 + ext),
+        (int16_t)(o->abs_y + o->h + 1 + ext),
     };
     oe_gfx_rect_t eff_clip;
     if (o->type != OE_UI_TYPE_SCREEN && !rect_intersect(&ob, clip, &eff_clip)) {
@@ -846,6 +859,72 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
 
         case OE_UI_TYPE_KEYBOARD:
             break;
+
+        case OE_UI_TYPE_SPINNER: {
+            // Geometry mirrors spinner_r_mid() in oe_ui_core.cpp
+            float cx = (float)o->abs_x + (float)o->w * 0.5f;
+            float cy = (float)o->abs_y + (float)o->h * 0.5f;
+            float th = (float)o->data.spin_thickness;
+            float rm = (float)min_i(o->w, o->h) * 0.5f - th * 0.5f - 1.0f;
+            if (rm < 1.0f) break;
+            ring_aa_clipped(s, cx, cy, rm, th, to_rgb(o->style.track_color), &eff_clip);
+            oe_gfx_draw_arc_aa_clipped(s, cx, cy, rm, th, (float)o->data.spin_tail_deg,
+                                       (float)o->data.spin_head_deg, to_rgb(o->style.accent_color),
+                                       true, &eff_clip);
+            break;
+        }
+
+        case OE_UI_TYPE_LED: {
+            // Lit core plus a soft glow that fades into the nearest ancestor background, so the
+            // glow needs no read-modify-write of the framebuffer
+            oe_ui_color_t bg = ctx->theme.bg_canvas;
+            for (const oe_ui_obj_t *p = o->parent; p; p = p->parent) {
+                if (p->style.has_bg) { bg = p->style.bg_color; break; }
+            }
+            int bright = o->data.value < 0 ? 0 : (o->data.value > 255 ? 255 : (int)o->data.value);
+            float k    = (float)bright / 255.0f;
+            float glow = (float)(bright - OE_UI_LED_BRIGHT_MIN) /
+                         (float)(OE_UI_LED_BRIGHT_MAX - OE_UI_LED_BRIGHT_MIN);
+            if (glow < 0.0f) glow = 0.0f;
+            oe_ui_color_t black = { 0, 0, 0 };
+            oe_ui_color_t core = lerp_uicol(black, o->style.accent_color, k);
+            float cx = (float)o->abs_x + (float)o->w * 0.5f;
+            float cy = (float)o->abs_y + (float)o->h * 0.5f;
+            float R  = (float)min_i(o->w, o->h) * 0.5f - 1.0f;
+            float rc = R * 0.62f;
+            if (glow > 0.0f) {
+                static const float k_ring[4] = { 1.00f, 0.90f, 0.80f, 0.71f };
+                static const float k_mix[4]  = { 0.12f, 0.25f, 0.42f, 0.62f };
+                for (int i = 0; i < 4; i++) {
+                    float r = R * k_ring[i];
+                    oe_ui_color_t c = lerp_uicol(bg, core, k_mix[i] * glow);
+                    disc_aa_clipped(s, cx, cy, r, to_rgb(c), &eff_clip);
+                }
+            }
+            disc_aa_clipped(s, cx, cy, rc, to_rgb(core), &eff_clip);
+            break;
+        }
+
+        case OE_UI_TYPE_LINE: {
+            const oe_ui_point_t *p = o->data.line_pts;
+            uint16_t n = o->data.line_count;
+            if (!p || n == 0) break;
+            float th = (float)o->data.line_width;
+            oe_rgb_t col = to_rgb(o->style.accent_color);
+            float ox = (float)o->abs_x, oy = (float)o->abs_y;
+            float hmax = (float)(o->h - 1);
+            auto py = [&](int32_t y) { return o->data.line_y_invert ? oy + hmax - (float)y : oy + (float)y; };
+            if (n == 1) {
+                oe_gfx_draw_line_aa_clipped(s, ox + (float)p[0].x, py(p[0].y), ox + (float)p[0].x,
+                                            py(p[0].y), th, col, &eff_clip);
+                break;
+            }
+            for (uint16_t i = 0; i + 1 < n; i++) {
+                oe_gfx_draw_line_aa_clipped(s, ox + (float)p[i].x, py(p[i].y), ox + (float)p[i + 1].x,
+                                            py(p[i + 1].y), th, col, &eff_clip);
+            }
+            break;
+        }
     }
 
     // Paint children clipped to scroll viewport if OE_UI_FLAG_CLIP_CHILD is set
@@ -998,6 +1077,11 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
             }
             if (budgeted && px > band_px) {
                 band_add(ctx, box); // Too big for one frame (e.g. a moved list): band it
+            } else if (budgeted && ctx->band_active) {
+                // A band cycle is running: painting these beside this frame's band would let the
+                // flush merge both into one rect taller than the band (T76). Rows the cycle has
+                // not reached join it; rows it already passed wait for the next cycle.
+                for (int i = 0; i < ctx->dirty.count; i++) band_add(ctx, ctx->dirty.rects[i]);
             } else {
                 // Paint ONLY each dirty rectangle (zero full-frame PSRAM clear!)
                 for (int i = 0; i < ctx->dirty.count; i++) {

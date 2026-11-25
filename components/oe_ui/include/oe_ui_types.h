@@ -126,7 +126,16 @@ typedef enum {
     OE_UI_TYPE_DROPDOWN,    // Selectable dropdown pill + elevated popup option list
     OE_UI_TYPE_TEXT_INPUT,  // Editable text / password input field (opens built-in QWERTY)
     OE_UI_TYPE_KEYBOARD,    // Built-in round-AMOLED QWERTY + 123 keyboard overlay
+    OE_UI_TYPE_SPINNER,     // Rotating, stretching arc segment over a track ring (lv_spinner)
+    OE_UI_TYPE_LED,         // Glowing indicator disc with 0..255 brightness (lv_led)
+    OE_UI_TYPE_LINE,        // AA polyline through caller-owned points (lv_line)
 } oe_ui_type_t;
+
+// Polyline point (lv_point_t / lv_point_precise_t share this layout in oe_lvgl_compat)
+typedef struct {
+    int32_t x;
+    int32_t y;
+} oe_ui_point_t;
 
 // Widget state flags (LVGL-style bitmask)
 enum {
@@ -391,6 +400,22 @@ typedef struct {
         struct {                       // OE_UI_TYPE_TEXT_INPUT
             char placeholder[OE_UI_TEXT_MAX];
             bool is_password;
+        };
+        struct {                       // OE_UI_TYPE_SPINNER
+            uint16_t spin_period_ms;   // One full turn of the tail
+            uint16_t spin_arc_deg;     // Segment length at its longest
+            uint8_t  spin_thickness;
+            int16_t  spin_tail_deg;    // Last painted segment (tail .. head, clockwise from 12:00)
+            int16_t  spin_head_deg;
+            int64_t  spin_t0_us;       // Phase origin (0 = start on the next tick)
+        };
+        struct {                       // OE_UI_TYPE_LINE
+            const oe_ui_point_t *line_pts; // Caller-owned; must outlive the object (as in LVGL)
+            uint16_t line_count;
+            uint8_t  line_width;
+            bool     line_round;
+            bool     line_y_invert;
+            bool     line_auto_size;   // Size follows the points (LV_SIZE_CONTENT)
         };
         struct {                       // OE_UI_TYPE_KEYBOARD (multi-language RTL)
             bool                     kb_symbols;   // false = alphabet, true = 0-9 & symbols/accents

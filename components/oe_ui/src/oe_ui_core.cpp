@@ -284,11 +284,12 @@ static bool is_obj_enabled(const oe_ui_obj_t *obj) {
 }
 
 static oe_gfx_rect_t obj_screen_rect(const oe_ui_obj_t *obj) {
+    int e = oe_ui_obj_ext(obj);
     oe_gfx_rect_t r = {
-        (int16_t)(obj->abs_x - 2),
-        (int16_t)(obj->abs_y - 2),
-        (int16_t)(obj->abs_x + obj->w + 1),
-        (int16_t)(obj->abs_y + obj->h + 1),
+        (int16_t)(obj->abs_x - 2 - e),
+        (int16_t)(obj->abs_y - 2 - e),
+        (int16_t)(obj->abs_x + obj->w + 1 + e),
+        (int16_t)(obj->abs_y + obj->h + 1 + e),
     };
     return r;
 }
@@ -444,6 +445,59 @@ void oe_ui_invalidate_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float old_v, flo
     }
 }
 
+// Bounding box of the arc band from lo to hi degrees (clockwise from 12:00) at radius r_mid,
+// grown by m on every side
+static oe_gfx_rect_t arc_range_rect(float cx, float cy, float r_mid, float lo, float hi, int m) {
+    oe_gfx_rect_t r = { INT16_MAX, INT16_MAX, INT16_MIN, INT16_MIN };
+    auto at = [&](float deg) {
+        float rad = deg * 0.0174532925f;
+        grow(&r, (int)roundf(cx + sinf(rad) * r_mid), (int)roundf(cy - cosf(rad) * r_mid));
+    };
+    at(lo);
+    at(hi);
+    for (float c = ceilf(lo / 90.0f) * 90.0f; c < hi; c += 90.0f) at(c); // Extremes in between
+    r.x0 = (int16_t)(r.x0 - m); r.y0 = (int16_t)(r.y0 - m);
+    r.x1 = (int16_t)(r.x1 + m); r.y1 = (int16_t)(r.y1 + m);
+    return r;
+}
+
+// Spinner geometry; mirrors the painter in oe_ui_render.cpp
+static float spinner_r_mid(const oe_ui_obj_t *o) {
+    int mn = o->w < o->h ? o->w : o->h;
+    return (float)mn * 0.5f - (float)o->data.spin_thickness * 0.5f - 1.0f;
+}
+
+// Spinner moved from (t0, h0) to (t1, h1): repaint only the arc spans whose colour changed
+static void spinner_invalidate_step(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int t0, int h0, int t1, int h1) {
+    oe_gfx_rect_t cur = obj_screen_rect(o);
+    bool settled = !ctx->layout_dirty && o->has_prev_bounds && obj_in_active_screen(ctx, o) &&
+                   memcmp(&o->prev_bounds, &cur, sizeof(cur)) == 0;
+    // Bring the new segment next to the old one (the tail wraps 360 -> 0 each turn)
+    while (t1 - t0 > 180) { t1 -= 360; h1 -= 360; }
+    while (t0 - t1 > 180) { t1 += 360; h1 += 360; }
+    if (!settled || (h1 - h0) > 120 || (h0 - h1) > 120) { // Not drawn yet, or a big jump
+        oe_ui_invalidate(ctx, o);
+        return;
+    }
+    o->dirty = true;
+    float cx = (float)o->abs_x + (float)o->w * 0.5f;
+    float cy = (float)o->abs_y + (float)o->h * 0.5f;
+    float rm = spinner_r_mid(o);
+    int   m  = (int)o->data.spin_thickness / 2 + 3; // Half the stroke, round cap, AA
+    oe_gfx_rect_t rs[2] = {
+        arc_range_rect(cx, cy, rm, (float)(t0 < t1 ? t0 : t1), (float)(t0 < t1 ? t1 : t0), m),
+        arc_range_rect(cx, cy, rm, (float)(h0 < h1 ? h0 : h1), (float)(h0 < h1 ? h1 : h0), m),
+    };
+    for (int i = 0; i < 2; i++) {
+        oe_gfx_rect_t r = rs[i];
+        if (r.x0 < cur.x0) r.x0 = cur.x0;
+        if (r.y0 < cur.y0) r.y0 = cur.y0;
+        if (r.x1 > cur.x1) r.x1 = cur.x1;
+        if (r.y1 > cur.y1) r.y1 = cur.y1;
+        if (r.x0 <= r.x1 && r.y0 <= r.y1) oe_dirty_mark(&ctx->dirty, r.x0, r.y0, r.x1, r.y1);
+    }
+}
+
 void oe_ui_invalidate_all(oe_ui_ctx_t *ctx) {
     if (!ctx) return;
     oe_dirty_mark_full(&ctx->dirty);
@@ -579,6 +633,7 @@ void oe_ui_set_pos(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t x, int16_t y) {
 
 void oe_ui_set_size(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t w, int16_t h) {
     if (!ctx || !obj) return;
+    if (obj->type == OE_UI_TYPE_LINE) obj->data.line_auto_size = false; // Explicit size wins
     if (obj->w == w && obj->h == h) return;
     oe_ui_invalidate(ctx, obj);
     obj->w = w;
@@ -1453,6 +1508,19 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
             } else {
                 o->data.scroll_vy = 0.0f;
             }
+        } else if (o->type == OE_UI_TYPE_SPINNER) {
+            // Runs only while visible on the active screen (hidden spinners cost 0 frames)
+            if (o->data.spin_t0_us == 0) o->data.spin_t0_us = now_us;
+            uint32_t t_ms = (uint32_t)((now_us - o->data.spin_t0_us) / 1000);
+            int16_t tail, head;
+            oe_ui_spinner_angles(o->data.spin_period_ms, o->data.spin_arc_deg, t_ms, &tail, &head);
+            if (tail != o->data.spin_tail_deg || head != o->data.spin_head_deg) {
+                int t0 = o->data.spin_tail_deg, h0 = o->data.spin_head_deg;
+                o->data.spin_tail_deg = tail;
+                o->data.spin_head_deg = head;
+                spinner_invalidate_step(ctx, o, t0, h0, tail, head);
+            }
+            any_active = true;
         } else if (o->type == OE_UI_TYPE_TOAST && o->data.expire_us > 0) {
             if (now_us >= o->data.expire_us) {
                 o->data.expire_us = 0;

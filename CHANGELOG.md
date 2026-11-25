@@ -5,6 +5,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+* **LVGL Pro parity Phase 2, M1 (small widgets)**; plan in `docs/LVGL_PRO_PHASE2.md`:
+  * `oe_ui` spinner (`oe_ui_spinner_create`, `oe_ui_spinner_set_anim_params`): a stretching arc segment that animates only while visible on the active screen and repaints only the arc spans its ends swept each frame.
+  * `oe_ui` LED (`oe_ui_led_create`, `oe_ui_led_set_brightness`) with a glow blended into the parent background, and line (`oe_ui_line_create`, `set_points`, `set_width`, `set_y_invert`), an AA polyline through caller-owned points that sizes itself to them.
+  * `oe_lvgl_compat`: `lv_spinner_create` (LVGL 9 one-argument and LVGL 8 three-argument forms), `lv_spinner_set_anim_params`, `lv_led_*`, `lv_line_*`, `lv_point_t` / `lv_point_precise_t`, `lv_obj_set_style_arc_width/color/rounded`, `lv_obj_set_style_line_width/color/rounded`, `lv_obj_has_flag`.
+  * `oe-ui-kit` card 9 (SPINNER + LED + LINE): LOAD shows a spinner for 2 s, then steps the LEDs and returns to 0-frame idle; serial `v`.
+  * Host tests `T73`–`T76`.
+
+### Fixed
+* Small updates during a banded repaint (a spinner while the kit scrolls) were painted beside the band, and the flush merged both into one rect taller than a band: 5 frames of up to 17.5 ms on the board. They now join the band cycle (`T76`).
+
 ---
 
 ## [0.3.1] — Faster Partial Updates & Three-Way Benchmark (2026-11-25)

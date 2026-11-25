@@ -564,3 +564,118 @@ void oe_ui_keyboard_close(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb) {
     oe_ui_set_visible(ctx, kb, false);
     oe_ui_invalidate_all(ctx);
 }
+
+// ---------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M1: spinner, LED, line
+// ---------------------------------------------------------------------------
+oe_ui_obj_t *oe_ui_spinner_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size) {
+    oe_ui_obj_t *sp = oe_ui_obj_alloc(ctx, OE_UI_TYPE_SPINNER, parent);
+    if (!sp) return NULL;
+    sp->w                   = size;
+    sp->h                   = size;
+    sp->style.accent_color  = ctx->theme.primary;
+    sp->style.track_color   = ctx->theme.track;
+    sp->data.spin_period_ms = 1000; // LVGL 9 defaults
+    sp->data.spin_arc_deg   = 200;
+    sp->data.spin_thickness = (uint8_t)(size >= 60 ? 8 : (size >= 30 ? 5 : 3));
+    oe_ui_spinner_angles(sp->data.spin_period_ms, sp->data.spin_arc_deg, 0,
+                         &sp->data.spin_tail_deg, &sp->data.spin_head_deg);
+    return sp;
+}
+
+void oe_ui_spinner_set_anim_params(oe_ui_ctx_t *ctx, oe_ui_obj_t *sp, uint32_t period_ms, uint32_t arc_deg) {
+    if (!ctx || !sp || sp->type != OE_UI_TYPE_SPINNER) return;
+    if (period_ms < 100) period_ms = 100;
+    if (period_ms > 60000) period_ms = 60000;
+    if (arc_deg < 10) arc_deg = 10;
+    if (arc_deg > 350) arc_deg = 350;
+    sp->data.spin_period_ms = (uint16_t)period_ms;
+    sp->data.spin_arc_deg   = (uint16_t)arc_deg;
+    sp->data.spin_t0_us     = 0; // Restart the phase on the next tick
+    oe_ui_spinner_angles(period_ms, arc_deg, 0, &sp->data.spin_tail_deg, &sp->data.spin_head_deg);
+    oe_ui_invalidate(ctx, sp);
+}
+
+void oe_ui_spinner_angles(uint32_t period_ms, uint32_t arc_deg, uint32_t t_ms, int16_t *tail, int16_t *head) {
+    if (period_ms == 0) period_ms = 1000;
+    uint32_t ph = t_ms % period_ms;
+    // Q15 phase without a per-pixel divide (once per frame per spinner)
+    int32_t p = (int32_t)(((uint64_t)ph << 15) / period_ms);
+    // Tail eases in and out over one turn; the segment grows to arc_deg mid-turn and shrinks back,
+    // so the head leads early and the tail catches up late.
+    int32_t tail_q = oe_ui_anim_path_ease_in_out(p);
+    int32_t min_len = (int32_t)arc_deg / 6;
+    if (min_len < 8) min_len = 8;
+    int32_t tri = (p < 16384) ? (p * 2) : ((32768 - p) * 2); // 0 -> 1 -> 0 (Q15)
+    int32_t bump = oe_ui_anim_path_ease_in_out(tri);
+    int32_t t_deg = (int32_t)((360 * (int64_t)tail_q) >> 15);
+    int32_t len = min_len + (int32_t)(((int64_t)((int32_t)arc_deg - min_len) * bump) >> 15);
+    if (t_deg >= 360) t_deg -= 360;
+    if (tail) *tail = (int16_t)t_deg;
+    if (head) *head = (int16_t)(t_deg + len);
+}
+
+oe_ui_obj_t *oe_ui_led_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size) {
+    oe_ui_obj_t *l = oe_ui_obj_alloc(ctx, OE_UI_TYPE_LED, parent);
+    if (!l) return NULL;
+    l->w                  = size;
+    l->h                  = size;
+    l->style.accent_color = ctx->theme.primary;
+    l->data.value         = OE_UI_LED_BRIGHT_MAX;
+    return l;
+}
+
+void oe_ui_led_set_brightness(oe_ui_ctx_t *ctx, oe_ui_obj_t *led, uint8_t bright) {
+    if (!ctx || !led || led->type != OE_UI_TYPE_LED || led->data.value == (int32_t)bright) return;
+    led->data.value = bright;
+    oe_ui_invalidate(ctx, led);
+}
+
+uint8_t oe_ui_led_get_brightness(const oe_ui_obj_t *led) {
+    return (led && led->type == OE_UI_TYPE_LED) ? (uint8_t)led->data.value : 0;
+}
+
+oe_ui_obj_t *oe_ui_line_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent) {
+    oe_ui_obj_t *l = oe_ui_obj_alloc(ctx, OE_UI_TYPE_LINE, parent);
+    if (!l) return NULL;
+    l->style.accent_color = ctx->theme.text_primary;
+    l->data.line_width     = 2;
+    l->data.line_round     = true;
+    l->data.line_auto_size = true;
+    return l;
+}
+
+static void line_fit(oe_ui_obj_t *l) {
+    if (!l->data.line_auto_size) return;
+    int32_t mx = 0, my = 0;
+    for (uint16_t i = 0; i < l->data.line_count; i++) {
+        if (l->data.line_pts[i].x > mx) mx = l->data.line_pts[i].x;
+        if (l->data.line_pts[i].y > my) my = l->data.line_pts[i].y;
+    }
+    l->w = (int16_t)(mx + 1 > INT16_MAX ? INT16_MAX : mx + 1);
+    l->h = (int16_t)(my + 1 > INT16_MAX ? INT16_MAX : my + 1);
+}
+
+void oe_ui_line_set_points(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, const oe_ui_point_t *pts, uint16_t count) {
+    if (!ctx || !line || line->type != OE_UI_TYPE_LINE) return;
+    oe_ui_invalidate(ctx, line); // Old extent
+    line->data.line_pts   = pts;
+    line->data.line_count = pts ? count : 0;
+    line_fit(line);
+    ctx->layout_dirty = true;
+    oe_ui_invalidate(ctx, line);
+}
+
+void oe_ui_line_set_width(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, uint8_t width, bool round_caps) {
+    if (!ctx || !line || line->type != OE_UI_TYPE_LINE) return;
+    oe_ui_invalidate(ctx, line);
+    line->data.line_width = width ? width : 1;
+    line->data.line_round = round_caps;
+    oe_ui_invalidate(ctx, line);
+}
+
+void oe_ui_line_set_y_invert(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, bool invert) {
+    if (!ctx || !line || line->type != OE_UI_TYPE_LINE || line->data.line_y_invert == invert) return;
+    line->data.line_y_invert = invert;
+    oe_ui_invalidate(ctx, line);
+}
