@@ -131,6 +131,10 @@ typedef enum {
     OE_UI_TYPE_LINE,        // AA polyline through caller-owned points (lv_line)
 } oe_ui_type_t;
 
+// Arc / spinner caps: set a bit for flat (butt) ends on that part (lv_obj_set_style_arc_rounded false)
+#define OE_UI_ARC_FLAT_MAIN 0x01u // Background track
+#define OE_UI_ARC_FLAT_IND  0x02u // Value / moving segment
+
 // Polyline point (lv_point_t / lv_point_precise_t share this layout in oe_lvgl_compat)
 typedef struct {
     int32_t x;
@@ -377,6 +381,7 @@ typedef struct {
             int16_t arc_start_deg;
             int16_t arc_end_deg;
             uint8_t arc_thickness;
+            uint8_t arc_flat;          // OE_UI_ARC_FLAT_* (0 = both parts round-capped, LVGL default)
         };
         struct {                       // OE_UI_TYPE_SCROLL
             float   scroll_y;
@@ -405,6 +410,7 @@ typedef struct {
             uint16_t spin_period_ms;   // One full turn of the tail
             uint16_t spin_arc_deg;     // Segment length at its longest
             uint8_t  spin_thickness;
+            uint8_t  spin_flat;        // OE_UI_ARC_FLAT_* (same bits as arc_flat)
             int16_t  spin_tail_deg;    // Last painted segment (tail .. head, clockwise from 12:00)
             int16_t  spin_head_deg;
             int64_t  spin_t0_us;       // Phase origin (0 = start on the next tick)

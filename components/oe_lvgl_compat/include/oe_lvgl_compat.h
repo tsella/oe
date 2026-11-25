@@ -797,7 +797,7 @@ static inline void lv_obj_set_style_line_color(lv_obj_t *o, lv_color_t c, lv_sty
 }
 
 // Arc styles for lv_arc and lv_spinner: LV_PART_MAIN is the track, LV_PART_INDICATOR the
-// value / moving segment. Arcs are always drawn with round caps (arc_rounded is accepted).
+// value / moving segment.
 static inline void lv_obj_set_style_arc_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
     (void)sel;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
@@ -816,7 +816,14 @@ static inline void lv_obj_set_style_arc_color(lv_obj_t *o, lv_color_t c, lv_styl
     oe_ui_invalidate(ctx, o);
 }
 static inline void lv_obj_set_style_arc_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) {
-    (void)o; (void)en; (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o) return;
+    uint8_t bit = ((sel & 0xFF0000) == LV_PART_INDICATOR) ? OE_UI_ARC_FLAT_IND : OE_UI_ARC_FLAT_MAIN;
+    uint8_t *f  = (o->type == OE_UI_TYPE_ARC) ? &o->data.arc_flat
+                : (o->type == OE_UI_TYPE_SPINNER) ? &o->data.spin_flat : NULL;
+    if (!f) return;
+    *f = en ? (uint8_t)(*f & ~bit) : (uint8_t)(*f | bit);
+    oe_ui_invalidate(ctx, o);
 }
 
 // Bonus OE-native superpower accessible right from ported LVGL apps:

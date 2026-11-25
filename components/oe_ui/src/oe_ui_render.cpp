@@ -733,10 +733,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             float cur_deg = s_deg + (e_deg - s_deg) * frac;
 
             oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, (float)o->data.arc_thickness,
-                                       s_deg, e_deg, to_rgb(o->style.track_color), true, &eff_clip);
+                                       s_deg, e_deg, to_rgb(o->style.track_color),
+                                       !(o->data.arc_flat & OE_UI_ARC_FLAT_MAIN), &eff_clip);
             if (cur_deg - s_deg > 1.0f) {
                 oe_gfx_draw_arc_aa_clipped(s, cx, cy, r_mid, (float)o->data.arc_thickness,
-                                           s_deg, cur_deg, to_rgb(o->style.accent_color), true, &eff_clip);
+                                           s_deg, cur_deg, to_rgb(o->style.accent_color),
+                                           !(o->data.arc_flat & OE_UI_ARC_FLAT_IND), &eff_clip);
             }
             // Apply Bayer halftone over arc pixels BEFORE drawing crisp white tip + center number
             if (dither != OE_UI_DITHER_NONE) {
@@ -870,36 +872,52 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             ring_aa_clipped(s, cx, cy, rm, th, to_rgb(o->style.track_color), &eff_clip);
             oe_gfx_draw_arc_aa_clipped(s, cx, cy, rm, th, (float)o->data.spin_tail_deg,
                                        (float)o->data.spin_head_deg, to_rgb(o->style.accent_color),
-                                       true, &eff_clip);
+                                       !(o->data.spin_flat & OE_UI_ARC_FLAT_IND), &eff_clip);
             break;
         }
 
         case OE_UI_TYPE_LED: {
-            // Lit core plus a soft glow that fades into the nearest ancestor background, so the
-            // glow needs no read-modify-write of the framebuffer
-            oe_ui_color_t bg = ctx->theme.bg_canvas;
-            for (const oe_ui_obj_t *p = o->parent; p; p = p->parent) {
-                if (p->style.has_bg) { bg = p->style.bg_color; break; }
-            }
+            // Lit core plus a soft glow alpha-blended over whatever is underneath (solid, gradient
+            // or image). The read-modify-write covers only the LED's own small box.
             int bright = o->data.value < 0 ? 0 : (o->data.value > 255 ? 255 : (int)o->data.value);
-            float k    = (float)bright / 255.0f;
             float glow = (float)(bright - OE_UI_LED_BRIGHT_MIN) /
                          (float)(OE_UI_LED_BRIGHT_MAX - OE_UI_LED_BRIGHT_MIN);
             if (glow < 0.0f) glow = 0.0f;
             oe_ui_color_t black = { 0, 0, 0 };
-            oe_ui_color_t core = lerp_uicol(black, o->style.accent_color, k);
+            oe_ui_color_t core = lerp_uicol(black, o->style.accent_color, (float)bright / 255.0f);
             float cx = (float)o->abs_x + (float)o->w * 0.5f;
             float cy = (float)o->abs_y + (float)o->h * 0.5f;
             float R  = (float)min_i(o->w, o->h) * 0.5f - 1.0f;
             float rc = R * 0.62f;
-            if (glow > 0.0f) {
-                static const float k_ring[4] = { 1.00f, 0.90f, 0.80f, 0.71f };
-                static const float k_mix[4]  = { 0.12f, 0.25f, 0.42f, 0.62f };
-                for (int i = 0; i < 4; i++) {
-                    float r = R * k_ring[i];
-                    oe_ui_color_t c = lerp_uicol(bg, core, k_mix[i] * glow);
-                    disc_aa_clipped(s, cx, cy, r, to_rgb(c), &eff_clip);
+            if (glow > 0.0f && R > rc + 1.0f) {
+                // Alpha falls off with r^2 between the core and the edge (no sqrtf per pixel)
+                const float rc2 = rc * rc, R2 = R * R, inv = 1.0f / (R2 - rc2);
+                const float a0  = 170.0f * glow;
+                int x0 = max_i(eff_clip.x0, (int)floorf(cx - R)), x1 = min_i(eff_clip.x1, (int)ceilf(cx + R));
+                int y0 = max_i(eff_clip.y0, (int)floorf(cy - R)), y1 = min_i(eff_clip.y1, (int)ceilf(cy + R));
+                y0 = max_i(y0, 0); y1 = min_i(y1, s->height - 1);
+                x0 = max_i(x0, 0); x1 = min_i(x1, OE_DISP_W - 1);
+                for (int y = y0; y <= y1; y++) {
+                    float dy = (float)y + 0.5f - cy, dy2 = dy * dy;
+                    uint16_t *row = &s->px[y * OE_DISP_W];
+                    for (int x = x0; x <= x1; x++) {
+                        float dx = (float)x + 0.5f - cx;
+                        float r2 = dx * dx + dy2;
+                        if (r2 >= R2 || r2 <= rc2) continue;
+                        float f = 1.0f - (r2 - rc2) * inv;
+                        int a = (int)(a0 * f * f);
+                        if (a <= 0) continue;
+                        uint16_t d = (uint16_t)((row[x] >> 8) | (row[x] << 8)); // BE -> native 565
+                        int dr = (d >> 11) & 31, dg = (d >> 5) & 63, db = d & 31;
+                        int sr = core.r >> 3, sg = core.g >> 2, sb = core.b >> 3;
+                        dr += ((sr - dr) * a) >> 8;
+                        dg += ((sg - dg) * a) >> 8;
+                        db += ((sb - db) * a) >> 8;
+                        uint16_t v = (uint16_t)((dr << 11) | (dg << 5) | db);
+                        row[x] = (uint16_t)((v >> 8) | (v << 8));
+                    }
                 }
+                oe_gfx_mark_dirty(s, x0, y0, x1, y1);
             }
             disc_aa_clipped(s, cx, cy, rc, to_rgb(core), &eff_clip);
             break;
@@ -919,9 +937,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                                             py(p[0].y), th, col, &eff_clip);
                 break;
             }
+            // Joints are always round (a continuous stroke); line_rounded only shapes the two ends
+            const bool rnd = o->data.line_round;
             for (uint16_t i = 0; i + 1 < n; i++) {
-                oe_gfx_draw_line_aa_clipped(s, ox + (float)p[i].x, py(p[i].y), ox + (float)p[i + 1].x,
-                                            py(p[i + 1].y), th, col, &eff_clip);
+                oe_gfx_draw_line_aa_caps(s, ox + (float)p[i].x, py(p[i].y), ox + (float)p[i + 1].x,
+                                         py(p[i + 1].y), th, col, rnd || i > 0, rnd || i + 2 < n,
+                                         &eff_clip);
             }
             break;
         }

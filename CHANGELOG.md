@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * Host tests `T73`–`T76`.
 
 ### Fixed
+* **M1 widgets now match LVGL** (`T77`): `lv_obj_set_style_line_rounded(false)` gives flat line ends (new `oe_gfx_draw_line_aa_caps`), `lv_obj_set_style_arc_rounded` is honoured per part on arcs and spinners (it was ignored), the LED glow blends over gradient and image backgrounds instead of assuming a solid parent colour, and a spinner scrolled out of its viewport no longer keeps the frame loop awake.
 * Small updates during a banded repaint (a spinner while the kit scrolls) were painted beside the band, and the flush merged both into one rect taller than a band: 5 frames of up to 17.5 ms on the board. They now join the band cycle (`T76`).
 
 ---

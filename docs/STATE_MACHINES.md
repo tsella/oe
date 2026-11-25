@@ -321,6 +321,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T74` | `lvgl` render | LED: exact colour at the centre, glow between core and edge blended into the parent background, none at `LV_LED_BRIGHT_MIN`; `on`/`off`/`toggle` follow LVGL; a brightness change dirties only the LED |
 | `T75` | `lvgl` render | Line: LVGL 8 `lv_point_t` and 9 `lv_point_precise_t` arrays; content-sized box; thick strokes drawn past the box and erased when the line moves; `y_invert` |
 | `T76` | `oe_ui` render | Small updates (a spinner) during a banded repaint join the band cycle: no frame exceeds one band's pixels, and the result settles pixel-identical to a one-shot render (`INV-U9`) |
+| `T77` | `lvgl` render | M1 LVGL fidelity: `line_rounded = false` ends flat at the end points; `arc_rounded` per part (track, indicator) on the arc start; LED glow blends a gradient backdrop toward the LED colour; a spinner scrolled out of its scroll viewport costs 0 frames |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -342,7 +343,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T76) ===
+=== ws-optimi Host Render Suite (T48..T77) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -355,7 +356,8 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T72 (value-only slider / arc / bar redraws)
 [PASS] T73..T75 (Phase 2 M1 spinner, LED, line)
 [PASS] T76 (small updates during a banded repaint)
-=== Summary: 29 PASSED, 0 FAILED ===
+[PASS] T77 (M1 LVGL fidelity: caps, glow, off-view spinner)
+=== Summary: 30 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

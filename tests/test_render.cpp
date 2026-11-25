@@ -2003,6 +2003,114 @@ static bool test_T76_small_updates_during_bands() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T77: LVGL fidelity of the M1 widgets. line_rounded=false ends the stroke flat at the end
+// points (joints stay round); arc_rounded=false gives the arc flat ends per part; the LED glow
+// blends over a gradient backdrop; a spinner scrolled out of its viewport costs 0 frames.
+// ---------------------------------------------------------------------------
+static bool test_T77_lvgl_fidelity_m1() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface s;
+    const uint16_t green = oe_rgb565_be(0, 0xFF, 0);
+
+    // 1. Line caps: horizontal 10 px stroke from x=100 to x=200 at y=50
+    static const lv_point_precise_t pts[] = { { 0, 5 }, { 100, 5 } };
+    lv_obj_t *ln = lv_line_create(scr);
+    lv_line_set_points(ln, pts, 2);
+    lv_obj_set_style_line_width(ln, 10, 0);
+    lv_obj_set_style_line_color(ln, lv_color_hex(0x00FF00), 0);
+    lv_obj_set_pos(ln, 100, 45);
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 97, 50) == green, "round cap reaches past the start point");
+    lv_obj_set_style_line_rounded(ln, false, 0);
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 97, 50) != green && px_at(&s.s, 203, 50) != green, "flat ends stop at the points");
+    ASSERT_TRUE(px_at(&s.s, 101, 50) == green && px_at(&s.s, 199, 50) == green, "stroke still reaches them");
+
+    // 2. Arc caps (the knob covers the value end, so check the start, where both parts begin)
+    lv_obj_t *arc = lv_arc_create(scr);
+    lv_obj_set_size(arc, 160, 160);
+    lv_obj_set_pos(arc, 150, 150);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(0x00FF00), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(0x0000FF), LV_PART_MAIN);
+    lv_arc_set_value(arc, 50);
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &s.s);
+    const uint16_t bg_be = px_at(&s.s, 5, 230);
+    auto before_start = [&]() { // Non-background pixels just before the start, against the sweep
+        float cx = arc->abs_x + arc->w * 0.5f, cy = arc->abs_y + arc->h * 0.5f;
+        float rm = (float)(arc->w / 2) - arc->data.arc_thickness * 0.6f - 4.0f;
+        float th = arc->data.arc_start_deg * 0.0174532925f;
+        int n = 0;
+        for (int k = 2; k <= 4; k++) {
+            int x = (int)lroundf(cx + sinf(th) * rm - cosf(th) * k);
+            int y = (int)lroundf(cy - cosf(th) * rm - sinf(th) * k);
+            n += px_at(&s.s, x, y) != bg_be;
+        }
+        return n;
+    };
+    int round_hits = before_start();
+    lv_obj_set_style_arc_rounded(arc, false, LV_PART_MAIN);
+    oe_ui_render(&ui, &s.s);
+    int main_flat = before_start(); // The indicator's round cap still shows
+    lv_obj_set_style_arc_rounded(arc, false, LV_PART_INDICATOR);
+    oe_ui_render(&ui, &s.s);
+    int both_flat = before_start();
+    ASSERT_TRUE(round_hits == 3 && main_flat == 3 && both_flat == 0, "flat arc ends stop at the start angle, per part");
+    lv_obj_add_flag(arc, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ln, LV_OBJ_FLAG_HIDDEN);
+
+    // 3. LED glow over a gradient card: blended between the backdrop and the core colour
+    static oe_ui_grad_t g = {};
+    g.stops_count = 2;
+    g.stops[0] = { { 0x20, 0x40, 0xFF }, 255, 0 };
+    g.stops[1] = { { 0xFF, 0xFF, 0x20 }, 255, 255 };
+    g.dir = OE_UI_GRAD_DIR_HOR;
+    auto *card = oe_ui_card_create(&ui, scr, 200, 100);
+    oe_ui_set_pos(&ui, card, 130, 300);
+    oe_ui_set_bg_grad(&ui, card, &g);
+    lv_obj_t *led = lv_led_create(card);
+    lv_obj_set_size(led, 40, 40);
+    lv_obj_set_pos(led, 60, 20);
+    lv_led_set_color(led, lv_color_hex(0xFF0000));
+    oe_ui_update_layout(&ui);
+    const int gx = led->abs_x + 20, gy = led->abs_y + 3; // Glow ring, above the core
+    lv_obj_add_flag(led, LV_OBJ_FLAG_HIDDEN);
+    oe_ui_render(&ui, &s.s);
+    uint16_t under = px_at(&s.s, gx, gy);
+    lv_obj_remove_flag(led, LV_OBJ_FLAG_HIDDEN);
+    oe_ui_render(&ui, &s.s);
+    uint16_t lit = px_at(&s.s, gx, gy);
+    auto red5 = [](uint16_t be) { uint16_t v = (uint16_t)((be >> 8) | (be << 8)); return (v >> 11) & 31; };
+    auto blu5 = [](uint16_t be) { uint16_t v = (uint16_t)((be >> 8) | (be << 8)); return v & 31; };
+    ASSERT_TRUE(red5(lit) > red5(under) && blu5(lit) < blu5(under) && blu5(lit) > 0,
+                "glow blends the gradient underneath toward red");
+
+    // 4. Spinner inside a scroll viewport: animates in view, 0 frames once scrolled out
+    auto *sc = oe_ui_scroll_create(&ui, scr, 200, 120);
+    oe_ui_set_pos(&ui, sc, 133, 20);
+    auto *body = oe_ui_card_create(&ui, sc, 180, 600);
+    auto *sp = oe_ui_spinner_create(&ui, body, 48);
+    (void)sp;
+    lv_obj_add_flag(card, LV_OBJ_FLAG_HIDDEN);
+    oe_touch_sample_t none = {};
+    int64_t t = 5000000;
+    for (int f = 0; f < 4; f++, t += 16000) oe_ui_step_and_render(&ui, &s.s, &none, t, 0.016f);
+    ASSERT_TRUE(oe_ui_step_and_render(&ui, &s.s, &none, t, 0.016f), "spinner in view animates");
+    sc->data.scroll_y = 400.0f;
+    ui.layout_dirty = true;
+    oe_ui_invalidate(&ui, sc);
+    for (int f = 0; f < 12; f++, t += 16000) oe_ui_step_and_render(&ui, &s.s, &none, t, 0.016f);
+    ASSERT_TRUE(!oe_ui_step_and_render(&ui, &s.s, &none, t + 16000, 0.016f), "scrolled out: 0 frames");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -2034,6 +2142,7 @@ int main() {
     RUN_TEST("T74 lvgl      LED: colour, glow, on/off/toggle, LED-only dirty", test_T74_led);
     RUN_TEST("T75 lvgl      line: v8/v9 points, content size, thick-stroke trail, y_invert", test_T75_line);
     RUN_TEST("T76 oe_ui     small updates during a banded repaint stay within one band", test_T76_small_updates_during_bands);
+    RUN_TEST("T77 lvgl      M1 fidelity: flat line/arc ends, LED glow over gradient, off-view spinner idle", test_T77_lvgl_fidelity_m1);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

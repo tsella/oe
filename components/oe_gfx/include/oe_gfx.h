@@ -91,6 +91,10 @@ void oe_gfx_draw_line_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, floa
                          float thickness, oe_rgb_t col);
 void oe_gfx_draw_line_aa_clipped(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                                  float thickness, oe_rgb_t col, const oe_gfx_rect_t *clip);
+// Same with a choice of round or flat (butt) cap at each end; flat ends stop exactly at the point
+void oe_gfx_draw_line_aa_caps(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
+                              float thickness, oe_rgb_t col, bool round_start, bool round_end,
+                              const oe_gfx_rect_t *clip);
 void oe_gfx_fill_triangle_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                              float x2, float y2, oe_rgb_t col);
 

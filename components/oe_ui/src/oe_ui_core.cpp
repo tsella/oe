@@ -1432,6 +1432,24 @@ static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
     return true;
 }
 
+// True if any of obj's box lies inside the display and inside every CLIP_CHILD ancestor
+// (assumes layout is current; abs coordinates come from the last layout pass)
+static bool obj_shows_pixels(const oe_ui_ctx_t *ctx, const oe_ui_obj_t *o) {
+    int x0 = o->abs_x, y0 = o->abs_y, x1 = o->abs_x + o->w - 1, y1 = o->abs_y + o->h - 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > ctx->dirty.width - 1)  x1 = ctx->dirty.width - 1;
+    if (y1 > ctx->dirty.height - 1) y1 = ctx->dirty.height - 1;
+    for (const oe_ui_obj_t *p = o->parent; p && x0 <= x1 && y0 <= y1; p = p->parent) {
+        if (!(p->flags & OE_UI_FLAG_CLIP_CHILD)) continue;
+        if (p->abs_x > x0) x0 = p->abs_x;
+        if (p->abs_y > y0) y0 = p->abs_y;
+        if (p->abs_x + p->w - 1 < x1) x1 = p->abs_x + p->w - 1;
+        if (p->abs_y + p->h - 1 < y1) y1 = p->abs_y + p->h - 1;
+    }
+    return x0 <= x1 && y0 <= y1;
+}
+
 bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
     if (!ctx) return false;
     ctx->now_us = now_us;
@@ -1509,7 +1527,9 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
                 o->data.scroll_vy = 0.0f;
             }
         } else if (o->type == OE_UI_TYPE_SPINNER) {
-            // Runs only while visible on the active screen (hidden spinners cost 0 frames)
+            // Runs only while some of it is on screen: hidden, off the active screen, or scrolled
+            // out of every clipping ancestor (a scroll viewport) costs 0 frames
+            if (!obj_shows_pixels(ctx, o)) continue;
             if (o->data.spin_t0_us == 0) o->data.spin_t0_us = now_us;
             uint32_t t_ms = (uint32_t)((now_us - o->data.spin_t0_us) / 1000);
             int16_t tail, head;

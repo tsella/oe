@@ -534,6 +534,12 @@ void oe_gfx_draw_line_aa(oe_gfx_surface_t *s, float x0, float y0, float x1, floa
 
 void oe_gfx_draw_line_aa_clipped(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
                                  float thickness, oe_rgb_t col, const oe_gfx_rect_t *clip) {
+    oe_gfx_draw_line_aa_caps(s, x0, y0, x1, y1, thickness, col, true, true, clip);
+}
+
+void oe_gfx_draw_line_aa_caps(oe_gfx_surface_t *s, float x0, float y0, float x1, float y1,
+                              float thickness, oe_rgb_t col, bool round_start, bool round_end,
+                              const oe_gfx_rect_t *clip) {
     if (!s || !s->px) return;
     float half_t = thickness * 0.5f;
     float pad    = half_t + 1.5f;
@@ -550,6 +556,9 @@ void oe_gfx_draw_line_aa_clipped(oe_gfx_surface_t *s, float x0, float y0, float 
     float bax = x1 - x0, bay = y1 - y0;
     float denom = bax * bax + bay * bay;
     float inv_denom = (denom > 1e-6f) ? (1.0f / denom) : 0.0f;
+    const bool butt  = (!round_start || !round_end) && denom > 1e-6f;
+    const float len  = butt ? sqrtf(denom) : 0.0f;
+    const float inv_len = butt ? 1.0f / len : 0.0f;
 
     // Code Review P2-6: scanline-bounded capsule walk. Any pixel within `pad` of the segment is
     // within `pad` of its infinite line, whose horizontal offset on row y is <= pad*len/|bay|.
@@ -568,10 +577,19 @@ void oe_gfx_draw_line_aa_clipped(oe_gfx_surface_t *s, float x0, float y0, float 
         }
         for (int x = rx0; x <= rx1; x++) {
             float pax = (float)x - x0;
-            float h = clamp_f((pax * bax + pay * bay) * inv_denom, 0.0f, 1.0f);
-            float dx = pax - bax * h;
-            float dy = pay - bay * h;
-            float d = sqrtf(dx * dx + dy * dy) - half_t;
+            float tp = (pax * bax + pay * bay) * inv_denom; // Projection along the segment, 0..1 inside
+            float d;
+            if (butt && ((tp < 0.0f && !round_start) || (tp > 1.0f && !round_end))) {
+                // Flat (butt) end: the stroke stops exactly at the end point
+                float perp = fabsf(pax * bay - pay * bax) * inv_len - half_t;
+                float past = (tp < 0.0f ? -tp : tp - 1.0f) * len;
+                d = perp > past ? perp : past;
+            } else {
+                float h = clamp_f(tp, 0.0f, 1.0f);
+                float dx = pax - bax * h;
+                float dy = pay - bay * h;
+                d = sqrtf(dx * dx + dy * dy) - half_t;
+            }
             float cov = clamp_f(0.5f - d, 0.0f, 1.0f);
             if (cov > 0.0f) {
                 blend_px(s->px, x, y, col, (uint8_t)(cov * 255.0f));
