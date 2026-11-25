@@ -42,13 +42,14 @@ void oe_i2c_unlock(void);
 void oe_pmic_read_status(oe_pmic_status_t *out);
 void oe_rtc_save_utc(time_t now_utc);
 
-// Physical button edge detectors. Each press is reported once: either seen by level polling or
-// latched by the wake ISR (so taps shorter than the idle poll interval are never lost).
+// Physical button edge detectors. Each press is reported exactly once (never on release). With
+// the wake ISR enabled the ISR's debounced press/release FSM is the only source, so taps shorter
+// than the idle poll interval are never lost; otherwise the pin level is polled.
 bool oe_btn_boot_edge(void);
 bool oe_btn_pwr_edge(void);
 
-// Code Review P2-5: attach edge ISRs to BOOT (GPIO 0) and, on -1.75C, PWR (GPIO 3). Each
-// accepted press (30 ms debounce) latches the edge and then calls `on_press(ctx)` FROM ISR
+// Code Review P2-5: attach both-edge ISRs to BOOT (GPIO 0) and, on -1.75C, PWR (GPIO 3). Each
+// accepted press (first edge after 30 ms of quiet while released) latches the edge and then calls `on_press(ctx)` FROM ISR
 // CONTEXT (place it in IRAM; e.g. vTaskNotifyGiveFromISR to wake an idle render loop in
 // microseconds instead of on its next 100 ms poll). `on_press` may be NULL (latch only).
 // (-1.75 bare board: PWR sits behind TCA9554 EXIO4 and is still polled.)
