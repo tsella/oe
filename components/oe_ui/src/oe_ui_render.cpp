@@ -911,6 +911,43 @@ static void paint_region(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rec
     oe_gfx_mark_dirty(s, r->x0, r->y0, r->x1, r->y1);
 }
 
+static void rect_union(oe_gfx_rect_t *a, const oe_gfx_rect_t &b) {
+    if (b.x0 < a->x0) a->x0 = b.x0;
+    if (b.y0 < a->y0) a->y0 = b.y0;
+    if (b.x1 > a->x1) a->x1 = b.x1;
+    if (b.y1 > a->y1) a->y1 = b.y1;
+}
+
+static void band_start(oe_ui_ctx_t *ctx, const oe_gfx_rect_t &r) {
+    ctx->band_active = true;
+    ctx->band_next_y = (int16_t)(r.y0 & ~1); // CO5300 2-px row alignment
+    ctx->band_y_end  = r.y1;
+    ctx->band_x0     = r.x0;
+    ctx->band_x1     = r.x1;
+}
+
+// Queue `r` for banded painting. Rows the current cycle has not reached yet join it; rows it
+// has already painted wait for the next cycle, so continuous invalidation never restarts the
+// bands from the top (which would starve the bottom rows).
+static void band_add(oe_ui_ctx_t *ctx, oe_gfx_rect_t r) {
+    if (!ctx->band_active) {
+        band_start(ctx, r);
+        return;
+    }
+    if (r.y1 >= ctx->band_next_y) {
+        if (r.x0 < ctx->band_x0) ctx->band_x0 = r.x0;
+        if (r.x1 > ctx->band_x1) ctx->band_x1 = r.x1;
+        if (r.y1 > ctx->band_y_end) ctx->band_y_end = r.y1;
+    }
+    if (r.y0 < ctx->band_next_y) {
+        oe_gfx_rect_t above = r;
+        if (above.y1 >= ctx->band_next_y) above.y1 = (int16_t)(ctx->band_next_y - 1);
+        if (ctx->band_pend_valid) rect_union(&ctx->band_pend, above);
+        else                      ctx->band_pend = above;
+        ctx->band_pend_valid = true;
+    }
+}
+
 static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
     if (!ctx || !s || !s->px || !ctx->active_screen) return false;
     oe_ui_update_layout(ctx);
@@ -929,6 +966,13 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
     oe_rgb_t bg = to_rgb(ctx->active_screen->style.bg_color);
     uint16_t bg_be = oe_rgb_to_be(bg);
 
+    int bands = OE_UI_FULL_REPAINT_BANDS;
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+    if (budgeted) bands += oe_ui_grad_extra_bands(ctx->active_screen->style.grad); // M5
+#endif
+    const int band_rows = (((s->height + bands - 1) / bands) + 1) & ~1;
+    const long band_px  = (long)OE_DISP_W * band_rows; // Per-frame paint budget
+
     if (st == OE_DIRTY_FULL && !budgeted) {
         oe_gfx_rect_t full = { 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(s->height - 1) };
         if (kb_open) {
@@ -939,33 +983,47 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
             if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, &full);
         }
         oe_gfx_mark_full(s);
-        ctx->band_active = false;   // A complete repaint supersedes any banded one in progress
+        ctx->band_active     = false; // A complete repaint supersedes any banded one in progress
+        ctx->band_pend_valid = false;
     } else {
         if (st == OE_DIRTY_FULL) {
-            // Budgeted: (re)start a banded full repaint from the top
-            ctx->band_active = true;
-            ctx->band_next_y = 0;
+            band_add(ctx, oe_gfx_rect_t{ 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(s->height - 1) });
         } else if (st == OE_DIRTY_RECTS) {
-            // Paint ONLY each dirty rectangle (zero full-frame PSRAM clear!)
+            long px = 0;
+            oe_gfx_rect_t box = ctx->dirty.rects[0];
             for (int i = 0; i < ctx->dirty.count; i++) {
-                oe_gfx_rect_t dr = ctx->dirty.rects[i];
-                paint_region(ctx, s, &dr, kb_open, dd_open, bg_be);
+                const oe_gfx_rect_t &r = ctx->dirty.rects[i];
+                px += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+                rect_union(&box, r);
+            }
+            if (budgeted && px > band_px) {
+                band_add(ctx, box); // Too big for one frame (e.g. a moved list): band it
+            } else {
+                // Paint ONLY each dirty rectangle (zero full-frame PSRAM clear!)
+                for (int i = 0; i < ctx->dirty.count; i++) {
+                    oe_gfx_rect_t dr = ctx->dirty.rects[i];
+                    paint_region(ctx, s, &dr, kb_open, dd_open, bg_be);
+                }
             }
         }
-        if (ctx->band_active) {
-            int bands = OE_UI_FULL_REPAINT_BANDS;
-#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
-            if (budgeted) bands += oe_ui_grad_extra_bands(ctx->active_screen->style.grad); // M5
-#endif
-            int rows = (s->height + bands - 1) / bands;
-            rows = (rows + 1) & ~1;                           // CO5300 2-px row alignment
-            int y0 = ctx->band_next_y;
-            int y1 = y0 + rows - 1;
-            if (!budgeted || y1 >= s->height - 1) y1 = s->height - 1; // Complete mode: all remaining rows
-            oe_gfx_rect_t band = { 0, (int16_t)y0, (int16_t)(OE_DISP_W - 1), (int16_t)y1 };
+        while (ctx->band_active) {
+            // Same pixel budget per band whatever the region's width
+            int w    = ctx->band_x1 - ctx->band_x0 + 1;
+            int rows = (w >= OE_DISP_W) ? band_rows : (int)((band_px / w + 1) & ~1);
+            int y0   = ctx->band_next_y;
+            int y1   = y0 + rows - 1;
+            if (!budgeted || y1 >= ctx->band_y_end) y1 = ctx->band_y_end; // Complete mode: the rest
+            oe_gfx_rect_t band = { ctx->band_x0, (int16_t)y0, ctx->band_x1, (int16_t)y1 };
             paint_region(ctx, s, &band, kb_open, dd_open, bg_be);
             ctx->band_next_y = (int16_t)(y1 + 1);
-            if (ctx->band_next_y >= s->height) ctx->band_active = false;
+            if (ctx->band_next_y > ctx->band_y_end) {
+                ctx->band_active = false;
+                if (ctx->band_pend_valid) { // Next cycle: what became dirty above the bands
+                    ctx->band_pend_valid = false;
+                    band_start(ctx, ctx->band_pend);
+                }
+            }
+            if (budgeted) break; // One band per frame
         }
     }
 

@@ -13,7 +13,7 @@
 [![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
-[![Regression Tests](https://img.shields.io/badge/Host%20Tests-70%2F70%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Regression Tests](https://img.shields.io/badge/Host%20Tests-71%2F71%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
 [![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
@@ -190,7 +190,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
-* 🛡️ **[Formal State Machines (`SM-1`–`SM-14`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 70 regression tests (`T01`–`T70`).
+* 🛡️ **[Formal State Machines (`SM-1`–`SM-14`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 71 regression tests (`T01`–`T71`).
 * 🛠️ **[Developing `ws-optimi`](docs/DEVELOPING.md)** — Performance mandate, state-machine discipline, and verification workflow for changes to the SDK itself.
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
 

@@ -562,9 +562,16 @@ struct oe_ui_ctx_s {
     // Animated screen load in progress (SM-14)
     oe_ui_scr_trans_t   scr_trans;
 
-    // Banded full repaint in progress (oe_ui_step_and_render path); next band's first row
+    // Banded repaint in progress (oe_ui_step_and_render path): a full invalidation, or partial
+    // updates larger than one band, are painted one band of rows per frame. The current cycle
+    // covers columns band_x0..band_x1 from band_next_y to band_y_end; areas that become dirty
+    // in rows the cycle has already passed wait in band_pend for the next cycle.
     bool                band_active;
+    bool                band_pend_valid;
     int16_t             band_next_y;
+    int16_t             band_y_end;
+    int16_t             band_x0, band_x1;
+    oe_gfx_rect_t       band_pend;
 };
 
 #ifdef __cplusplus

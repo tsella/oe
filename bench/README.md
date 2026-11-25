@@ -1,0 +1,45 @@
+# Three-Way UI Benchmark
+
+The same LVGL v8-API scenes ([`common/bench_scenes.cpp`](common/bench_scenes.cpp)) built three ways on one Waveshare ESP32-S3-Touch-AMOLED-1.75C:
+
+| Build | UI | Display driver |
+| :--- | :--- | :--- |
+| [`stock`](stock/) | LVGL 8.4.0 + `esp_lvgl_port` 2.9.0, one 40-line internal DMA strip (the `ws-millim` v0.1.0 setup) | Waveshare BSP 1.0.2 (`esp_lcd`, 40 MHz QSPI, async DMA) |
+| [`lvgl_oe`](lvgl_oe/) | LVGL 8.4.0, same 40-line strip | `oe_co5300` (80 MHz QSPI ping-pong DMA, `push_rect_stream`) |
+| [`oe`](oe/) | `oe_lvgl_compat` + `oe_ui` (PSRAM framebuffers, dirty rects, banded full repaints) | `oe_co5300` |
+
+`stock` → `lvgl_oe` changes only the driver; `lvgl_oe` → `oe` changes only the UI implementation.
+
+## Method
+
+* Shared settings ([`common/sdkconfig.base`](common/sdkconfig.base)): 240 MHz, `-O2`, Octal PSRAM 80 MHz, 64 KB D-cache, 1 kHz tick, SPI master in IRAM, no DFS. LVGL builds also use `LV_DISP_DEF_REFR_PERIOD=16` and `LV_ATTRIBUTE_FAST_MEM` in IRAM.
+* Every scene is driven by one `lv_anim` ticker (an exec callback per frame), so each stack advances at its own frame rate with the same code. Each scene runs 5 s after a 0.7 s settle.
+* **Frame time** = from the start of a refresh until the last pixel has left DMA (LVGL: the display refresh timer is wrapped and waits for `flushing == 0`; `oe`: the `lv_timer_handler()` call, whose pushes are synchronous). Only refreshes that pushed pixels count.
+* **CPU %** = time inside `lv_timer_handler()` ÷ scene time (`stock`: linker-wrapped, because `esp_lvgl_port` calls it).
+* Build and run: `idf.py -C bench/<build> flash monitor`. Rows start with `[BENCH]`.
+
+## Results (2026-11-25, one run each; `oe` re-run after the banding fix)
+
+Frame time avg / max in ms, frames per second, and frames over 16 ms.
+
+| Scene | `stock` | `lvgl_oe` | `oe` |
+| :--- | :--- | :--- | :--- |
+| idle (nothing changes) | 0 frames, 0.0 % CPU | 0 frames, 0.0 % CPU | 0 frames, 0.1 % CPU |
+| label (one label per frame) | 2.02 / 2.20, 47.4 fps | 1.71 / 1.84, 59.8 fps | **0.67 / 0.85**, 62.6 fps |
+| widgets (slider + arc + bar) | 7.74 / 9.14, 46.6 fps | **6.39 / 7.37**, 60.8 fps | 7.66 / 8.40, 62.0 fps |
+| fullscreen (bg colour per frame) | 39.63 / 39.71, 21.3 fps, 107 slow | 30.15 / 30.29, 32.2 fps, 161 slow | 9.42 / 11.14, 62.4 fps, 0 slow ¹ |
+| scroll (20-row list, 6 px/frame) | 34.77 / 35.18, 23.7 fps, 119 slow | 25.78 / 26.20, 37.0 fps, 185 slow | **8.41 / 11.30, 62.5 fps, 0 slow** ² |
+| move (MOVE_LEFT 400 ms) | 38.35 / 42.71, 74 slow | 28.25 / 33.58, 124 slow | **10.33 / 10.54, 0 slow** |
+| fade (FADE_ON 400 ms) | 99.67 / 119.87, 38 slow | 89.88 / 109.66, 42 slow | **14.40 / 14.76, 0 slow** ³ |
+
+Move and fade fps are diluted by the 200 ms pause between loads; compare frame times. App image: `stock` 497 KB, `lvgl_oe` 482 KB, `oe` 369 KB. Free internal RAM after init: 225 KB, 163 KB, 233 KB.
+
+¹ Each `oe` frame paints one third of the screen (banded full repaint, 72.4 kpx/frame), so whole-screen updates arrive at about 21/s, versus 32/s for `lvgl_oe`. Banding keeps every frame under 16 ms but costs full-screen throughput. The first run (9.18 ms) predates the starvation fix: it repainted only the top band on every frame.
+² Before the fix, moving a large container repainted it in one frame (25.07 / 26.52 ms, 193 slow). Large partial updates are now banded like full repaints (`T71`): each frame paints about one band (60 kpx), so the list is fully refreshed about every third frame.
+³ Interlaced: half the circle bands per frame.
+
+## Takeaways
+
+* **Drivers** (`stock` → `lvgl_oe`): 80 MHz ping-pong DMA cuts full-screen frames by 24–26 % (39.6 → 30.2 ms, 34.8 → 25.8 ms) and lifts small updates from `esp_lvgl_port`'s ~47 fps pacing to 60 fps.
+* **UI implementation** (`lvgl_oe` → `oe`): screen loads are 2.7× (slides) and 6× (fades) faster per frame and stay under 16 ms; small text updates are 2.5× faster. Widget updates are on par (LVGL is 17 % faster here: it redraws only the strips it needs from internal SRAM, `oe` goes through PSRAM).
+* **Trade-off in `oe`**: large changes (full redraws, scrolling) stay under 16 ms by spreading each update over about three frames, so complete screens arrive at about 21/s versus 32/s for LVGL on the same driver, and band seams can show while content moves.

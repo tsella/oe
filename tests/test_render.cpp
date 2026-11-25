@@ -1674,6 +1674,84 @@ static bool test_T70_screen_load_composites() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T71: budgeted render of large partial updates (found by the bench/ scroll scene). Moving a
+// tall container dirties most of the screen as RECTS, not FULL; it must be banded like a full
+// repaint (each frame paints at most one band's worth of pixels), and continuous invalidation
+// must not restart the bands from the top every frame (every row is repainted within a cycle).
+// Once input stops, the result is pixel-identical to a one-shot render.
+// ---------------------------------------------------------------------------
+static bool test_T71_large_partial_updates_are_banded() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    auto *scr  = oe_ui_screen_create(&ui);
+    auto *body = oe_ui_card_create(&ui, scr, 380, 20 * 76 + 40);
+    oe_ui_set_pos(&ui, body, 43, 0);
+    for (int i = 0; i < 20; i++) {
+        auto *row = oe_ui_card_create(&ui, body, 360, 64);
+        oe_ui_set_pos(&ui, row, 10, (int16_t)(20 + i * 76));
+        oe_ui_label_create(&ui, row, "LIST ITEM");
+    }
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live, ref;
+    oe_ui_render(&ui, &live.s); // Initial complete frame
+
+    const int band_rows = (((OE_DISP_H + OE_UI_FULL_REPAINT_BANDS - 1) / OE_UI_FULL_REPAINT_BANDS) + 1) & ~1;
+    const long band_px  = (long)OE_DISP_W * band_rows;
+    std::vector<int> painted(OE_DISP_H, 0);
+    int64_t t = 0;
+    int y = 0;
+    // 1. Continuous scroll: 12 frames, 6 px each
+    for (int f = 0; f < 12; f++) {
+        y -= 6;
+        oe_ui_set_pos(&ui, body, 43, (int16_t)y);
+        oe_gfx_clear_dirty(&live.s);
+        oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+        t += 16000;
+        long px = 0;
+        for (int i = 0; i < live.s.dirty.count; i++) {
+            const oe_gfx_rect_t &r = live.s.dirty.rects[i];
+            px += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+            for (int yy = r.y0; yy <= r.y1; yy++) painted[yy]++;
+        }
+        ASSERT_TRUE(!live.s.dirty.full, "budgeted path never marks the whole surface");
+        ASSERT_TRUE(px <= band_px, "a scroll frame paints at most one band's worth of pixels");
+    }
+    int starved = 0;
+    for (int yy = 0; yy < OE_DISP_H; yy++) if (painted[yy] == 0) starved++;
+    ASSERT_TRUE(starved == 0, "continuous scrolling repaints every row (no restart from the top)");
+    // 2. Input stops: the pending bands drain and the frame matches a one-shot render
+    int drain = 0;
+    while (oe_ui_render_pending(&ui) && drain < 20) {
+        oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+        t += 16000;
+        drain++;
+    }
+    ASSERT_TRUE(!oe_ui_render_pending(&ui) && drain <= 2 * (OE_UI_FULL_REPAINT_BANDS + 1), "bands drain");
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(std::memcmp(ref.s.px, live.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0,
+                "drained result is pixel-identical to a one-shot render");
+
+    // 3. Continuous full invalidation also reaches the bottom rows
+    std::fill(painted.begin(), painted.end(), 0);
+    for (int f = 0; f < 3 * OE_UI_FULL_REPAINT_BANDS; f++) {
+        oe_ui_invalidate_all(&ui);
+        oe_gfx_clear_dirty(&live.s);
+        oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+        t += 16000;
+        for (int i = 0; i < live.s.dirty.count; i++)
+            for (int yy = live.s.dirty.rects[i].y0; yy <= live.s.dirty.rects[i].y1; yy++) painted[yy]++;
+    }
+    starved = 0;
+    for (int yy = 0; yy < OE_DISP_H; yy++) if (painted[yy] == 0) starved++;
+    ASSERT_TRUE(starved == 0, "repeated invalidate_all repaints every row");
+    oe_ui_render_complete(&ui, &live.s);
+    ASSERT_TRUE(!oe_ui_render_pending(&ui), "render_complete drains the pending region too");
+    ASSERT_TRUE(std::memcmp(ref.s.px, live.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0,
+                "completed result identical too");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -1699,6 +1777,7 @@ int main() {
     RUN_TEST("T68 lvgl      deleting a tagged label clears its bit", test_T68_delete_tagged_label_clears_bit);
     RUN_TEST("T69 oe_ui     screen load FSM: events, delay, prep bands, input off, swap, auto_del", test_T69_screen_load_fsm);
     RUN_TEST("T70 oe_ui     screen load composites: every direction, 50% split, fades", test_T70_screen_load_composites);
+    RUN_TEST("T71 oe_ui     large partial updates are banded, no band starvation", test_T71_large_partial_updates_are_banded);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
