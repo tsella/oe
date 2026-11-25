@@ -7,7 +7,11 @@ OUT_BIN="/tmp/oe_optimi_test_sm"
 # OE_SANITIZE=1 ./tests/run_tests.sh -> ASan + UBSan build (Code Review P3-1)
 SAN_FLAGS=(-O2)
 if [[ "${OE_SANITIZE:-0}" == "1" ]]; then
-  SAN_FLAGS=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+  # -fno-sanitize=function: the LVGL idiom `(lv_anim_exec_xcb_t)lv_obj_set_x` calls an
+  # (lv_obj_t *, int32_t) setter through a (void *, int32_t) pointer. oe_lvgl_compat must accept
+  # it unchanged (it is how real LVGL code is written) and it is ABI-safe on Xtensa and x86-64,
+  # but clang 17+ on Linux flags it. Every other UBSan check stays on.
+  SAN_FLAGS=(-O1 -g -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
   OUT_BIN="/tmp/oe_optimi_test_sm_san"
 fi
 
