@@ -23,6 +23,16 @@ extern "C" {
 #define OE_UI_MAX_OBJECTS      64
 #define OE_UI_MAX_CHILDREN     16
 // Concurrent property animations (LVGL Pro parity M1: timelines/transitions need more slots)
+// Frame-budgeted full repaints: a full-screen invalidation is painted as N horizontal bands on N
+// consecutive frames (clearing + painting all 466 rows in PSRAM costs ~18 ms on its own).
+#ifndef OE_UI_FULL_REPAINT_BANDS
+#ifdef CONFIG_OE_UI_FULL_REPAINT_BANDS
+#define OE_UI_FULL_REPAINT_BANDS CONFIG_OE_UI_FULL_REPAINT_BANDS
+#else
+#define OE_UI_FULL_REPAINT_BANDS 3
+#endif
+#endif
+
 #ifndef OE_UI_MAX_ANIMS
 #ifdef CONFIG_OE_UI_MAX_ANIMS
 #define OE_UI_MAX_ANIMS        CONFIG_OE_UI_MAX_ANIMS
@@ -422,6 +432,10 @@ struct oe_ui_ctx_s {
     void               *on_state_change_ctx;
     oe_ui_frame_hook_t  on_frame;
     void               *on_frame_ctx;
+
+    // Banded full repaint in progress (oe_ui_step_and_render path); next band's first row
+    bool                band_active;
+    int16_t             band_next_y;
 };
 
 #ifdef __cplusplus

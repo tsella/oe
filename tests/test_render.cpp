@@ -330,14 +330,71 @@ static bool test_T53_m1_anim_engine_frame_hook_timer_handler() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T54: frame-budgeted full repaint. A full invalidation through oe_ui_step_and_render() paints
+// OE_UI_FULL_REPAINT_BANDS horizontal bands on consecutive frames (each frame touches at most
+// one band of rows) and ends pixel-identical to a one-shot oe_ui_render() of the same UI.
+// ---------------------------------------------------------------------------
+static bool test_T54_banded_full_repaint_matches_full_render() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_BAYER4_GRAD);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *card = oe_ui_card_create(&ui, scr, 360, 400);
+    oe_ui_set_pos(&ui, card, 53, 30);
+    oe_ui_set_layout(&ui, card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_label_create(&ui, card, "BANDED REPAINT");
+    oe_ui_slider_create(&ui, card, 300, 0, 100, 40);
+    oe_ui_arc_create(&ui, card, 140, 0, 100, 70);
+    oe_ui_button_create(&ui, card, "BUTTON", 280, 44);
+    oe_ui_checkbox_create(&ui, card, "CHECK", true);
+    oe_ui_screen_load(&ui, scr);
+
+    HostSurface ref, banded;
+    oe_ui_render(&ui, &ref.s);                         // One-shot complete render (screen_load = full)
+    ASSERT_TRUE(!oe_ui_render_pending(&ui), "one-shot render leaves nothing pending");
+
+    oe_ui_invalidate_all(&ui);
+    int frames = 0;
+    int64_t t = 0;
+    const int band_rows = (((OE_DISP_H + OE_UI_FULL_REPAINT_BANDS - 1) / OE_UI_FULL_REPAINT_BANDS) + 1) & ~1;
+    do {
+        oe_gfx_clear_dirty(&banded.s);
+        oe_ui_step_and_render(&ui, &banded.s, NULL, t, 0.016f);
+        int y0 = OE_DISP_H, y1 = -1;
+        for (int i = 0; i < banded.s.dirty.count; i++) {
+            y0 = std::min(y0, (int)banded.s.dirty.rects[i].y0);
+            y1 = std::max(y1, (int)banded.s.dirty.rects[i].y1);
+        }
+        ASSERT_TRUE(!banded.s.dirty.full, "budgeted path never marks the whole surface");
+        ASSERT_TRUE(y1 - y0 + 1 <= band_rows, "each frame paints at most one band of rows");
+        frames++;
+        t += 16000;
+    } while (oe_ui_render_pending(&ui) && frames < 10);
+    ASSERT_TRUE(frames == OE_UI_FULL_REPAINT_BANDS, "full repaint completes in exactly N frames");
+    ASSERT_TRUE(std::memcmp(ref.s.px, banded.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0,
+                "banded result is pixel-identical to the one-shot render");
+
+    // oe_ui_render_complete() finishes a banded repaint immediately (swipe / wake capture)
+    oe_ui_invalidate_all(&ui);
+    oe_ui_step_and_render(&ui, &banded.s, NULL, t, 0.016f);
+    ASSERT_TRUE(oe_ui_render_pending(&ui), "bands pending after the first frame");
+    oe_ui_render_complete(&ui, &banded.s);
+    ASSERT_TRUE(!oe_ui_render_pending(&ui), "render_complete paints every remaining row");
+    ASSERT_TRUE(std::memcmp(ref.s.px, banded.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0,
+                "completed result identical too");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T53) ===\n");
+    std::printf("=== ws-optimi Host Render Suite (T48..T54) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);
     RUN_TEST("T51 oe_gfx    rejected flush keeps dirty state (P1-6)", test_T51_rejected_flush_keeps_dirty);
     RUN_TEST("T52 oe_ui     union setters ignore wrong widget types (P2-1)", test_T52_union_setters_check_type);
     RUN_TEST("T53 oe_ui     M1 anim engine + frame hook + lv_timer_handler", test_T53_m1_anim_engine_frame_hook_timer_handler);
+    RUN_TEST("T54 oe_ui     banded full repaint == one-shot render, N frames", test_T54_banded_full_repaint_matches_full_render);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

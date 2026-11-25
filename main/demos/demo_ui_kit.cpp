@@ -512,10 +512,25 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
 
     const oe_touch_sample_t *eff_tp = touch_for_demo ? tp : NULL;
     bool drew = oe_ui_step_and_render(s_ui, s, eff_tp, sys->now_us, sys->dt_s);
+    // A swipe / wake capture needs the whole frame now, not the next band (prep is unbudgeted)
+    if (oe_co5300_stream_capture_armed() && oe_ui_render_pending(s_ui)) {
+        oe_ui_render_complete(s_ui, s);
+        drew = true;
+    }
 
-    // Re-stamp header/footer chrome ONLY if a full redraw occurred and keyboard is not covering screen
-    if (drew && s->dirty.full && s_ui->active_keyboard == NULL) {
-        demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "15 PRIMITIVES + DITHER");
+    // Restore header/footer chrome inside every freshly repainted region that overlaps it.
+    // Full repaints arrive as horizontal bands over several frames (oe_ui_render_budgeted),
+    // so this runs per region, clipped, instead of once per full frame.
+    if (drew && s_ui->active_keyboard == NULL) {
+        for (int i = 0; i < s->dirty.count || (s->dirty.full && i == 0); i++) {
+            oe_gfx_rect_t r = s->dirty.full
+                ? oe_gfx_rect_t{ 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(OE_DISP_H - 1) }
+                : s->dirty.rects[i];
+            if (r.y0 < 64 || r.y1 > 416) {
+                demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
+                                         "15 PRIMITIVES + DITHER", &r);
+            }
+        }
     }
     return drew;
 }

@@ -9,4 +9,13 @@ menu "Optimi Embedded UI (oe_ui)"
             transitions. Each slot is 88 B (ESP32-S3) inside oe_ui_ctx_t (place the context in PSRAM).
             When all slots are busy a new animation snaps straight to its end value.
 
+    config OE_UI_FULL_REPAINT_BANDS
+        int "Bands per frame-budgeted full repaint"
+        range 1 8
+        default 3
+        help
+            oe_ui_step_and_render() paints a full-screen invalidation as this many horizontal
+            bands on consecutive frames. Painting all 466 rows in PSRAM at once costs ~18 ms
+            plus a ~10 ms push, which exceeds the 16 ms frame budget. 1 = old one-shot behaviour.
+
 endmenu

@@ -144,6 +144,11 @@ oe_gfx_surface_t *demo_shared_chrome(void);
 void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
                       const char *badge_override);
 
+// Same, but only touches pixels inside `clip` (NULL = everywhere). Use after repainting a region
+// that overlaps the chrome rows so the chrome is restored exactly (no double-blended text).
+void demo_draw_chrome_clipped(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
+                              const char *badge_override, const oe_gfx_rect_t *clip);
+
 // Hit-test helpers for bottom navigation chevrons (< and >)
 bool demo_hit_prev_btn(int x, int y);
 bool demo_hit_next_btn(int x, int y);

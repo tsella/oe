@@ -844,12 +844,27 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
     }
 }
 
-bool oe_ui_render(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
+// Paint one screen-space rectangle completely: background + widget tree (or keyboard overlay)
+static void paint_region(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r,
+                         bool kb_open, bool dd_open, uint16_t bg_be) {
+    if (kb_open) {
+        paint_keyboard_overlay(ctx, s, ctx->active_keyboard, r);
+    } else {
+        for (int y = r->y0; y <= r->y1; y++) {
+            fill_span_clipped(s, r->x0, r->x1, y, bg_be, r);
+        }
+        paint_widget(ctx, s, ctx->active_screen, r);
+        if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, r);
+    }
+    oe_gfx_mark_dirty(s, r->x0, r->y0, r->x1, r->y1);
+}
+
+static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
     if (!ctx || !s || !s->px || !ctx->active_screen) return false;
     oe_ui_update_layout(ctx);
 
     oe_dirty_state_t st = oe_dirty_get_state(&ctx->dirty);
-    if (st == OE_DIRTY_CLEAN) {
+    if (st == OE_DIRTY_CLEAN && !ctx->band_active) {
         return false; // 0-frame idle law! Zero CPU paint, zero SPI push!
     }
 
@@ -862,7 +877,7 @@ bool oe_ui_render(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
     oe_rgb_t bg = to_rgb(ctx->active_screen->style.bg_color);
     uint16_t bg_be = oe_rgb_to_be(bg);
 
-    if (st == OE_DIRTY_FULL) {
+    if (st == OE_DIRTY_FULL && !budgeted) {
         oe_gfx_rect_t full = { 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(s->height - 1) };
         if (kb_open) {
             paint_keyboard_overlay(ctx, s, ctx->active_keyboard, &full);
@@ -872,25 +887,51 @@ bool oe_ui_render(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
             if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, &full);
         }
         oe_gfx_mark_full(s);
+        ctx->band_active = false;   // A complete repaint supersedes any banded one in progress
     } else {
-        // Paint ONLY each dirty rectangle (zero full-frame PSRAM clear!)
-        for (int i = 0; i < ctx->dirty.count; i++) {
-            oe_gfx_rect_t dr = ctx->dirty.rects[i];
-            if (kb_open) {
-                paint_keyboard_overlay(ctx, s, ctx->active_keyboard, &dr);
-            } else {
-                for (int y = dr.y0; y <= dr.y1; y++) {
-                    fill_span_clipped(s, dr.x0, dr.x1, y, bg_be, &dr);
-                }
-                paint_widget(ctx, s, ctx->active_screen, &dr);
-                if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, &dr);
+        if (st == OE_DIRTY_FULL) {
+            // Budgeted: (re)start a banded full repaint from the top
+            ctx->band_active = true;
+            ctx->band_next_y = 0;
+        } else if (st == OE_DIRTY_RECTS) {
+            // Paint ONLY each dirty rectangle (zero full-frame PSRAM clear!)
+            for (int i = 0; i < ctx->dirty.count; i++) {
+                oe_gfx_rect_t dr = ctx->dirty.rects[i];
+                paint_region(ctx, s, &dr, kb_open, dd_open, bg_be);
             }
-            oe_gfx_mark_dirty(s, dr.x0, dr.y0, dr.x1, dr.y1);
+        }
+        if (ctx->band_active) {
+            int rows = (s->height + OE_UI_FULL_REPAINT_BANDS - 1) / OE_UI_FULL_REPAINT_BANDS;
+            rows = (rows + 1) & ~1;                           // CO5300 2-px row alignment
+            int y0 = ctx->band_next_y;
+            int y1 = y0 + rows - 1;
+            if (!budgeted || y1 >= s->height - 1) y1 = s->height - 1; // Complete mode: all remaining rows
+            oe_gfx_rect_t band = { 0, (int16_t)y0, (int16_t)(OE_DISP_W - 1), (int16_t)y1 };
+            paint_region(ctx, s, &band, kb_open, dd_open, bg_be);
+            ctx->band_next_y = (int16_t)(y1 + 1);
+            if (ctx->band_next_y >= s->height) ctx->band_active = false;
         }
     }
 
     oe_dirty_clear(&ctx->dirty);
-    return oe_gfx_is_dirty(s);
+    return oe_gfx_is_dirty(s) || ctx->band_active;
+}
+
+bool oe_ui_render(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
+    return render_impl(ctx, s, false);
+}
+
+bool oe_ui_render_budgeted(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
+    return render_impl(ctx, s, true);
+}
+
+bool oe_ui_render_pending(const oe_ui_ctx_t *ctx) {
+    return ctx && ctx->band_active;
+}
+
+void oe_ui_render_complete(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
+    if (!ctx || !s) return;
+    render_impl(ctx, s, false);   // Paints pending dirty rects + all remaining band rows
 }
 
 bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
@@ -904,7 +945,7 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
     bool hook_busy = ctx->on_frame ? ctx->on_frame(ctx, now_us, ctx->on_frame_ctx) : false;
     if (tp) oe_ui_process_input(ctx, tp, now_us);
     bool animating = oe_ui_tick_anims(ctx, now_us, dt_s);
-    bool drew = oe_ui_render(ctx, s);
+    bool drew = oe_ui_render_budgeted(ctx, s);
     // Keep the caller's frame loop awake while anything is pending (e.g. an animation still in
     // its delay draws nothing yet). With nothing pending this returns false: 0-frame idle.
     return drew || animating || hook_busy;

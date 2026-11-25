@@ -17,6 +17,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * Plan: `docs/LVGL_PRO_PHASE1.md`.
 * **`oe-ui-kit` Easing Lab** (card 5): on-device showcase of the M1 animation engine, with 7 easing curves, staggered delays, playback, repeats and `done_cb` completion, returning to 0-frame idle (`1.4 ms` avg frames). Serial key `l` plays it hands-free.
 
+### Fixed
+* **Full-screen `oe_ui` repaints no longer blow the 16 ms budget**: a full invalidation through `oe_ui_step_and_render()` is painted as `OE_UI_FULL_REPAINT_BANDS` (3) horizontal bands on consecutive frames. In the UI kit that cuts the worst frame from 29.6 ms to 11.9 ms, with pixel-identical output (`T54`). Added `oe_ui_render_budgeted()`, `oe_ui_render_pending()` and `oe_ui_render_complete()`; `oe_ui_render()` is still one-shot. Demos restore their chrome per repainted region via `demo_draw_chrome_clipped()`.
+
 ### Changed
 * `oe_ui_step_and_render()` also returns `true` while animations or `on_frame` work are pending (for example an animation still in its delay), and `false` only when fully idle.
 

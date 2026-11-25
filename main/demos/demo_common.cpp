@@ -48,20 +48,38 @@ void demo_helpers_init(void) {
     }
 }
 
-void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
-                      const char *badge_override) {
+static void chrome_text(oe_gfx_surface_t *s, const oe_bm_font_t *f, int cx, int y, const char *str,
+                        oe_rgb_t col, const oe_gfx_rect_t *clip) {
+    int w = oe_gfx_text_width(f, str);
+    oe_gfx_draw_text_clipped(s, f, cx - (w >> 1), y, str, col, 255, clip);
+}
+
+static void chrome_disc(oe_gfx_surface_t *s, int cx, int cy, int r, uint16_t c_be, const oe_gfx_rect_t *clip) {
+    for (int dy = -r; dy <= r; dy++) {
+        int y = cy + dy;
+        if (clip && (y < clip->y0 || y > clip->y1)) continue;
+        int dx = r;
+        while (dx > 0 && dx * dx + dy * dy > r * r) dx--;
+        int x0 = cx - dx, x1 = cx + dx;
+        if (clip) { if (x0 < clip->x0) x0 = clip->x0; if (x1 > clip->x1) x1 = clip->x1; }
+        demo_hline_be(s->px, x0, x1, y, c_be);
+    }
+}
+
+void demo_draw_chrome_clipped(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
+                              const char *badge_override, const oe_gfx_rect_t *clip) {
     if (!s || !d) return;
     // Top title centered inside the upper circular chord (y = 26..52)
-    oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 24, d->title, oe_rgb_hex(0xE2E8F0));
+    chrome_text(s, &oe_font_ui_15, 233, 24, d->title, oe_rgb_hex(0xE2E8F0), clip);
     const char *sub = (badge_override && badge_override[0]) ? badge_override : d->hint;
     if (sub && sub[0]) {
-        oe_gfx_draw_text_centered(s, &oe_font_ui_15, 233, 44, sub, oe_rgb_hex(0x64748B));
+        chrome_text(s, &oe_font_ui_15, 233, 44, sub, oe_rgb_hex(0x64748B), clip);
     }
 
     // Bottom compact carousel navigation pill: <  o o * o o o o o  >
     const int cy = 434;
-    oe_gfx_draw_text_centered(s, &oe_font_ui_20, 146, cy - 11, "<", oe_rgb_hex(0x94A3B8));
-    oe_gfx_draw_text_centered(s, &oe_font_ui_20, 320, cy - 11, ">", oe_rgb_hex(0x94A3B8));
+    chrome_text(s, &oe_font_ui_20, 146, cy - 11, "<", oe_rgb_hex(0x94A3B8), clip);
+    chrome_text(s, &oe_font_ui_20, 320, cy - 11, ">", oe_rgb_hex(0x94A3B8), clip);
 
     const int spacing = (count > 12) ? 8 : (count > 9) ? 10 : 14;
     int start_x = 233 - ((count - 1) * spacing) / 2;
@@ -69,8 +87,13 @@ void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int coun
     uint16_t inactive_be = oe_rgb565_be(51, 65, 85);
     for (int i = 0; i < count; i++) {
         int dx = start_x + i * spacing;
-        demo_disc_be(s->px, dx, cy, (i == idx) ? 4 : 2, (i == idx) ? active_be : inactive_be);
+        chrome_disc(s, dx, cy, (i == idx) ? 4 : 2, (i == idx) ? active_be : inactive_be, clip);
     }
+}
+
+void demo_draw_chrome(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
+                      const char *badge_override) {
+    demo_draw_chrome_clipped(s, d, idx, count, badge_override, NULL);
 }
 
 oe_gfx_surface_t *demo_shared_chrome(void) {

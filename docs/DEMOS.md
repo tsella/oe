@@ -86,7 +86,7 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * Seven tracks, one per built-in Q15 easing path (`linear`, `ease_in`, `ease_out`, `ease_in_out`, `overshoot`, `bounce`, `step`). **PLAY** (or serial `l`, which also scrolls the card into view) starts all seven through `oe_ui_anim_start_ex()`: an integer `exec` setter moving each dot, a 90 ms stagger, 900 ms per sweep, 3 cycles with playback and a 120 ms repeat delay.
 * Each dot's `done_cb` counts in; when all seven finish (~6.2 s), the title reads `RUN n DONE, IDLE` and the kit returns to 0-frame idle. Pressing PLAY mid-run restarts every dot (LVGL replace semantics: same target + setter).
 * **Silicon**: `1.4 ms` avg per frame while playing (dirty rects ≤ ~11k px/frame), 0 slow frames from the animation itself.
-* **Known issue, not caused by the lab**: any *full-screen* repaint of the UI kit (for example the scroll jump done by serial `l`, or theme, dither and font changes) measures 27–29 ms. Tracked as a follow-up.
+* **Full-screen repaints** (scroll jumps such as serial `l`, theme, dither and font changes) used to cost 27–29 ms in one frame: 8.4 ms PSRAM clear + 9.8 ms painting + 10.4 ms push. `oe_ui_step_and_render()` now paints them as 3 horizontal bands on 3 consecutive frames (`INV-U9`). The worst frame is **11.9 ms**, and the result is pixel-identical (`T54`).
 
 ## 6. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
 
