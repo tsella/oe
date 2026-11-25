@@ -9,7 +9,7 @@ By contributing you agree that your work is released under the project's [MIT Li
 ## 1. Before You Start
 
 * **Open an issue first** for anything bigger than a small fix (a new driver, widget, demo, or public API change). It saves you rework if the design needs to change.
-* **Read the guide for the area you touch.** [`AGENTS.md`](AGENTS.md) is the single source of truth for hardware rules and the performance laws. [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) is required reading before changing any stateful driver.
+* **Read the guide for the area you touch.** [`AGENTS.md`](AGENTS.md) holds the hardware rules, and [`docs/DEVELOPING.md`](docs/DEVELOPING.md) holds the performance laws, state-machine discipline and verification workflow for SDK changes. [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) is required reading before changing any stateful driver.
 * **One concern per pull request.** A bug fix, a feature, and a refactor are three PRs.
 
 ## 2. Development Setup
@@ -39,13 +39,13 @@ idf.py build
 
 ## 4. Engineering Rules (Non-Negotiable)
 
-These come from [`AGENTS.md`](AGENTS.md). A pull request that breaks one is not merged.
+These come from [`docs/DEVELOPING.md`](docs/DEVELOPING.md) and [`AGENTS.md`](AGENTS.md). A pull request that breaks one is not merged.
 
 1. **Frame law:** every rendered and pushed frame finishes in **< 16.00 ms** on real hardware. Any `[SLOW_FRAME]` your change introduces must be fixed, not ignored.
 2. **Zero-frame idle law:** when nothing moves, there are 0 rasterized pixels, 0 DMA copies, 0 SPI transactions and 0 touch I²C polls.
 3. **No third-party UI stacks:** no LVGL, `Arduino_GFX`, Waveshare BSP or `esp_lcd` panel drivers. `oe_lvgl_compat` is a clean-room API shim, not a copy of LVGL source.
 4. **Pixel loops:** no integer `/` or `%` and no PSRAM read-modify-write on solid or opaque pixels. Push only merged, 2-pixel-aligned dirty rectangles.
-5. **Hardware rules:** respect the variant pinouts, CO5300 offset and alignment, AXP2101 rail safety, shared I²C locking (`oe_i2c_lock()`), and ES8311 clock-before-I²C (all in `AGENTS.md` §2).
+5. **Hardware rules:** respect the variant pinouts, CO5300 offset and alignment, AXP2101 rail safety, shared I²C locking (`oe_i2c_lock()`), and ES8311 clock-before-I²C (all in `AGENTS.md` §3).
 6. **State machines:** every stateful driver uses one explicit `enum` state with a transition helper, never a set of loose booleans. ISR and task boundaries use atomics or a mutex, and every error path leaves the machine recoverable.
 7. **Memory:** prefer PSRAM for cold or large data. New internal-DRAM `.bss` must be justified in the PR.
 8. **Warnings are errors** in host builds (`-Wall -Wextra -Werror`), and new firmware code must not add compiler warnings.

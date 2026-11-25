@@ -62,7 +62,7 @@ jobs:
           for f in main/idf_component.yml dependencies.lock $(git ls-files '*/idf_component.yml'); do
             [ -f "$f" ] || continue
             if grep -qiE 'lvgl/lvgl|arduino_gfx|arduino-gfx|waveshare' "$f"; then
-              echo "::error file=$f::LVGL, Arduino_GFX and Waveshare BSP dependencies are not allowed (AGENTS.md)"; fail=1
+              echo "::error file=$f::LVGL, Arduino_GFX and Waveshare BSP dependencies are not allowed (docs/DEVELOPING.md)"; fail=1
             fi
           done
           if git diff "$BASE_SHA...$HEAD_SHA" -- '*.c' '*.cpp' '*.h' '*.hpp' | grep -E '^\+' |

@@ -184,12 +184,14 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 
 ## Deep-Dive Engineering Guides
 
+* 🤖 **[AGENTS.md — Building Firmware with `ws-optimi`](AGENTS.md)** — Integration rules for you or your coding agent: component picks, init order, hardware rules, and how to keep your app at 60 FPS.
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — 14 copy-paste recipes covering display, 0-frame idle UI, multi-language RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 📊 **[Benchmark Report & Charts](docs/benchmarks/BENCHMARK_REPORT.md)** — Full stock vs. `oe_*` breakdown, exact ELF archive sizes, and 5 dark-mode charts.
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
 * 🛡️ **[Formal State Machines (`SM-1`–`SM-10`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 58 regression tests (`T01`–`T58`).
+* 🛠️ **[Developing `ws-optimi`](docs/DEVELOPING.md)** — Performance mandate, state-machine discipline, and verification workflow for changes to the SDK itself.
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
 
 ---

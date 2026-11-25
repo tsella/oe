@@ -30,6 +30,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 * `oe_ui_step_and_render()` now runs the `on_frame` hook **after** input and animations (right before render), so whatever they change is delivered and drawn in the same frame.
+* **Split `AGENTS.md`**: it is now the integration guide for firmware built on the `oe_*` components (component picks, init order, hardware rules, 60 FPS app rules). The SDK-maintainer mandate, state-machine discipline and verification workflow moved to `docs/DEVELOPING.md`, which `CLAUDE.md` also loads.
 * New `oe_ui_ctx_t::on_value_change` hook, fired for every user-driven `OE_UI_EV_VALUE_CHANGED` before the widget's own `on_event`. Two-way binders use it instead of the widget's event slot.
 * `oe_lvgl_compat` per-object side tables are tagged `EXT_RAM_BSS_ATTR`; with `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` (now in `sdkconfig.defaults`) the showcase's compat layer uses 403 B of internal DRAM instead of 9.3 KB.
 * `oe_ui_step_and_render()` also returns `true` while animations or `on_frame` work are pending (for example an animation still in its delay), and `false` only when fully idle.
