@@ -1,6 +1,6 @@
 # `ws-optimi` (`optimi_embedded`) Usage Guide — Goal → Minimal Implementation
 
-> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.1.0+ public headers — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
+> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.3.0 public headers (the §15–§19 snippets are compile-checked on host) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
 
 ---
 
@@ -23,6 +23,11 @@
 | [12](#12-read-battery-telemetry--physical-boot--pwr-buttons) | Read LiPo voltage/SoC/USB status and `BOOT`/`PWR` button presses | `oe_i2c_bus` |
 | [13](#13-add-a-new-demo-to-the-showcase-carousel) | Plug a new interactive demo into `ws-optimi`'s built-in carousel | `main/demos/` |
 | [14](#14-unit-test-your-ui--state-machines-on-host-in--1-second) | Test UI/BiDi/FSM logic on macOS/Linux without flashing hardware | `tests/` |
+| [15](#15-bind-widgets-to-shared-state-lvgl-9-subjects) | Keep sliders, arcs, labels and bars in sync with one value, including updates from other tasks | `oe_lvgl_compat` (`SUBJECTS`) |
+| [16](#16-animate-properties-with-lv_anim_t--timelines) | Animate positions with easing, bezier paths, repeats and scrubbable timelines | `oe_lvgl_compat` (`ANIM`) |
+| [17](#17-switch-the-ui-language-at-runtime-incl-rtl) | Switch every label between English, Hebrew, Arabic or Russian in one call (`~125 µs`) | `oe_lvgl_compat` (`TRANSLATION`) |
+| [18](#18-gradient-backgrounds--animated-style-transitions) | Dithered vertical/linear/radial/conical gradients and state-change style transitions | `oe_ui` (`GRADIENTS`), `oe_lvgl_compat` (`STYLES` + `ANIM`) |
+| [19](#19-animated-screen-loads-move--over--out--fade) | `lv_screen_load_anim` slides (`~10.4 ms`) and fades (`~14.3 ms`) between screens | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
 
 ---
 
@@ -225,6 +230,8 @@ void attach_multilang_input(oe_ui_ctx_t *ui, oe_ui_obj_t *scr) {
 ---
 
 ## 4. Animate a Zero-Copy 60 FPS Screen Swipe Transition
+
+> **Since v0.3.0**: `oe_ui_screen_load_anim()` / `lv_screen_load_anim()` run this kind of transition for you, with every LVGL direction, fades, delays and screen events. See [§19](#19-animated-screen-loads-move--over--out--fade). The manual loop below is still useful for custom effects.
 
 **Goal**: Slide smoothly from `scr_a` to `scr_b` in `220 ms` at 60 FPS (`~10.4 ms/frame`) without copying pixels between framebuffers.
 
@@ -628,7 +635,234 @@ const oe_demo_t g_demo_my_effect = {
 ./tests/run_tests.sh
 ```
 
-Compiles real production C++ files (`oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_lvgl_compat.cpp`, `oe_lvgl_ext_*.cpp`, `oe_shader_math.cpp`, plus all portable `*_fsm.h`, `oe_gfx_dirty.h`, `oe_gfx_simd.h`, and `oe_text_bidi.h`) with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` and runs all **41** deterministic assertions (`T01`–`T41`) in `< 1 s`.
+Compiles real production C++ files (`oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_lvgl_compat.cpp`, `oe_lvgl_ext_*.cpp`, `oe_shader_math.cpp`, plus all portable `*_fsm.h`, `oe_gfx_dirty.h`, `oe_gfx_simd.h`, and `oe_text_bidi.h`) with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` and runs the FSM suite and the host render suite (`oe_gfx` + `oe_ui` render code, gradients, screen compositors and the LVGL extensions) — **70** deterministic tests (`T01`–`T70`) in about a second. `OE_SANITIZE=1 ./tests/run_tests.sh` reruns them under ASan + UBSan.
+
+---
+
+## 15. Bind Widgets to Shared State (LVGL 9 Subjects)
+
+**Goal**: One value drives a slider, an arc, a label and a bar. A drag on either input updates the others; another task can publish values without locking the UI.
+
+**`sdkconfig`**: `CONFIG_OE_LVGL_EXT_SUBJECTS=y` · **`REQUIRES`**: `oe_lvgl_compat`
+
+```cpp
+#include "lvgl.h"
+
+static lv_subject_t s_brightness;
+static lv_subject_t s_battery;
+
+void build_bound_widgets(lv_obj_t *scr) {
+    lv_subject_init_int(&s_brightness, 80);
+    lv_subject_init_int(&s_battery, 0);
+
+    lv_obj_t *slider = lv_slider_create(scr);
+    lv_obj_t *arc    = lv_arc_create(scr);
+    lv_obj_t *label  = lv_label_create(scr);
+    lv_obj_t *bar    = lv_bar_create(scr);
+
+    lv_slider_bind_value(slider, &s_brightness);                  // Two-way
+    lv_arc_bind_value(arc, &s_brightness);                        // Two-way
+    lv_label_bind_text(label, &s_brightness, "BRIGHTNESS %d%%");
+    lv_bar_bind_value(bar, &s_battery);
+}
+
+// Any task (telemetry, Wi-Fi): lock-free queue, delivered on the next UI frame
+void telemetry_task_report(int percent) {
+    lv_subject_set_int_async(&s_battery, percent);
+}
+```
+
+Notifications are coalesced to one per frame with the final value, so a fast sensor never floods the renderer, and an unchanged subject costs 0 frames. Observers on a deleted object are removed automatically. Pool size: `CONFIG_OE_LVGL_MAX_OBSERVERS` (48).
+
+---
+
+## 16. Animate Properties with `lv_anim_t` & Timelines
+
+**Goal**: Staggered entrance animations with overshoot, and a repeating pulse, using LVGL 9 code unchanged.
+
+**`sdkconfig`**: `CONFIG_OE_LVGL_EXT_ANIM=y` · **`REQUIRES`**: `oe_lvgl_compat`
+
+```cpp
+#include "lvgl.h"
+
+void slide_in_chips(lv_obj_t *chips[3]) {
+    lv_anim_timeline_t *tl = lv_anim_timeline_create();
+    for (int i = 0; i < 3; i++) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, chips[i]);
+        lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_x);
+        lv_anim_set_values(&a, -120, 40);
+        lv_anim_set_duration(&a, 500);
+        lv_anim_set_path_cb(&a, lv_anim_path_overshoot);
+        lv_anim_timeline_add(tl, (uint32_t)(120 * i), &a);  // Start offset in ms
+    }
+    lv_anim_timeline_start(tl);  // Also: _pause, _set_reverse, _set_progress (scrubbing)
+}
+
+void pulse(lv_obj_t *obj) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_y);
+    lv_anim_set_values(&a, 200, 180);
+    lv_anim_set_duration(&a, 400);
+    lv_anim_set_playback_duration(&a, 400);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_start(&a);  // Same var + exec_cb replaces a running anim, as in LVGL
+}
+```
+
+Easing is integer Q15; `lv_anim_path_custom_bezier3` uses a 65-point LUT (≤ 1/512 error) with no per-frame divide. When the last animation ends, the loop returns to 0-frame idle. Animations are driven by `lv_timer_handler()` or `oe_ui_step_and_render()`.
+
+---
+
+## 17. Switch the UI Language at Runtime (incl. RTL)
+
+**Goal**: Tag labels once, then switch every one of them between languages with one call. Hebrew and Arabic right-align automatically and the built-in keyboard switches layout.
+
+**`sdkconfig`**: `CONFIG_OE_LVGL_EXT_TRANSLATION=y` · **`REQUIRES`**: `oe_lvgl_compat`
+
+```cpp
+#include "lvgl.h"
+
+static const char *k_langs[] = { "en", "he", "ar", NULL };
+static const char *k_tags[]  = { "title", "hello", NULL };
+static const char *k_text[]  = {           // Row-major: one row per tag
+    "SETTINGS", "הגדרות", "الإعدادات",
+    "HELLO",    "שלום",   "مرحبا",
+};
+
+static void on_lang(lv_event_t *e) {
+    const char *lang = (const char *)lv_event_get_param(e);  // The new language
+    (void)lang;
+}
+
+void build_translated(lv_obj_t *scr) {
+    lv_translation_add_static(k_langs, k_tags, k_text);       // Flash only, no RAM per language
+    lv_translation_set_language("en");
+
+    lv_obj_t *title = lv_label_create(scr);
+    lv_label_set_translation_tag(title, "title");            // Re-resolved on every switch
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_AUTO, 0); // Right-aligned for RTL
+    lv_obj_add_event_cb(title, on_lang, LV_EVENT_TRANSLATION_LANGUAGE_CHANGED, NULL);
+
+    lv_obj_t *btn = lv_button_create(scr);
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, lv_tr("hello"));                  // One-shot lookup (falls back to the tag)
+}
+
+void on_language_button(const char *lang) { lv_translation_set_language(lang); }
+```
+
+A switch touches only tagged labels (about `125 µs` for the ui-kit card) and shows on the next frame. Run `python3 tools/check_translations.py` to find glyphs missing from the UI fonts. The bundled fonts carry Cyrillic capitals only, so write Russian strings in upper case.
+
+---
+
+## 18. Gradient Backgrounds & Animated Style Transitions
+
+**Goal**: A dithered radial screen backdrop, a horizontal gradient button, and a press style whose colour, radius and border animate in and out.
+
+**`sdkconfig`**: `CONFIG_OE_UI_GRADIENTS=y`, `CONFIG_OE_LVGL_EXT_STYLES=y`, `CONFIG_OE_LVGL_EXT_ANIM=y` · **`REQUIRES`**: `oe_lvgl_compat`
+
+```cpp
+#include "lvgl.h"
+
+static lv_grad_dsc_t s_bg, s_btn_grad;          // Not copied: keep descriptors alive
+static lv_style_transition_dsc_t s_trans;
+static lv_style_t s_btn, s_btn_pr;
+static const lv_style_prop_t k_props[] = {
+    LV_STYLE_BG_COLOR, LV_STYLE_RADIUS, LV_STYLE_BORDER_WIDTH, LV_STYLE_PROP_INV,
+};
+
+void build_gradients(lv_obj_t *scr) {
+    const lv_color_t bg[2] = { lv_color_hex(0x1D4ED8), lv_color_hex(0x020617) };
+    lv_grad_init_stops(&s_bg, bg, NULL, NULL, 2);
+    lv_grad_radial_init(&s_bg, LV_GRAD_CENTER, LV_PCT(35), LV_GRAD_RIGHT, LV_GRAD_BOTTOM, LV_GRAD_EXTEND_PAD);
+    lv_obj_set_style_bg_grad(scr, &s_bg, 0);
+
+    const lv_color_t warm[2] = { lv_color_hex(0xFFB020), lv_color_hex(0xFF3D7F) };
+    lv_grad_init_stops(&s_btn_grad, warm, NULL, NULL, 2);
+    lv_grad_horizontal_init(&s_btn_grad);
+
+    lv_style_transition_dsc_init(&s_trans, k_props, lv_anim_path_ease_out, 250, 0, NULL);
+    lv_style_init(&s_btn);
+    lv_style_set_radius(&s_btn, 8);
+    lv_style_set_transition(&s_btn, &s_trans);     // Used when returning to DEFAULT
+    lv_style_init(&s_btn_pr);
+    lv_style_set_bg_color(&s_btn_pr, lv_color_hex(0xEF4444));
+    lv_style_set_radius(&s_btn_pr, 24);
+    lv_style_set_border_width(&s_btn_pr, 3);
+    lv_style_set_transition(&s_btn_pr, &s_trans);  // Used when entering PRESSED
+
+    lv_obj_t *btn = lv_button_create(scr);
+    lv_obj_set_size(btn, 200, 56);
+    lv_obj_set_style_bg_grad(btn, &s_btn_grad, 0);
+    lv_obj_add_style(btn, &s_btn, LV_STATE_DEFAULT);
+    lv_obj_add_style(btn, &s_btn_pr, LV_STATE_PRESSED);
+}
+```
+
+Full-screen dithered cost: vertical `9.4 ms`, linear `9.8 ms`, radial `15.9 ms`, conical `27.3 ms`. Banded full repaints add one band behind a radial screen backdrop and two behind a conical one, so every frame stays under 16 ms. Use conical gradients on small widgets, or pre-render a static one into a PSRAM surface with `oe_ui_grad_fill_rrect()`. Stop opacity and radial focal points are accepted and ignored (gradients render opaque and concentric). Transitions animate radius, bg colour/opacity, border width/colour and text colour of `LV_PART_MAIN`, and retarget mid-flight from the rendered value.
+
+---
+
+## 19. Animated Screen Loads (MOVE / OVER / OUT / FADE)
+
+**Goal**: Load another screen with an LVGL 9 transition at 60 FPS: slides cost `~10.4 ms` per frame and fades `~14.3 ms`, independent of how complex the screens are.
+
+**`REQUIRES`**: `oe_lvgl_compat` (LVGL API) or `oe_ui oe_co5300 oe_gfx` (native)
+
+**LVGL API**: bind a second full-height PSRAM surface and drive frames with `lv_timer_handler()`:
+
+```cpp
+#include "lvgl.h"
+
+static void on_loaded(lv_event_t *e) { /* The new screen is fully shown */ }
+
+void go_to_settings(lv_obj_t *settings) {
+    lv_obj_add_event_cb(settings, on_loaded, LV_EVENT_SCREEN_LOADED, NULL);
+    lv_screen_load_anim(settings, LV_SCREEN_LOAD_ANIM_MOVE_LEFT, 300, 0, false); // auto_del = false
+}
+
+void lvgl_loop_setup(oe_gfx_surface_t *front, oe_gfx_surface_t *back) {
+    oe_gfx_surface_alloc(front);
+    oe_gfx_surface_alloc(back);            // Without `back`, loads are instant
+    oe_lvgl_bind_display(front, back);     // lv_timer_handler() swaps them when a load finishes
+    lv_tick_set_cb(ms_clock);              // Your uint32_t (*)(void) ms clock, e.g. esp_timer_get_time() / 1000
+    // Per frame: oe_lvgl_feed_touch(&tp); uint32_t wait_ms = lv_timer_handler(); then sleep
+    // wait_ms (LV_NO_TIMER_READY = idle: block on the touch IRQ)
+}
+```
+
+**Native `oe_ui`**: call `oe_ui_screen_trans_step()` before the normal frame and swap your surfaces when it reports `DONE`:
+
+```cpp
+#include "oe_ui.h"
+
+bool ui_frame(oe_ui_ctx_t *ui, oe_gfx_surface_t **front, oe_gfx_surface_t **back,
+              const oe_touch_sample_t *tp, int64_t now_us, float dt_s) {
+    switch (oe_ui_screen_trans_step(ui, *front, *back, now_us)) {
+        case OE_UI_SCR_STEP_BUSY: return true;   // Prep band or composite push used this frame
+        case OE_UI_SCR_STEP_DONE: {              // `back` holds the new screen and is on the panel
+            oe_gfx_surface_t *t = *front; *front = *back; *back = t;
+            return true;
+        }
+        default: break;                           // No transition: normal frame
+    }
+    if (!oe_ui_step_and_render(ui, *front, tp, now_us, dt_s)) return false; // 0-frame idle
+    int rects = 0;
+    oe_gfx_flush(*front, &rects);
+    return true;
+}
+
+void open_detail(oe_ui_ctx_t *ui, oe_ui_obj_t *detail) {
+    oe_ui_screen_load_anim(ui, detail, OE_UI_SCR_ANIM_FADE_IN, 300, 0, false);
+}
+```
+
+The new screen is rendered into `back` in budgeted bands (nothing is pushed), then each frame sends one composite from both surfaces straight to the panel's DMA bands. Fades refresh half the circle bands per frame (each band at 30 Hz), because blending two PSRAM surfaces for the whole frame takes `27.3 ms`. Both screens are snapshots while the transition runs and input is ignored. A load requested mid-transition finishes the current one at the next frame and then starts, as in LVGL. Event order: `UNLOAD_START` (old) → `LOAD_START` (new, after the delay) → `LOADED` → `UNLOADED`, then `auto_del`. See SM-14 in [`STATE_MACHINES.md`](STATE_MACHINES.md).
 
 ---
 

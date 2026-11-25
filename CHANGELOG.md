@@ -5,6 +5,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [0.3.0] — LVGL Pro Parity Phase 1: Subjects, Animations, Translations, Gradients & Animated Screens (2026-11-25)
+
+New public API in `oe_ui`, `oe_co5300` and `oe_lvgl_compat` (minor bump). Every Phase 1 milestone passes the host suite (70/70, plus ASan + UBSan) and the on-board `b` sweep with 0 slow frames. Items that were skipped or simplified are listed in `docs/LVGL_PRO_PHASE1.md` §5b (D1–D22).
+
+### Docs
+* `USAGE_GUIDE.md` recipes §15–§19: subjects, animations and timelines, runtime translations (incl. RTL), gradients with style transitions, and animated screen loads (LVGL API and native `oe_ui` loop). The snippets are compile-checked against the v0.3.0 headers.
+* `LVGL_PORTING.md` footprint table re-measured from the v0.3.0 link map, with a new row for animated screen loads. `OE_UI.md` and `README.md` sizes updated (`liboe_ui.a` 37.2 KB, 49.4 KB with gradients; `liboe_lvgl_compat.a` 11.4 KB with every extension).
+
 ### Added
 * **LVGL Pro parity Phase 1, M1 (runtime infrastructure)**:
   * `oe_ui_anim_start_ex()`: integer `exec` animations with delay, repeat (incl. infinite), playback, `done_cb` and LVGL replace semantics.
@@ -38,7 +48,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * `tools/check_translations.py`: lists translation glyphs missing from the UI fonts and strings over 63 bytes. It runs in CI.
   * oe-ui-kit card 7 (LANGUAGE): EN/HE/AR/RU buttons; serial `r` steps to the next language.
 * **LVGL Pro parity Phase 1, M5 (style transitions & gradients)**:
-  * `CONFIG_OE_UI_GRADIENTS` (`oe_ui`): `oe_ui_grad_t` (LVGL 9.4 `lv_grad_dsc_t` shape: up to 4 stops; vertical, horizontal, linear, radial, conical; PAD / REPEAT / REFLECT) for cards, modals, buttons and screen backdrops via `oe_ui_set_bg_grad()`, plus `oe_ui_grad_fill_rrect()` for any surface. 4×4 Bayer dither in LUT-index space (mean-exact, flat runs ≤ 6 px). Full-screen dithered: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms. Banded full repaints use one more band behind a radial screen backdrop and two more behind a conical one. ≈ 10.5 KB Flash, 1,868 B DRAM.
+  * `CONFIG_OE_UI_GRADIENTS` (`oe_ui`): `oe_ui_grad_t` (LVGL 9.4 `lv_grad_dsc_t` shape: up to 4 stops; vertical, horizontal, linear, radial, conical; PAD / REPEAT / REFLECT) for cards, modals, buttons and screen backdrops via `oe_ui_set_bg_grad()`, plus `oe_ui_grad_fill_rrect()` for any surface. 4×4 Bayer dither in LUT-index space (mean-exact, flat runs ≤ 6 px). Full-screen dithered: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms. Banded full repaints use one more band behind a radial screen backdrop and two more behind a conical one. 12.2 KB Flash (linked), 1,868 B DRAM.
   * `oe_lvgl_compat`: `lv_grad_*` init functions, `LV_GRAD_*` positions, `lv_obj_set_style_bg_grad`, the `bg_grad_color` / `bg_grad_dir` / `bg_main_stop` / `bg_grad_stop` props (stop 0 follows `bg_color`) and their `lv_style_set_*` forms; `LV_PCT` / `lv_pct` (gradient coordinates and `lv_obj_set_size`).
   * Style transitions (`STYLES` + `ANIM`): `lv_style_transition_dsc_t`, `lv_style_transition_dsc_init`, `lv_style_set_transition`, `lv_obj_set_style_transition`, `lv_style_prop_t` ids. Radius, bg colour/opa, border width/colour and text colour animate from the rendered value on state changes and retarget mid-flight (`CONFIG_OE_LVGL_TRANSITION_MAX`, default 16). New SM-13 `INV-X1`..`INV-X3`.
   * Host tests `T63`–`T65`.

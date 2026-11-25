@@ -1,6 +1,6 @@
 # `oe_ui` — Bare-Metal LVGL-Comparable UI/UX Primitive Library
 
-`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **15 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **`27.17 KB` Flash (`14×` smaller than LVGL v8.4)** and **`0 B` internal DMA SRAM**.
+`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **15 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **`37.2 KB` Flash linked (`49.4 KB` with gradients; about 10× smaller than LVGL v8.4)** and **`0 B` internal DMA SRAM**.
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Capability | LVGL v8/v9 | `oe_ui` (`optimi_embedded`) |
 | :--- | :--- | :--- |
-| **Flash footprint** | `~380 KB – 700 KB` | **`27.17 KB`** (`liboe_ui.a` exact ELF) |
+| **Flash footprint** | `~380 KB – 700 KB` | **`37.2 KB`** (`liboe_ui.a` linked, v0.3.0; `49.4 KB` with `CONFIG_OE_UI_GRADIENTS`) |
 | **Memory allocation** | Dynamic `lv_malloc` / `lv_free` heap | **Fixed zero-fragmentation pool** (`oe_ui_ctx_t` in PSRAM, `0 B` internal DMA SRAM!) |
 | **Idle CPU & SPI traffic** | Periodic `lv_timer_handler` ticks | **True 0-frame idle** (`0` CPU paint, `0` SPI bytes, `80 MHz` DFS + `TP_INT` IRQ wake) |
 | **Dirty-region rendering** | Partial invalidation areas | **Iterative transitive fixed-point dirty rects** (`oe_gfx_dirty.h`) + strict widget culling |
@@ -78,7 +78,7 @@ oe_ui_set_bg_grad(ui, card, &g);  // Not copied: keep it static. NULL = solid ag
 * **Cost**: colours are a 256-entry RGB565 LUT built per paint call; per pixel it is one LUT load (linear), plus a per-row distance or angle buffer for radial and conical, evaluated exactly near the centre and every 8 px further out. Measured full-screen: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms (a solid clear is ≈ 7.5 ms). Partial repaints cost in proportion to their area. Banded full repaints add 1 band behind a radial screen backdrop and 2 behind a conical one.
 * **Dither** (`dither = 1`): the Bayer offset is applied in LUT-index space and spans one RGB565 step of the finest changing channel, so the dithered average equals the RGB888 colour and a shallow ramp never stays flat for more than 6 px (`T65`).
 * `oe_ui_grad_fill_rrect()` paints a descriptor into any surface region, for example to pre-render a static gradient once.
-* Footprint: ≈ 10.5 KB Flash and 1,868 B internal DRAM (row buffers) when enabled; 0 B when off.
+* Footprint: 12.2 KB Flash (linked) and 1,868 B internal DRAM (row buffers) when enabled; 0 B when off.
 
 ### Animated screen loads (SM-14)
 

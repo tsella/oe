@@ -6,14 +6,14 @@
 
 *Turn a `466×466` QSPI smartwatch display into a **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouse — with **zero LVGL**, **zero Arduino_GFX**, and **zero Waveshare BSP**.*
 
-[![Version](https://img.shields.io/badge/Release-v0.2.1-0EA5E9?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v0.3.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 [![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C743%2F1%2C743%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
 [![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
-[![Regression Tests](https://img.shields.io/badge/Host%20FSM%20Tests-36%2F36%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Regression Tests](https://img.shields.io/badge/Host%20Tests-70%2F70%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
 [![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
@@ -97,14 +97,14 @@ Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency 
 ### 🖥️ Display, 2D Graphics & PIE SIMD
 | Component | Exact Flash / DRAM | What You Get |
 | :--- | :---: | :--- |
-| **`oe_co5300`** | `4.48 KB` / `281 B` | `80 MHz` QSPI ping-pong DMA, `push_circle_stream` & `push_rect_stream` (zero-PSRAM), zero-copy swipe/vslide, `+6` X-gap & 2 px alignment guard, `0x39 IDMON` AOD & `0x30 PTLAR` partial rows. |
+| **`oe_co5300`** | `6.04 KB` / `317 B` | `80 MHz` QSPI ping-pong DMA, `push_circle_stream` & `push_rect_stream` (zero-PSRAM), zero-copy swipe/vslide, two-layer `push_circle_compose` and interlaced `push_circle_crossfade` for screen loads, `+6` X-gap & 2 px alignment guard, `0x39 IDMON` AOD & `0x30 PTLAR` partial rows. |
 | **`oe_gfx`** | `51.47 KB` / `0 B` | Xtensa PIE 128-bit SIMD spans (`oe_gfx_simd.h`), IRAM-pinned zero-`sqrtf` AA arcs/rings/rounded rects, transitive dirty-rect merger (`0` overlapping pushes), **8 bundled 4-bit AA fonts** (`40.5 KB` `.rodata`), rolling odometer digits. |
 
 ### 🎛️ Retained-Mode UI & Drop-In LVGL Porting
 | Component | Exact Flash / DRAM | What You Get |
 | :--- | :---: | :--- |
-| **`oe_ui`** | `27.17 KB` / `0 B` | **15 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, 0-frame idle. |
-| **`oe_lvgl_compat`** | `1.21 KB` / `772 B` *(+`5.79 KB` w/ all 4 ext)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 6 Kconfig opt-in extensions: `lv_style_t` CSS cascades, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths, `lv_subject_t` data binding. |
+| **`oe_ui`** | `37.2 KB` / `0 B` *(+`12.2 KB` / `1.8 KB` w/ gradients)* | **15 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, animated screen loads (all LVGL 9 directions + fades), opt-in dithered linear/radial/conical gradients, 0-frame idle. |
+| **`oe_lvgl_compat`** | `11.4 KB` / `410 B` *(all extensions, linked)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 7 Kconfig opt-in extensions: `lv_style_t` cascades with style transitions, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths, `lv_subject_t` data binding, `lv_anim_t` + timelines, `lv_translation_*`; plus `lv_grad_*` and `lv_screen_load_anim`. |
 
 ### 🌈 Procedural Shaders & Real-Time Audio
 | Component | Exact Flash / DRAM | What You Get |
