@@ -15,7 +15,7 @@ typedef struct {
     uint8_t         count;
 } multi_cb_list_t;
 
-static multi_cb_list_t s_multi_cbs[OE_UI_MAX_OBJECTS];
+EXT_RAM_BSS_ATTR static multi_cb_list_t s_multi_cbs[OE_UI_MAX_OBJECTS];
 
 void oe_lvgl_multicb_reset(void) {
     memset(s_multi_cbs, 0, sizeof(s_multi_cbs));

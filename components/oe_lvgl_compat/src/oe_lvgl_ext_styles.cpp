@@ -14,7 +14,7 @@ typedef struct {
     uint8_t       count;
 } obj_style_list_t;
 
-static obj_style_list_t s_obj_styles[OE_UI_MAX_OBJECTS];
+EXT_RAM_BSS_ATTR static obj_style_list_t s_obj_styles[OE_UI_MAX_OBJECTS];
 
 void oe_lvgl_ext_styles_reset(void) {
     memset(s_obj_styles, 0, sizeof(s_obj_styles));

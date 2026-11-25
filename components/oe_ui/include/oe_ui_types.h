@@ -388,7 +388,8 @@ typedef struct {
 
 typedef struct oe_ui_ctx_s oe_ui_ctx_t;
 
-// Per-frame hook (LVGL Pro parity M1): run once per oe_ui_step_and_render() before input/anims.
+// Per-frame hook (LVGL Pro parity M1): run once per oe_ui_step_and_render() after input and
+// anims, right before render, so anything they changed (subject sets) lands in this frame.
 // Returns true while the hook still has pending work (keeps the frame loop awake).
 typedef bool (*oe_ui_frame_hook_t)(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx);
 
@@ -398,6 +399,10 @@ typedef void (*oe_ui_delete_hook_t)(oe_ui_obj_t *obj, uint16_t pool_idx, void *h
 // Optional state-change hook (PRESSED/CHECKED/FOCUSED/DISABLED) used to re-cascade
 // state-scoped styles (Code Review P1-9). Must not mutate widget state itself.
 typedef void (*oe_ui_state_hook_t)(oe_ui_obj_t *obj, void *hook_ctx);
+// Optional value-change hook (LVGL Pro parity M2): fired for every user-driven
+// OE_UI_EV_VALUE_CHANGED (slider/arc drag, switch/checkbox toggle, dropdown pick, text input)
+// before the widget's own on_event. Programmatic setters do not fire it.
+typedef void (*oe_ui_value_hook_t)(oe_ui_obj_t *obj, int32_t value, void *hook_ctx);
 
 // Main UI context (holds pool, input FSM, dirty tracker, theme, active screen)
 struct oe_ui_ctx_s {
@@ -432,6 +437,8 @@ struct oe_ui_ctx_s {
     void               *on_state_change_ctx;
     oe_ui_frame_hook_t  on_frame;
     void               *on_frame_ctx;
+    oe_ui_value_hook_t  on_value_change;
+    void               *on_value_change_ctx;
 
     // Banded full repaint in progress (oe_ui_step_and_render path); next band's first row
     bool                band_active;

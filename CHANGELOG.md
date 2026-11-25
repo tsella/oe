@@ -16,12 +16,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * Host test `T53`.
   * Plan: `docs/LVGL_PRO_PHASE1.md`.
 * **`oe-ui-kit` Easing Lab** (card 5): on-device showcase of the M1 animation engine, with 7 easing curves, staggered delays, playback, repeats and `done_cb` completion, returning to 0-frame idle (`1.4 ms` avg frames). Serial key `l` plays it hands-free.
+* **LVGL Pro parity Phase 1, M2 (subjects & data binding)**, `CONFIG_OE_LVGL_EXT_SUBJECTS`:
+  * LVGL 9 `lv_subject_*` for int, float, pointer, color and string subjects (caller buffers), with `get_previous_*`, `lv_subject_notify` and `lv_subject_deinit`.
+  * Observers: `lv_subject_add_observer(_obj)`, `lv_observer_remove`, `lv_obj_remove_from_subject`, `lv_observer_get_target_obj` / `get_user_data`, from a fixed PSRAM pool (`CONFIG_OE_LVGL_MAX_OBSERVERS`, default 48).
+  * Binders: `lv_label_bind_text` (rolls digits on a ROLLER), `lv_slider/arc/dropdown_bind_value` and `lv_obj_bind_checked` (two-way), `lv_bar_bind_value`, `lv_obj_bind_flag_if_*` and `lv_obj_bind_state_if_*`.
+  * Notifications are coalesced to once per frame with the final value. `lv_subject_set_*_async()` takes sets from other tasks through a lock-free queue.
+  * New invariants SM-10 `INV-S1`..`INV-S4`; host tests `T55`–`T58`.
+  * `oe-ui-kit` card 3: slider, dial, label and odometer share one `brightness` subject; the bar shows live battery % from the telemetry task. Still idles at 0 frames.
 
 ### Fixed
 * **Full-screen `oe_ui` repaints no longer blow the 16 ms budget**: a full invalidation through `oe_ui_step_and_render()` is painted as `OE_UI_FULL_REPAINT_BANDS` (3) horizontal bands on consecutive frames. In the UI kit that cuts the worst frame from 29.6 ms to 11.9 ms, with pixel-identical output (`T54`). Added `oe_ui_render_budgeted()`, `oe_ui_render_pending()` and `oe_ui_render_complete()`; `oe_ui_render()` is still one-shot. Demos restore their chrome per repainted region via `demo_draw_chrome_clipped()`.
 * **BOOT (and -1.75C PWR) button no longer reports a press on release** (regression from v0.2.1's wake ISRs). Release contact bounce produced fresh falling edges more than 30 ms after the press, and the ISR latch could also double up with the polled edge. The ISR is now a both-edge debounced press/release FSM that latches only RELEASED -> DOWN; when it is enabled it is the only press source, and it resyncs to the pin after light-sleep wake.
 
 ### Changed
+* `oe_ui_step_and_render()` now runs the `on_frame` hook **after** input and animations (right before render), so whatever they change is delivered and drawn in the same frame.
+* New `oe_ui_ctx_t::on_value_change` hook, fired for every user-driven `OE_UI_EV_VALUE_CHANGED` before the widget's own `on_event`. Two-way binders use it instead of the widget's event slot.
+* `oe_lvgl_compat` per-object side tables are tagged `EXT_RAM_BSS_ATTR`; with `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` (now in `sdkconfig.defaults`) the showcase's compat layer uses 403 B of internal DRAM instead of 9.3 KB.
 * `oe_ui_step_and_render()` also returns `true` while animations or `on_frame` work are pending (for example an animation still in its delay), and `false` only when fully idle.
 
 ---

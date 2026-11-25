@@ -104,7 +104,7 @@ Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency 
 | Component | Exact Flash / DRAM | What You Get |
 | :--- | :---: | :--- |
 | **`oe_ui`** | `27.17 KB` / `0 B` | **15 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, 0-frame idle. |
-| **`oe_lvgl_compat`** | `1.21 KB` / `772 B` *(+`5.79 KB` w/ all 4 ext)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 4 Kconfig opt-in extensions: `lv_style_t` CSS cascades, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths. |
+| **`oe_lvgl_compat`** | `1.21 KB` / `772 B` *(+`5.79 KB` w/ all 4 ext)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 5 Kconfig opt-in extensions: `lv_style_t` CSS cascades, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths, `lv_subject_t` data binding. |
 
 ### 🌈 Procedural Shaders & Real-Time Audio
 | Component | Exact Flash / DRAM | What You Get |
@@ -189,7 +189,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
-* 🛡️ **[Formal State Machines (`SM-1`–`SM-9`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 36 regression tests (`T01`–`T36`).
+* 🛡️ **[Formal State Machines (`SM-1`–`SM-10`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 58 regression tests (`T01`–`T58`).
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
 
 ---

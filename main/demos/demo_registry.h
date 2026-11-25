@@ -29,6 +29,8 @@ extern const oe_demo_t g_demo_rgb_cube;
 
 // Hands-free test hook: scroll oe-ui-kit to its Easing Lab card and play it (serial 'l')
 void demo_ui_kit_play_easing_lab(void);
+// Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
+void demo_ui_kit_set_battery_async(int percent);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];
 
 #ifdef __cplusplus

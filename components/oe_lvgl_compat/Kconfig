@@ -30,4 +30,22 @@ menu "Optimi Embedded LVGL Compatibility Extensions (oe_lvgl_compat)"
             Adds RGB565-BE lv_canvas drawing surface, lv_img_dsc_t blitter, zero-dependency
             24/32-bit BMP decoder, and compact SVG M/L/H/V/Z vector path rasterizer.
 
+    config OE_LVGL_EXT_SUBJECTS
+        bool "Enable lv_subject_t observers & widget data binding (LVGL 9 API)"
+        default n
+        help
+            Adds lv_subject_init/set/get_*, lv_subject_add_observer(_obj), lv_label_bind_text,
+            lv_slider/arc/bar/dropdown_bind_value, lv_obj_bind_checked and the
+            lv_obj_bind_flag_if_* / lv_obj_bind_state_if_* binders. Notifications are coalesced
+            to once per frame; other tasks use lv_subject_set_*_async().
+
+    config OE_LVGL_MAX_OBSERVERS
+        int "Observer pool size"
+        depends on OE_LVGL_EXT_SUBJECTS
+        range 4 1024
+        default 48
+        help
+            Fixed observer pool shared by all subjects (one entry per observer or binder),
+            allocated once in PSRAM when a context is bound. 32 B per entry on Xtensa.
+
 endmenu

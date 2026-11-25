@@ -20,7 +20,7 @@ typedef struct {
     uint8_t         row_span;
 } grid_meta_t;
 
-static grid_meta_t s_grid[OE_UI_MAX_OBJECTS];
+EXT_RAM_BSS_ATTR static grid_meta_t s_grid[OE_UI_MAX_OBJECTS];
 
 void oe_lvgl_ext_grid_reset(void) {
     memset(s_grid, 0, sizeof(s_grid));

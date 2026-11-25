@@ -49,6 +49,7 @@ static void telemetry_task(void *arg) {
     for (;;) {
         oe_pmic_status_t pmic = {};
         oe_pmic_read_status(&pmic);
+        if (pmic.valid) demo_ui_kit_set_battery_async(pmic.batt_percent); // Lock-free, any task
         bool allow_wifi = (pmic.usb_plugged || pmic.charging) &&
                           (oe_power_get_profile() != OE_PWR_PROFILE_SAVER);
         oe_wifi_poll_power_and_rssi(allow_wifi);

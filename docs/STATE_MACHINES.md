@@ -192,6 +192,19 @@ The original driver tracked state across **6 independent unprotected `volatile` 
 
 ---
 
+## SM-10: `oe_lvgl_compat` — Subjects, Observers & Data Binding (`CONFIG_OE_LVGL_EXT_SUBJECTS`)
+* **Subject states**: `CLEAN` → (`lv_subject_set_*` with a new value) → `PENDING` (queued in the 16-entry pending ring) → (frame boundary or `lv_subject_notify`) → `NOTIFYING` (observers walk the list) → `CLEAN`. `previous` is the value observers saw at the last delivery; it is captured on the first set after a delivery.
+* **Observer states**: `FREE` → (`lv_subject_add_observer*` / `lv_*_bind_*`; callback runs once immediately) → `LIVE` → (`lv_observer_remove`, `lv_subject_deinit`, or deleting the target widget) → `FREE`, or `DEAD` when removed while a delivery is in progress, unlinked by the sweep after the outermost delivery.
+* **Pool**: fixed `CONFIG_OE_LVGL_MAX_OBSERVERS` (default 48, 32 B each) allocated once in PSRAM; index-linked per-subject lists, notified in registration order. Internal DRAM: the async queue (256 B) and pending ring (64 B).
+* **Frame order**: `oe_ui_step_and_render()` runs input → anims → `on_frame` (async drain, then up to 4 delivery passes) → render, so a slider drag or an anim that sets a subject reaches every bound widget and is drawn in the same frame.
+* **Invariants**:
+  * `INV-S1`: Setting a subject to its current value notifies nobody and dirties nothing. A value set and set back within one frame delivers nothing.
+  * `INV-S2`: Deleting a bound widget removes all of its observers (the `on_delete` fan-out). A recycled pool slot inherits no binding.
+  * `INV-S3`: Observers run only on the UI task, at the frame boundary (or inside `lv_subject_notify`). Other tasks use `lv_subject_set_*_async()`: a bounded lock-free MPSC queue (Vyukov, zero-initialised, never reset under producers) drained by `on_frame`. Returns `false` and counts a drop when full.
+  * `INV-S4`: No observer chain re-enters itself. A subject being delivered is re-queued instead of recursing, an observer never runs inside its own callback, and two-way binders (slider, arc, dropdown, checked) write the subject through the `on_value_change` hook (user input only). The echo back to the widget finds it already at that value, so a slider → subject → slider loop never forms. A self-feeding observer is capped at 4 passes per frame and keeps the loop busy rather than stalling it.
+
+---
+
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
 
 Run locally with `./tests/run_tests.sh` (compiles and executes the real state-machine logic with deterministic mocks on macOS/Linux in `< 1 s`):
@@ -252,6 +265,10 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T52` | `oe_ui` | Type-specific setters are no-ops on other widget types (union safety, P2-1) |
 | `T54` | `oe_ui` render | Banded full repaint: exactly N frames, ≤ 1 band of rows per frame, pixel-identical to one-shot render; `render_complete` finishes immediately (`INV-U9`) |
 | `T53` | `oe_ui` + `lvgl` | Phase 1 M1: Q15 easing paths, delay/repeat/playback exec anims, replace + delete safety, `on_frame` once per frame, `lv_timer_handler` busy vs `LV_NO_TIMER_READY` idle with 0 panel pushes (`INV-U4`) |
+| `T55` | `lvgl` subjects | Set/get/previous for int, float, pointer, color and string (truncation); type-mismatched setters ignored; same value dirties and notifies nothing (`INV-S1`) |
+| `T56` | `lvgl` subjects | 50 sets in a frame → 1 delivery with the final value; set-and-restore → 0; `lv_subject_notify` immediate; slider drag reaches subject, arc, bar and label in the same frame with no echo (`INV-S4`); self-feeding observer capped per frame |
+| `T57` | `lvgl` subjects | Deleting a bound label frees its observers and the recycled slot inherits none (`INV-S2`); 5,000 async sets from a second thread land on the last accepted value with observers only on the UI thread (`INV-S3`; clean under ASan/UBSan and TSan) |
+| `T58` | `lvgl` subjects | `bind_flag_if_eq` hides, `bind_state_if_lt` disables, and only those rects redraw (no full repaint); unchanged value redraws nothing; `bind_checked` both directions |
 
 ---
 
@@ -270,12 +287,14 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T54) ===
+=== ws-optimi Host Render Suite (T48..T58) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
-=== Summary: 7 PASSED, 0 FAILED ===
+[PASS] T55..T58 (Phase 1 M2 subjects, coalescing, two-way binding, async sets, binders)
+=== Summary: 11 PASSED, 0 FAILED ===
 ```
+`T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0`)
 * **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`), `CONFIG_PM_ENABLE=y` (`240↔80 MHz` DFS)

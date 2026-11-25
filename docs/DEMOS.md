@@ -88,6 +88,11 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * **Silicon**: `1.4 ms` avg per frame while playing (dirty rects ≤ ~11k px/frame), 0 slow frames from the animation itself.
 * **Full-screen repaints** (scroll jumps such as serial `l`, theme, dither and font changes) used to cost 27–29 ms in one frame: 8.4 ms PSRAM clear + 9.8 ms painting + 10.4 ms push. `oe_ui_step_and_render()` now paints them as 3 horizontal bands on 3 consecutive frames (`INV-U9`). The worst frame is **11.9 ms**, and the result is pixel-identical (`T54`).
 
+### Card 3: one `brightness` subject (LVGL Pro Parity Phase 1 M2)
+
+* The slider and the rotary dial are both two-way bound (`lv_slider_bind_value`, `lv_arc_bind_value`) to one `lv_subject_t`. The label (`"OLED BRIGHTNESS: %d%%"`) and the odometer (`lv_label_bind_text` on a ROLLER rolls its digits) follow it, and a plain observer sets the panel brightness. Dragging either control moves the other in the same frame. No event callbacks remain on the card.
+* The bar and the label under `BATTERY` are bound to a `battery` subject fed by the 1 Hz telemetry task through `lv_subject_set_int_async()` (`demo_ui_kit_set_battery_async`). An unchanged reading delivers nothing (`INV-S1`), so the kit still idles at **0 frames** with telemetry running.
+
 ## 6. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
 
 * **Idea**: The RGB565 color space is a cube (`R` 5 bit × `G` 6 bit × `B` 5 bit), so the demo shows it as one. Object point `(x, y, z) ∈ [0,1]³` maps to exactly one panel color (`R = ⌊32x⌋`, `G = ⌊64y⌋`, `B = ⌊32z⌋`, no dithering), so each face is a 32 × 64 grid of distinct native colors.

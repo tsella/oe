@@ -12,6 +12,9 @@ endif()
 if(CONFIG_OE_LVGL_EXT_MEDIA)
     list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_media.cpp")
 endif()
+if(CONFIG_OE_LVGL_EXT_SUBJECTS)
+    list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_subjects.cpp")
+endif()
 
 idf_component_register(
     SRCS ${OE_LVGL_SRCS}

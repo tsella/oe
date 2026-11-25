@@ -13,7 +13,7 @@ Read the relevant subsystem guide before touching hardware-facing code:
 | Area | Files |
 | :--- | :--- |
 | **Usage Guide & Code Review** | [`docs/USAGE_GUIDE.md`](docs/USAGE_GUIDE.md) (Goal → Minimal Implementation cookbook), [`docs/CODE_REVIEW.md`](docs/CODE_REVIEW.md) (prioritized holistic audit) |
-| **State Machines & Invariants** | [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) — **Mandatory read.** Formal state machines (`SM-1`–`SM-9`), invariants, transition tables, audited bugs, and 54-test regression matrix (`T01`–`T54`). |
+| **State Machines & Invariants** | [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) — **Mandatory read.** Formal state machines (`SM-1`–`SM-10`), invariants, transition tables, audited bugs, and 58-test regression matrix (`T01`–`T58`). |
 | **Benchmarks & Roadmap** | [`docs/benchmarks/BENCHMARK_REPORT.md`](docs/benchmarks/BENCHMARK_REPORT.md), [`docs/OPTIMIZATION_ROADMAP.md`](docs/OPTIMIZATION_ROADMAP.md) |
 | **UI, LVGL Compat & Shaders** | [`docs/OE_UI.md`](docs/OE_UI.md), [`docs/LVGL_PORTING.md`](docs/LVGL_PORTING.md), [`docs/OE_SHADER.md`](docs/OE_SHADER.md), [`docs/DEMOS.md`](docs/DEMOS.md) |
 | **60 FPS Optimizations** | [`docs/optimizations/README.md`](docs/optimizations/README.md), [`display_co5300.md`](docs/optimizations/display_co5300.md), [`touch_cst9217.md`](docs/optimizations/touch_cst9217.md), [`graphics_and_ui.md`](docs/optimizations/graphics_and_ui.md), [`audio_es8311.md`](docs/optimizations/audio_es8311.md) |
@@ -30,12 +30,12 @@ ws-optimi/
 │   ├── oe_power/       # Kconfig + runtime Performance/Balanced/Saver FSM, 240<->80MHz esp_pm DFS, CO5300 AOD, USB-safe Light Sleep
 │   ├── oe_gfx/         # PIE 128-bit SIMD spans, IRAM zero-sqrtf AA primitives, transitive dirty-rect merger, 8 bundled 4-bit AA fonts
 │   ├── oe_ui/          # 15-widget retained-mode UI (27.2 KB Flash, 0 B DRAM), QWERTY keyboard, Flex layout, 4x4 Bayer dithering
-│   ├── oe_lvgl_compat/ # Zero-refactor #include "lvgl.h" shim + 4 Kconfig opt-in extensions (CSS styles, Grid, Multi-CB, Canvas/BMP/SVG)
+│   ├── oe_lvgl_compat/ # Zero-refactor #include "lvgl.h" shim + 5 Kconfig opt-in extensions (CSS styles, Grid, Multi-CB, Canvas/BMP/SVG, Subjects/binding)
 │   ├── oe_shader/      # IRAM zero-PSRAM stripe-streamed 466x466 fragment shader engine + fixed-point LUTs + IQ cosine palettes
 │   ├── oe_es8311/      # Direct I2S_NUM_0 (MCLK=GPIO16/42) + ES8311 DAC + pop-free PA FSM + Core 0 real-time audio synth stream
 │   └── oe_wifi/        # Hardened WPA2-PSK (no-PMF) STA, SNTP->RTC, 6h sleep, CAS-guarded scan/roam, exponential backoff
 ├── main/               # 18-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, & automated serial benchmark ('b')
-├── tests/              # 52-test C++20 host suites: FSM T01..T47 + render T48..T54 (OE_SANITIZE=1 for ASan/UBSan) + algorithmic micro-benchmarks
+├── tests/              # 58-test C++20 host suites: FSM T01..T47 + render T48..T58 (OE_SANITIZE=1 for ASan/UBSan) + algorithmic micro-benchmarks
 ├── tools/              # Font generator (4-bit AA), dark-mode benchmark chart generator, & serial screencap client
 └── docs/               # Benchmark report, roadmap, state machine audit, porting guides, and hardware manuals
 ```

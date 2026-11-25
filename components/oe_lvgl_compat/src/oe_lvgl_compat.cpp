@@ -13,7 +13,7 @@ typedef struct {
     void           *user_data;
 } lv_cb_slot_t;
 
-static lv_cb_slot_t s_lv_cbs[OE_UI_MAX_OBJECTS];
+EXT_RAM_BSS_ATTR static lv_cb_slot_t s_lv_cbs[OE_UI_MAX_OBJECTS];
 #endif
 
 // Code Review P1-2: zero every pool-index side table when oe_ui recycles a slot so the next
@@ -36,7 +36,17 @@ static void lv_on_obj_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx) {
 #if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
     oe_lvgl_ext_media_on_delete(obj);
 #endif
+#if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
+    oe_lvgl_subjects_on_delete(obj); // INV-S2
+#endif
 }
+
+#if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
+static void lv_on_value_change(oe_ui_obj_t *obj, int32_t value, void *hook_ctx) {
+    (void)hook_ctx;
+    oe_lvgl_subjects_on_value(obj, value); // Two-way binders: widget input -> subject
+}
+#endif
 
 #if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
 static void lv_on_obj_state_change(oe_ui_obj_t *obj, void *hook_ctx) {
@@ -53,6 +63,9 @@ static bool lv_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx) {
     (void)now_us;
     (void)hook_ctx;
     bool busy = false;
+#if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
+    busy |= oe_lvgl_subjects_on_frame(now_us);
+#endif
     return busy;
 }
 
@@ -63,6 +76,10 @@ void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
         ctx->on_delete_ctx = NULL;
         ctx->on_frame      = lv_on_frame;
         ctx->on_frame_ctx  = NULL;
+#if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
+        ctx->on_value_change     = lv_on_value_change;
+        ctx->on_value_change_ctx = NULL;
+#endif
 #if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
         // Code Review P1-9: re-cascade LV_STATE_PRESSED/CHECKED/FOCUSED styles on state change
         ctx->on_state_change     = lv_on_obj_state_change;
@@ -82,6 +99,9 @@ void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
 #endif
 #if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
     oe_lvgl_ext_media_reset();
+#endif
+#if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
+    oe_lvgl_subjects_reset();
 #endif
 }
 

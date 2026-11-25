@@ -6,6 +6,7 @@
 //   2. OE_LVGL_EXT_GRID     : LV_LAYOUT_GRID 2D track & span layout solver
 //   3. OE_LVGL_EXT_MULTI_CB : Multiple simultaneous event callbacks per widget
 //   4. OE_LVGL_EXT_MEDIA    : lv_canvas, lv_img, BMP decoder & SVG path rasterizer
+//   5. OE_LVGL_EXT_SUBJECTS : lv_subject_t observers & widget data binding (LVGL 9 API)
 // ============================================================================
 
 #include <stdint.h>
@@ -29,6 +30,10 @@
 #endif
 #if defined(CONFIG_OE_LVGL_EXT_MEDIA) && !defined(OE_LVGL_EXT_MEDIA)
 #define OE_LVGL_EXT_MEDIA 1
+#endif
+
+#if defined(CONFIG_OE_LVGL_EXT_SUBJECTS) && !defined(OE_LVGL_EXT_SUBJECTS)
+#define OE_LVGL_EXT_SUBJECTS 1
 #endif
 
 #ifdef __cplusplus
@@ -183,6 +188,138 @@ void oe_lvgl_ext_media_reset(void);
 void oe_lvgl_ext_media_on_delete(const lv_obj_t *obj);
 
 #endif // OE_LVGL_EXT_MEDIA
+
+// ============================================================================
+// Extension 5: Subjects, Observers & Data Binding (LVGL 9 lv_subject_* / lv_*_bind_*)
+// ============================================================================
+// * lv_subject_t is caller-allocated (static or in your own state struct); 0 B until used.
+// * Observers come from a fixed pool (CONFIG_OE_LVGL_MAX_OBSERVERS) allocated once in PSRAM.
+// * Notifications are COALESCED: lv_subject_set_*() stores the value and queues the subject;
+//   observers run once per frame (oe_ui on_frame hook, after input/anims, before render) with
+//   the final value. lv_subject_notify() delivers immediately.
+// * lv_subject_get_previous_*() returns the value observers saw at the previous delivery.
+// * Other FreeRTOS tasks must use lv_subject_set_*_async() (lock-free MPSC queue drained on
+//   the UI task); never call lv_subject_set_*() or observers off the UI task (INV-S3).
+// * Two-way binders (slider, arc, dropdown, checked) write the subject from user input via the
+//   oe_ui on_value_change hook; they never steal the widget's lv_obj_add_event_cb slot.
+#if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
+
+#if defined(CONFIG_OE_LVGL_MAX_OBSERVERS)
+#define OE_LVGL_MAX_OBSERVERS CONFIG_OE_LVGL_MAX_OBSERVERS
+#elif !defined(OE_LVGL_MAX_OBSERVERS)
+#define OE_LVGL_MAX_OBSERVERS 48
+#endif
+#define OE_LVGL_SUBJECT_PENDING_MAX 16  // Subjects queued per frame before an early flush
+#define OE_LVGL_SUBJECT_ASYNC_DEPTH 16  // Cross-task set queue (power of two)
+
+typedef enum {
+    LV_SUBJECT_TYPE_INVALID = 0,
+    LV_SUBJECT_TYPE_NONE,
+    LV_SUBJECT_TYPE_INT,
+    LV_SUBJECT_TYPE_FLOAT,
+    LV_SUBJECT_TYPE_POINTER,
+    LV_SUBJECT_TYPE_COLOR,
+    LV_SUBJECT_TYPE_STRING,
+} lv_subject_type_t;
+
+typedef union {
+    int32_t     num;
+    float       float_v;
+    const void *pointer;
+    lv_color_t  color;
+} lv_subject_value_t;
+
+typedef struct lv_subject_t {
+    lv_subject_value_t value;
+    lv_subject_value_t prev_value;
+    char              *str_buf;      // STRING: caller buffer holding the current text
+    char              *prev_str_buf; // STRING: optional caller buffer for the previous text
+    uint32_t           size;         // STRING: capacity of both buffers
+    uint16_t           obs_head;     // First observer (pool index + 1, 0 = none)
+    uint8_t            type;         // lv_subject_type_t
+    uint8_t            pending;      // Queued for the next frame delivery
+    uint8_t            notifying;    // Delivery in progress (re-entrancy guard, INV-S4)
+} lv_subject_t;
+
+typedef struct lv_observer_t lv_observer_t;
+typedef void (*lv_observer_cb_t)(lv_observer_t *observer, lv_subject_t *subject);
+
+// Subjects
+void lv_subject_init_int(lv_subject_t *subject, int32_t value);
+void lv_subject_init_float(lv_subject_t *subject, float value);
+void lv_subject_init_pointer(lv_subject_t *subject, const void *value);
+void lv_subject_init_color(lv_subject_t *subject, lv_color_t value);
+void lv_subject_init_string(lv_subject_t *subject, char *buf, char *prev_buf, size_t size, const char *value);
+void lv_subject_deinit(lv_subject_t *subject); // Removes every observer of the subject
+
+void lv_subject_set_int(lv_subject_t *subject, int32_t value);
+void lv_subject_set_float(lv_subject_t *subject, float value);
+void lv_subject_set_pointer(lv_subject_t *subject, const void *value);
+void lv_subject_set_color(lv_subject_t *subject, lv_color_t value);
+void lv_subject_copy_string(lv_subject_t *subject, const char *value);
+
+int32_t     lv_subject_get_int(const lv_subject_t *subject);
+int32_t     lv_subject_get_previous_int(const lv_subject_t *subject);
+float       lv_subject_get_float(const lv_subject_t *subject);
+float       lv_subject_get_previous_float(const lv_subject_t *subject);
+const void *lv_subject_get_pointer(const lv_subject_t *subject);
+const void *lv_subject_get_previous_pointer(const lv_subject_t *subject);
+lv_color_t  lv_subject_get_color(const lv_subject_t *subject);
+lv_color_t  lv_subject_get_previous_color(const lv_subject_t *subject);
+const char *lv_subject_get_string(const lv_subject_t *subject);
+const char *lv_subject_get_previous_string(const lv_subject_t *subject);
+
+// Deliver now (skips the frame coalescing); a no-op while this subject is already notifying.
+void lv_subject_notify(lv_subject_t *subject);
+
+// oe extension: cross-task setters. Return false (value dropped) when the queue is full.
+bool lv_subject_set_int_async(lv_subject_t *subject, int32_t value);
+bool lv_subject_set_float_async(lv_subject_t *subject, float value);
+bool lv_subject_set_pointer_async(lv_subject_t *subject, const void *value);
+bool lv_subject_set_color_async(lv_subject_t *subject, lv_color_t value);
+
+// Observers (the callback runs once immediately on add, as in LVGL 9)
+lv_observer_t *lv_subject_add_observer(lv_subject_t *subject, lv_observer_cb_t cb, void *user_data);
+lv_observer_t *lv_subject_add_observer_obj(lv_subject_t *subject, lv_observer_cb_t cb, lv_obj_t *obj, void *user_data);
+void           lv_observer_remove(lv_observer_t *observer);
+void           lv_obj_remove_from_subject(lv_obj_t *obj, lv_subject_t *subject); // NULL subject = all
+lv_obj_t      *lv_observer_get_target_obj(lv_observer_t *observer);
+void          *lv_observer_get_user_data(const lv_observer_t *observer);
+static inline lv_obj_t *lv_observer_get_target(lv_observer_t *observer) { return lv_observer_get_target_obj(observer); }
+
+// Binders. `fmt` (printf, may be NULL for STRING/POINTER subjects) formats INT (%d) / FLOAT (%f).
+// A ROLLER target rolls its digits instead of redrawing as a plain label.
+lv_observer_t *lv_label_bind_text(lv_obj_t *obj, lv_subject_t *subject, const char *fmt);
+lv_observer_t *lv_slider_bind_value(lv_obj_t *obj, lv_subject_t *subject);    // two-way
+lv_observer_t *lv_arc_bind_value(lv_obj_t *obj, lv_subject_t *subject);       // two-way
+lv_observer_t *lv_bar_bind_value(lv_obj_t *obj, lv_subject_t *subject);       // one-way
+lv_observer_t *lv_dropdown_bind_value(lv_obj_t *obj, lv_subject_t *subject);  // two-way
+lv_observer_t *lv_obj_bind_checked(lv_obj_t *obj, lv_subject_t *subject);     // two-way, switch/checkbox
+
+lv_observer_t *lv_obj_bind_flag_if_eq(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);
+lv_observer_t *lv_obj_bind_flag_if_not_eq(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);
+lv_observer_t *lv_obj_bind_flag_if_gt(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);
+lv_observer_t *lv_obj_bind_flag_if_ge(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);
+lv_observer_t *lv_obj_bind_flag_if_lt(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);
+lv_observer_t *lv_obj_bind_flag_if_le(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);
+lv_observer_t *lv_obj_bind_state_if_eq(lv_obj_t *obj, lv_subject_t *subject, uint16_t state, int32_t ref_value);
+lv_observer_t *lv_obj_bind_state_if_not_eq(lv_obj_t *obj, lv_subject_t *subject, uint16_t state, int32_t ref_value);
+lv_observer_t *lv_obj_bind_state_if_gt(lv_obj_t *obj, lv_subject_t *subject, uint16_t state, int32_t ref_value);
+lv_observer_t *lv_obj_bind_state_if_ge(lv_obj_t *obj, lv_subject_t *subject, uint16_t state, int32_t ref_value);
+lv_observer_t *lv_obj_bind_state_if_lt(lv_obj_t *obj, lv_subject_t *subject, uint16_t state, int32_t ref_value);
+lv_observer_t *lv_obj_bind_state_if_le(lv_obj_t *obj, lv_subject_t *subject, uint16_t state, int32_t ref_value);
+
+// Diagnostics
+uint32_t oe_lvgl_observer_count(void);       // Live observers in the pool
+uint32_t oe_lvgl_subject_async_dropped(void); // Async sets lost to a full queue since bind
+
+// Internal: fan-out from oe_lvgl_compat.cpp
+void oe_lvgl_subjects_reset(void);
+bool oe_lvgl_subjects_on_frame(int64_t now_us);
+void oe_lvgl_subjects_on_delete(const lv_obj_t *obj);
+void oe_lvgl_subjects_on_value(lv_obj_t *obj, int32_t value);
+
+#endif // OE_LVGL_EXT_SUBJECTS
 
 #ifdef __cplusplus
 }

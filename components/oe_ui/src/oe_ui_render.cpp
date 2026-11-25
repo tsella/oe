@@ -940,11 +940,12 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
                            int64_t now_us,
                            float dt_s) {
     if (!ctx || !s) return false;
-    // LVGL Pro parity M1: extension work (subject notifications, timelines, ...) runs first, once
-    // per frame, so whatever it changes is laid out and rendered in this same frame.
-    bool hook_busy = ctx->on_frame ? ctx->on_frame(ctx, now_us, ctx->on_frame_ctx) : false;
     if (tp) oe_ui_process_input(ctx, tp, now_us);
     bool animating = oe_ui_tick_anims(ctx, now_us, dt_s);
+    // LVGL Pro parity M1/M2: extension work (subject notifications, ...) runs once per frame after
+    // input and anims, so a slider drag or an anim that sets a subject is delivered to every bound
+    // widget and rendered in this same frame.
+    bool hook_busy = ctx->on_frame ? ctx->on_frame(ctx, now_us, ctx->on_frame_ctx) : false;
     bool drew = oe_ui_render_budgeted(ctx, s);
     // Keep the caller's frame loop awake while anything is pending (e.g. an animation still in
     // its delay draws nothing yet). With nothing pending this returns false: 0-frame idle.

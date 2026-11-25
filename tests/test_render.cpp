@@ -7,6 +7,8 @@
 #include <cstring>
 #include <vector>
 #include <algorithm>
+#include <atomic>
+#include <thread>
 
 #include "oe_ui.h"
 #include "lvgl.h"
@@ -386,8 +388,310 @@ static bool test_T54_banded_full_repaint_matches_full_render() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// LVGL Pro parity M2: subjects, observers & data binding (SM-10, INV-S1..INV-S4)
+// ---------------------------------------------------------------------------
+static int g_obs_calls = 0;
+static int32_t g_obs_last = 0;
+static void count_obs(lv_observer_t *, lv_subject_t *subj) {
+    g_obs_calls++;
+    if (subj->type == LV_SUBJECT_TYPE_INT) g_obs_last = lv_subject_get_int(subj);
+}
+
+// One idle frame: delivers pending subject notifications and renders what they changed
+static bool frame(oe_ui_ctx_t *ui, oe_gfx_surface_t *s, int64_t *t, const oe_touch_sample_t *tp = NULL) {
+    *t += 16000;
+    return oe_ui_step_and_render(ui, s, tp, *t, 0.016f);
+}
+
+static void settle(oe_ui_ctx_t *ui, oe_gfx_surface_t *s, int64_t *t) {
+    for (int i = 0; i < 200 && frame(ui, s, t); i++) {}
+}
+
+static bool surface_dirty_bounds(const oe_gfx_surface_t *s, oe_gfx_rect_t *out) {
+    if (s->dirty.full) { *out = { 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(OE_DISP_H - 1) }; return true; }
+    if (s->dirty.count == 0) return false;
+    *out = s->dirty.rects[0];
+    for (int i = 1; i < s->dirty.count; i++) {
+        const oe_gfx_rect_t &r = s->dirty.rects[i];
+        out->x0 = std::min(out->x0, r.x0); out->y0 = std::min(out->y0, r.y0);
+        out->x1 = std::max(out->x1, r.x1); out->y1 = std::max(out->y1, r.y1);
+    }
+    return true;
+}
+
+// T55: set/get/previous for all 5 subject types + INV-S1 (same value notifies nobody)
+static bool test_T55_subject_types_and_inv_s1() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface s;
+    int64_t t = 0;
+    settle(&ui, &s.s, &t);
+
+    lv_subject_t si;
+    lv_subject_init_int(&si, 5);
+    g_obs_calls = 0;
+    lv_observer_t *o = lv_subject_add_observer(&si, count_obs, NULL);
+    ASSERT_TRUE(o && g_obs_calls == 1 && g_obs_last == 5, "add_observer runs the callback once immediately");
+    lv_subject_set_int(&si, 7);
+    ASSERT_TRUE(lv_subject_get_int(&si) == 7 && lv_subject_get_previous_int(&si) == 5, "int set/get/previous");
+    ASSERT_TRUE(g_obs_calls == 1, "set does not notify synchronously (coalesced)");
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(g_obs_calls == 2 && g_obs_last == 7, "delivered at the frame boundary");
+    lv_subject_set_int(&si, 7);
+    ASSERT_TRUE(!si.pending, "INV-S1: same value dirties nothing");
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(g_obs_calls == 2, "INV-S1: same value notifies nobody");
+
+    lv_subject_t sf;
+    lv_subject_init_float(&sf, 1.5f);
+    lv_subject_set_float(&sf, 2.25f);
+    ASSERT_TRUE(lv_subject_get_float(&sf) == 2.25f && lv_subject_get_previous_float(&sf) == 1.5f, "float");
+    lv_subject_set_float(&sf, 3.0f); // Second set in the same frame keeps the delivered previous
+    ASSERT_TRUE(lv_subject_get_previous_float(&sf) == 1.5f, "previous = value observers last saw");
+
+    static int a = 1, b = 2;
+    lv_subject_t sp;
+    lv_subject_init_pointer(&sp, &a);
+    lv_subject_set_pointer(&sp, &b);
+    ASSERT_TRUE(lv_subject_get_pointer(&sp) == &b && lv_subject_get_previous_pointer(&sp) == &a, "pointer");
+
+    lv_subject_t sc;
+    lv_subject_init_color(&sc, lv_color_hex(0xFF0000));
+    lv_subject_set_color(&sc, lv_color_hex(0x00FF00));
+    lv_color_t cur = lv_subject_get_color(&sc), prv = lv_subject_get_previous_color(&sc);
+    lv_color_t g = lv_color_hex(0x00FF00), r = lv_color_hex(0xFF0000);
+    ASSERT_TRUE(std::memcmp(&cur, &g, sizeof(g)) == 0 && std::memcmp(&prv, &r, sizeof(r)) == 0, "color");
+
+    char buf[16], prev[16];
+    lv_subject_t ss;
+    lv_subject_init_string(&ss, buf, prev, sizeof(buf), "idle");
+    lv_subject_copy_string(&ss, "connecting-to-a-very-long-ssid");
+    ASSERT_TRUE(std::strlen(lv_subject_get_string(&ss)) == sizeof(buf) - 1, "string truncated to the buffer");
+    ASSERT_TRUE(std::strcmp(lv_subject_get_previous_string(&ss), "idle") == 0, "string previous");
+    lv_subject_set_int(&ss, 3);
+    ASSERT_TRUE(lv_subject_get_string(&ss)[0] == 'c', "type-mismatched setter is ignored");
+
+    frame(&ui, &s.s, &t);
+    lv_subject_deinit(&si); lv_subject_deinit(&sf); lv_subject_deinit(&sp);
+    lv_subject_deinit(&sc); lv_subject_deinit(&ss);
+    ASSERT_TRUE(oe_lvgl_observer_count() == 0, "deinit frees every observer");
+    return true;
+}
+
+// T56: coalescing (50 sets -> 1 delivery) + two-way slider binding without loops (INV-S4)
+static int g_self_calls = 0;
+static void self_setter(lv_observer_t *, lv_subject_t *subj) {
+    g_self_calls++;
+    lv_subject_set_int(subj, lv_subject_get_int(subj) + 1); // Pathological: feeds itself
+}
+
+static bool test_T56_coalescing_and_two_way_binding() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    ui.active_screen = scr;
+    scr->layout = OE_UI_LAYOUT_NONE;
+    auto *slider = oe_ui_slider_create(&ui, scr, 300, 0, 100, 0);
+    auto *arc    = oe_ui_arc_create(&ui, scr, 120, 0, 100, 0);
+    auto *bar    = oe_ui_bar_create(&ui, scr, 200, 16, 0, 100, 0);
+    auto *label  = oe_ui_label_create(&ui, scr, "");
+    oe_ui_set_pos(&ui, slider, 83, 200);
+    oe_ui_set_pos(&ui, arc, 173, 60);
+    oe_ui_set_pos(&ui, bar, 133, 260);
+    oe_ui_set_pos(&ui, label, 180, 300);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface s;
+    int64_t t = 0;
+    settle(&ui, &s.s, &t);
+
+    lv_subject_t bright;
+    lv_subject_init_int(&bright, 40);
+    ASSERT_TRUE(lv_slider_bind_value(slider, &bright) && lv_arc_bind_value(arc, &bright) &&
+                lv_bar_bind_value(bar, &bright) && lv_label_bind_text(label, &bright, "%d%%"),
+                "binders attach");
+    ASSERT_TRUE(slider->data.value == 40 && arc->data.value == 40 && bar->data.value == 40 &&
+                std::strcmp(label->data.text, "40%") == 0, "binding syncs targets immediately");
+    g_obs_calls = 0;
+    lv_subject_add_observer(&bright, count_obs, NULL);
+    g_obs_calls = 0;
+
+    for (int i = 1; i <= 50; i++) lv_subject_set_int(&bright, i);
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(g_obs_calls == 1 && g_obs_last == 50, "50 sets in a frame -> 1 delivery, final value");
+    ASSERT_TRUE(arc->data.value == 50 && std::strcmp(label->data.text, "50%") == 0, "targets follow");
+    lv_subject_set_int(&bright, 10);
+    lv_subject_set_int(&bright, 50);
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(g_obs_calls == 1, "set-and-restore within a frame delivers nothing");
+    lv_subject_set_int(&bright, 60);
+    lv_subject_notify(&bright);
+    ASSERT_TRUE(g_obs_calls == 2 && arc->data.value == 60, "lv_subject_notify delivers immediately");
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(g_obs_calls == 2, "...and leaves nothing pending");
+    settle(&ui, &s.s, &t);
+
+    // Drag the slider: widget -> subject -> arc/bar/label in the same frame, no echo loop
+    oe_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true;
+    tp.x = tp.start_x = (int16_t)(slider->abs_x + slider->w / 2); tp.y = tp.start_y = (int16_t)(slider->abs_y + slider->h / 2);
+    frame(&ui, &s.s, &t, &tp);
+    tp.just_pressed = false;
+    tp.x = (int16_t)(slider->abs_x + slider->w - 40);
+    frame(&ui, &s.s, &t, &tp);
+    int32_t dragged = slider->data.value;
+    ASSERT_TRUE(dragged != 60, "drag moved the slider");
+    ASSERT_TRUE(lv_subject_get_int(&bright) == dragged && arc->data.value == dragged && bar->data.value == dragged,
+                "two-way: slider drag reaches the subject and every bound widget in the same frame");
+    tp.pressed = false; tp.just_released = true;
+    frame(&ui, &s.s, &t, &tp);
+    ASSERT_TRUE(!bright.pending && !bright.notifying, "INV-S4: nothing re-queued by the echo");
+    settle(&ui, &s.s, &t);
+    ASSERT_TRUE(!frame(&ui, &s.s, &t), "binding settles to 0-frame idle");
+
+    // A self-feeding observer is bounded per frame (no infinite loop) and keeps the loop awake
+    lv_subject_t feed;
+    lv_subject_init_int(&feed, 0);
+    g_self_calls = 0;
+    lv_subject_add_observer(&feed, self_setter, NULL); // Immediate call queues a set
+    bool busy = frame(&ui, &s.s, &t);
+    ASSERT_TRUE(g_self_calls <= 6 && busy, "self-feeding chain is capped per frame and stays busy");
+    lv_subject_deinit(&feed);
+    lv_subject_deinit(&bright);
+    return true;
+}
+
+// T57: deleting a bound widget unbinds it (INV-S2) + async sets from another thread (INV-S3)
+static std::thread::id g_ui_thread;
+static bool g_obs_off_thread = false;
+static void thread_check_obs(lv_observer_t *, lv_subject_t *) {
+    if (std::this_thread::get_id() != g_ui_thread) g_obs_off_thread = true;
+}
+
+static bool test_T57_delete_unbinds_and_async_sets() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface s;
+    int64_t t = 0;
+
+    lv_subject_t v;
+    lv_subject_init_int(&v, 1);
+    auto *lbl = oe_ui_label_create(&ui, scr, "");
+    uint16_t idx = (uint16_t)(lbl - ui.pool);
+    lv_label_bind_text(lbl, &v, "v=%d");
+    lv_obj_bind_flag_if_eq(lbl, &v, LV_OBJ_FLAG_HIDDEN, 99);
+    ASSERT_TRUE(oe_lvgl_observer_count() == 2, "two binders on the label");
+    oe_ui_obj_delete(&ui, lbl);
+    ASSERT_TRUE(oe_lvgl_observer_count() == 0, "INV-S2: delete removes the widget's observers");
+    auto *fresh = oe_ui_label_create(&ui, scr, "fresh");
+    ASSERT_TRUE((uint16_t)(fresh - ui.pool) == idx, "pool slot recycled");
+    lv_subject_set_int(&v, 2);
+    settle(&ui, &s.s, &t);
+    ASSERT_TRUE(std::strcmp(fresh->data.text, "fresh") == 0, "INV-S2: recycled slot inherits no binding");
+
+    // Observer removed from inside its own delivery is unlinked safely after the pass
+    lv_observer_t *o1 = lv_subject_add_observer(&v, count_obs, NULL);
+    lv_observer_remove(o1);
+    ASSERT_TRUE(oe_lvgl_observer_count() == 0, "observer_remove");
+
+    // Async producer thread; observers must only ever run on the UI thread
+    g_ui_thread = std::this_thread::get_id();
+    g_obs_off_thread = false;
+    lv_subject_add_observer(&v, thread_check_obs, NULL);
+    std::atomic<bool> done{false};
+    std::atomic<int32_t> last_ok{2};
+    std::thread producer([&] {
+        for (int32_t i = 100; i < 5100; i++) {
+            if (lv_subject_set_int_async(&v, i)) last_ok.store(i, std::memory_order_relaxed);
+            if ((i & 63) == 0) std::this_thread::yield();
+        }
+        done.store(true);
+    });
+    while (!done.load()) frame(&ui, &s.s, &t);
+    producer.join();
+    settle(&ui, &s.s, &t);
+    ASSERT_TRUE(lv_subject_get_int(&v) == last_ok.load(), "async: subject ends at the last accepted value");
+    ASSERT_TRUE(!g_obs_off_thread, "INV-S3: observers ran only on the UI thread");
+    ASSERT_TRUE(!lv_subject_set_int_async(NULL, 1), "NULL subject rejected");
+    lv_subject_deinit(&v);
+    return true;
+}
+
+// T58: flag/state binders hide/show and re-render only the affected rect
+static bool test_T58_flag_and_state_binders() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    ui.active_screen = scr;
+    scr->layout = OE_UI_LAYOUT_NONE;
+    auto *card = oe_ui_card_create(&ui, scr, 80, 60);
+    auto *btn  = oe_ui_button_create(&ui, scr, "Go", 100, 44);
+    auto *sw   = oe_ui_switch_create(&ui, scr, false);
+    oe_ui_set_pos(&ui, card, 120, 120);
+    oe_ui_set_pos(&ui, btn, 200, 300);
+    oe_ui_set_pos(&ui, sw, 260, 160);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface s;
+    int64_t t = 0;
+
+    lv_subject_t mode, on;
+    lv_subject_init_int(&mode, 1);
+    lv_subject_init_int(&on, 0);
+    lv_obj_bind_flag_if_eq(card, &mode, LV_OBJ_FLAG_HIDDEN, 0);
+    lv_obj_bind_state_if_lt(btn, &mode, LV_STATE_DISABLED, 1);
+    lv_obj_bind_checked(sw, &on);
+    settle(&ui, &s.s, &t);
+    ASSERT_TRUE(!(card->flags & OE_UI_FLAG_HIDDEN) && !(btn->state & OE_UI_STATE_DISABLED), "initial state");
+
+    oe_gfx_clear_dirty(&s.s);
+    lv_subject_set_int(&mode, 0);
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE((card->flags & OE_UI_FLAG_HIDDEN) && (btn->state & OE_UI_STATE_DISABLED), "eq hides, lt disables");
+    oe_gfx_rect_t db;
+    ASSERT_TRUE(surface_dirty_bounds(&s.s, &db), "something redrawn");
+    ASSERT_TRUE(db.x0 >= card->abs_x - 4 && db.y0 >= card->abs_y - 4 &&
+                db.x1 <= btn->abs_x + btn->w + 4 && db.y1 <= btn->abs_y + btn->h + 4,
+                "only the card and button rects are redrawn");
+    ASSERT_TRUE(!s.s.dirty.full, "no full-screen repaint");
+
+    oe_gfx_clear_dirty(&s.s);
+    settle(&ui, &s.s, &t);
+    oe_gfx_clear_dirty(&s.s);
+    lv_subject_set_int(&mode, 0); // Unchanged -> no work at all
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(!oe_gfx_is_dirty(&s.s), "unchanged subject redraws nothing");
+
+    lv_subject_set_int(&mode, 2);
+    settle(&ui, &s.s, &t);
+    ASSERT_TRUE(!(card->flags & OE_UI_FLAG_HIDDEN) && !(btn->state & OE_UI_STATE_DISABLED), "binders restore");
+
+    // Checked binder, both directions
+    lv_subject_set_int(&on, 1);
+    frame(&ui, &s.s, &t);
+    ASSERT_TRUE(oe_ui_switch_is_checked(sw), "subject -> switch");
+    settle(&ui, &s.s, &t);
+    oe_touch_sample_t tp = {};
+    tp.pressed = true; tp.just_pressed = true;
+    tp.x = tp.start_x = (int16_t)(sw->abs_x + sw->w / 2); tp.y = tp.start_y = (int16_t)(sw->abs_y + sw->h / 2);
+    frame(&ui, &s.s, &t, &tp);
+    tp.pressed = false; tp.just_pressed = false; tp.just_released = true;
+    frame(&ui, &s.s, &t, &tp);
+    ASSERT_TRUE(!oe_ui_switch_is_checked(sw) && lv_subject_get_int(&on) == 0, "switch tap -> subject");
+    lv_subject_deinit(&mode);
+    lv_subject_deinit(&on);
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T54) ===\n");
+    std::printf("=== ws-optimi Host Render Suite (T48..T58) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);
@@ -395,6 +699,10 @@ int main() {
     RUN_TEST("T52 oe_ui     union setters ignore wrong widget types (P2-1)", test_T52_union_setters_check_type);
     RUN_TEST("T53 oe_ui     M1 anim engine + frame hook + lv_timer_handler", test_T53_m1_anim_engine_frame_hook_timer_handler);
     RUN_TEST("T54 oe_ui     banded full repaint == one-shot render, N frames", test_T54_banded_full_repaint_matches_full_render);
+    RUN_TEST("T55 lvgl      subjects: 5 types set/get/previous + INV-S1", test_T55_subject_types_and_inv_s1);
+    RUN_TEST("T56 lvgl      coalescing + two-way slider binding (INV-S4)", test_T56_coalescing_and_two_way_binding);
+    RUN_TEST("T57 lvgl      delete unbinds (INV-S2) + async cross-thread sets (INV-S3)", test_T57_delete_unbinds_and_async_sets);
+    RUN_TEST("T58 lvgl      flag/state/checked binders redraw only affected rects", test_T58_flag_and_state_binders);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

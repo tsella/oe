@@ -8,6 +8,14 @@
 // `#include "lvgl.h"` for `oe_lvgl_compat` with minimal or zero refactoring.
 
 #include "oe_ui_core.h"
+#if defined(ESP_PLATFORM)
+#include "esp_attr.h"
+#endif
+// Per-object side tables are cold (touched on events / deletes only): keep them in PSRAM
+// (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY) so linking the compat layer costs ~0 B DRAM.
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
 #include "oe_gfx.h"
 #include <stdarg.h>
 #include <stdint.h>

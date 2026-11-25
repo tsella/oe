@@ -704,7 +704,7 @@ oe_ui_obj_t *oe_ui_hit_test(oe_ui_ctx_t *ctx, int16_t x, int16_t y) {
 // ============================================================================
 // Event Dispatch & Interactive Value Mapping
 // ============================================================================
-static void dispatch_ev(oe_ui_obj_t *obj, oe_ui_event_code_t code, int32_t val, int16_t x, int16_t y);
+static void dispatch_ev(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t code, int32_t val, int16_t x, int16_t y);
 
 static oe_ui_obj_t *find_screen_keyboard(oe_ui_obj_t *screen) {
     if (!screen) return NULL;
@@ -729,7 +729,7 @@ static void handle_dropdown_popup_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *dd, int16_t
         if (idx >= 0 && idx < count) {
             dd->data.dd_selected = (uint8_t)idx;
             dd->data.value       = idx;
-            dispatch_ev(dd, OE_UI_EV_VALUE_CHANGED, idx, tx, ty);
+            dispatch_ev(ctx, dd, OE_UI_EV_VALUE_CHANGED, idx, tx, ty);
         }
     }
     dd->data.dd_open     = false;
@@ -756,7 +756,7 @@ static void handle_keyboard_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, int16_t tx, i
                 } else if (strcmp(lbl, "OK") == 0) {
                     oe_ui_keyboard_close(ctx, kb);
                     if (target) {
-                        dispatch_ev(target, OE_UI_EV_VALUE_CHANGED,
+                        dispatch_ev(ctx, target, OE_UI_EV_VALUE_CHANGED,
                                     (int32_t)oe_utf8_char_count(target->data.text), tx, ty);
                     }
                 } else if (strcmp(lbl, "CLR") == 0) {
@@ -783,8 +783,14 @@ static void handle_keyboard_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, int16_t tx, i
     }
 }
 
-static void dispatch_ev(oe_ui_obj_t *obj, oe_ui_event_code_t code, int32_t val, int16_t x, int16_t y) {
-    if (!obj || !obj->on_event) return;
+static void dispatch_ev(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t code, int32_t val, int16_t x, int16_t y) {
+    if (!obj) return;
+    // LVGL Pro parity M2: user-driven value changes reach the ctx-level hook (two-way subject
+    // binders) without claiming the widget's single on_event slot.
+    if (code == OE_UI_EV_VALUE_CHANGED && ctx && ctx->on_value_change) {
+        ctx->on_value_change(obj, val, ctx->on_value_change_ctx);
+    }
+    if (!obj->on_event) return;
     oe_ui_event_t ev = {};
     ev.code      = code;
     ev.target    = obj;
@@ -816,7 +822,7 @@ static void update_slider_from_x(oe_ui_ctx_t *ctx, oe_ui_obj_t *s, int16_t tx) {
         s->data.value    = nv;
         s->data.anim_val = (float)nv;
         oe_ui_invalidate(ctx, s);
-        dispatch_ev(s, OE_UI_EV_VALUE_CHANGED, nv, tx, s->abs_y);
+        dispatch_ev(ctx, s, OE_UI_EV_VALUE_CHANGED, nv, tx, s->abs_y);
     }
 }
 
@@ -850,7 +856,7 @@ static void update_arc_from_pt(oe_ui_ctx_t *ctx, oe_ui_obj_t *a, int16_t tx, int
         a->data.value    = nv;
         a->data.anim_val = (float)nv;
         oe_ui_invalidate(ctx, a);
-        dispatch_ev(a, OE_UI_EV_VALUE_CHANGED, nv, tx, ty);
+        dispatch_ev(ctx, a, OE_UI_EV_VALUE_CHANGED, nv, tx, ty);
     }
 }
 
@@ -878,7 +884,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             if (!is_overlay_trap) {
                 oe_ui_invalidate(ctx, hit);
             }
-            dispatch_ev(hit, OE_UI_EV_PRESSED, hit->data.value, tp->x, tp->y);
+            dispatch_ev(ctx, hit, OE_UI_EV_PRESSED, hit->data.value, tp->x, tp->y);
             // Code Review P1-8: callback may have deleted `hit` (delete clears captured_obj)
             if (!hit->in_use || ctx->captured_obj != hit) {
                 ctx->ptr_state = OE_UI_PTR_IDLE;
@@ -934,7 +940,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             } else if (!ctx->long_press_fired && (now_us - ctx->press_t_us >= LONG_PRESS_US)) {
                 // INV-U3: Fire LONG_PRESSED once and suppress CLICKED on lift
                 ctx->long_press_fired = true;
-                dispatch_ev(ctx->captured_obj, OE_UI_EV_LONG_PRESSED,
+                dispatch_ev(ctx, ctx->captured_obj, OE_UI_EV_LONG_PRESSED,
                             ctx->captured_obj->data.value, tp->x, tp->y);
             }
         } else if (ctx->ptr_state == OE_UI_PTR_DRAGGING && ctx->captured_obj) {
@@ -957,7 +963,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 sc->data.scroll_y += delta;
                 ctx->layout_dirty = true;
                 oe_ui_invalidate(ctx, sc);
-                dispatch_ev(sc, OE_UI_EV_SCROLL, (int32_t)sc->data.scroll_y, tp->x, tp->y);
+                dispatch_ev(ctx, sc, OE_UI_EV_SCROLL, (int32_t)sc->data.scroll_y, tp->x, tp->y);
             }
         }
     } else if (tp->just_released) {
@@ -973,7 +979,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 oe_ui_notify_state(ctx, obj);
                 if (!is_overlay_trap) oe_ui_invalidate(ctx, obj);
             }
-            dispatch_ev(obj, OE_UI_EV_RELEASED, obj->data.value, tp->x, tp->y);
+            dispatch_ev(ctx, obj, OE_UI_EV_RELEASED, obj->data.value, tp->x, tp->y);
             if (!obj->in_use) goto release_done; // Code Review P1-8: deleted inside callback
 
             bool inside = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);
@@ -986,7 +992,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 if (obj->type == OE_UI_TYPE_SWITCH || obj->type == OE_UI_TYPE_CHECKBOX) {
                     bool next = !(obj->state & OE_UI_STATE_CHECKED);
                     oe_ui_switch_set_checked(ctx, obj, next, true);
-                    dispatch_ev(obj, OE_UI_EV_VALUE_CHANGED, next ? 1 : 0, tp->x, tp->y);
+                    dispatch_ev(ctx, obj, OE_UI_EV_VALUE_CHANGED, next ? 1 : 0, tp->x, tp->y);
                     if (!obj->in_use) goto release_done;
                 } else if (obj->type == OE_UI_TYPE_DROPDOWN && obj->data.dd_count > 0) {
                     obj->data.dd_open    = true;
@@ -999,14 +1005,14 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
 
                 // Double-click detection
                 if (ctx->last_click_obj == obj && (now_us - ctx->last_click_us) <= DOUBLE_CLICK_US) {
-                    dispatch_ev(obj, OE_UI_EV_DOUBLE_CLICKED, obj->data.value, tp->x, tp->y);
+                    dispatch_ev(ctx, obj, OE_UI_EV_DOUBLE_CLICKED, obj->data.value, tp->x, tp->y);
                     ctx->last_click_obj = NULL;
                     if (!obj->in_use) goto release_done;
                 } else {
                     ctx->last_click_obj = obj;
                     ctx->last_click_us  = now_us;
                 }
-                dispatch_ev(obj, OE_UI_EV_CLICKED, obj->data.value, tp->x, tp->y);
+                dispatch_ev(ctx, obj, OE_UI_EV_CLICKED, obj->data.value, tp->x, tp->y);
             }
         }
 
@@ -1295,7 +1301,7 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
             if (now_us >= o->data.expire_us) {
                 o->data.expire_us = 0;
                 oe_ui_set_visible(ctx, o, false);
-                dispatch_ev(o, OE_UI_EV_DISMISSED, 0, o->abs_x, o->abs_y);
+                dispatch_ev(ctx, o, OE_UI_EV_DISMISSED, 0, o->abs_x, o->abs_y);
             }
         }
     }

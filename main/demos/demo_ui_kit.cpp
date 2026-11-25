@@ -7,6 +7,7 @@
 
 #include "demo_registry.h"
 #include "oe_ui.h"
+#include "lvgl.h" // oe_lvgl_compat: lv_subject_* data binding (Phase 1 M2)
 #include "oe_co5300.h"
 #include "oe_es8311.h"
 #include "oe_power.h"
@@ -142,19 +143,22 @@ static void on_cb_generic(const oe_ui_event_t *ev) {
     if (ev->code == OE_UI_EV_VALUE_CHANGED) play_ui_click(ev->value ? 1300 : 850);
 }
 
-static void on_arc_changed(const oe_ui_event_t *ev) {
-    if (ev->code != OE_UI_EV_VALUE_CHANGED || !s_ui) return;
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%03ld", (long)ev->value);
-    oe_ui_roller_set_text(s_ui, s_roller, buf, s_cur_now_us);
-    oe_ui_bar_set_value(s_ui, s_bar, ev->value, true);
+// Card 3 (LVGL Pro parity M2): one `brightness` subject drives the slider, the rotary dial
+// (both two-way), the label, the odometer and the panel; `battery` arrives from the telemetry
+// task through lv_subject_set_int_async() and drives the bar + its label. No event callbacks.
+static lv_subject_t s_subj_bright;
+static lv_subject_t s_subj_batt;
+
+static void on_bright_subject(lv_observer_t *obs, lv_subject_t *subj) {
+    (void)obs;
+    int32_t v = lv_subject_get_int(subj);
+    if (v == lv_subject_get_previous_int(subj)) return; // Initial sync: keep the current panel level
+    oe_power_set_user_brightness((uint8_t)(25 + (v * 230) / 100));
 }
 
-static void on_slider_changed(const oe_ui_event_t *ev) {
-    if (ev->code != OE_UI_EV_VALUE_CHANGED || !s_ui) return;
-    oe_ui_label_set_text_fmt(s_ui, s_lbl_bright, "OLED BRIGHTNESS: %ld%%", (long)ev->value);
-    uint8_t lvl = (uint8_t)(25 + (ev->value * 230) / 100);
-    oe_power_set_user_brightness(lvl);
+// Called from the telemetry task (any task): lock-free queue, delivered on the UI frame.
+void demo_ui_kit_set_battery_async(int percent) {
+    lv_subject_set_int_async(&s_subj_batt, percent);
 }
 
 static void on_dd_power(const oe_ui_event_t *ev) {
@@ -286,6 +290,7 @@ static void ui_kit_build(void) {
     s_ui_built = true;
 
     oe_ui_ctx_init(s_ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(s_ui); // Subjects/binders ride the ctx frame, delete and value hooks
     // Start in 4x4 Ordered Bayer Gradient Dithered mode so the aesthetic is immediately visible!
     oe_ui_set_global_dither(s_ui, OE_UI_DITHER_BAYER4_GRAD);
     oe_ui_set_default_font(s_ui, &oe_font_mono_15);
@@ -376,7 +381,6 @@ static void ui_kit_build(void) {
     s_lbl_bright->style.text_color = s_ui->theme.text_muted;
 
     s_slider = oe_ui_slider_create(s_ui, s_card3, 286, 0, 100, 82);
-    oe_ui_set_event_cb(s_slider, on_slider_changed, NULL);
 
     oe_ui_obj_t *row_arc = oe_ui_card_create(s_ui, s_card3, 292, 114);
     row_arc->style.has_bg = false;
@@ -384,8 +388,7 @@ static void ui_kit_build(void) {
     oe_ui_set_padding(s_ui, row_arc, 2, 0);
     oe_ui_set_layout(s_ui, row_arc, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 8);
 
-    s_arc = oe_ui_arc_create(s_ui, row_arc, 110, 0, 100, 68);
-    oe_ui_set_event_cb(s_arc, on_arc_changed, NULL);
+    s_arc = oe_ui_arc_create(s_ui, row_arc, 110, 0, 100, 82);
 
     oe_ui_obj_t *col_r = oe_ui_card_create(s_ui, row_arc, 152, 100);
     col_r->style.has_bg = false;
@@ -393,14 +396,24 @@ static void ui_kit_build(void) {
     oe_ui_set_padding(s_ui, col_r, 0, 0);
     oe_ui_set_layout(s_ui, col_r, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 4);
 
-    oe_ui_obj_t *l_dial = oe_ui_label_create(s_ui, col_r, "ROTARY DIAL");
+    oe_ui_obj_t *l_dial = oe_ui_label_create(s_ui, col_r, "BATTERY --%");
     oe_ui_set_size(s_ui, l_dial, 144, 20);
     l_dial->style.text_color = s_ui->theme.text_muted;
 
     s_roller = oe_ui_roller_create(s_ui, col_r, "068");
     oe_ui_set_size(s_ui, s_roller, 134, 56);
 
-    s_bar = oe_ui_bar_create(s_ui, s_card3, 286, 14, 0, 100, 68);
+    s_bar = oe_ui_bar_create(s_ui, s_card3, 286, 14, 0, 100, 0);
+
+    lv_subject_init_int(&s_subj_bright, 82);
+    lv_subject_init_int(&s_subj_batt, 0);
+    lv_label_bind_text(s_lbl_bright, &s_subj_bright, "OLED BRIGHTNESS: %d%%");
+    lv_slider_bind_value(s_slider, &s_subj_bright);
+    lv_arc_bind_value(s_arc, &s_subj_bright);
+    lv_label_bind_text(s_roller, &s_subj_bright, "%03d"); // ROLLER target rolls its digits
+    lv_subject_add_observer(&s_subj_bright, on_bright_subject, NULL);
+    lv_bar_bind_value(s_bar, &s_subj_batt);
+    lv_label_bind_text(l_dial, &s_subj_batt, "BATTERY %d%%");
 
     // --- Card 4: Live Frame-Time Sparkline Chart ---
     s_card4 = oe_ui_card_create(s_ui, s_scroll, 320, 116);
