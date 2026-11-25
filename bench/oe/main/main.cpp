@@ -22,15 +22,23 @@ uint32_t __real_oe_co5300_push_rect(const uint16_t *, int, int, int, int);
 uint32_t __real_oe_co5300_push_circle_full(const uint16_t *);
 uint32_t __real_oe_co5300_push_circle_compose(const oe_co5300_layers_t *);
 uint32_t __real_oe_co5300_push_circle_crossfade(const uint16_t *, const uint16_t *, uint32_t, uint32_t);
-static uint32_t note(uint32_t px) { s_pushed = true; s_push_px += px; return px; }
+static int64_t s_t;
+static uint32_t note(uint32_t px) {
+    s_pushed = true; s_push_px += px;
+    bench_push_time((uint32_t)(esp_timer_get_time() - s_t)); bench_push_rects(1);
+    return px;
+}
 uint32_t __wrap_oe_co5300_push_rect(const uint16_t *fb, int x0, int y0, int x1, int y1) {
+    s_t = esp_timer_get_time();
     return note(__real_oe_co5300_push_rect(fb, x0, y0, x1, y1));
 }
-uint32_t __wrap_oe_co5300_push_circle_full(const uint16_t *fb) { return note(__real_oe_co5300_push_circle_full(fb)); }
+uint32_t __wrap_oe_co5300_push_circle_full(const uint16_t *fb) { s_t = esp_timer_get_time(); return note(__real_oe_co5300_push_circle_full(fb)); }
 uint32_t __wrap_oe_co5300_push_circle_compose(const oe_co5300_layers_t *l) {
+    s_t = esp_timer_get_time();
     return note(__real_oe_co5300_push_circle_compose(l));
 }
 uint32_t __wrap_oe_co5300_push_circle_crossfade(const uint16_t *a, const uint16_t *b, uint32_t al, uint32_t m) {
+    s_t = esp_timer_get_time();
     return note(__real_oe_co5300_push_circle_crossfade(a, b, al, m));
 }
 }

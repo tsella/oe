@@ -301,9 +301,9 @@ void oe_ui_slider_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t val) {
     if (val < obj->data.min_val) val = obj->data.min_val;
     if (val > obj->data.max_val) val = obj->data.max_val;
     if (obj->data.value == val) return;
+    oe_ui_invalidate_value(ctx, obj, (float)obj->data.value, (float)val); // Knob / swept arc only
     obj->data.value    = val;
     obj->data.anim_val = (float)val;
-    oe_ui_invalidate(ctx, obj);
 }
 
 void oe_ui_arc_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t val) {
@@ -323,12 +323,15 @@ void oe_ui_bar_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t val, bool a
     if (val < obj->data.min_val) val = obj->data.min_val;
     if (val > obj->data.max_val) val = obj->data.max_val;
     if (obj->data.value == val && !animate) return;
+    float prev_val = obj->data.anim_val;
     obj->data.value = val;
     if (!animate) {
         obj->data.anim_val = (float)val;
         obj->data.anim_vel = 0.0f;
+        oe_ui_invalidate_value(ctx, obj, prev_val, (float)val); // Fill-end strip only
+    } else {
+        oe_ui_invalidate(ctx, obj); // The spring invalidates each step (oe_ui_tick_anims)
     }
-    oe_ui_invalidate(ctx, obj);
 }
 
 void oe_ui_roller_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *text, int64_t now_us) {

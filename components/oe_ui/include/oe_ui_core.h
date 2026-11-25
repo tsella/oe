@@ -42,6 +42,10 @@ void oe_ui_set_event_cb(oe_ui_obj_t *obj, oe_ui_event_cb_t cb, void *user_data);
 // Dirty-rect invalidation & layout resolution
 void oe_ui_invalidate(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj);
 void oe_ui_invalidate_all(oe_ui_ctx_t *ctx);
+// Invalidate only the part of a SLIDER / BAR / ARC that changes between two values (the knob /
+// fill-end strip, or the swept arc plus its centre number), like LVGL's partial widget redraws.
+// Falls back to oe_ui_invalidate() when layout is stale, the object moved or has not been drawn.
+void oe_ui_invalidate_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float old_v, float new_v);
 void oe_ui_update_layout(oe_ui_ctx_t *ctx);
 
 // Hit-testing (respects visibility, clip bounds, z-order, and modal trap INV-U5)

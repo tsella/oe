@@ -1752,6 +1752,62 @@ static bool test_T71_large_partial_updates_are_banded() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T72: value-only redraws (LVGL-style partial invalidation). Changing a slider, arc or bar value
+// dirties only the knob / fill-end strip / swept arc + centre number, never the whole widget,
+// and every result stays pixel-identical to a one-shot full render (small steps, large jumps,
+// arc sweeps across the cardinal angles, the bar's < 4 px fill cut-off).
+// ---------------------------------------------------------------------------
+static bool test_T72_value_only_redraws() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_BAYER4_GRAD);
+    auto *scr = oe_ui_screen_create(&ui);
+    auto *arc = oe_ui_arc_create(&ui, scr, 150, 0, 100, 40);
+    oe_ui_set_pos(&ui, arc, 158, 120);
+    auto *sl = oe_ui_slider_create(&ui, scr, 300, 0, 100, 40);
+    oe_ui_set_pos(&ui, sl, 83, 300);
+    auto *bar = oe_ui_bar_create(&ui, scr, 300, 14, 0, 100, 40);
+    oe_ui_set_pos(&ui, bar, 83, 350);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live, ref;
+    oe_ui_render(&ui, &live.s);
+
+    const int steps[] = { 41, 42, 0, 100, 1, 99, 50, 3, 2, 67, 66 };
+    long dirty_px = 0, widget_px = 0;
+    for (int v : steps) {
+        oe_ui_slider_set_value(&ui, sl, v);
+        oe_ui_arc_set_value(&ui, arc, v);
+        oe_ui_bar_set_value(&ui, bar, 100 - v, false);
+        for (int i = 0; i < ui.dirty.count; i++) {
+            const oe_gfx_rect_t &r = ui.dirty.rects[i];
+            dirty_px += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+        }
+        widget_px += (154L * 154) + (304L * (sl->h + 4)) + (304L * 18);
+        ASSERT_TRUE(!ui.dirty.full, "a value change never invalidates the whole screen");
+        oe_ui_render(&ui, &live.s);
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(std::memcmp(ref.s.px, live.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0,
+                    "partial redraw is pixel-identical to a full render");
+    }
+    // One-step changes: far less than the widgets' rects
+    oe_ui_slider_set_value(&ui, sl, 67);
+    oe_ui_arc_set_value(&ui, arc, 67);
+    oe_ui_bar_set_value(&ui, bar, 34, false);
+    long one = 0;
+    for (int i = 0; i < ui.dirty.count; i++) {
+        const oe_gfx_rect_t &r = ui.dirty.rects[i];
+        one += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+    }
+    ASSERT_TRUE(one < (154L * 154) / 2, "a one-step change dirties well under half the arc's rect");
+    oe_ui_render(&ui, &live.s);
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(std::memcmp(ref.s.px, live.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0,
+                "one-step result identical too");
+    ASSERT_TRUE(dirty_px < widget_px, "value changes dirty less than whole-widget invalidation");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -1778,6 +1834,7 @@ int main() {
     RUN_TEST("T69 oe_ui     screen load FSM: events, delay, prep bands, input off, swap, auto_del", test_T69_screen_load_fsm);
     RUN_TEST("T70 oe_ui     screen load composites: every direction, 50% split, fades", test_T70_screen_load_composites);
     RUN_TEST("T71 oe_ui     large partial updates are banded, no band starvation", test_T71_large_partial_updates_are_banded);
+    RUN_TEST("T72 oe_ui     value-only redraws: slider / arc / bar, pixel-identical", test_T72_value_only_redraws);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

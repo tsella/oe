@@ -24,6 +24,10 @@ typedef struct {
 void bench_frame(uint32_t us, uint32_t px);
 // Called by the port to report time spent in its LVGL handler (frames and non-frames), for CPU %
 void bench_handler_time(uint32_t us);
+// Called by the port with time spent pushing pixels to the panel (synchronous drivers only)
+void bench_push_time(uint32_t us);
+// Called by the port with the number of rectangles pushed
+void bench_push_rects(uint32_t n);
 
 // Builds the scenes (with the LVGL lock held by the caller) and runs every scene in turn,
 // printing one [BENCH] row per scene and a [BENCH_DONE] line. Blocks; call from its own task.

@@ -16,6 +16,11 @@ if [[ "${OE_SANITIZE:-0}" == "1" ]]; then
 fi
 
 CXX="${CXX:-clang++}"
+CC="${CC:-clang}"
+FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
+"$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Werror -c \
+  -I"$ROOT_DIR/components/oe_gfx/include" \
+  "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FSM_FONTS_OBJ"
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror \
   -DOE_LVGL_EXT_STYLES=1 -DOE_LVGL_EXT_GRID=1 -DOE_LVGL_EXT_MULTI_CB=1 -DOE_LVGL_EXT_MEDIA=1 \
   -I"$ROOT_DIR/components/oe_wifi/include" \
@@ -36,6 +41,7 @@ CXX="${CXX:-clang++}"
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_media.cpp" \
   "$ROOT_DIR/components/oe_shader/src/oe_shader_math.cpp" \
   "$ROOT_DIR/tests/test_state_machines.cpp" \
+  "$FSM_FONTS_OBJ" \
   -o "$OUT_BIN"
 
 "$OUT_BIN"

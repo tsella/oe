@@ -17,7 +17,7 @@
 // Written by the LVGL task, read by the runner after taking the port lock (a full barrier)
 static bool     s_rec = false;
 static uint32_t s_frames, s_slow, s_max_us;
-static uint64_t s_sum_us, s_px, s_handler_us;
+static uint64_t s_sum_us, s_px, s_handler_us, s_push_us, s_rects;
 
 extern "C" void bench_frame(uint32_t us, uint32_t px) {
     if (!s_rec) return;
@@ -28,6 +28,14 @@ extern "C" void bench_frame(uint32_t us, uint32_t px) {
     if (us > 16000) s_slow++;
 }
 
+extern "C" void bench_push_time(uint32_t us) {
+    if (s_rec) s_push_us += us;
+}
+
+extern "C" void bench_push_rects(uint32_t n) {
+    if (s_rec) s_rects += n;
+}
+
 extern "C" void bench_handler_time(uint32_t us) {
     if (s_rec) s_handler_us += us;
 }
@@ -35,7 +43,7 @@ extern "C" void bench_handler_time(uint32_t us) {
 static void stats_reset(void) {
     s_rec = false;
     s_frames = s_slow = s_max_us = 0;
-    s_sum_us = s_px = s_handler_us = 0;
+    s_sum_us = s_px = s_handler_us = s_push_us = s_rects = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -224,7 +232,7 @@ extern "C" void bench_run(const bench_port_t *port) {
     printf("[BENCH_START] %s | ui=%s | driver=%s | free internal %u B, PSRAM %u B\n", port->name,
            port->ui, port->driver, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    printf("[BENCH_HDR] stack | scene | frames | fps | avg_ms | max_ms | slow>16 | kpx/frame | cpu%%\n");
+    printf("[BENCH_HDR] stack | scene | frames | fps | avg_ms | max_ms | slow>16 | kpx/frame | cpu%% | push_ms | rects/frame\n");
     for (int i = 0; i < SCENES; i++) {
         const scene_t *sc = &k_scenes[i];
         port->lock();
@@ -254,10 +262,11 @@ extern "C" void bench_run(const bench_port_t *port) {
 
         uint32_t f = s_frames;
         double   secs = (double)dt / 1e6;
-        printf("[BENCH] %s | %s | %u | %.1f | %.2f | %.2f | %u | %.1f | %.1f\n", port->name, sc->name,
+        printf("[BENCH] %s | %s | %u | %.1f | %.2f | %.2f | %u | %.1f | %.1f | %.2f | %.1f\n", port->name, sc->name,
                (unsigned)f, f / secs, f ? (double)s_sum_us / f / 1000.0 : 0.0, s_max_us / 1000.0,
                (unsigned)s_slow, f ? (double)s_px / f / 1000.0 : 0.0,
-               100.0 * (double)s_handler_us / (double)dt);
+               100.0 * (double)s_handler_us / (double)dt, f ? (double)s_push_us / f / 1000.0 : 0.0,
+               f ? (double)s_rects / f : 0.0);
     }
     // Return to the main screen if a load left us elsewhere
     port->lock();

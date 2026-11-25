@@ -3,6 +3,8 @@
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <stdint.h>
 
 static constexpr int16_t DRAG_THRESH_PX     = 10;
 static constexpr int64_t LONG_PRESS_US      = 550000LL;
@@ -316,6 +318,130 @@ void oe_ui_invalidate(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
     }
     oe_gfx_rect_t cur = obj_screen_rect(obj);
     oe_dirty_mark(&ctx->dirty, cur.x0, cur.y0, cur.x1, cur.y1);
+}
+
+// ---------------------------------------------------------------------------
+// Value-only redraws for SLIDER / BAR / ARC. The geometry mirrors their painters in
+// oe_ui_render.cpp: keep the two in sync.
+// ---------------------------------------------------------------------------
+static float value_frac(float v, int32_t min_v, int32_t max_v) {
+    float span = (float)max_v - (float)min_v;
+    if (!(span > 0.0f)) return 0.0f;
+    float f = (v - (float)min_v) / span;
+    return (f < 0.0f) ? 0.0f : (f > 1.0f ? 1.0f : f);
+}
+
+static void grow(oe_gfx_rect_t *r, int x, int y) {
+    if (x < r->x0) r->x0 = (int16_t)x;
+    if (x > r->x1) r->x1 = (int16_t)x;
+    if (y < r->y0) r->y0 = (int16_t)y;
+    if (y > r->y1) r->y1 = (int16_t)y;
+}
+
+// Advance width of an ASCII string from the font's glyph table (oe_ui_core does not link oe_gfx)
+static int ascii_width(const oe_bm_font_t *f, const char *s) {
+    int w = 0;
+    for (; *s; s++) {
+        int adv = f->line_height; // Unknown glyph: a safe upper bound
+        for (uint16_t i = 0; i < f->glyph_count; i++) {
+            if (f->glyphs[i].code == (uint8_t)*s) { adv = f->glyphs[i].adv; break; }
+        }
+        w += adv;
+    }
+    return w;
+}
+
+// Screen rect covering everything that differs between values a and b; false = unknown shape
+// *extra (optional, n_extra set to 1) is a second small rect for the ARC's start cap.
+static bool value_change_rect(const oe_ui_obj_t *o, float a, float b, oe_gfx_rect_t *out,
+                              oe_gfx_rect_t *extra, int *n_extra) {
+    *n_extra = 0;
+    float fa = value_frac(a, o->data.min_val, o->data.max_val);
+    float fb = value_frac(b, o->data.min_val, o->data.max_val);
+    switch (o->type) {
+        case OE_UI_TYPE_SLIDER: {
+            const int pad = 12, knob = 14; // Pressed knob radius 13, +1 AA
+            int span = o->w - 2 * pad;
+            if (span < 4) span = 4;
+            int ka = o->abs_x + pad + (int)roundf((float)span * fa);
+            int kb = o->abs_x + pad + (int)roundf((float)span * fb);
+            int cy = o->abs_y + o->h / 2;
+            *out = { (int16_t)((ka < kb ? ka : kb) - knob), (int16_t)(cy - knob),
+                     (int16_t)((ka > kb ? ka : kb) + knob), (int16_t)(cy + knob) };
+            return true;
+        }
+        case OE_UI_TYPE_BAR: {
+            int wa = (int)roundf((float)o->w * fa), wb = (int)roundf((float)o->w * fb);
+            int lo = wa < wb ? wa : wb, hi = wa > wb ? wa : wb;
+            int r  = o->style.radius;
+            int x0 = (lo < 4 + r) ? o->abs_x : o->abs_x + lo - r - 2; // Rounded end + the 4 px cut-off
+            *out = { (int16_t)x0, (int16_t)o->abs_y, (int16_t)(o->abs_x + hi + 2), (int16_t)(o->abs_y + o->h - 1) };
+            return true;
+        }
+        case OE_UI_TYPE_ARC: {
+            float cx = (float)o->abs_x + (float)o->w * 0.5f;
+            float cy = (float)o->abs_y + (float)o->h * 0.5f;
+            int   mn = o->w < o->h ? o->w : o->h;
+            float r_mid = (float)(mn / 2) - (float)o->data.arc_thickness * 0.6f - 4.0f;
+            float s_deg = (float)o->data.arc_start_deg, e_deg = (float)o->data.arc_end_deg;
+            float da = s_deg + (e_deg - s_deg) * fa, db = s_deg + (e_deg - s_deg) * fb;
+            float lo = da < db ? da : db, hi = da > db ? da : db;
+            oe_gfx_rect_t r = { INT16_MAX, INT16_MAX, INT16_MIN, INT16_MIN };
+            auto at = [&](float deg) {
+                float rad = deg * 0.0174532925f;
+                grow(&r, (int)roundf(cx + sinf(rad) * r_mid), (int)roundf(cy - cosf(rad) * r_mid));
+            };
+            at(lo);
+            at(hi);
+            for (float c = ceilf(lo / 90.0f) * 90.0f; c < hi; c += 90.0f) at(c); // Extremes in between
+            int m = (int)o->data.arc_thickness / 2 + 2;
+            if (m < 10) m = 10; // Pressed knob radius 9, +1 AA
+            {   // The accent arc's start-cap AA depends slightly on its sweep: repaint the cap too
+                float rad = s_deg * 0.0174532925f;
+                int sx = (int)roundf(cx + sinf(rad) * r_mid), sy = (int)roundf(cy - cosf(rad) * r_mid);
+                *extra   = { (int16_t)(sx - m), (int16_t)(sy - m), (int16_t)(sx + m), (int16_t)(sy + m) };
+                *n_extra = 1;
+            }
+            r.x0 = (int16_t)(r.x0 - m); r.y0 = (int16_t)(r.y0 - m);
+            r.x1 = (int16_t)(r.x1 + m); r.y1 = (int16_t)(r.y1 + m);
+            // Centre number (old and new text)
+            const oe_bm_font_t *f = o->style.font ? o->style.font : &oe_font_ui_26;
+            char sa[16], sb[16];
+            snprintf(sa, sizeof(sa), "%ld", (long)roundf(a));
+            snprintf(sb, sizeof(sb), "%ld", (long)roundf(b));
+            int tw = ascii_width(f, sa), tw2 = ascii_width(f, sb);
+            if (tw2 > tw) tw = tw2;
+            int tx = o->abs_x + (o->w - tw) / 2, ty = o->abs_y + (o->h - (int)f->line_height) / 2;
+            grow(&r, tx - 3, ty - 3);
+            grow(&r, tx + tw + 3, ty + (int)f->line_height + 3);
+            *out = r;
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+void oe_ui_invalidate_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float old_v, float new_v) {
+    if (!ctx || !obj || !obj->in_use) return;
+    oe_gfx_rect_t cur = obj_screen_rect(obj);
+    oe_gfx_rect_t rs[2];
+    int n_extra = 0;
+    bool settled = !ctx->layout_dirty && obj->has_prev_bounds && obj_in_active_screen(ctx, obj) &&
+                   memcmp(&obj->prev_bounds, &cur, sizeof(cur)) == 0;
+    if (!settled || !value_change_rect(obj, old_v, new_v, &rs[0], &rs[1], &n_extra)) {
+        oe_ui_invalidate(ctx, obj);
+        return;
+    }
+    obj->dirty = true;
+    for (int i = 0; i <= n_extra; i++) {
+        oe_gfx_rect_t r = rs[i];
+        if (r.x0 < cur.x0) r.x0 = cur.x0; // Never outside the widget's own rect
+        if (r.y0 < cur.y0) r.y0 = cur.y0;
+        if (r.x1 > cur.x1) r.x1 = cur.x1;
+        if (r.y1 > cur.y1) r.y1 = cur.y1;
+        if (r.x0 <= r.x1 && r.y0 <= r.y1) oe_dirty_mark(&ctx->dirty, r.x0, r.y0, r.x1, r.y1);
+    }
 }
 
 void oe_ui_invalidate_all(oe_ui_ctx_t *ctx) {
@@ -839,9 +965,9 @@ static void update_slider_from_x(oe_ui_ctx_t *ctx, oe_ui_obj_t *s, int16_t tx) {
     if (frac > 1.0f) frac = 1.0f;
     int32_t nv = s->data.min_val + (int32_t)roundf(frac * (float)(s->data.max_val - s->data.min_val));
     if (nv != s->data.value) {
+        oe_ui_invalidate_value(ctx, s, (float)s->data.value, (float)nv);
         s->data.value    = nv;
         s->data.anim_val = (float)nv;
-        oe_ui_invalidate(ctx, s);
         dispatch_ev(ctx, s, OE_UI_EV_VALUE_CHANGED, nv, tx, s->abs_y);
     }
 }
@@ -873,9 +999,9 @@ static void update_arc_from_pt(oe_ui_ctx_t *ctx, oe_ui_obj_t *a, int16_t tx, int
     float frac = rel / sweep;
     int32_t nv = a->data.min_val + (int32_t)roundf(frac * (float)(a->data.max_val - a->data.min_val));
     if (nv != a->data.value) {
+        oe_ui_invalidate_value(ctx, a, (float)a->data.value, (float)nv);
         a->data.value    = nv;
         a->data.anim_val = (float)nv;
-        oe_ui_invalidate(ctx, a);
         dispatch_ev(ctx, a, OE_UI_EV_VALUE_CHANGED, nv, tx, ty);
     }
 }
@@ -1286,6 +1412,7 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
             float diff = target - o->data.anim_val;
             float tol  = (o->type == OE_UI_TYPE_SWITCH) ? 0.005f : 0.05f;
             if (fabsf(diff) > tol || fabsf(o->data.anim_vel) > tol) {
+                float prev_val = o->data.anim_val;
                 // Critically damped spring
                 float acc = 260.0f * diff - 28.0f * o->data.anim_vel;
                 o->data.anim_vel += acc * dt_s;
@@ -1296,7 +1423,8 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
                 } else {
                     any_active = true;
                 }
-                oe_ui_invalidate(ctx, o);
+                if (o->type == OE_UI_TYPE_BAR) oe_ui_invalidate_value(ctx, o, prev_val, o->data.anim_val);
+                else                           oe_ui_invalidate(ctx, o);
             }
         } else if (o->type == OE_UI_TYPE_SCROLL && ctx->scroll_obj != o) {
             float max_s = (float)(o->data.content_h - o->h);

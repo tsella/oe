@@ -16,9 +16,10 @@ The same LVGL v8-API scenes ([`common/bench_scenes.cpp`](common/bench_scenes.cpp
 * Every scene is driven by one `lv_anim` ticker (an exec callback per frame), so each stack advances at its own frame rate with the same code. Each scene runs 5 s after a 0.7 s settle.
 * **Frame time** = from the start of a refresh until the last pixel has left DMA (LVGL: the display refresh timer is wrapped and waits for `flushing == 0`; `oe`: the `lv_timer_handler()` call, whose pushes are synchronous). Only refreshes that pushed pixels count.
 * **CPU %** = time inside `lv_timer_handler()` ÷ scene time (`stock`: linker-wrapped, because `esp_lvgl_port` calls it).
+* **push_ms** and **rects/frame** (later columns) split the frame into panel push and render for the synchronous builds.
 * Build and run: `idf.py -C bench/<build> flash monitor`. Rows start with `[BENCH]`.
 
-## Results (2026-11-25, one run each; `oe` re-run after the banding fix)
+## Results (2026-11-25, one run each; `oe` re-run after the banding and value-redraw fixes)
 
 Frame time avg / max in ms, frames per second, and frames over 16 ms.
 
@@ -26,7 +27,7 @@ Frame time avg / max in ms, frames per second, and frames over 16 ms.
 | :--- | :--- | :--- | :--- |
 | idle (nothing changes) | 0 frames, 0.0 % CPU | 0 frames, 0.0 % CPU | 0 frames, 0.1 % CPU |
 | label (one label per frame) | 2.02 / 2.20, 47.4 fps | 1.71 / 1.84, 59.8 fps | **0.67 / 0.85**, 62.6 fps |
-| widgets (slider + arc + bar) | 7.74 / 9.14, 46.6 fps | **6.39 / 7.37**, 60.8 fps | 7.66 / 8.40, 62.0 fps |
+| widgets (slider + arc + bar) | 7.74 / 9.14, 46.6 fps | 6.39 / 7.37, 60.8 fps | **2.10 / 3.59**, 62.0 fps ⁴ |
 | fullscreen (bg colour per frame) | 39.63 / 39.71, 21.3 fps, 107 slow | 30.15 / 30.29, 32.2 fps, 161 slow | 9.42 / 11.14, 62.4 fps, 0 slow ¹ |
 | scroll (20-row list, 6 px/frame) | 34.77 / 35.18, 23.7 fps, 119 slow | 25.78 / 26.20, 37.0 fps, 185 slow | **8.41 / 11.30, 62.5 fps, 0 slow** ² |
 | move (MOVE_LEFT 400 ms) | 38.35 / 42.71, 74 slow | 28.25 / 33.58, 124 slow | **10.33 / 10.54, 0 slow** |
@@ -37,9 +38,10 @@ Move and fade fps are diluted by the 200 ms pause between loads; compare frame t
 ¹ Each `oe` frame paints one third of the screen (banded full repaint, 72.4 kpx/frame), so whole-screen updates arrive at about 21/s, versus 32/s for `lvgl_oe`. Banding keeps every frame under 16 ms but costs full-screen throughput. The first run (9.18 ms) predates the starvation fix: it repainted only the top band on every frame.
 ² Before the fix, moving a large container repainted it in one frame (25.07 / 26.52 ms, 193 slow). Large partial updates are now banded like full repaints (`T71`): each frame paints about one band (60 kpx), so the list is fully refreshed about every third frame.
 ³ Interlaced: half the circle bands per frame.
+⁴ Before value-only redraws, `oe` was 7.66 / 8.40 ms and LVGL won this scene. Rendering was a tie (4.66 ms vs 4.72 ms); the push was not: `oe_ui` invalidated each whole widget (35.3 kpx per frame, mostly the 150×150 arc), while LVGL invalidates only what changed (26.1 kpx), and pushing from the PSRAM framebuffer cost 85 ns/px versus 64 ns/px from LVGL's SRAM strip. `oe_ui_invalidate_value()` now dirties only the knob strip, the bar's fill end, or the swept arc plus its centre number and start cap (6.3 kpx per frame; `T72`).
 
 ## Takeaways
 
 * **Drivers** (`stock` → `lvgl_oe`): 80 MHz ping-pong DMA cuts full-screen frames by 24–26 % (39.6 → 30.2 ms, 34.8 → 25.8 ms) and lifts small updates from `esp_lvgl_port`'s ~47 fps pacing to 60 fps.
-* **UI implementation** (`lvgl_oe` → `oe`): screen loads are 2.7× (slides) and 6× (fades) faster per frame and stay under 16 ms; small text updates are 2.5× faster. Widget updates are on par (LVGL is 17 % faster here: it redraws only the strips it needs from internal SRAM, `oe` goes through PSRAM).
+* **UI implementation** (`lvgl_oe` → `oe`): screen loads are 2.7× (slides) and 6× (fades) faster per frame and stay under 16 ms; text updates are 2.5× and widget value changes 3× faster.
 * **Trade-off in `oe`**: large changes (full redraws, scrolling) stay under 16 ms by spreading each update over about three frames, so complete screens arrive at about 21/s versus 32/s for LVGL on the same driver, and band seams can show while content moves.

@@ -32,7 +32,10 @@ static void copy_rows(uint16_t *dst, int x0, int y0, int w, int h, void *ctx) {
 
 static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *map) {
     strip_t s = { map, *area };
+    int64_t t0 = esp_timer_get_time();
     oe_co5300_push_rect_stream(area->x1, area->y1, area->x2, area->y2, copy_rows, &s); // Synchronous
+    bench_push_time((uint32_t)(esp_timer_get_time() - t0));
+    bench_push_rects(1);
     bench_count_flush(area);
     lv_disp_flush_ready(drv);
 }

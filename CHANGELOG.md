@@ -9,7 +9,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 * **Large partial `oe_ui` updates no longer blow the 16 ms budget** (found by the new `bench/` scroll scene). Moving a tall container dirtied most of the screen as rectangles, which were painted in one 25 ms frame. Through `oe_ui_step_and_render()`, dirty sets larger than one band's pixels are now banded over their bounding region like a full repaint. Board: the scroll scene went from 25.07 ms / 193 slow frames to 8.41 ms avg, 11.30 ms max, 0 slow; `b` sweep 18/18 demos 0 slow. Host test `T71`.
 * **Continuous full invalidation no longer starves the bottom rows.** A full invalidation during a banded repaint restarted it from the top, so a screen invalidated every frame only ever repainted its first band. Areas that become dirty above the current band now wait for the next cycle.
 
+### Changed
+* **Slider, arc and bar value changes redraw only what changed** (as LVGL does): the knob strip, the bar's fill end, or the swept arc plus its centre number and start cap, via the new `oe_ui_invalidate_value()`. Used by the value setters, touch drags and the bar spring. Bench widgets scene: 7.66 → 2.10 ms per frame (35.3 → 6.3 kpx pushed), now 3× faster than LVGL 8.4 on the same driver. Host test `T72`; the FSM host suite now links `oe_fonts.c`.
+
 ### Added
+* `tools/gen_bench_chart.py`: renders the three-way benchmark as light and dark SVGs for `README.md`.
 * `bench/`: a three-way UI benchmark (stock Waveshare BSP + LVGL 8.4, LVGL 8.4 on `oe_co5300`, and `oe_lvgl_compat` + `oe_ui`) running the same LVGL scenes; method and results in `bench/README.md`.
 
 ---

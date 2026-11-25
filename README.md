@@ -13,7 +13,7 @@
 [![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
-[![Regression Tests](https://img.shields.io/badge/Host%20Tests-71%2F71%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Regression Tests](https://img.shields.io/badge/Host%20Tests-72%2F72%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
 [![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
@@ -29,13 +29,38 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 
 * 🚀 **2×–12× Faster Than Stock BSP + LVGL** — `80 MHz` QSPI + 16-band circular chord clipping (`10.43 ms` full-circle push/swipe) + **zero-PSRAM ping-pong DMA streaming** (`4.47 ms` 3D engine, `6.13 ms` Bayer globe, `11.09 ms` full-screen shaders).
 * ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 17 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
-* 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **`14×`** (`~380 KB` → **`27.2 KB` Flash, `0 B` Internal DRAM**), with 4 opt-in extensions (CSS style cascades, Grid layout, Multi-CB, Canvas/BMP/SVG).
+* 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `10×`** (`~380 KB` → **`37.2 KB` Flash, `0 B` Internal DRAM**), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
 * 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
-* 🛡️ **Zero-Guesswork Hardware Reliability (`36/36` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
+* 🛡️ **Zero-Guesswork Hardware Reliability (`72/72` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
 
 <p align="center">
   <img src="docs/benchmarks/charts/01_frame_latency_stock_vs_optimi.png" alt="Stock BSP + LVGL vs optimi_embedded Frame Latency" width="100%"/>
 </p>
+
+---
+
+## Head-to-Head: The Same LVGL Screens on Three Stacks
+
+One LVGL source file, built three ways and timed on the same board: the stock **Waveshare BSP + LVGL 8.4**, **LVGL 8.4 on the `oe_*` drivers**, and **`optimi_embedded`** (`oe_lvgl_compat` + `oe_ui`). Frame time is render + push until the last pixel has left DMA.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/charts/ui_stack_benchmark_dark.svg">
+    <img src="docs/benchmarks/charts/ui_stack_benchmark_light.svg" alt="Frame time per scene: stock BSP plus LVGL, LVGL on oe drivers, and optimi_embedded. optimi_embedded keeps every scene under 16 ms." width="100%">
+  </picture>
+</p>
+
+| Scene (ms per frame, avg) | Stock BSP + LVGL 8.4 | LVGL 8.4 on `oe` drivers | **`optimi_embedded`** |
+| :--- | :---: | :---: | :---: |
+| Idle (nothing changes) | 0 frames | 0 frames | **0 frames** |
+| Label (one text update) | 2.02 | 1.71 | **0.67** |
+| Widgets (slider + arc + bar) | 7.74 | 6.39 | **2.10** |
+| Full-screen redraw | 39.63 (107 slow) | 30.15 (161 slow) | **9.42** † (0 slow) |
+| Scroll (20-row list) | 34.77 (119 slow) | 25.78 (185 slow) | **8.41** † (0 slow) |
+| Slide screen load | 38.35 (74 slow) | 28.25 (124 slow) | **10.33** (0 slow) |
+| Fade screen load | 99.67 (38 slow) | 89.88 (42 slow) | **14.40** (0 slow) |
+
+† Spread over 3 frames to stay under 16 ms, so complete screens arrive at about 21/s versus 32/s for LVGL on the same driver. Method, every counter and the build projects: [`bench/README.md`](bench/README.md). Regenerate the chart with `python3 tools/gen_bench_chart.py`.
 
 ---
 
@@ -190,7 +215,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
-* 🛡️ **[Formal State Machines (`SM-1`–`SM-14`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 71 regression tests (`T01`–`T71`).
+* 🛡️ **[Formal State Machines (`SM-1`–`SM-14`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 72 regression tests (`T01`–`T72`).
 * 🛠️ **[Developing `ws-optimi`](docs/DEVELOPING.md)** — Performance mandate, state-machine discipline, and verification workflow for changes to the SDK itself.
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
 
