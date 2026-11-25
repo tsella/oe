@@ -45,6 +45,17 @@ uint32_t lv_timer_handler(void) {
     s_last_ms   = now_ms;
     s_have_last = true;
     const oe_touch_sample_t *tp = s_touch_new ? &s_touch : NULL;
+    // M6: an animated screen load owns the frame (prep band or composite push; input ignored)
+    oe_ui_scr_step_t st = oe_ui_screen_trans_step(ctx, s_front, s_back, (int64_t)now_ms * 1000);
+    if (st != OE_UI_SCR_STEP_IDLE) {
+        s_touch_new = false;
+        if (st == OE_UI_SCR_STEP_DONE) { // Back holds the new screen and the panel shows it
+            oe_gfx_surface_t *t = s_front;
+            s_front = s_back;
+            s_back  = t;
+        }
+        return OE_LVGL_FRAME_PERIOD_MS;
+    }
     bool busy = oe_ui_step_and_render(ctx, s_front, tp, (int64_t)now_ms * 1000, (float)dt_ms * 0.001f);
     s_touch_new = false;
     if (oe_gfx_is_dirty(s_front)) {
@@ -53,5 +64,6 @@ uint32_t lv_timer_handler(void) {
     }
     // A held finger keeps the loop at frame rate (drag/long-press need continuous samples)
     bool finger_down = tp && tp->pressed;
+    busy = busy || oe_ui_screen_trans_busy(ctx); // A load still in its delay needs the clock
     return (busy || finger_down) ? OE_LVGL_FRAME_PERIOD_MS : LV_NO_TIMER_READY;
 }

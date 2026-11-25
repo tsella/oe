@@ -6,6 +6,8 @@
 #include "driver/gpio.h"
 #include "oe_co5300_fsm.h"
 
+#include "oe_co5300_compose.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -74,6 +76,19 @@ uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be,
 uint32_t oe_co5300_push_circle_vslide(const uint16_t *top_be,
                                       const uint16_t *bot_be,
                                       int slide_y);
+
+// LVGL Pro parity M6 (animated screen loads). Two-layer composite: `top` at (tdx, tdy) over `bot`
+// at (bdx, bdy), black where neither covers (see oe_co5300_compose.h). Every MOVE / OVER / OUT
+// direction is one call per frame; each visible source pixel is read once (~swipe cost).
+uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers);
+// Crossfade: a blended toward b by alpha/256 (0..256) per pixel. It reads both surfaces (~27 ms
+// for all 16 bands), so pass OE_CO5300_BANDS_EVEN / _ODD on alternate frames (~14 ms each, every
+// band refreshed at 30 Hz) and OE_CO5300_BANDS_ALL for the final frame (alpha 256 = one read).
+#define OE_CO5300_BANDS_ALL  0xFFFFu
+#define OE_CO5300_BANDS_EVEN 0x5555u
+#define OE_CO5300_BANDS_ODD  0xAAAAu
+uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a_be, const uint16_t *b_be, uint32_t alpha,
+                                         uint32_t band_mask);
 
 #ifdef __cplusplus
 }

@@ -128,18 +128,6 @@ void lv_init(void) {
 }
 
 #if !defined(OE_LVGL_EXT_MULTI_CB) || !OE_LVGL_EXT_MULTI_CB
-static lv_event_code_t map_oe_ev(oe_ui_event_code_t c) {
-    switch (c) {
-        case OE_UI_EV_PRESSED:       return LV_EVENT_PRESSED;
-        case OE_UI_EV_RELEASED:      return LV_EVENT_RELEASED;
-        case OE_UI_EV_CLICKED:       return LV_EVENT_CLICKED;
-        case OE_UI_EV_LONG_PRESSED:  return LV_EVENT_LONG_PRESSED;
-        case OE_UI_EV_VALUE_CHANGED: return LV_EVENT_VALUE_CHANGED;
-        case OE_UI_EV_SCROLL:        return LV_EVENT_SCROLL;
-        default:                     return LV_EVENT_ALL;
-    }
-}
-
 static void lv_event_trampoline(const oe_ui_event_t *ev) {
     if (!ev || !ev->target || !s_lv_ctx) return;
     ptrdiff_t idx = ev->target - s_lv_ctx->pool;
@@ -148,7 +136,7 @@ static void lv_event_trampoline(const oe_ui_event_t *ev) {
     const lv_cb_slot_t *slot = &s_lv_cbs[idx];
     if (!slot->cb) return;
 
-    lv_event_code_t code = map_oe_ev(ev->code);
+    lv_event_code_t code = oe_lvgl_map_event(ev->code);
     if (slot->filter != LV_EVENT_ALL && slot->filter != code) return;
 
     lv_event_t lve = {};

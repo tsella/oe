@@ -36,6 +36,27 @@ uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be) {
     return oe_co5300_push_rect(fb_be, 0, 0, OE_DISP_W - 1, OE_DISP_H - 1);
 }
 
+// M6 composites: the real row compositors over full rows (the device clips to the circle)
+uint32_t g_stub_compose_calls = 0, g_stub_fade_calls = 0;
+uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *l) {
+    g_stub_compose_calls++;
+    if (!g_stub_panel_accepts || !l) return 0;
+    for (int y = 0; y < OE_DISP_H; y++) oe_co5300_compose_row(&g_stub_panel[y * OE_DISP_W], 0, OE_DISP_W - 1, y, l);
+    return (uint32_t)(OE_DISP_W * OE_DISP_H);
+}
+uint32_t g_stub_fade_last_mask = 0;
+uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a, const uint16_t *b, uint32_t alpha, uint32_t mask) {
+    g_stub_fade_calls++;
+    g_stub_fade_last_mask = mask;
+    if (!g_stub_panel_accepts || !a || !b) return 0;
+    for (int y = 0; y < OE_DISP_H; y++) {
+        if (!(mask & (1u << ((y * 16) / OE_DISP_H)))) continue;
+        size_t o = (size_t)y * OE_DISP_W;
+        oe_co5300_crossfade_row(&g_stub_panel[o], a + o, b + o, OE_DISP_W, alpha);
+    }
+    return (uint32_t)(OE_DISP_W * OE_DISP_H);
+}
+
 // ---------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------
@@ -1452,8 +1473,209 @@ static bool test_T65_dithered_gradient_has_no_wide_bands() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// LVGL Pro parity M6: animated screen loads (SM-14)
+// ---------------------------------------------------------------------------
+struct ScrEv { lv_obj_t *obj; lv_event_code_t code; };
+static std::vector<ScrEv> g_scr_ev;
+static int g_scr_clicks = 0;
+static void scr_ev_cb(lv_event_t *e) {
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c >= LV_EVENT_SCREEN_UNLOAD_START && c <= LV_EVENT_SCREEN_UNLOADED) g_scr_ev.push_back({ lv_event_get_target(e), c });
+}
+static void scr_click_cb(lv_event_t *) { g_scr_clicks++; }
+
+static bool ev_is(size_t i, lv_obj_t *o, lv_event_code_t c) {
+    return i < g_scr_ev.size() && g_scr_ev[i].obj == o && g_scr_ev[i].code == c;
+}
+
+static oe_touch_sample_t touch_at(int x, int y, bool down, bool edge) {
+    oe_touch_sample_t tp = {};
+    tp.pressed = down;
+    tp.just_pressed = down && edge;
+    tp.just_released = !down && edge;
+    tp.x = tp.start_x = (int16_t)x;
+    tp.y = tp.start_y = (int16_t)y;
+    return tp;
+}
+
+// T69: LVGL event order, delay, budgeted prep, input ignored while running, surface swap and
+// auto_del through lv_timer_handler; a newer request finishes the running one first; deleting the
+// incoming screen mid-transition falls back to the old one; time 0 loads instantly.
+static bool test_T69_screen_load_fsm() {
+    oe_ui_obj_t *scr_a = NULL;
+    oe_ui_ctx_t *ui = tr_ctx(&scr_a);
+    HostSurface f, b;
+    oe_lvgl_bind_display(&f.s, &b.s);
+    lv_obj_set_style_bg_color(scr_a, lv_color_hex(0x200000), 0);
+    lv_obj_add_event_cb(scr_a, scr_ev_cb, LV_EVENT_ALL, NULL);
+    lv_obj_t *scr_b = lv_obj_create(NULL);
+    scr_b->layout = OE_UI_LAYOUT_NONE;
+    lv_obj_set_style_bg_color(scr_b, lv_color_hex(0x002000), 0);
+    lv_obj_add_event_cb(scr_b, scr_ev_cb, LV_EVENT_ALL, NULL);
+    lv_obj_t *btn = lv_button_create(scr_b);
+    lv_obj_set_pos(btn, 180, 200);
+    lv_obj_set_size(btn, 100, 60);
+    lv_obj_add_event_cb(btn, scr_click_cb, LV_EVENT_CLICKED, NULL);
+    for (int i = 0; i < 6; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    g_scr_ev.clear();
+    g_scr_clicks = 0;
+
+    lv_screen_load_anim(scr_b, LV_SCREEN_LOAD_ANIM_MOVE_LEFT, 300, 100, true);
+    ASSERT_TRUE(g_scr_ev.size() == 1 && ev_is(0, scr_a, LV_EVENT_SCREEN_UNLOAD_START), "UNLOAD_START on the old screen at once");
+    ASSERT_TRUE(lv_screen_active() == scr_a && oe_ui_screen_trans_busy(ui), "old screen live during the delay");
+    for (int i = 0; i < 5; i++) { lv_tick_inc(16); ASSERT_TRUE(lv_timer_handler() == OE_LVGL_FRAME_PERIOD_MS, "clock runs during delay"); }
+    ASSERT_TRUE(ui->scr_trans.state == OE_UI_SCR_DELAY && g_scr_ev.size() == 1, "still waiting at 80 ms");
+
+    uint32_t compose0 = g_stub_compose_calls;
+    int prep = 0;
+    for (int i = 0; i < 20 && ui->scr_trans.state != OE_UI_SCR_RUN; i++) {
+        lv_tick_inc(16);
+        lv_timer_handler();
+        if (ui->scr_trans.state == OE_UI_SCR_PREP || ui->scr_trans.state == OE_UI_SCR_RUN) prep++;
+    }
+    ASSERT_TRUE(ev_is(1, scr_b, LV_EVENT_SCREEN_LOAD_START), "LOAD_START on the new screen after the delay");
+    ASSERT_TRUE(prep == OE_UI_FULL_REPAINT_BANDS, "prep renders the new screen in budgeted bands");
+    ASSERT_TRUE(g_stub_compose_calls == compose0, "nothing pushed during prep");
+    ASSERT_TRUE(lv_screen_active() == scr_b, "active screen switches at prep");
+
+    // A tap on the new screen's button while it slides in is ignored
+    oe_touch_sample_t dn = touch_at(230, 230, true, true), up = touch_at(230, 230, false, true);
+    oe_lvgl_feed_touch(&dn); lv_tick_inc(16); lv_timer_handler();
+    oe_lvgl_feed_touch(&up); lv_tick_inc(16); lv_timer_handler();
+    ASSERT_TRUE(g_scr_clicks == 0 && ui->ptr_state == OE_UI_PTR_IDLE, "input ignored while running (INV-SL1)");
+
+    int run = 0;
+    while (oe_ui_screen_trans_busy(ui) && run < 60) { lv_tick_inc(16); lv_timer_handler(); run++; }
+    ASSERT_TRUE(run >= 14 && run <= 20, "~300 ms of composite frames");
+    ASSERT_TRUE(g_stub_compose_calls - compose0 >= 16, "one composite per running frame");
+    ASSERT_TRUE(g_scr_ev.size() == 4 && ev_is(2, scr_b, LV_EVENT_SCREEN_LOADED) && ev_is(3, scr_a, LV_EVENT_SCREEN_UNLOADED),
+                "LOADED then UNLOADED (INV-SL3)");
+    ASSERT_TRUE(!scr_a->in_use, "auto_del freed the old screen after UNLOADED");
+    oe_gfx_surface_t *front_now = oe_lvgl_get_back_surface() == &b.s ? &f.s : &b.s;
+    ASSERT_TRUE(front_now == &b.s, "surfaces swapped: the new screen is the front");
+    ASSERT_TRUE(memcmp(g_stub_panel, b.s.px, sizeof(uint16_t) * OE_DISP_W * OE_DISP_H) == 0, "panel shows the new screen");
+    for (int i = 0; i < 4; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(lv_timer_handler() == LV_NO_TIMER_READY, "0-frame idle afterwards");
+    oe_lvgl_feed_touch(&dn); lv_tick_inc(16); lv_timer_handler();
+    oe_lvgl_feed_touch(&up); lv_tick_inc(16); lv_timer_handler();
+    ASSERT_TRUE(g_scr_clicks == 1, "input works again once loaded");
+
+    // Instant load (time 0): all four events, in LVGL order, during the call
+    lv_obj_t *scr_c = lv_obj_create(NULL);
+    lv_obj_add_event_cb(scr_c, scr_ev_cb, LV_EVENT_ALL, NULL);
+    g_scr_ev.clear();
+    lv_screen_load_anim(scr_c, LV_SCREEN_LOAD_ANIM_FADE_IN, 0, 0, false);
+    ASSERT_TRUE(g_scr_ev.size() == 4 && ev_is(0, scr_b, LV_EVENT_SCREEN_UNLOAD_START) && ev_is(1, scr_c, LV_EVENT_SCREEN_LOAD_START) &&
+                ev_is(2, scr_c, LV_EVENT_SCREEN_LOADED) && ev_is(3, scr_b, LV_EVENT_SCREEN_UNLOADED), "instant load event order");
+    ASSERT_TRUE(lv_screen_active() == scr_c && !oe_ui_screen_trans_busy(ui) && scr_b->in_use, "instant, no auto_del");
+    for (int i = 0; i < 6; i++) { lv_tick_inc(16); lv_timer_handler(); }
+
+    // A newer request while running finishes the current one at the next frame, then starts
+    lv_screen_load_anim(scr_b, LV_SCREEN_LOAD_ANIM_OVER_TOP, 400, 0, false);
+    for (int i = 0; i < 6; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(ui->scr_trans.state == OE_UI_SCR_RUN && ui->scr_trans.to == scr_b, "first load running");
+    lv_screen_load_anim(scr_c, LV_SCREEN_LOAD_ANIM_FADE_OUT, 200, 0, false);
+    ASSERT_TRUE(ui->scr_trans.has_pend, "second request pending (INV-SL2)");
+    g_scr_ev.clear();
+    lv_tick_inc(16); lv_timer_handler();
+    ASSERT_TRUE(ev_is(0, scr_b, LV_EVENT_SCREEN_LOADED) && ev_is(1, scr_c, LV_EVENT_SCREEN_UNLOADED) &&
+                ev_is(2, scr_b, LV_EVENT_SCREEN_UNLOAD_START), "first finishes, second begins");
+    ASSERT_TRUE(ui->scr_trans.to == scr_c && !ui->scr_trans.has_pend, "second is now the transition");
+    while (oe_ui_screen_trans_busy(ui)) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(lv_screen_active() == scr_c, "second completes");
+
+    // Deleting the incoming screen mid-transition returns to the old one
+    lv_screen_load_anim(scr_b, LV_SCREEN_LOAD_ANIM_MOVE_TOP, 300, 0, false);
+    for (int i = 0; i < 5; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(ui->scr_trans.state == OE_UI_SCR_RUN, "running");
+    lv_obj_delete(scr_b);
+    ASSERT_TRUE(!oe_ui_screen_trans_busy(ui) && lv_screen_active() == scr_c, "fell back to the old screen");
+    for (int i = 0; i < 8; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(lv_timer_handler() == LV_NO_TIMER_READY, "settles");
+
+    // Fades are interlaced: alternate halves of the bands, then one full push of the new screen
+    lv_obj_t *scr_d = lv_obj_create(NULL);
+    lv_screen_load_anim(scr_d, LV_SCREEN_LOAD_ANIM_FADE_IN, 200, 0, false);
+    std::vector<uint32_t> masks;
+    while (oe_ui_screen_trans_busy(ui) && masks.size() < 60) {
+        uint32_t n0 = g_stub_fade_calls;
+        lv_tick_inc(16);
+        lv_timer_handler();
+        if (g_stub_fade_calls != n0) masks.push_back(g_stub_fade_last_mask);
+    }
+    ASSERT_TRUE(masks.size() >= 10 && masks.back() == OE_CO5300_BANDS_ALL, "fade ends with a full push");
+    for (size_t i = 0; i + 1 < masks.size(); i++) {
+        ASSERT_TRUE(masks[i] == OE_CO5300_BANDS_EVEN || masks[i] == OE_CO5300_BANDS_ODD, "half the bands per frame");
+        if (i > 0) ASSERT_TRUE(masks[i] != masks[i - 1], "halves alternate");
+    }
+    ASSERT_TRUE(memcmp(g_stub_panel, oe_lvgl_get_back_surface() == &b.s ? f.s.px : b.s.px,
+                       sizeof(uint16_t) * OE_DISP_W * OE_DISP_H) == 0, "panel ends on the new screen");
+    oe_lvgl_bind_display(NULL, NULL);
+    return true;
+}
+
+// T70: every direction's composite, pixel for pixel: MOVE_LEFT at 50% is the column split, OVER
+// / OUT leave the other screen still, fades blend; t = 0 shows the old screen, t = 1 the new.
+static uint16_t old_px_at(int x, int y) { return (uint16_t)(0x0100u * (uint16_t)(x & 0xFF) + (uint16_t)(y & 0x7F)); }
+static uint16_t new_px_at(int x, int y) { return (uint16_t)(0x8080u ^ (uint16_t)((x * 7 + y * 13) & 0x7FFF)); }
+
+static bool test_T70_screen_load_composites() {
+    static uint16_t oldp[OE_DISP_W * OE_DISP_H], newp[OE_DISP_W * OE_DISP_H];
+    for (int y = 0; y < OE_DISP_H; y++)
+        for (int x = 0; x < OE_DISP_W; x++) { oldp[y * OE_DISP_W + x] = old_px_at(x, y); newp[y * OE_DISP_W + x] = new_px_at(x, y); }
+    auto push = [&](oe_ui_scr_anim_t a, int32_t t) {
+        oe_co5300_layers_t l;
+        uint32_t alpha = 0;
+        if (oe_ui_screen_trans_layers(a, oldp, newp, t, &l, &alpha)) oe_co5300_push_circle_crossfade(oldp, newp, alpha, OE_CO5300_BANDS_ALL);
+        else oe_co5300_push_circle_compose(&l);
+    };
+    const int W = OE_DISP_W, H = OE_DISP_H;
+    for (int a = OE_UI_SCR_ANIM_OVER_LEFT; a < OE_UI_SCR_ANIM_COUNT; a++) {
+        push((oe_ui_scr_anim_t)a, 0);
+        ASSERT_TRUE(memcmp(g_stub_panel, oldp, sizeof(oldp)) == 0, "t = 0 shows the old screen");
+        push((oe_ui_scr_anim_t)a, 32768);
+        ASSERT_TRUE(memcmp(g_stub_panel, newp, sizeof(newp)) == 0, "t = 1 shows the new screen");
+    }
+    // MOVE_LEFT at 50%: column split at W - 233
+    push(OE_UI_SCR_ANIM_MOVE_LEFT, 16384);
+    const int px = W / 2, split = W - px;
+    for (int y = 0; y < H; y += 5)
+        for (int x = 0; x < W; x++) {
+            uint16_t want = x < split ? old_px_at(x + px, y) : new_px_at(x - split, y);
+            ASSERT_TRUE(g_stub_panel[y * W + x] == want, "MOVE_LEFT 50% column split");
+        }
+    // OVER_TOP at 25%: old screen still, new rises from the bottom
+    push(OE_UI_SCR_ANIM_OVER_TOP, 8192);
+    const int py = H / 4;
+    for (int y = 0; y < H; y += 3)
+        for (int x = 0; x < W; x += 7) {
+            uint16_t want = y < H - py ? old_px_at(x, y) : new_px_at(x, y - (H - py));
+            ASSERT_TRUE(g_stub_panel[y * W + x] == want, "OVER_TOP 25%");
+        }
+    // OUT_RIGHT at 75%: old slides right, uncovering the still new screen
+    push(OE_UI_SCR_ANIM_OUT_RIGHT, 24576);
+    const int ox = (W * 3) / 4;
+    for (int y = 0; y < H; y += 9)
+        for (int x = 0; x < W; x++) {
+            uint16_t want = x < ox ? new_px_at(x, y) : old_px_at(x - ox, y);
+            ASSERT_TRUE(g_stub_panel[y * W + x] == want, "OUT_RIGHT 75%");
+        }
+    // MOVE_BOTTOM: the strip the old screen vacated shows the new one; nothing is black
+    push(OE_UI_SCR_ANIM_MOVE_BOTTOM, 10000);
+    const int mb = (H * 10000) >> 15;
+    ASSERT_TRUE(g_stub_panel[(mb - 1) * W + 100] == new_px_at(100, H - mb + mb - 1) && g_stub_panel[mb * W + 100] == old_px_at(100, 0), "MOVE_BOTTOM seam");
+    // Crossfade halfway between black and white is mid grey; endpoints exact
+    static uint16_t k[OE_DISP_W * OE_DISP_H], w[OE_DISP_W * OE_DISP_H];
+    for (int i = 0; i < W * H; i++) { k[i] = 0; w[i] = 0xFFFF; }
+    oe_co5300_push_circle_crossfade(k, w, 128, OE_CO5300_BANDS_ALL);
+    uint16_t mid = (uint16_t)((g_stub_panel[0] >> 8) | (g_stub_panel[0] << 8));
+    ASSERT_TRUE(((mid >> 11) & 0x1F) == 15 && ((mid >> 5) & 0x3F) == 31 && (mid & 0x1F) == 15, "50% fade is mid grey");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T68) ===\n");
+    std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);
@@ -1475,6 +1697,8 @@ int main() {
     RUN_TEST("T66 lvgl      translation lookup, first pack wins, tag fallback", test_T66_translation_lookup_and_fallback);
     RUN_TEST("T67 lvgl      EN->HE->AR->RU redraws only tagged labels, RTL right-aligns", test_T67_language_switch_redraws_only_tagged_labels);
     RUN_TEST("T68 lvgl      deleting a tagged label clears its bit", test_T68_delete_tagged_label_clears_bit);
+    RUN_TEST("T69 oe_ui     screen load FSM: events, delay, prep bands, input off, swap, auto_del", test_T69_screen_load_fsm);
+    RUN_TEST("T70 oe_ui     screen load composites: every direction, 50% split, fades", test_T70_screen_load_composites);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

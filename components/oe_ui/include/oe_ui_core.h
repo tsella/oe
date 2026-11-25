@@ -23,6 +23,10 @@ void oe_ui_set_default_font(oe_ui_ctx_t *ctx, const oe_bm_font_t *font);
 oe_ui_obj_t *oe_ui_obj_alloc(oe_ui_ctx_t *ctx, oe_ui_type_t type, oe_ui_obj_t *parent);
 void         oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj);
 void         oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen);
+// Send an event code to obj's on_event callback (e.g. the M6 screen-load events)
+void         oe_ui_send_event(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t code);
+// Internal (oe_ui_screen.cpp): drop `obj` from an in-flight screen transition before it is freed
+void         oe_ui_screen_trans_forget(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj);
 
 // Geometry, visibility, state & layout setters (all auto-invalidate dirty bounds!)
 void oe_ui_set_pos(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t x, int16_t y);

@@ -161,7 +161,28 @@ typedef enum {
     LV_EVENT_SCROLL,
     LV_EVENT_READY,
     LV_EVENT_TRANSLATION_LANGUAGE_CHANGED, // param = new language name (const char *)
+    LV_EVENT_SCREEN_UNLOAD_START,          // Animated screen loads (M6)
+    LV_EVENT_SCREEN_LOAD_START,
+    LV_EVENT_SCREEN_LOADED,
+    LV_EVENT_SCREEN_UNLOADED,
 } lv_event_code_t;
+
+// oe_ui event code -> LVGL code (shared by the single-slot and multi-callback trampolines)
+static inline lv_event_code_t oe_lvgl_map_event(oe_ui_event_code_t c) {
+    switch (c) {
+        case OE_UI_EV_PRESSED:             return LV_EVENT_PRESSED;
+        case OE_UI_EV_RELEASED:            return LV_EVENT_RELEASED;
+        case OE_UI_EV_CLICKED:             return LV_EVENT_CLICKED;
+        case OE_UI_EV_LONG_PRESSED:        return LV_EVENT_LONG_PRESSED;
+        case OE_UI_EV_VALUE_CHANGED:       return LV_EVENT_VALUE_CHANGED;
+        case OE_UI_EV_SCROLL:              return LV_EVENT_SCROLL;
+        case OE_UI_EV_SCREEN_UNLOAD_START: return LV_EVENT_SCREEN_UNLOAD_START;
+        case OE_UI_EV_SCREEN_LOAD_START:   return LV_EVENT_SCREEN_LOAD_START;
+        case OE_UI_EV_SCREEN_LOADED:       return LV_EVENT_SCREEN_LOADED;
+        case OE_UI_EV_SCREEN_UNLOADED:     return LV_EVENT_SCREEN_UNLOADED;
+        default:                           return LV_EVENT_ALL;
+    }
+}
 
 typedef struct {
     lv_event_code_t code;
@@ -202,6 +223,55 @@ static inline lv_obj_t *lv_scr_act(void) {
     return ctx ? ctx->active_screen : NULL;
 }
 static inline lv_obj_t *lv_screen_active(void) { return lv_scr_act(); }
+
+// Animated screen loads (LVGL Pro parity M6). The frame driver (lv_timer_handler) needs a back
+// surface (oe_lvgl_bind_display(front, back)); without one, loads are instant. Both screens are
+// snapshots while the transition runs and input is ignored.
+typedef enum {
+    LV_SCREEN_LOAD_ANIM_NONE        = OE_UI_SCR_ANIM_NONE,
+    LV_SCREEN_LOAD_ANIM_OVER_LEFT   = OE_UI_SCR_ANIM_OVER_LEFT,
+    LV_SCREEN_LOAD_ANIM_OVER_RIGHT  = OE_UI_SCR_ANIM_OVER_RIGHT,
+    LV_SCREEN_LOAD_ANIM_OVER_TOP    = OE_UI_SCR_ANIM_OVER_TOP,
+    LV_SCREEN_LOAD_ANIM_OVER_BOTTOM = OE_UI_SCR_ANIM_OVER_BOTTOM,
+    LV_SCREEN_LOAD_ANIM_MOVE_LEFT   = OE_UI_SCR_ANIM_MOVE_LEFT,
+    LV_SCREEN_LOAD_ANIM_MOVE_RIGHT  = OE_UI_SCR_ANIM_MOVE_RIGHT,
+    LV_SCREEN_LOAD_ANIM_MOVE_TOP    = OE_UI_SCR_ANIM_MOVE_TOP,
+    LV_SCREEN_LOAD_ANIM_MOVE_BOTTOM = OE_UI_SCR_ANIM_MOVE_BOTTOM,
+    LV_SCREEN_LOAD_ANIM_FADE_IN     = OE_UI_SCR_ANIM_FADE_IN,
+    LV_SCREEN_LOAD_ANIM_FADE_ON     = OE_UI_SCR_ANIM_FADE_IN,
+    LV_SCREEN_LOAD_ANIM_FADE_OUT    = OE_UI_SCR_ANIM_FADE_OUT,
+    LV_SCREEN_LOAD_ANIM_OUT_LEFT    = OE_UI_SCR_ANIM_OUT_LEFT,
+    LV_SCREEN_LOAD_ANIM_OUT_RIGHT   = OE_UI_SCR_ANIM_OUT_RIGHT,
+    LV_SCREEN_LOAD_ANIM_OUT_TOP     = OE_UI_SCR_ANIM_OUT_TOP,
+    LV_SCREEN_LOAD_ANIM_OUT_BOTTOM  = OE_UI_SCR_ANIM_OUT_BOTTOM,
+} lv_screen_load_anim_t;
+typedef lv_screen_load_anim_t lv_scr_load_anim_t; // v8 names
+#define LV_SCR_LOAD_ANIM_NONE        LV_SCREEN_LOAD_ANIM_NONE
+#define LV_SCR_LOAD_ANIM_OVER_LEFT   LV_SCREEN_LOAD_ANIM_OVER_LEFT
+#define LV_SCR_LOAD_ANIM_OVER_RIGHT  LV_SCREEN_LOAD_ANIM_OVER_RIGHT
+#define LV_SCR_LOAD_ANIM_OVER_TOP    LV_SCREEN_LOAD_ANIM_OVER_TOP
+#define LV_SCR_LOAD_ANIM_OVER_BOTTOM LV_SCREEN_LOAD_ANIM_OVER_BOTTOM
+#define LV_SCR_LOAD_ANIM_MOVE_LEFT   LV_SCREEN_LOAD_ANIM_MOVE_LEFT
+#define LV_SCR_LOAD_ANIM_MOVE_RIGHT  LV_SCREEN_LOAD_ANIM_MOVE_RIGHT
+#define LV_SCR_LOAD_ANIM_MOVE_TOP    LV_SCREEN_LOAD_ANIM_MOVE_TOP
+#define LV_SCR_LOAD_ANIM_MOVE_BOTTOM LV_SCREEN_LOAD_ANIM_MOVE_BOTTOM
+#define LV_SCR_LOAD_ANIM_FADE_IN     LV_SCREEN_LOAD_ANIM_FADE_IN
+#define LV_SCR_LOAD_ANIM_FADE_ON     LV_SCREEN_LOAD_ANIM_FADE_ON
+#define LV_SCR_LOAD_ANIM_FADE_OUT    LV_SCREEN_LOAD_ANIM_FADE_OUT
+#define LV_SCR_LOAD_ANIM_OUT_LEFT    LV_SCREEN_LOAD_ANIM_OUT_LEFT
+#define LV_SCR_LOAD_ANIM_OUT_RIGHT   LV_SCREEN_LOAD_ANIM_OUT_RIGHT
+#define LV_SCR_LOAD_ANIM_OUT_TOP     LV_SCREEN_LOAD_ANIM_OUT_TOP
+#define LV_SCR_LOAD_ANIM_OUT_BOTTOM  LV_SCREEN_LOAD_ANIM_OUT_BOTTOM
+
+static inline void lv_screen_load_anim(lv_obj_t *scr, lv_screen_load_anim_t anim, uint32_t time,
+                                       uint32_t delay, bool auto_del) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && scr) oe_ui_screen_load_anim(ctx, scr, (oe_ui_scr_anim_t)anim, time, delay, auto_del);
+}
+static inline void lv_scr_load_anim(lv_obj_t *scr, lv_screen_load_anim_t anim, uint32_t time,
+                                    uint32_t delay, bool auto_del) {
+    lv_screen_load_anim(scr, anim, time, delay, auto_del);
+}
 
 static inline void lv_obj_del(lv_obj_t *obj) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();

@@ -439,7 +439,8 @@ uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1,
     return ctx.pushed_px;
 }
 
-static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, const circle_band_t *bd, void *arg), void *arg) {
+static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, const circle_band_t *bd, void *arg), void *arg,
+                                             uint32_t band_mask = 0xFFFFu) {
     if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return 0;
     if (!oe_co5300_can_push(s_state)) {
         xSemaphoreGive(s_disp_mutex);
@@ -454,6 +455,7 @@ static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, co
 
     spi_device_acquire_bus(s_spi, portMAX_DELAY);
     for (int b = 0; b < NUM_CIRCLE_BANDS; b++) {
+        if (!(band_mask & (1u << b))) continue; // Interlaced pushes skip half the bands
         const circle_band_t *bd = &s_circle_bands[b];
         const int w = bd->x1 - bd->x0 + 1;
         const int h = bd->y1 - bd->y0 + 1;
@@ -562,6 +564,35 @@ uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be, const uint16_t
         }
     };
     return push_bands_generic(fill, &a);
+}
+
+uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers) {
+    if (!layers || (!layers->bot && !layers->top)) return 0;
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
+        const oe_co5300_layers_t *l = (const oe_co5300_layers_t *)varg;
+        int w = bd->x1 - bd->x0 + 1;
+        for (int y = bd->y0; y <= bd->y1; y++) {
+            oe_co5300_compose_row(dst, bd->x0, bd->x1, y, l);
+            dst += w;
+        }
+    };
+    return push_bands_generic(fill, (void *)layers);
+}
+
+uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a_be, const uint16_t *b_be, uint32_t alpha,
+                                         uint32_t band_mask) {
+    if (!a_be || !b_be) return 0;
+    struct fade_arg_t { const uint16_t *a, *b; uint32_t alpha; } f = { a_be, b_be, alpha };
+    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
+        const fade_arg_t *fa = (const fade_arg_t *)varg;
+        int w = bd->x1 - bd->x0 + 1;
+        for (int y = bd->y0; y <= bd->y1; y++) {
+            size_t o = (size_t)y * OE_DISP_W + bd->x0;
+            oe_co5300_crossfade_row(dst, fa->a + o, fa->b + o, w, fa->alpha);
+            dst += w;
+        }
+    };
+    return push_bands_generic(fill, &f, band_mask);
 }
 
 uint32_t oe_co5300_push_circle_vslide(const uint16_t *top_be, const uint16_t *bot_be, int slide_y) {

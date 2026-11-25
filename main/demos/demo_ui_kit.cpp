@@ -554,6 +554,80 @@ static void build_grad_card(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Second screen: animated screen loads — LVGL Pro parity Phase 1 M6 (SM-14)
+// ---------------------------------------------------------------------------
+// Serial 'w' (or the detail screen's BACK button) runs the next of 8 loads between the kit and a
+// detail screen: all four MOVE directions, OVER_LEFT / OUT_RIGHT and FADE_IN / FADE_OUT. The kit
+// owns a back surface for the incoming screen; main.cpp owns the front one and cannot swap it, so
+// on DONE the kit repaints the front in bands (the panel already shows the same pixels).
+static const struct { oe_ui_scr_anim_t anim; const char *name; } k_scr_seq[] = {
+    { OE_UI_SCR_ANIM_MOVE_LEFT, "MOVE_LEFT" },   { OE_UI_SCR_ANIM_MOVE_RIGHT, "MOVE_RIGHT" },
+    { OE_UI_SCR_ANIM_MOVE_TOP, "MOVE_TOP" },     { OE_UI_SCR_ANIM_MOVE_BOTTOM, "MOVE_BOTTOM" },
+    { OE_UI_SCR_ANIM_OVER_LEFT, "OVER_LEFT" },   { OE_UI_SCR_ANIM_OUT_RIGHT, "OUT_RIGHT" },
+    { OE_UI_SCR_ANIM_FADE_IN, "FADE_IN" },       { OE_UI_SCR_ANIM_FADE_OUT, "FADE_OUT" },
+};
+static constexpr int      SCR_SEQ_N   = sizeof(k_scr_seq) / sizeof(k_scr_seq[0]);
+static constexpr uint32_t SCR_TIME_MS = 400;
+static oe_gfx_surface_t   s_scr_back  = {};
+static oe_ui_obj_t       *s_detail    = NULL;
+static oe_ui_obj_t       *s_detail_lbl = NULL;
+static int                s_scr_step  = 0;
+static lv_grad_dsc_t      s_detail_grad;
+// Per-transition frame stats
+static int     s_scr_prep_n = 0, s_scr_run_n = 0;
+static int64_t s_scr_prep_max = 0, s_scr_run_max = 0, s_scr_run_sum = 0;
+
+static void scr_next(void);
+static void on_btn_detail_back(const oe_ui_event_t *ev) {
+    if (ev->code == OE_UI_EV_CLICKED) scr_next();
+}
+
+static void build_detail_screen(void) {
+    s_detail = oe_ui_screen_create(s_ui);
+    if (!s_detail) return;
+    const lv_color_t c[2] = { lv_color_hex(0x1D4ED8), lv_color_hex(0x020617) };
+    lv_grad_init_stops(&s_detail_grad, c, NULL, NULL, 2);
+    lv_grad_radial_init(&s_detail_grad, LV_GRAD_CENTER, LV_PCT(35), LV_GRAD_RIGHT, LV_GRAD_BOTTOM, LV_GRAD_EXTEND_PAD);
+    lv_obj_set_style_bg_grad(s_detail, &s_detail_grad, 0);
+    oe_ui_set_layout(s_ui, s_detail, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 14);
+    oe_ui_obj_t *t = oe_ui_label_create(s_ui, s_detail, "SECOND SCREEN");
+    if (t) {
+        oe_ui_set_size(s_ui, t, 300, 30);
+        t->style.font = &oe_font_ui_26;
+        t->style.text_align = OE_UI_TEXT_CENTER;
+    }
+    s_detail_lbl = oe_ui_label_create(s_ui, s_detail, "");
+    if (s_detail_lbl) {
+        oe_ui_set_size(s_ui, s_detail_lbl, 300, 24);
+        s_detail_lbl->style.text_align = OE_UI_TEXT_CENTER;
+        s_detail_lbl->style.text_color = oe_ui_hex(0xBFDBFE);
+    }
+    oe_ui_obj_t *b = oe_ui_button_create(s_ui, s_detail, "BACK", 160, 48);
+    if (b) oe_ui_set_event_cb(b, on_btn_detail_back, NULL);
+}
+
+static void scr_next(void) {
+    if (!s_ui || !s_detail || oe_ui_screen_trans_busy(s_ui)) return;
+    if (!s_scr_back.px && !oe_gfx_surface_alloc(&s_scr_back)) {
+        ESP_LOGW("ui_kit", "[SCR] no PSRAM for the back surface: loads are instant");
+    }
+    const int i = s_scr_step % SCR_SEQ_N;
+    oe_ui_obj_t *to = (s_ui->active_screen == s_detail) ? s_scr : s_detail;
+    if (to == s_detail && s_detail_lbl) {
+        char buf[40];
+        snprintf(buf, sizeof(buf), "%s  %u MS", k_scr_seq[i].name, (unsigned)SCR_TIME_MS);
+        oe_ui_label_set_text(s_ui, s_detail_lbl, buf);
+    }
+    s_scr_prep_n = s_scr_run_n = 0;
+    s_scr_prep_max = s_scr_run_max = s_scr_run_sum = 0;
+    oe_ui_screen_load_anim(s_ui, to, k_scr_seq[i].anim, SCR_TIME_MS, 0, false);
+    s_scr_step++;
+}
+
+// Serial 'w' (main.cpp)
+void demo_ui_kit_next_screen_anim(void) { scr_next(); }
+
 static void on_btn_toast(const oe_ui_event_t *ev) {
     if (!s_ui) return;
     if (ev->code == OE_UI_EV_CLICKED) {
@@ -837,6 +911,9 @@ static void ui_kit_build(void) {
     // --- Card 8: Gradients + style transitions (Phase 1 M5) ---
     build_grad_card();
 
+    // --- Second screen for animated screen loads (Phase 1 M6) ---
+    build_detail_screen();
+
     // --- Floating Toast, Modal & Built-in QWERTY Keyboard Overlays ---
     s_toast = oe_ui_toast_create(s_ui, s_scr);
 
@@ -908,6 +985,32 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     if (s_tl && lv_anim_timeline_is_running(s_tl)) {
         oe_ui_slider_set_value(s_ui, s_tl_slider,
                                (int32_t)((lv_anim_timeline_get_progress(s_tl) * 100 + 32767) / LV_ANIM_TIMELINE_PROGRESS_MAX));
+    }
+
+    // Phase 1 M6: an animated screen load owns the frame (a prep band or one composite push)
+    if (oe_ui_screen_trans_busy(s_ui)) {
+        uint8_t st0 = s_ui->scr_trans.state;
+        int64_t t0  = esp_timer_get_time();
+        oe_ui_scr_step_t st = oe_ui_screen_trans_step(s_ui, s, s_scr_back.px ? &s_scr_back : NULL, sys->now_us);
+        int64_t dt = esp_timer_get_time() - t0;
+        if (st != OE_UI_SCR_STEP_IDLE) {
+            if (st0 == OE_UI_SCR_RUN) {
+                s_scr_run_n++;
+                s_scr_run_sum += dt;
+                if (dt > s_scr_run_max) s_scr_run_max = dt;
+            } else {
+                s_scr_prep_n++;
+                if (dt > s_scr_prep_max) s_scr_prep_max = dt;
+            }
+            if (st == OE_UI_SCR_STEP_DONE) {
+                const int i = (s_scr_step - 1 + SCR_SEQ_N) % SCR_SEQ_N;
+                ESP_LOGI("ui_kit", "[SCR] %-11s prep %d frames max %.2f ms | run %d frames avg %.2f max %.2f ms",
+                         k_scr_seq[i].name, s_scr_prep_n, s_scr_prep_max / 1000.0f, s_scr_run_n,
+                         s_scr_run_n ? (s_scr_run_sum / s_scr_run_n) / 1000.0f : 0.0f, s_scr_run_max / 1000.0f);
+                oe_ui_invalidate_all(s_ui); // Can't swap main's surface: repaint the front in bands
+            }
+            return true;
+        }
     }
 
     const oe_touch_sample_t *eff_tp = touch_for_demo ? tp : NULL;

@@ -64,6 +64,7 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_display.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_styles.cpp" \

@@ -409,6 +409,7 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
         }
         ctx->layout_dirty = true;
     }
+    oe_ui_screen_trans_forget(ctx, obj); // SM-14: a deleted screen never stays in a transition
     if (ctx->active_screen == obj) ctx->active_screen = NULL;
     if (ctx->on_delete) ctx->on_delete(obj, (uint16_t)(obj - ctx->pool), ctx->on_delete_ctx);
     obj->in_use = false;
@@ -799,6 +800,25 @@ static void dispatch_ev(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t c
     ev.y         = y;
     ev.user_data = obj->user_data;
     obj->on_event(&ev);
+}
+
+// SM-14 (oe_ui_screen.cpp): called by oe_ui_obj_delete before a slot is recycled
+void oe_ui_screen_trans_forget(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
+    oe_ui_scr_trans_t *tr = &ctx->scr_trans;
+    if (tr->pend == obj) { tr->pend = NULL; tr->has_pend = false; }
+    if (tr->state == OE_UI_SCR_IDLE) return;
+    if (tr->from == obj) tr->from = NULL; // Composites read surfaces, not objects
+    if (tr->to == obj) {
+        bool shown = tr->state >= OE_UI_SCR_PREP; // active_screen already switched
+        oe_ui_obj_t *from = tr->from;
+        tr->state = OE_UI_SCR_IDLE;
+        tr->to    = NULL;
+        if (shown && from && from->in_use) oe_ui_screen_load(ctx, from); // Back to the old screen
+    }
+}
+
+void oe_ui_send_event(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t code) {
+    if (obj && obj->in_use) dispatch_ev(ctx, obj, code, 0, 0, 0);
 }
 
 static oe_ui_obj_t *find_enclosing_scroll(oe_ui_obj_t *obj) {

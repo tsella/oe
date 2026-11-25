@@ -231,6 +231,15 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-X2`: At most one running anim per (object, prop); every slot is released by completion, stop, delete or rebind, so no orphan `oe_ui` anim is left and the context settles to `OE_DIRTY_CLEAN` (extends `INV-U4`).
   * `INV-X3`: An unlisted prop, a transition with `time == 0`, or a full slot pool snaps to the cascaded value, exactly as without transitions.
 
+## SM-14: `oe_ui` — Animated Screen Loads (`oe_ui_screen.cpp`, LVGL Pro parity M6)
+* **States** (`ctx->scr_trans`): `IDLE` → (`oe_ui_screen_load_anim` / `lv_screen_load_anim`, `time` or `delay` > 0: `SCREEN_UNLOAD_START` to the old screen) → `DELAY` (old screen live, normal frames) → (delay over: `SCREEN_LOAD_START` to the new screen; front painted complete; `oe_ui_screen_load(new)`) → `PREP` (the new screen renders into the back surface, one budgeted band per frame, nothing pushed) → `RUN` (one `oe_co5300` composite per frame from the front and back surfaces, linear progress; fades interlace half the bands per frame) → (progress 1: the last composite is the whole new screen) → `IDLE` (`SCREEN_LOADED`, `SCREEN_UNLOADED`, `auto_del`, then a pending request starts; the step returns `DONE` and the driver swaps front/back or repaints the front).
+* **Instant paths**: `time == 0 && delay == 0`, `ANIM_NONE`, or no back surface → all four events in LVGL order and an immediate `oe_ui_screen_load`.
+* **Deletes**: deleting the incoming screen during `PREP`/`RUN` reloads the old one and returns to `IDLE`; deleting the old one just drops it (composites read surfaces); a deleted pending screen is forgotten.
+* **Invariants**:
+  * `INV-SL1`: While `PREP` or `RUN`, the driver consumes the frame: no input is processed (no press, click or capture), and no dirty-rect flush runs.
+  * `INV-SL2`: At most one pending request (the newest wins). A request during a transition finishes the current one at the next frame (its events and `auto_del` included), then starts.
+  * `INV-SL3`: Events always arrive in LVGL order (`UNLOAD_START` old → `LOAD_START` new → `LOADED` new → `UNLOADED` old), and `auto_del` runs after `UNLOADED`; when the step returns `DONE` the panel shows exactly the back surface.
+
 ---
 
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
@@ -304,6 +313,8 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T63` | `lvgl` transition | Pressed-state transition starts from the rendered value, unlisted prop snaps, colour mid-flight in RGB888, release mid-flight retargets with no jump and reuses the slots, settles on the default style with 0 slots and 0-frame idle, deleting the target mid-flight frees its slots (`INV-X1`..`INV-X3`) |
 | `T64` | `oe_ui` gradient | Endpoints and monotonicity for vertical, horizontal, linear (incl. PAD outside the vector and constant perpendiculars), radial (symmetric, Euclidean) and conical (clockwise, seam, PAD gap → nearer end); `REPEAT` period and `REFLECT` mirror; rounded corners, 1 px border and clip rect; card and screen paint through the same engine; `bg_grad_color` props follow `bg_color`; `LV_PCT` sizes; radial / conical screen backdrops repaint in 4 / 5 bands, identical to a one-shot render |
 | `T65` | `oe_ui` gradient | Bayer-dithered shallow ramps (vertical, horizontal, radial) never stay flat for more than 6 px (vs > 20 / > 10 px undithered) and 4-row cells never step back; endpoints exact |
+| `T69` | `oe_ui` screen load | Through `lv_timer_handler`: `UNLOAD_START` at the call, old screen live during the delay, `LOAD_START` after it, prep in exactly `OE_UI_FULL_REPAINT_BANDS` frames with no push, a tap during the slide ignored, one composite per frame, `LOADED` → `UNLOADED` → `auto_del`, surfaces swapped and the panel equal to the new screen, then 0-frame idle and input back; instant load event order; a second request finishes the first then starts; deleting the incoming screen falls back; fades alternate even/odd bands and end with a full push (`INV-SL1`..`SL3`) |
+| `T70` | `oe_ui` + `oe_co5300` composite | All 14 directions show the old screen at t = 0 and the new one at t = 1; MOVE_LEFT at 50% is the exact column split; OVER_TOP 25%, OUT_RIGHT 75% and MOVE_BOTTOM seams pixel-exact; a 50% black/white crossfade is mid grey |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -325,7 +336,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T68) ===
+=== ws-optimi Host Render Suite (T48..T70) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -333,7 +344,8 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T59..T62 (Phase 1 M3 lv_anim paths, bezier LUT, timelines, delete safety)
 [PASS] T63..T65 (Phase 1 M5 style transitions, gradient geometry + extend + banding, Bayer dither)
 [PASS] T66..T68 (Phase 1 M4 translation lookup, language switch + RTL, tagged-label delete)
-=== Summary: 21 PASSED, 0 FAILED ===
+[PASS] T69..T70 (Phase 1 M6 screen-load FSM through lv_timer_handler, composites for every direction)
+=== Summary: 23 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

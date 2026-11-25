@@ -25,18 +25,6 @@ void oe_lvgl_multicb_clear_idx(uint16_t pool_idx) {
     if (pool_idx < OE_UI_MAX_OBJECTS) memset(&s_multi_cbs[pool_idx], 0, sizeof(s_multi_cbs[0]));
 }
 
-static lv_event_code_t map_ev_code(oe_ui_event_code_t c) {
-    switch (c) {
-        case OE_UI_EV_PRESSED:       return LV_EVENT_PRESSED;
-        case OE_UI_EV_RELEASED:      return LV_EVENT_RELEASED;
-        case OE_UI_EV_CLICKED:       return LV_EVENT_CLICKED;
-        case OE_UI_EV_LONG_PRESSED:  return LV_EVENT_LONG_PRESSED;
-        case OE_UI_EV_VALUE_CHANGED: return LV_EVENT_VALUE_CHANGED;
-        case OE_UI_EV_SCROLL:        return LV_EVENT_SCROLL;
-        default:                     return LV_EVENT_ALL;
-    }
-}
-
 void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ev || !ev->target || !ctx) return;
@@ -44,7 +32,7 @@ void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev) {
     if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
 
     const multi_cb_list_t *list = &s_multi_cbs[idx];
-    lv_event_code_t code = map_ev_code(ev->code);
+    lv_event_code_t code = oe_lvgl_map_event(ev->code);
 
     for (uint8_t i = 0; i < list->count; i++) {
         const multi_cb_slot_t *s = &list->slots[i];

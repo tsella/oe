@@ -43,6 +43,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * Style transitions (`STYLES` + `ANIM`): `lv_style_transition_dsc_t`, `lv_style_transition_dsc_init`, `lv_style_set_transition`, `lv_obj_set_style_transition`, `lv_style_prop_t` ids. Radius, bg colour/opa, border width/colour and text colour animate from the rendered value on state changes and retarget mid-flight (`CONFIG_OE_LVGL_TRANSITION_MAX`, default 16). New SM-13 `INV-X1`..`INV-X3`.
   * Host tests `T63`–`T65`.
   * oe-ui-kit card 8 (GRADIENTS + TRANSITIONS); serial `k` benchmarks every gradient kind full-screen and cycles the screen backdrop.
+* **LVGL Pro parity Phase 1, M6 (animated screen loads)**:
+  * `oe_ui_screen_load_anim()` + `oe_ui_screen_trans_step()` (SM-14, `INV-SL1`..`SL3`): LVGL 9 directions (`OVER_*`, `MOVE_*`, `FADE_IN/OUT`, `OUT_*`), delay, `auto_del` and the 4 screen events, with the new screen rendered into a back surface in budgeted bands and one composite push per frame. Slides 10.43 ms per frame, fades 14.31 ms (interlaced), 0 slow frames.
+  * `oe_co5300_push_circle_compose()` (two offset layers over black) and `oe_co5300_push_circle_crossfade()` (with an even/odd band mask), built on the header-only row compositors in `oe_co5300_compose.h`.
+  * `oe_lvgl_compat`: `lv_screen_load_anim` / `lv_scr_load_anim`, `LV_SCREEN_LOAD_ANIM_*` and `LV_SCR_LOAD_ANIM_*`, `LV_EVENT_SCREEN_*`; `lv_timer_handler` drives transitions and swaps the bound surfaces. `oe_ui_send_event()` in the core.
+  * Host tests `T69`–`T70`; oe-ui-kit second screen, serial `w`.
+  * `docs/LVGL_PRO_PHASE1.md` §5b lists deferred items (D1–D22).
 ### Fixed
 * Truncated label, button and checkbox text no longer splits a UTF-8 sequence.
 * **Full-screen `oe_ui` repaints no longer blow the 16 ms budget**: a full invalidation through `oe_ui_step_and_render()` is painted as `OE_UI_FULL_REPAINT_BANDS` (3) horizontal bands on consecutive frames. In the UI kit that cuts the worst frame from 29.6 ms to 11.9 ms, with pixel-identical output (`T54`). Added `oe_ui_render_budgeted()`, `oe_ui_render_pending()` and `oe_ui_render_complete()`; `oe_ui_render()` is still one-shot. Demos restore their chrome per repainted region via `demo_draw_chrome_clipped()`.

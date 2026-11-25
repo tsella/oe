@@ -80,6 +80,23 @@ oe_ui_set_bg_grad(ui, card, &g);  // Not copied: keep it static. NULL = solid ag
 * `oe_ui_grad_fill_rrect()` paints a descriptor into any surface region, for example to pre-render a static gradient once.
 * Footprint: ≈ 10.5 KB Flash and 1,868 B internal DRAM (row buffers) when enabled; 0 B when off.
 
+### Animated screen loads (SM-14)
+
+```cpp
+oe_gfx_surface_t front, back;               // Two 466x466 PSRAM surfaces (oe_gfx_surface_alloc)
+oe_ui_screen_load_anim(ui, settings_scr, OE_UI_SCR_ANIM_MOVE_LEFT, 300, 0, /*auto_del=*/false);
+
+for (;;) {                                  // Frame loop
+    oe_ui_scr_step_t st = oe_ui_screen_trans_step(ui, &front, &back, now_us);
+    if (st == OE_UI_SCR_STEP_DONE) std::swap(front, back); // Or oe_ui_invalidate_all(ui)
+    if (st != OE_UI_SCR_STEP_IDLE) continue;                // Transition owned this frame
+    if (oe_ui_step_and_render(ui, &front, &touch, now_us, dt)) oe_gfx_flush(&front, &rects);
+}
+```
+
+* Directions and events follow LVGL 9 (`OVER_*`, `MOVE_*`, `FADE_IN/OUT`, `OUT_*`; `SCREEN_UNLOAD_START` → `LOAD_START` → `LOADED` → `UNLOADED`, then `auto_del`). `oe_lvgl_compat`'s `lv_screen_load_anim` + `lv_timer_handler` do all of the above.
+* Cost: the new screen is rendered into `back` in budgeted bands (no push), then each frame is one `oe_co5300` composite: **10.4 ms** for slides, **14.3 ms** for fades (interlaced). Both screens are snapshots while it runs, and input is ignored.
+
 ---
 
 ## 4. State Machine & Memory Discipline Notes

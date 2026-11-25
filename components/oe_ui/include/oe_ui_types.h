@@ -178,6 +178,10 @@ typedef enum {
     OE_UI_EV_VALUE_CHANGED,
     OE_UI_EV_SCROLL,
     OE_UI_EV_DISMISSED,
+    OE_UI_EV_SCREEN_UNLOAD_START, // Animated screen loads (M6): sent to the outgoing screen
+    OE_UI_EV_SCREEN_LOAD_START,   // ... to the incoming screen when its transition starts
+    OE_UI_EV_SCREEN_LOADED,       // ... to the incoming screen when it is fully shown
+    OE_UI_EV_SCREEN_UNLOADED,     // ... to the outgoing screen (then auto-deleted if requested)
 } oe_ui_event_code_t;
 
 // Screen transition animations
@@ -188,6 +192,50 @@ typedef enum {
     OE_UI_TRANS_SLIDE_UP,
     OE_UI_TRANS_SLIDE_DOWN,
 } oe_ui_trans_t;
+
+// Animated screen loads (LVGL Pro parity M6; values match LVGL 9 lv_screen_load_anim_t)
+typedef enum {
+    OE_UI_SCR_ANIM_NONE = 0,
+    OE_UI_SCR_ANIM_OVER_LEFT,   // New screen slides in over the old one, moving left
+    OE_UI_SCR_ANIM_OVER_RIGHT,
+    OE_UI_SCR_ANIM_OVER_TOP,
+    OE_UI_SCR_ANIM_OVER_BOTTOM,
+    OE_UI_SCR_ANIM_MOVE_LEFT,   // Both screens move left
+    OE_UI_SCR_ANIM_MOVE_RIGHT,
+    OE_UI_SCR_ANIM_MOVE_TOP,
+    OE_UI_SCR_ANIM_MOVE_BOTTOM,
+    OE_UI_SCR_ANIM_FADE_IN,     // New screen fades in over the old one
+    OE_UI_SCR_ANIM_FADE_OUT,    // Old screen fades out over the new one
+    OE_UI_SCR_ANIM_OUT_LEFT,    // Old screen slides out to the left, uncovering the new one
+    OE_UI_SCR_ANIM_OUT_RIGHT,
+    OE_UI_SCR_ANIM_OUT_TOP,
+    OE_UI_SCR_ANIM_OUT_BOTTOM,
+    OE_UI_SCR_ANIM_COUNT
+} oe_ui_scr_anim_t;
+
+// SM-14 states (see docs/STATE_MACHINES.md)
+typedef enum {
+    OE_UI_SCR_IDLE = 0, // No transition: frames run normally
+    OE_UI_SCR_DELAY,    // Requested, waiting for its delay (the old screen stays live)
+    OE_UI_SCR_PREP,     // Rendering the new screen into the back surface, one band per frame
+    OE_UI_SCR_RUN,      // One composite push per frame; input ignored
+} oe_ui_scr_state_t;
+
+typedef struct {
+    uint8_t      state;    // oe_ui_scr_state_t
+    uint8_t      anim;     // oe_ui_scr_anim_t
+    bool         auto_del;
+    bool         has_pend; // A newer request: finish this one at the next frame, then start it
+    uint8_t      fade_phase; // Crossfade interlace: which half of the bands this frame pushes
+    struct oe_ui_obj_s *from, *to;
+    int64_t      t_us;     // DELAY: when to start; RUN: when motion started
+    uint32_t     time_ms;
+    // Pending request (at most one; a newer one replaces it)
+    struct oe_ui_obj_s *pend;
+    uint8_t      pend_anim;
+    bool         pend_auto_del;
+    uint32_t     pend_time_ms, pend_delay_ms;
+} oe_ui_scr_trans_t;
 
 // Style descriptor (zero heap allocation, copy-by-value)
 // ---------------------------------------------------------------------------
@@ -510,6 +558,9 @@ struct oe_ui_ctx_s {
     // Frame clock of the latest oe_ui_step_and_render() / oe_ui_tick_anims() call, so code that
     // starts animations from event callbacks uses the same time base as the frame loop
     int64_t             now_us;
+
+    // Animated screen load in progress (SM-14)
+    oe_ui_scr_trans_t   scr_trans;
 
     // Banded full repaint in progress (oe_ui_step_and_render path); next band's first row
     bool                band_active;

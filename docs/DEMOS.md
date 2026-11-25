@@ -107,6 +107,12 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 
   A plain PSRAM clear of the same area costs ≈ 7.5 ms, so linear is at the write floor. Behind a radial backdrop a full repaint takes 4 bands, behind a conical one 5, so with the Easing Lab and timeline running over each backdrop the kit drew 1,456 frames, max **14.11 ms**, 0 slow.
 
+### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
+
+* Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.
+* **Silicon**: slides 29 frames at **10.43 ms** avg / 10.69 max (one two-layer composite push per frame); fades 28 frames at **14.31 ms** / 14.57 (interlaced: half the bands per frame); prep 3–4 band frames ≤ 8.27 ms. 0 slow frames, and the `b` sweep stays at 0.
+* The kit gives the transition its own 434 KB PSRAM back surface. main.cpp owns the front surface, so after a load the kit repaints it in bands (identical pixels); the carousel header and footer are not drawn during the slide.
+
 ### Card 6: Timeline (LVGL Pro Parity Phase 1 M3)
 
 * Four chips fly in on one `lv_anim_timeline_t` at `+0`, `+150`, `+300` and `+450 ms` offsets (600 ms each, 1,050 ms playtime), each on a different path: `overshoot`, `ease_out`, a CSS "back" `lv_anim_path_custom_bezier3` (`0.68, -0.55, 0.27, 1.55`) and `bounce`. The exec callback is plain `lv_obj_set_x`.
