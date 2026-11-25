@@ -148,6 +148,22 @@ static int poll_serial_cmd(void) {
     return (usb_serial_jtag_ll_read_rxfifo(&ch, 1) == 1) ? (int)ch : -1;
 }
 
+static void bench_print_summary(void) {
+    ESP_LOGI(TAG, "=== [BENCH_SUMMARY] %d-Demo Hardware Benchmark ===", OE_DEMO_COUNT);
+    for (int i = 0; i < OE_DEMO_COUNT; i++) {
+        const perf_bucket_t &b = s_bench_perf[i];
+        float avg = b.frames ? (float)(b.sum_ms / b.frames) : 0.0f;
+        ESP_LOGI(TAG, "  Demo %d %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
+                 i + 1, g_demos[i]->id, (unsigned long)b.frames, avg, b.max_ms,
+                 (unsigned long)b.slow_frames);
+    }
+    float savg = s_swipe_perf.frames ? (float)(s_swipe_perf.sum_ms / s_swipe_perf.frames) : 0.0f;
+    ESP_LOGI(TAG, "  Swipe  %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
+             "zero-copy-circle-swipe", (unsigned long)s_swipe_perf.frames, savg,
+             s_swipe_perf.max_ms, (unsigned long)s_swipe_perf.slow_frames);
+    ESP_LOGI(TAG, "=== [BENCH_DONE] ===");
+}
+
 extern "C" void app_main(void) {
 
     // 1. NVS
@@ -353,6 +369,7 @@ extern "C" void app_main(void) {
         }
 
         // 5. Automated benchmark progression (1.5 s per demo)
+        bool bench_report_due = false;
         if (s_bench_active && !s_sliding && (f_start - s_bench_stage_t0 >= 1500000LL)) {
             s_bench_stage++;
             if (s_bench_stage < OE_DEMO_COUNT) {
@@ -360,19 +377,9 @@ extern "C" void app_main(void) {
                 start_transition(s_bench_stage, +1, &sys);
             } else {
                 s_bench_active = false;
-                ESP_LOGI(TAG, "=== [BENCH_SUMMARY] %d-Demo Hardware Benchmark ===", OE_DEMO_COUNT);
-                for (int i = 0; i < OE_DEMO_COUNT; i++) {
-                    const perf_bucket_t &b = s_bench_perf[i];
-                    float avg = b.frames ? (float)(b.sum_ms / b.frames) : 0.0f;
-                    ESP_LOGI(TAG, "  Demo %d %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
-                             i + 1, g_demos[i]->id, (unsigned long)b.frames, avg, b.max_ms,
-                             (unsigned long)b.slow_frames);
-                }
-                float savg = s_swipe_perf.frames ? (float)(s_swipe_perf.sum_ms / s_swipe_perf.frames) : 0.0f;
-                ESP_LOGI(TAG, "  Swipe  %-22s: frames=%3lu avg=%5.2fms max=%5.2fms slow(>16ms)=%lu",
-                         "zero-copy-circle-swipe", (unsigned long)s_swipe_perf.frames, savg,
-                         s_swipe_perf.max_ms, (unsigned long)s_swipe_perf.slow_frames);
-                ESP_LOGI(TAG, "=== [BENCH_DONE] ===");
+                // Printed after this frame is timed (step 7): ~22 log lines cost several ms
+                // and used to land in the last demo's frame as a false [SLOW_FRAME].
+                bench_report_due = true;
             }
         }
 
@@ -427,6 +434,9 @@ extern "C" void app_main(void) {
                 }
             }
         }
+
+        // 7. Logging runs after the frame is timed so it never inflates a frame's ms
+        if (bench_report_due) bench_print_summary();
 
         if (f_start - last_log_us >= 4000000LL) {
             last_log_us = f_start;

@@ -34,6 +34,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 * **Full-screen `oe_ui` repaints no longer blow the 16 ms budget**: a full invalidation through `oe_ui_step_and_render()` is painted as `OE_UI_FULL_REPAINT_BANDS` (3) horizontal bands on consecutive frames. In the UI kit that cuts the worst frame from 29.6 ms to 11.9 ms, with pixel-identical output (`T54`). Added `oe_ui_render_budgeted()`, `oe_ui_render_pending()` and `oe_ui_render_complete()`; `oe_ui_render()` is still one-shot. Demos restore their chrome per repainted region via `demo_draw_chrome_clipped()`.
 * **BOOT (and -1.75C PWR) button no longer reports a press on release** (regression from v0.2.1's wake ISRs). Release contact bounce produced fresh falling edges more than 30 ms after the press, and the ISR latch could also double up with the polled edge. The ISR is now a both-edge debounced press/release FSM that latches only RELEASED -> DOWN; when it is enabled it is the only press source, and it resyncs to the pin after light-sleep wake.
+* **False `[SLOW_FRAME]` on `rgb-cube` after the benchmark sweep.** The `[BENCH_SUMMARY]` table was printed inside the last demo's frame, so about 3 ms of log output was counted as render time (around 16.4 ms). The summary now prints after the frame is timed, and two board sweeps show 0 slow frames.
 
 ### Changed
 * `oe_ui_step_and_render()` now runs the `on_frame` hook **after** input and animations (right before render), so whatever they change is delivered and drawn in the same frame.
