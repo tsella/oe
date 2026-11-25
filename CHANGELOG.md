@@ -23,6 +23,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * Notifications are coalesced to once per frame with the final value. `lv_subject_set_*_async()` takes sets from other tasks through a lock-free queue.
   * New invariants SM-10 `INV-S1`..`INV-S4`; host tests `T55`–`T58`.
   * `oe-ui-kit` card 3: slider, dial, label and odometer share one `brightness` subject; the bar shows live battery % from the telemetry task. Still idles at 0 frames.
+* **LVGL Pro parity Phase 1, M3 (animations & timelines)**, `CONFIG_OE_LVGL_EXT_ANIM`:
+  * LVGL 9 `lv_anim_t`: `lv_anim_init`, `lv_anim_set_*` (values, duration, delay, repeat count/delay, playback duration/delay, path, `completed_cb`, user data, bezier params; v8 aliases), `lv_anim_start` (same var + exec_cb replaces), `lv_anim_delete`, `lv_anim_delete_all`, `lv_anim_get`, `lv_anim_count_running`.
+  * Paths `lv_anim_path_linear/ease_in/ease_out/ease_in_out/overshoot/bounce/step` and `lv_anim_path_custom_bezier3` (65-point Q15 LUT along the curve parameter, ≤ 1/512 error, no per-frame divide); custom LVGL path callbacks also work.
+  * Timelines: `lv_anim_timeline_create/add/start/pause/set_reverse/get_reverse/set_progress/get_progress/get_playtime/delete`, plus `lv_anim_timeline_is_running` (oe extension).
+  * `lv_obj_set_x` / `lv_obj_set_y` as real functions usable as exec callbacks.
+  * New SM-11 invariants `INV-N1`..`INV-N3`; host tests `T59`–`T62`.
+  * `oe-ui-kit` card 6 **Timeline**: four chips on staggered offsets with overshoot, ease-out, bezier and bounce paths; scrub slider, PLAY and REVERSE; serial key `t`.
 
 ### Fixed
 * **Full-screen `oe_ui` repaints no longer blow the 16 ms budget**: a full invalidation through `oe_ui_step_and_render()` is painted as `OE_UI_FULL_REPAINT_BANDS` (3) horizontal bands on consecutive frames. In the UI kit that cuts the worst frame from 29.6 ms to 11.9 ms, with pixel-identical output (`T54`). Added `oe_ui_render_budgeted()`, `oe_ui_render_pending()` and `oe_ui_render_complete()`; `oe_ui_render()` is still one-shot. Demos restore their chrome per repainted region via `demo_draw_chrome_clipped()`.
@@ -33,6 +40,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 * **Split `AGENTS.md`**: it is now the integration guide for firmware built on the `oe_*` components (component picks, init order, hardware rules, 60 FPS app rules). The SDK-maintainer mandate, state-machine discipline and verification workflow moved to `docs/DEVELOPING.md`, which `CLAUDE.md` also loads.
 * New `oe_ui_ctx_t::on_value_change` hook, fired for every user-driven `OE_UI_EV_VALUE_CHANGED` before the widget's own `on_event`. Two-way binders use it instead of the widget's event slot.
 * `oe_lvgl_compat` per-object side tables are tagged `EXT_RAM_BSS_ATTR`; with `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` (now in `sdkconfig.defaults`) the showcase's compat layer uses 403 B of internal DRAM instead of 9.3 KB.
+* `oe_ui` anim engine: exec anims may have no target object, take a context-aware `path_ex`, and support a separate playback duration and delay; `oe_ui_ctx_t::now_us` holds the latest frame clock.
+* `OE_UI_MAX_OBJECTS` is now `CONFIG_OE_UI_MAX_OBJECTS` (default 64); the showcase sets 96 for the sixth UI-kit card.
 * `oe_ui_step_and_render()` also returns `true` while animations or `on_frame` work are pending (for example an animation still in its delay), and `false` only when fully idle.
 
 ---

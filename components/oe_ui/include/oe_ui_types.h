@@ -20,7 +20,14 @@ extern "C" {
 // Designed for deterministic < 16 ms 60 FPS rendering & 0-frame idle on ESP32-S3
 // ============================================================================
 
+// Widget pool (each object ~0.3 KB inside oe_ui_ctx_t, which the app places in PSRAM)
+#ifndef OE_UI_MAX_OBJECTS
+#ifdef CONFIG_OE_UI_MAX_OBJECTS
+#define OE_UI_MAX_OBJECTS      CONFIG_OE_UI_MAX_OBJECTS
+#else
 #define OE_UI_MAX_OBJECTS      64
+#endif
+#endif
 #define OE_UI_MAX_CHILDREN     16
 // Concurrent property animations (LVGL Pro parity M1: timelines/transitions need more slots)
 // Frame-budgeted full repaints: a full-screen invalidation is painted as N horizontal bands on N
@@ -341,6 +348,8 @@ typedef enum {
 #define OE_UI_ANIM_Q15_ONE        32768
 #define OE_UI_ANIM_REPEAT_INFINITE 0xFFFFu
 typedef int32_t (*oe_ui_anim_path_cb_t)(int32_t t_q15);
+// Path with per-anim context (receives the anim's `user`): custom curves such as bezier LUTs
+typedef int32_t (*oe_ui_anim_path_ex_cb_t)(int32_t t_q15, void *user);
 // Integer property setter (x/y/w/h, opacity, color channel, widget value, ...)
 typedef void (*oe_ui_anim_exec_cb_t)(oe_ui_obj_t *obj, int32_t value, void *user);
 // Called once when the animation finishes (not when it is stopped or its target is deleted)
@@ -363,16 +372,20 @@ typedef struct {
     int32_t              end_i;
     int32_t              last_i;          // Last value written (skip redundant exec calls)
     oe_ui_anim_path_cb_t path;
+    oe_ui_anim_path_ex_cb_t path_ex;      // Overrides `path` when set
     oe_ui_anim_done_cb_t done_cb;
     int64_t              start_us;        // Start of the current phase (delay already elapsed)
     int64_t              dur_us;
+    int64_t              pb_dur_us;       // Playback (reverse) phase duration
+    int64_t              pb_delay_us;     // Pause before the playback phase
     int64_t              repeat_delay_us;
     float                inv_dur;         // 1 / dur_us, computed once (no per-frame divide)
+    float                inv_pb_dur;      // 1 / pb_dur_us
 } oe_ui_anim_t;
 
 // Full animation description for oe_ui_anim_start_ex()
 typedef struct {
-    oe_ui_obj_t         *target;          // Object invalidated each step (required)
+    oe_ui_obj_t         *target;          // Object invalidated each step (NULL: exec_cb owns invalidation)
     oe_ui_anim_exec_cb_t exec_cb;         // Integer setter (required)
     void                *user;
     int32_t              start;
@@ -382,7 +395,10 @@ typedef struct {
     int64_t              repeat_delay_us; // Between cycles
     uint16_t             repeat_count;    // Total cycles (0 or 1 = once, 0xFFFF = forever)
     bool                 playback;        // Each cycle runs start -> end -> start
+    int64_t              playback_duration_us; // Reverse phase length (0 = duration_us)
+    int64_t              playback_delay_us;    // Pause between the forward and reverse phase
     oe_ui_anim_path_cb_t path;            // NULL = linear
+    oe_ui_anim_path_ex_cb_t path_ex;      // Context-aware path (gets `user`); overrides `path`
     oe_ui_anim_done_cb_t done_cb;
 } oe_ui_anim_cfg_t;
 
@@ -439,6 +455,10 @@ struct oe_ui_ctx_s {
     void               *on_frame_ctx;
     oe_ui_value_hook_t  on_value_change;
     void               *on_value_change_ctx;
+
+    // Frame clock of the latest oe_ui_step_and_render() / oe_ui_tick_anims() call, so code that
+    // starts animations from event callbacks uses the same time base as the frame loop
+    int64_t             now_us;
 
     // Banded full repaint in progress (oe_ui_step_and_render path); next band's first row
     bool                band_active;

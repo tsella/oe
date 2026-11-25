@@ -221,6 +221,10 @@ static inline lv_coord_t lv_obj_get_width(const lv_obj_t *o)  { return o ? o->w 
 static inline lv_coord_t lv_obj_get_height(const lv_obj_t *o) { return o ? o->h : 0; }
 
 void lv_obj_align(lv_obj_t *o, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs);
+// Real functions (not inline) so they work as lv_anim exec callbacks with one stable address:
+// lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_x)
+void lv_obj_set_x(lv_obj_t *o, int32_t x);
+void lv_obj_set_y(lv_obj_t *o, int32_t y);
 static inline void lv_obj_center(lv_obj_t *o) { lv_obj_align(o, LV_ALIGN_CENTER, 0, 0); }
 
 static inline void lv_obj_add_flag(lv_obj_t *o, uint16_t flag) {

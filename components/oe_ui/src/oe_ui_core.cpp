@@ -1111,10 +1111,10 @@ static inline int32_t lerp_q15(int32_t a, int32_t b, int32_t p) {
 }
 
 int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t now_us) {
-    if (!ctx || !cfg || !cfg->target || !cfg->exec_cb) return -1;
+    if (!ctx || !cfg || !cfg->exec_cb) return -1;
     if (cfg->duration_us <= 0) {
         cfg->exec_cb(cfg->target, cfg->playback ? cfg->start : cfg->end, cfg->user);
-        oe_ui_invalidate(ctx, cfg->target);
+        if (cfg->target) oe_ui_invalidate(ctx, cfg->target);
         if (cfg->done_cb) cfg->done_cb(cfg->target, cfg->user);
         return -1;
     }
@@ -1130,7 +1130,7 @@ int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t n
     }
     if (slot < 0) {
         cfg->exec_cb(cfg->target, cfg->end, cfg->user);          // Never leave UI mid-state
-        oe_ui_invalidate(ctx, cfg->target);
+        if (cfg->target) oe_ui_invalidate(ctx, cfg->target);
         return -1;
     }
     oe_ui_anim_t *a = &ctx->anims[slot];
@@ -1143,6 +1143,7 @@ int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t n
     a->end_i           = cfg->end;
     a->last_i          = cfg->start;
     a->path            = cfg->path ? cfg->path : oe_ui_anim_path_linear;
+    a->path_ex         = cfg->path_ex;
     a->done_cb         = cfg->done_cb;
     a->playback        = cfg->playback;
     a->repeats_left    = (cfg->repeat_count == OE_UI_ANIM_REPEAT_INFINITE)
@@ -1150,10 +1151,13 @@ int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t n
                              : (uint16_t)(cfg->repeat_count > 1 ? cfg->repeat_count - 1 : 0);
     a->dur_us          = cfg->duration_us;
     a->inv_dur         = 1.0f / (float)cfg->duration_us;
+    a->pb_dur_us       = cfg->playback_duration_us > 0 ? cfg->playback_duration_us : cfg->duration_us;
+    a->inv_pb_dur      = 1.0f / (float)a->pb_dur_us;
+    a->pb_delay_us     = cfg->playback_delay_us > 0 ? cfg->playback_delay_us : 0;
     a->repeat_delay_us = cfg->repeat_delay_us > 0 ? cfg->repeat_delay_us : 0;
     a->start_us        = now_us + (cfg->delay_us > 0 ? cfg->delay_us : 0);
     cfg->exec_cb(cfg->target, cfg->start, cfg->user);           // Early-apply the start value
-    oe_ui_invalidate(ctx, cfg->target);
+    if (cfg->target) oe_ui_invalidate(ctx, cfg->target);
     return slot;
 }
 
@@ -1186,7 +1190,7 @@ static void anim_apply(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int32_t p) {
         if (v != a->last_i) {
             a->last_i = v;
             a->exec_cb(a->target, v, a->user);
-            oe_ui_invalidate(ctx, a->target);
+            if (a->target) oe_ui_invalidate(ctx, a->target);
         }
     } else if (a->field_ptr) {
         *a->field_ptr = a->start_val + (a->end_val - a->start_val) * ((float)p * (1.0f / 32768.0f));
@@ -1198,18 +1202,20 @@ static void anim_apply(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int32_t p) {
 static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
     for (int guard = 0; guard < 4; guard++) {       // Catch up at most a few phases per frame
         if (now_us < a->start_us) return true;      // In (repeat) delay: nothing changes, stay alive
-        int64_t el = now_us - a->start_us;
-        if (el < a->dur_us) {
-            int32_t t = (int32_t)((float)el * a->inv_dur * 32768.0f);
-            anim_apply(ctx, a, a->path(t));
+        int64_t el  = now_us - a->start_us;
+        int64_t dur = a->reverse_phase ? a->pb_dur_us : a->dur_us;
+        if (el < dur) {
+            float inv = a->reverse_phase ? a->inv_pb_dur : a->inv_dur;
+            int32_t t = (int32_t)((float)el * inv * 32768.0f);
+            anim_apply(ctx, a, a->path_ex ? a->path_ex(t, a->user) : a->path(t));
             return true;
         }
         // Phase finished: land exactly on its end value
-        anim_apply(ctx, a, a->path(OE_UI_ANIM_Q15_ONE));
-        int64_t phase_end = a->start_us + a->dur_us;
+        anim_apply(ctx, a, a->path_ex ? a->path_ex(OE_UI_ANIM_Q15_ONE, a->user) : a->path(OE_UI_ANIM_Q15_ONE));
+        int64_t phase_end = a->start_us + dur;
         if (a->playback && !a->reverse_phase) {
             a->reverse_phase = true;
-            a->start_us      = phase_end;            // Exact accounting: no drift across cycles
+            a->start_us      = phase_end + a->pb_delay_us; // Exact accounting: no drift across cycles
             continue;
         }
         if (a->repeats_left == 0) return false;
@@ -1219,14 +1225,16 @@ static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
         if (a->exec_cb) {
             a->last_i = a->start_i;
             a->exec_cb(a->target, a->start_i, a->user);
-            oe_ui_invalidate(ctx, a->target);
+            if (a->target) oe_ui_invalidate(ctx, a->target);
         }
     }
     return true;
 }
 
 bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
-    if (!ctx || !ctx->active_screen) return false;
+    if (!ctx) return false;
+    ctx->now_us = now_us;
+    if (!ctx->active_screen) return false;
     if (dt_s <= 0.0f) dt_s = 0.016f;
     if (dt_s > 0.05f) dt_s = 0.05f;
 

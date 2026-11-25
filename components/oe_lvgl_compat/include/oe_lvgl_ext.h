@@ -7,6 +7,7 @@
 //   3. OE_LVGL_EXT_MULTI_CB : Multiple simultaneous event callbacks per widget
 //   4. OE_LVGL_EXT_MEDIA    : lv_canvas, lv_img, BMP decoder & SVG path rasterizer
 //   5. OE_LVGL_EXT_SUBJECTS : lv_subject_t observers & widget data binding (LVGL 9 API)
+//   6. OE_LVGL_EXT_ANIM     : lv_anim_t animations, bezier paths & lv_anim_timeline_t
 // ============================================================================
 
 #include <stdint.h>
@@ -34,6 +35,9 @@
 
 #if defined(CONFIG_OE_LVGL_EXT_SUBJECTS) && !defined(OE_LVGL_EXT_SUBJECTS)
 #define OE_LVGL_EXT_SUBJECTS 1
+#endif
+#if defined(CONFIG_OE_LVGL_EXT_ANIM) && !defined(OE_LVGL_EXT_ANIM)
+#define OE_LVGL_EXT_ANIM 1
 #endif
 
 #ifdef __cplusplus
@@ -320,6 +324,128 @@ void oe_lvgl_subjects_on_delete(const lv_obj_t *obj);
 void oe_lvgl_subjects_on_value(lv_obj_t *obj, int32_t value);
 
 #endif // OE_LVGL_EXT_SUBJECTS
+
+// ============================================================================
+// Extension 6: Animations, Bezier Paths & Timelines (LVGL 9 lv_anim_* / lv_anim_timeline_*)
+// ============================================================================
+// * lv_anim_start() copies the descriptor into an oe_ui anim slot (Q15 paths, no per-frame
+//   divide); starting an anim on the same var + exec_cb replaces the running one.
+// * An lv_obj_t var is tracked by oe_ui: deleting the object cancels its anims (no
+//   completed_cb) and removes it from every timeline.
+// * Cubic bezier paths use a 65-entry Q15 LUT built once at start (lookup + lerp per frame).
+// * A timeline is driven by one master anim over its progress (0..65535), so start, pause,
+//   reverse and set_progress() scrubbing all evaluate children at t = progress x playtime.
+// * Limits: early_apply is always on; a child anim's own delay/repeat/playback is ignored
+//   inside a timeline (as in LVGL); a custom path_cb is called with a synthetic 0..32768 range.
+#if defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
+
+#if defined(CONFIG_OE_LVGL_TIMELINE_MAX)
+#define OE_LVGL_TIMELINE_MAX CONFIG_OE_LVGL_TIMELINE_MAX
+#elif !defined(OE_LVGL_TIMELINE_MAX)
+#define OE_LVGL_TIMELINE_MAX 4
+#endif
+#if defined(CONFIG_OE_LVGL_TIMELINE_MAX_ANIMS)
+#define OE_LVGL_TIMELINE_MAX_ANIMS CONFIG_OE_LVGL_TIMELINE_MAX_ANIMS
+#elif !defined(OE_LVGL_TIMELINE_MAX_ANIMS)
+#define OE_LVGL_TIMELINE_MAX_ANIMS 8
+#endif
+
+#define LV_ANIM_REPEAT_INFINITE          0xFFFFu
+#define LV_ANIM_PLAYTIME_INFINITE        0xFFFFFFFFu
+#define LV_ANIM_TIMELINE_PROGRESS_MAX    0xFFFFu
+#define LV_BEZIER_VAL_MAX                1024
+#define LV_BEZIER_VAL_FLOAT(f)           ((int16_t)((f) * LV_BEZIER_VAL_MAX))
+
+typedef struct lv_anim_t lv_anim_t;
+typedef void (*lv_anim_exec_xcb_t)(void *var, int32_t value);
+typedef int32_t (*lv_anim_path_cb_t)(const lv_anim_t *a);
+typedef void (*lv_anim_completed_cb_t)(lv_anim_t *a);
+
+struct lv_anim_t {
+    void                  *var;
+    lv_anim_exec_xcb_t     exec_cb;
+    lv_anim_path_cb_t      path_cb;
+    lv_anim_completed_cb_t completed_cb;
+    void                  *user_data;
+    int32_t                start_value;
+    int32_t                current_value;
+    int32_t                end_value;
+    int32_t                duration;          // ms
+    int32_t                act_time;          // ms; negative = remaining delay
+    uint32_t               playback_delay;    // ms
+    uint32_t               playback_duration; // ms; 0 = no playback
+    uint32_t               repeat_delay;      // ms
+    uint16_t               repeat_cnt;        // Total runs (LV_ANIM_REPEAT_INFINITE = forever)
+    uint8_t                early_apply;
+    struct {
+        struct { int16_t x1, y1, x2, y2; } bezier3; // 0..LV_BEZIER_VAL_MAX
+    } parameter;
+};
+
+typedef struct lv_anim_timeline_t lv_anim_timeline_t;
+
+void lv_anim_init(lv_anim_t *a);
+static inline void lv_anim_set_var(lv_anim_t *a, void *var)                       { a->var = var; }
+static inline void lv_anim_set_exec_cb(lv_anim_t *a, lv_anim_exec_xcb_t cb)       { a->exec_cb = cb; }
+static inline void lv_anim_set_values(lv_anim_t *a, int32_t start, int32_t end)   { a->start_value = start; a->current_value = start; a->end_value = end; }
+static inline void lv_anim_set_duration(lv_anim_t *a, uint32_t ms)                { a->duration = (int32_t)ms; }
+static inline void lv_anim_set_time(lv_anim_t *a, uint32_t ms)                    { a->duration = (int32_t)ms; } // v8 name
+static inline void lv_anim_set_delay(lv_anim_t *a, uint32_t ms)                   { a->act_time = -(int32_t)ms; }
+static inline void lv_anim_set_repeat_count(lv_anim_t *a, uint16_t cnt)           { a->repeat_cnt = cnt; }
+static inline void lv_anim_set_repeat_delay(lv_anim_t *a, uint32_t ms)            { a->repeat_delay = ms; }
+static inline void lv_anim_set_playback_duration(lv_anim_t *a, uint32_t ms)       { a->playback_duration = ms; }
+static inline void lv_anim_set_playback_time(lv_anim_t *a, uint32_t ms)           { a->playback_duration = ms; } // v8 name
+static inline void lv_anim_set_playback_delay(lv_anim_t *a, uint32_t ms)          { a->playback_delay = ms; }
+static inline void lv_anim_set_path_cb(lv_anim_t *a, lv_anim_path_cb_t cb)        { a->path_cb = cb; }
+static inline void lv_anim_set_completed_cb(lv_anim_t *a, lv_anim_completed_cb_t cb) { a->completed_cb = cb; }
+static inline void lv_anim_set_ready_cb(lv_anim_t *a, lv_anim_completed_cb_t cb)  { a->completed_cb = cb; } // v8 name
+static inline void lv_anim_set_user_data(lv_anim_t *a, void *ud)                  { a->user_data = ud; }
+static inline void lv_anim_set_early_apply(lv_anim_t *a, bool en)                 { a->early_apply = en ? 1 : 0; }
+static inline void lv_anim_set_bezier3_param(lv_anim_t *a, int16_t x1, int16_t y1, int16_t x2, int16_t y2) {
+    a->parameter.bezier3.x1 = x1; a->parameter.bezier3.y1 = y1;
+    a->parameter.bezier3.x2 = x2; a->parameter.bezier3.y2 = y2;
+}
+static inline void    *lv_anim_get_user_data(const lv_anim_t *a) { return a ? a->user_data : NULL; }
+static inline uint32_t lv_anim_get_delay(const lv_anim_t *a)     { return (a && a->act_time < 0) ? (uint32_t)(-a->act_time) : 0; }
+
+lv_anim_t *lv_anim_start(const lv_anim_t *a);           // Returns the running copy (or NULL)
+bool       lv_anim_delete(void *var, lv_anim_exec_xcb_t exec_cb); // NULL exec_cb = every anim of var
+void       lv_anim_delete_all(void);
+lv_anim_t *lv_anim_get(void *var, lv_anim_exec_xcb_t exec_cb);
+uint16_t   lv_anim_count_running(void);
+static inline bool lv_anim_del(void *var, lv_anim_exec_xcb_t cb) { return lv_anim_delete(var, cb); } // v8 name
+
+// Paths (LVGL semantics when called directly; mapped to Q15 paths when used by lv_anim_start)
+int32_t lv_anim_path_linear(const lv_anim_t *a);
+int32_t lv_anim_path_ease_in(const lv_anim_t *a);
+int32_t lv_anim_path_ease_out(const lv_anim_t *a);
+int32_t lv_anim_path_ease_in_out(const lv_anim_t *a);
+int32_t lv_anim_path_overshoot(const lv_anim_t *a);
+int32_t lv_anim_path_bounce(const lv_anim_t *a);
+int32_t lv_anim_path_step(const lv_anim_t *a);
+int32_t lv_anim_path_custom_bezier3(const lv_anim_t *a);
+
+// Timelines
+lv_anim_timeline_t *lv_anim_timeline_create(void);
+void     lv_anim_timeline_delete(lv_anim_timeline_t *at);
+void     lv_anim_timeline_add(lv_anim_timeline_t *at, uint32_t start_time, const lv_anim_t *a);
+uint32_t lv_anim_timeline_start(lv_anim_timeline_t *at);   // Plays from the current progress; returns playtime
+void     lv_anim_timeline_pause(lv_anim_timeline_t *at);
+void     lv_anim_timeline_set_reverse(lv_anim_timeline_t *at, bool reverse);
+bool     lv_anim_timeline_get_reverse(lv_anim_timeline_t *at);
+void     lv_anim_timeline_set_progress(lv_anim_timeline_t *at, uint16_t progress);
+uint16_t lv_anim_timeline_get_progress(lv_anim_timeline_t *at);
+uint32_t lv_anim_timeline_get_playtime(lv_anim_timeline_t *at);
+bool     lv_anim_timeline_is_running(lv_anim_timeline_t *at); // oe extension
+
+// oe extension: evaluate a cubic bezier (control points in 0..LV_BEZIER_VAL_MAX) at Q15 x
+int32_t oe_lvgl_bezier3_q15(int32_t x_q15, int16_t x1, int16_t y1, int16_t x2, int16_t y2);
+
+// Internal: fan-out from oe_lvgl_compat.cpp
+void oe_lvgl_anim_reset(void);
+void oe_lvgl_anim_on_delete(const lv_obj_t *obj);
+
+#endif // OE_LVGL_EXT_ANIM
 
 #ifdef __cplusplus
 }

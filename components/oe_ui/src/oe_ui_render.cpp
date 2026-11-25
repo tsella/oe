@@ -940,6 +940,7 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
                            int64_t now_us,
                            float dt_s) {
     if (!ctx || !s) return false;
+    ctx->now_us = now_us;
     if (tp) oe_ui_process_input(ctx, tp, now_us);
     bool animating = oe_ui_tick_anims(ctx, now_us, dt_s);
     // LVGL Pro parity M1/M2: extension work (subject notifications, ...) runs once per frame after

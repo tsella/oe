@@ -31,7 +31,7 @@ The public API lives in each component's `include/` headers. Each header documen
 | `oe_gfx` | Drawing: PSRAM framebuffer surfaces, SIMD fills, anti-aliased shapes, 8 bundled AA fonts, BiDi/RTL text, dirty-rect merging | `oe_gfx` |
 | `oe_cst9217` | Touch: IRQ-driven, with gestures, velocity and ESD recovery | `oe_cst9217` |
 | `oe_ui` | Retained-mode UI: 15 widgets, flex layout, multi-language keyboard, animations | `oe_ui` |
-| `oe_lvgl_compat` | `#include "lvgl.h"` shim over `oe_ui`, with opt-in Kconfig extensions (styles, grid, canvas/BMP/SVG, subjects and binding) | `oe_lvgl_compat` |
+| `oe_lvgl_compat` | `#include "lvgl.h"` shim over `oe_ui`, with opt-in Kconfig extensions (styles, grid, canvas/BMP/SVG, subjects and binding, animations and timelines) | `oe_lvgl_compat` |
 | `oe_shader` | Full-screen fragment shaders streamed straight to DMA, with no PSRAM framebuffer | `oe_shader` |
 | `oe_qmi8658` | 6-axis IMU: tilt, shake, standby gating | `oe_qmi8658` |
 | `oe_es8311` | Speaker audio: pop-free PCM, chimes, real-time synth stream | `oe_es8311` |

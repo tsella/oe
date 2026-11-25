@@ -47,7 +47,7 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   -I"$ROOT_DIR/components/oe_gfx/include" \
   "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FONTS_OBJ"
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -pthread \
-  -DOE_LVGL_EXT_SUBJECTS=1 \
+  -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
@@ -61,6 +61,7 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_display.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_subjects.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_anim.cpp" \
   "$ROOT_DIR/tests/test_render.cpp" \
   "$FONTS_OBJ" \
   -o "$RENDER_BIN"

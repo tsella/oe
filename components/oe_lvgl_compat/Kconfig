@@ -48,4 +48,25 @@ menu "Optimi Embedded LVGL Compatibility Extensions (oe_lvgl_compat)"
             Fixed observer pool shared by all subjects (one entry per observer or binder),
             allocated once in PSRAM when a context is bound. 32 B per entry on Xtensa.
 
+    config OE_LVGL_EXT_ANIM
+        bool "Enable lv_anim_t animations, bezier paths & lv_anim_timeline_t (LVGL 9 API)"
+        default n
+        help
+            Adds lv_anim_init/set_*/start/delete, the lv_anim_path_* easings including
+            lv_anim_path_custom_bezier3 (Q15 LUT, no per-frame divide) and
+            lv_anim_timeline_create/add/start/pause/set_reverse/set_progress. Runs on the
+            oe_ui anim slots (CONFIG_OE_UI_MAX_ANIMS).
+
+    config OE_LVGL_TIMELINE_MAX
+        int "Max simultaneous timelines"
+        depends on OE_LVGL_EXT_ANIM
+        range 1 32
+        default 4
+
+    config OE_LVGL_TIMELINE_MAX_ANIMS
+        int "Max anims per timeline"
+        depends on OE_LVGL_EXT_ANIM
+        range 1 64
+        default 8
+
 endmenu

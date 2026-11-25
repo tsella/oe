@@ -39,6 +39,9 @@ static void lv_on_obj_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx) {
 #if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
     oe_lvgl_subjects_on_delete(obj); // INV-S2
 #endif
+#if defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
+    oe_lvgl_anim_on_delete(obj);     // Timelines stop driving the deleted object
+#endif
 }
 
 #if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
@@ -102,6 +105,9 @@ void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
 #endif
 #if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
     oe_lvgl_subjects_reset();
+#endif
+#if defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
+    oe_lvgl_anim_reset();
 #endif
 }
 
@@ -182,6 +188,14 @@ void lv_obj_align(lv_obj_t *o, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_
         default:                    x = o->x;             y = o->y;             break;
     }
     oe_ui_set_pos(s_lv_ctx, o, (int16_t)(x + x_ofs), (int16_t)(y + y_ofs));
+}
+
+void lv_obj_set_x(lv_obj_t *o, int32_t x) {
+    if (s_lv_ctx && o) oe_ui_set_pos(s_lv_ctx, o, (int16_t)x, o->y);
+}
+
+void lv_obj_set_y(lv_obj_t *o, int32_t y) {
+    if (s_lv_ctx && o) oe_ui_set_pos(s_lv_ctx, o, o->x, (int16_t)y);
 }
 
 // Idiomatic LVGL pattern: `btn = lv_btn_create(scr); lbl = lv_label_create(btn); lv_obj_center(lbl);`

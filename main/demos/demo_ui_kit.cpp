@@ -257,6 +257,82 @@ void demo_ui_kit_play_easing_lab(void) {
     lab_play();
 }
 
+// ============================================================================
+// Card 6: TIMELINE — LVGL Pro parity Phase 1 M3 (lv_anim_t + lv_anim_timeline_t)
+// Four chips fly in on staggered offsets with different paths (overshoot, ease-out, a CSS
+// "back" cubic bezier, bounce). One master anim drives the timeline's progress, so the slider
+// scrubs it, REVERSE plays it backwards from wherever it is, and PLAY resumes forward.
+// ============================================================================
+static constexpr int TL_N       = 4;
+static constexpr int TL_STAGE_W = 292;
+static constexpr int TL_CHIP_W  = 128;
+static constexpr int TL_X_END   = 22;                          // Leaves room for overshoot
+static constexpr int TL_X_START = TL_STAGE_W - TL_CHIP_W - 6;
+static const char * const k_tl_names[TL_N] = { "+0 OVERSHOOT", "+150 EASE OUT", "+300 BEZIER", "+450 BOUNCE" };
+static lv_anim_timeline_t *s_tl        = NULL;
+static oe_ui_obj_t        *s_tl_card   = NULL;
+static oe_ui_obj_t        *s_tl_slider = NULL;
+static oe_ui_obj_t        *s_tl_chip[TL_N] = {};
+
+static void tl_build_anims(void) {
+    s_tl = lv_anim_timeline_create();
+    if (!s_tl) return;
+    const lv_anim_path_cb_t paths[TL_N] = { lv_anim_path_overshoot, lv_anim_path_ease_out,
+                                            lv_anim_path_custom_bezier3, lv_anim_path_bounce };
+    for (int i = 0; i < TL_N; i++) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, s_tl_chip[i]);
+        lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_x);
+        lv_anim_set_values(&a, TL_X_START, TL_X_END);
+        lv_anim_set_duration(&a, 600);
+        lv_anim_set_path_cb(&a, paths[i]);
+        lv_anim_set_bezier3_param(&a, LV_BEZIER_VAL_FLOAT(0.68f), LV_BEZIER_VAL_FLOAT(-0.55f),
+                                  LV_BEZIER_VAL_FLOAT(0.27f), LV_BEZIER_VAL_FLOAT(1.55f));
+        lv_anim_timeline_add(s_tl, (uint32_t)(150 * i), &a);
+    }
+    lv_anim_timeline_set_progress(s_tl, 0);
+}
+
+static void tl_play(bool reverse) {
+    if (!s_tl) return;
+    uint16_t p = lv_anim_timeline_get_progress(s_tl);
+    if (!reverse && p == LV_ANIM_TIMELINE_PROGRESS_MAX) lv_anim_timeline_set_progress(s_tl, 0);
+    if (reverse && p == 0) lv_anim_timeline_set_progress(s_tl, LV_ANIM_TIMELINE_PROGRESS_MAX);
+    lv_anim_timeline_set_reverse(s_tl, reverse);
+    lv_anim_timeline_start(s_tl);
+}
+
+static void on_btn_tl_play(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1300);
+    tl_play(false);
+}
+
+static void on_btn_tl_reverse(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1000);
+    tl_play(true);
+}
+
+static void on_tl_scrub(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_VALUE_CHANGED || !s_tl) return;
+    lv_anim_timeline_pause(s_tl);
+    lv_anim_timeline_set_progress(s_tl, (uint16_t)((ev->value * LV_ANIM_TIMELINE_PROGRESS_MAX) / 100));
+}
+
+// Serial 't' (main.cpp): scroll to the timeline card and play it from the start.
+void demo_ui_kit_play_timeline(void) {
+    if (!s_ui || !s_scroll || !s_tl_card || !s_tl) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    s_scroll->data.scroll_y  = (max_s > 0.0f) ? max_s : 0.0f;
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    lv_anim_timeline_set_progress(s_tl, 0);
+    tl_play(false);
+}
+
 static void on_btn_toast(const oe_ui_event_t *ev) {
     if (!s_ui) return;
     if (ev->code == OE_UI_EV_CLICKED) {
@@ -460,6 +536,52 @@ static void ui_kit_build(void) {
     oe_ui_obj_t *b_play = oe_ui_button_create(s_ui, card5, "PLAY (7 CURVES x3)", 292, 38);
     oe_ui_set_event_cb(b_play, on_btn_lab_play, NULL);
 
+    // --- Card 6: Timeline (Phase 1 M3 lv_anim_timeline_t) ---
+    s_tl_card = oe_ui_card_create(s_ui, s_scroll, 320, 252);
+    oe_ui_set_layout(s_ui, s_tl_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 6);
+
+    oe_ui_obj_t *tl_title = oe_ui_label_create(s_ui, s_tl_card, "TIMELINE: 4 OFFSETS, 1050 MS");
+    oe_ui_set_size(s_ui, tl_title, 290, 20);
+    tl_title->style.text_color = s_ui->theme.text_muted;
+
+    oe_ui_obj_t *stage = oe_ui_card_create(s_ui, s_tl_card, TL_STAGE_W, 112);
+    oe_ui_set_layout(s_ui, stage, OE_UI_LAYOUT_NONE, OE_UI_ALIGN_START, OE_UI_ALIGN_START, 0);
+    oe_ui_set_padding(s_ui, stage, 0, 0);
+    stage->style.border_width = 0;
+    stage->style.bg_color     = s_ui->theme.track;
+    const oe_ui_color_t chip_cols[TL_N] = { s_ui->theme.primary, s_ui->theme.success,
+                                            s_ui->theme.warning, s_ui->theme.danger };
+    for (int i = 0; i < TL_N; i++) {
+        s_tl_chip[i] = oe_ui_card_create(s_ui, stage, TL_CHIP_W, 22);
+        if (!s_tl_chip[i]) break; // Pool exhausted (CONFIG_OE_UI_MAX_OBJECTS): skip, never crash
+        oe_ui_set_layout(s_ui, s_tl_chip[i], OE_UI_LAYOUT_NONE, OE_UI_ALIGN_START, OE_UI_ALIGN_START, 0);
+        oe_ui_set_padding(s_ui, s_tl_chip[i], 0, 0);
+        oe_ui_set_pos(s_ui, s_tl_chip[i], TL_X_START, (int16_t)(5 + 27 * i));
+        s_tl_chip[i]->style.radius       = 11;
+        s_tl_chip[i]->style.border_width = 0;
+        s_tl_chip[i]->style.bg_color     = chip_cols[i];
+        oe_ui_obj_t *nm = oe_ui_label_create(s_ui, s_tl_chip[i], k_tl_names[i]);
+        if (!nm) continue;
+        oe_ui_set_size(s_ui, nm, TL_CHIP_W, 22);
+        nm->style.text_align = OE_UI_TEXT_CENTER;
+        nm->style.text_color = oe_ui_rgb(0, 0, 0);
+    }
+
+    s_tl_slider = oe_ui_slider_create(s_ui, s_tl_card, 286, 0, 100, 0);
+    oe_ui_set_event_cb(s_tl_slider, on_tl_scrub, NULL);
+
+    oe_ui_obj_t *tl_row = oe_ui_card_create(s_ui, s_tl_card, 292, 44);
+    tl_row->style.has_bg = false;
+    tl_row->style.border_width = 0;
+    oe_ui_set_padding(s_ui, tl_row, 0, 0);
+    oe_ui_set_layout(s_ui, tl_row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *b_tl_play = oe_ui_button_create(s_ui, tl_row, "PLAY", 140, 40);
+    oe_ui_set_event_cb(b_tl_play, on_btn_tl_play, NULL);
+    oe_ui_obj_t *b_tl_rev = oe_ui_button_create(s_ui, tl_row, "REVERSE", 140, 40);
+    b_tl_rev->style.bg_color = s_ui->theme.bg_card_elevated;
+    oe_ui_set_event_cb(b_tl_rev, on_btn_tl_reverse, NULL);
+    tl_build_anims();
+
     // --- Floating Toast, Modal & Built-in QWERTY Keyboard Overlays ---
     s_toast = oe_ui_toast_create(s_ui, s_scr);
 
@@ -521,6 +643,12 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
         s_last_chart_us = sys->now_us;
         float sample = (sys->last_frame_ms > 0.1f) ? sys->last_frame_ms : 1.5f;
         oe_ui_chart_push(s_ui, s_chart, sample);
+    }
+
+    // Timeline playback moves the scrub slider (programmatic: fires no VALUE_CHANGED)
+    if (s_tl && lv_anim_timeline_is_running(s_tl)) {
+        oe_ui_slider_set_value(s_ui, s_tl_slider,
+                               (int32_t)((lv_anim_timeline_get_progress(s_tl) * 100 + 32767) / LV_ANIM_TIMELINE_PROGRESS_MAX));
     }
 
     const oe_touch_sample_t *eff_tp = touch_for_demo ? tp : NULL;

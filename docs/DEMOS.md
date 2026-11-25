@@ -93,6 +93,12 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * The slider and the rotary dial are both two-way bound (`lv_slider_bind_value`, `lv_arc_bind_value`) to one `lv_subject_t`. The label (`"OLED BRIGHTNESS: %d%%"`) and the odometer (`lv_label_bind_text` on a ROLLER rolls its digits) follow it, and a plain observer sets the panel brightness. Dragging either control moves the other in the same frame. No event callbacks remain on the card.
 * The bar and the label under `BATTERY` are bound to a `battery` subject fed by the 1 Hz telemetry task through `lv_subject_set_int_async()` (`demo_ui_kit_set_battery_async`). An unchanged reading delivers nothing (`INV-S1`), so the kit still idles at **0 frames** with telemetry running.
 
+### Card 6: Timeline (LVGL Pro Parity Phase 1 M3)
+
+* Four chips fly in on one `lv_anim_timeline_t` at `+0`, `+150`, `+300` and `+450 ms` offsets (600 ms each, 1,050 ms playtime), each on a different path: `overshoot`, `ease_out`, a CSS "back" `lv_anim_path_custom_bezier3` (`0.68, -0.55, 0.27, 1.55`) and `bounce`. The exec callback is plain `lv_obj_set_x`.
+* **PLAY** resumes forward (restarting from 0 at the end), **REVERSE** plays backwards from wherever the timeline is, and the slider scrubs it (`lv_anim_timeline_set_progress`) and follows playback. Serial `t` scrolls to the card and plays it from the start.
+* **Silicon**: three serial plays plus the Easing Lab: 636 frames, `13.97 ms` max (the scroll-jump repaint), 0 slow; back to 0-frame idle afterwards.
+
 ## 6. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
 
 * **Idea**: The RGB565 color space is a cube (`R` 5 bit × `G` 6 bit × `B` 5 bit), so the demo shows it as one. Object point `(x, y, z) ∈ [0,1]³` maps to exactly one panel color (`R = ⌊32x⌋`, `G = ⌊64y⌋`, `B = ⌊32z⌋`, no dithering), so each face is a 32 × 64 grid of distinct native colors.

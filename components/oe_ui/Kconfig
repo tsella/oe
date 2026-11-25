@@ -1,5 +1,14 @@
 menu "Optimi Embedded UI (oe_ui)"
 
+    config OE_UI_MAX_OBJECTS
+        int "Widget object pool size"
+        range 16 1024
+        default 64
+        help
+            Objects per oe_ui context (screens, cards, labels, every widget). Creating more
+            returns NULL. Each object is ~0.3 KB inside oe_ui_ctx_t (place the context in PSRAM);
+            oe_lvgl_compat side tables grow with it too (PSRAM .bss).
+
     config OE_UI_MAX_ANIMS
         int "Concurrent property animation slots"
         range 8 128

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <cmath>
 
 #include "oe_ui.h"
 #include "lvgl.h"
@@ -690,8 +691,239 @@ static bool test_T58_flag_and_state_binders() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// LVGL Pro parity M3: lv_anim_t, bezier paths & timelines
+// ---------------------------------------------------------------------------
+static int32_t g_var_val = 0;
+static void set_var_val(void *var, int32_t v) { *(int32_t *)var = v; }
+static int g_completed = 0;
+static void count_completed(lv_anim_t *) { g_completed++; }
+
+static oe_ui_ctx_t *anim_ctx() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    scr->layout = OE_UI_LAYOUT_NONE;
+    oe_ui_screen_load(&ui, scr);
+    return &ui;
+}
+
+// T59: every path's endpoints, monotonicity, and a running lv_anim matching its Q15 path
+static bool test_T59_anim_paths_and_lv_anim_start() {
+    lv_anim_path_cb_t paths[] = { lv_anim_path_linear, lv_anim_path_ease_in, lv_anim_path_ease_out,
+                                  lv_anim_path_ease_in_out, lv_anim_path_overshoot, lv_anim_path_bounce,
+                                  lv_anim_path_step };
+    bool monotonic[] = { true, true, true, true, false, false, true };
+    for (size_t k = 0; k < sizeof(paths) / sizeof(paths[0]); k++) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_values(&a, -100, 400);
+        lv_anim_set_duration(&a, 300);
+        a.act_time = 0;
+        int32_t v0 = paths[k](&a);
+        a.act_time = 300;
+        int32_t v1 = paths[k](&a);
+        ASSERT_TRUE(std::abs(v0 + 100) <= 1 && std::abs(v1 - 400) <= 1, "path endpoints map to start/end");
+        int32_t prev = INT32_MIN;
+        for (int t = 0; t <= 300 && monotonic[k]; t += 5) {
+            a.act_time = t;
+            int32_t v = paths[k](&a);
+            ASSERT_TRUE(v >= prev, "monotonic path");
+            prev = v;
+        }
+    }
+
+    oe_ui_ctx_t *ui = anim_ctx();
+    auto *box = oe_ui_card_create(ui, ui->active_screen, 20, 20);
+    ui->now_us = 1000000;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, box);
+    lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_x);
+    lv_anim_set_values(&a, 0, 200);
+    lv_anim_set_duration(&a, 100);
+    lv_anim_set_delay(&a, 20);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, count_completed);
+    g_completed = 0;
+    ASSERT_TRUE(lv_anim_start(&a) != NULL && box->x == 0, "started, start value early-applied");
+    oe_ui_tick_anims(ui, 1000000 + 20000 + 50000, 0.016f);
+    int32_t expect = (200 * oe_ui_anim_path_ease_out(16384)) >> 15;
+    ASSERT_TRUE(std::abs(box->x - expect) <= 1, "running anim follows ease_out after the delay");
+    ASSERT_TRUE(lv_anim_get(box, (lv_anim_exec_xcb_t)lv_obj_set_x) != NULL && lv_anim_count_running() == 1, "lv_anim_get");
+    oe_ui_tick_anims(ui, 1000000 + 200000, 0.016f);
+    ASSERT_TRUE(box->x == 200 && g_completed == 1 && lv_anim_count_running() == 0, "lands on end, completed_cb once");
+
+    // Playback with its own duration + delay, and replace-on-restart
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &g_var_val);
+    lv_anim_set_exec_cb(&a, set_var_val);
+    lv_anim_set_values(&a, 0, 100);
+    lv_anim_set_duration(&a, 100);
+    lv_anim_set_playback_delay(&a, 50);
+    lv_anim_set_playback_duration(&a, 200);
+    ui->now_us = 0;
+    lv_anim_start(&a);
+    lv_anim_start(&a);
+    ASSERT_TRUE(lv_anim_count_running() == 1, "same var + exec_cb replaces");
+    oe_ui_tick_anims(ui, 120000, 0.016f);
+    ASSERT_TRUE(g_var_val == 100, "holds the end value during the playback delay");
+    oe_ui_tick_anims(ui, 250000, 0.016f);   // 100 ms into a 200 ms playback
+    ASSERT_TRUE(g_var_val == 50, "playback uses its own duration");
+    oe_ui_tick_anims(ui, 400000, 0.016f);
+    ASSERT_TRUE(g_var_val == 0 && lv_anim_count_running() == 0, "playback returns to start");
+    ASSERT_TRUE(!lv_anim_delete(&g_var_val, NULL), "nothing left to delete");
+    return true;
+}
+
+// T60: bezier LUT vs the analytic curve, error <= 1/512
+static double bez_ref(double x, double x1, double y1, double x2, double y2) {
+    auto ax = [](double s, double p1, double p2) { double u = 1 - s; return 3*u*u*s*p1 + 3*u*s*s*p2 + s*s*s; };
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 60; i++) { double m = 0.5 * (lo + hi); if (ax(m, x1, x2) < x) lo = m; else hi = m; }
+    return ax(0.5 * (lo + hi), y1, y2);
+}
+
+static bool test_T60_bezier_lut_accuracy() {
+    oe_ui_ctx_t *ui = anim_ctx();
+    const double curves[][4] = { {0.25, 0.1, 0.25, 1.0}, {0.42, 0.0, 0.58, 1.0}, {0.68, -0.55, 0.27, 1.55},
+                                 {0.0, 0.0, 1.0, 1.0}, {0.9, 0.0, 0.1, 1.0}, {0.1, 0.9, 0.9, 0.1} };
+    double worst = 0;
+    for (auto &c : curves) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, &g_var_val);
+        lv_anim_set_exec_cb(&a, set_var_val);
+        lv_anim_set_values(&a, 0, 32768);
+        lv_anim_set_duration(&a, 1000);
+        lv_anim_set_path_cb(&a, lv_anim_path_custom_bezier3);
+        lv_anim_set_bezier3_param(&a, LV_BEZIER_VAL_FLOAT(c[0]), LV_BEZIER_VAL_FLOAT(c[1]),
+                                  LV_BEZIER_VAL_FLOAT(c[2]), LV_BEZIER_VAL_FLOAT(c[3]));
+        ui->now_us = 0;
+        ASSERT_TRUE(lv_anim_start(&a) != NULL, "bezier anim on a plain (non-object) var");
+        // Reference uses the same quantised control points the anim sees
+        double q[4];
+        for (int k = 0; k < 4; k++) q[k] = LV_BEZIER_VAL_FLOAT(c[k]) / 1024.0;
+        for (int ms = 1; ms < 1000; ms += 7) {
+            oe_ui_tick_anims(ui, (int64_t)ms * 1000, 0.016f);
+            double ref = bez_ref(ms / 1000.0, q[0], q[1], q[2], q[3]) * 32768.0;
+            worst = std::max(worst, std::fabs(g_var_val - ref));
+        }
+        oe_ui_tick_anims(ui, 1000000, 0.016f);
+        ASSERT_TRUE(g_var_val == 32768, "bezier lands exactly on the end value");
+    }
+    if (worst > 32768.0 / 512.0) std::fprintf(stderr, "  worst bezier error %.1f / 32768\n", worst);
+    ASSERT_TRUE(worst <= 32768.0 / 512.0, "LUT error <= 1/512 of full scale");
+    return true;
+}
+
+// T61: timeline offsets, scrubbing, reverse, and settle-to-clean
+static bool test_T61_timeline_offsets_scrub_reverse() {
+    oe_ui_ctx_t *ui = anim_ctx();
+    HostSurface s;
+    oe_ui_obj_t *box[3];
+    for (int i = 0; i < 3; i++) {
+        box[i] = oe_ui_card_create(ui, ui->active_screen, 30, 30);
+        oe_ui_set_pos(ui, box[i], 40, (int16_t)(100 + 50 * i));
+    }
+    int64_t t = 0;
+    settle(ui, &s.s, &t);
+
+    lv_anim_timeline_t *tl = lv_anim_timeline_create();
+    ASSERT_TRUE(tl != NULL, "timeline created");
+    for (int i = 0; i < 3; i++) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, box[i]);
+        lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_x);
+        lv_anim_set_values(&a, 40, 240);
+        lv_anim_set_duration(&a, 100);
+        lv_anim_timeline_add(tl, (uint32_t)(50 * i), &a);
+    }
+    ASSERT_TRUE(lv_anim_timeline_get_playtime(tl) == 200, "playtime = last offset + duration");
+
+    lv_anim_timeline_set_progress(tl, 32768); // t ~= 100 ms
+    ASSERT_TRUE(box[0]->x == 240, "first child finished");
+    ASSERT_TRUE(std::abs(box[1]->x - 140) <= 2, "second child halfway (50 ms offset)");
+    ASSERT_TRUE(box[2]->x == 40, "third child not started (100 ms offset)");
+    lv_anim_timeline_set_progress(tl, 0);
+    ASSERT_TRUE(box[0]->x == 40 && box[1]->x == 40, "scrub back to the start");
+
+    lv_anim_timeline_start(tl);
+    ASSERT_TRUE(lv_anim_timeline_is_running(tl), "playing");
+    for (int i = 0; i < 40 && lv_anim_timeline_is_running(tl); i++) frame(ui, &s.s, &t);
+    ASSERT_TRUE(!lv_anim_timeline_is_running(tl) && box[0]->x == 240 && box[2]->x == 240, "plays to the end");
+    ASSERT_TRUE(lv_anim_timeline_get_progress(tl) == LV_ANIM_TIMELINE_PROGRESS_MAX, "progress at max");
+    settle(ui, &s.s, &t);
+    oe_gfx_clear_dirty(&s.s);
+    ASSERT_TRUE(!frame(ui, &s.s, &t) && !oe_gfx_is_dirty(&s.s), "settles to 0-frame idle (INV-U4)");
+
+    lv_anim_timeline_set_reverse(tl, true);
+    lv_anim_timeline_start(tl);
+    frame(ui, &s.s, &t);
+    frame(ui, &s.s, &t);
+    ASSERT_TRUE(box[2]->x < 240 && box[0]->x == 240, "reverse runs the last child first");
+    lv_anim_timeline_pause(tl);
+    uint16_t paused = lv_anim_timeline_get_progress(tl);
+    frame(ui, &s.s, &t);
+    ASSERT_TRUE(lv_anim_timeline_get_progress(tl) == paused, "pause freezes progress");
+    lv_anim_timeline_start(tl);
+    for (int i = 0; i < 40 && lv_anim_timeline_is_running(tl); i++) frame(ui, &s.s, &t);
+    ASSERT_TRUE(box[0]->x == 40 && box[1]->x == 40 && box[2]->x == 40, "reverse resumes and returns to start");
+    lv_anim_timeline_delete(tl);
+    settle(ui, &s.s, &t);
+    ASSERT_TRUE(!frame(ui, &s.s, &t), "idle after delete");
+    return true;
+}
+
+// T62: deleting an animated target mid-flight is safe; recycled slots are never driven
+static bool test_T62_delete_target_mid_animation() {
+    oe_ui_ctx_t *ui = anim_ctx();
+    HostSurface s;
+    int64_t t = 0;
+    auto *a_box = oe_ui_card_create(ui, ui->active_screen, 20, 20);
+    auto *t_box = oe_ui_card_create(ui, ui->active_screen, 20, 20);
+    settle(ui, &s.s, &t);
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, a_box);
+    lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_y);
+    lv_anim_set_values(&a, 0, 300);
+    lv_anim_set_duration(&a, 500);
+    lv_anim_set_completed_cb(&a, count_completed);
+    g_completed = 0;
+    lv_anim_start(&a);
+
+    lv_anim_timeline_t *tl = lv_anim_timeline_create();
+    lv_anim_set_var(&a, t_box);
+    lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_x);
+    lv_anim_set_completed_cb(&a, NULL);
+    lv_anim_timeline_add(tl, 0, &a);
+    lv_anim_timeline_start(tl);
+    frame(ui, &s.s, &t);
+    frame(ui, &s.s, &t);
+
+    oe_ui_obj_delete(ui, a_box);
+    oe_ui_obj_delete(ui, t_box);
+    auto *n1 = oe_ui_card_create(ui, ui->active_screen, 20, 20); // Recycles the freed slots
+    auto *n2 = oe_ui_card_create(ui, ui->active_screen, 20, 20);
+    ASSERT_TRUE((n1 == a_box || n1 == t_box) && (n2 == a_box || n2 == t_box), "slots recycled");
+    oe_ui_set_pos(ui, n1, 11, 11);
+    oe_ui_set_pos(ui, n2, 11, 11);
+    for (int i = 0; i < 40; i++) frame(ui, &s.s, &t);
+    ASSERT_TRUE(n1->x == 11 && n1->y == 11 && n2->x == 11 && n2->y == 11, "recycled objects are not animated");
+    ASSERT_TRUE(lv_anim_count_running() == 0 && g_completed == 0, "anim cancelled without completed_cb");
+    ASSERT_TRUE(!lv_anim_timeline_is_running(tl), "timeline finished without touching the new objects");
+    lv_anim_timeline_delete(tl);
+    lv_anim_delete_all();
+    ASSERT_TRUE(oe_ui_anim_active_count(ui) == 0, "no oe_ui slots left");
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T58) ===\n");
+    std::printf("=== ws-optimi Host Render Suite (T48..T62) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);
@@ -703,6 +935,10 @@ int main() {
     RUN_TEST("T56 lvgl      coalescing + two-way slider binding (INV-S4)", test_T56_coalescing_and_two_way_binding);
     RUN_TEST("T57 lvgl      delete unbinds (INV-S2) + async cross-thread sets (INV-S3)", test_T57_delete_unbinds_and_async_sets);
     RUN_TEST("T58 lvgl      flag/state/checked binders redraw only affected rects", test_T58_flag_and_state_binders);
+    RUN_TEST("T59 lvgl      lv_anim paths, delay, playback timing, replace", test_T59_anim_paths_and_lv_anim_start);
+    RUN_TEST("T60 lvgl      bezier LUT within 1/512 of the analytic curve", test_T60_bezier_lut_accuracy);
+    RUN_TEST("T61 lvgl      timeline offsets, scrub, reverse, pause, settle", test_T61_timeline_offsets_scrub_reverse);
+    RUN_TEST("T62 lvgl      deleting an animated target mid-flight is safe", test_T62_delete_target_mid_animation);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

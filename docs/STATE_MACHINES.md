@@ -163,7 +163,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-U1`: Pointer capture locks onto the hit widget on `just_pressed` and **always** clears `OE_UI_STATE_PRESSED` on drag-off or `just_released` (no stuck pressed buttons).
   * `INV-U2`: Vertical drag `> 10 px` on a child inside a `OE_UI_TYPE_SCROLL` cancels `PRESSED` on the child, hands off to `OE_UI_PTR_SCROLLING`, and suppresses child `OE_UI_EV_CLICKED`.
   * `INV-U3`: Holding `>= 550 ms` within `10 px` fires `OE_UI_EV_LONG_PRESSED` **exactly once** and suppresses `OE_UI_EV_CLICKED` on release.
-  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `oe_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `OE_DIRTY_CLEAN` (**0-frame idle**). Extended in Phase 1 M1: integer `exec` animations count as active through their delay, repeat delays and playback, land exactly on their final value, release their slot *before* `done_cb` runs (so callbacks may chain or delete the target), and are cancelled without `done_cb` when the target is deleted. `oe_ui_step_and_render()` returns `true` while any animation or `on_frame` hook work is pending, and `false` only when fully idle.
+  * `INV-U4`: Once all tweens, springs, and scroll velocities settle, `oe_ui_tick_anims()` returns `false` and leaves `ctx->dirty` in `OE_DIRTY_CLEAN` (**0-frame idle**). Extended in Phase 1 M1: integer `exec` animations count as active through their delay, repeat delays and playback, land exactly on their final value, release their slot *before* `done_cb` runs (so callbacks may chain or delete the target), and are cancelled without `done_cb` when the target is deleted. `oe_ui_step_and_render()` returns `true` while any animation or `on_frame` hook work is pending, and `false` only when fully idle. Extended in Phase 1 M3: an exec anim may have no target object (the setter owns invalidation, e.g. timeline masters and plain variables), a context-aware `path_ex` path, and its own playback duration and delay; `ctx->now_us` records the latest frame clock so anims started from event callbacks share the frame time base.
   * `INV-U5`: Any visible `OE_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
   * `INV-U6`: An open `OE_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `OE_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
   * `INV-U8`: `oe_ui_obj_delete()` clears every reference to the deleted node (`active_dropdown`, `active_keyboard`, any `kb_target`, capture/scroll/last-click) and fires `ctx->on_delete` so side tables are zeroed before slot reuse; `oe_ui_screen_load()` closes open dropdown/keyboard overlays; a full parent (`16` children) rejects allocation without leaking a slot; a widget deleted inside its own event callback ends input processing safely.
@@ -202,6 +202,15 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-S2`: Deleting a bound widget removes all of its observers (the `on_delete` fan-out). A recycled pool slot inherits no binding.
   * `INV-S3`: Observers run only on the UI task, at the frame boundary (or inside `lv_subject_notify`). Other tasks use `lv_subject_set_*_async()`: a bounded lock-free MPSC queue (Vyukov, zero-initialised, never reset under producers) drained by `on_frame`. Returns `false` and counts a drop when full.
   * `INV-S4`: No observer chain re-enters itself. A subject being delivered is re-queued instead of recursing, an observer never runs inside its own callback, and two-way binders (slider, arc, dropdown, checked) write the subject through the `on_value_change` hook (user input only). The echo back to the widget finds it already at that value, so a slider → subject → slider loop never forms. A self-feeding observer is capped at 4 passes per frame and keeps the loop busy rather than stalling it.
+
+## SM-11: `oe_lvgl_compat` — Animations & Timelines (`CONFIG_OE_LVGL_EXT_ANIM`)
+* **Anim record states**: `FREE` → (`lv_anim_start`: copy of the descriptor, resolved path, bezier LUT) → `RUNNING` (owns one `oe_ui` anim slot) → (`completed_cb` after the last cycle, `lv_anim_delete`, restart on the same var + exec_cb, or deleting the target object) → `FREE`. A record is running only while its slot is active *and* still points back at it, so oe_ui can free slots (completion, replacement, target deletion) without notifying the extension.
+* **Timeline states**: `PAUSED` (progress fixed; `set_progress` evaluates every child at `t = progress × playtime`) ⇄ `PLAYING` (one master anim drives progress toward 0 or `0xFFFF`, from wherever it is) → `PAUSED` at either end. `lv_anim_timeline_delete` pauses and frees it.
+* **Storage**: records (`CONFIG_OE_UI_MAX_ANIMS`) and timelines (`CONFIG_OE_LVGL_TIMELINE_MAX` × `CONFIG_OE_LVGL_TIMELINE_MAX_ANIMS`) in one PSRAM block (46.6 KB with defaults) allocated on first use; 0 B internal DRAM.
+* **Invariants**:
+  * `INV-N1`: Finished, paused, deleted and replaced anims and timelines leave the context in `OE_DIRTY_CLEAN` once drawn (extends `INV-U4`); `completed_cb` runs once per anim, after its record is released (a callback may start a new anim), and never for deleted or replaced anims.
+  * `INV-N2`: Deleting an animated object cancels its anims (no `completed_cb`) and removes it from every timeline, so a recycled pool slot is never driven.
+  * `INV-N3`: Bezier paths are sampled once at start into a 65-point LUT spaced along the curve parameter (dense where the curve is steep); per frame a 6-step binary search and one multiply stay within 1/512 of the analytic curve, with no divide, float or iteration.
 
 ---
 
@@ -269,6 +278,10 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T56` | `lvgl` subjects | 50 sets in a frame → 1 delivery with the final value; set-and-restore → 0; `lv_subject_notify` immediate; slider drag reaches subject, arc, bar and label in the same frame with no echo (`INV-S4`); self-feeding observer capped per frame |
 | `T57` | `lvgl` subjects | Deleting a bound label frees its observers and the recycled slot inherits none (`INV-S2`); 5,000 async sets from a second thread land on the last accepted value with observers only on the UI thread (`INV-S3`; clean under ASan/UBSan and TSan) |
 | `T58` | `lvgl` subjects | `bind_flag_if_eq` hides, `bind_state_if_lt` disables, and only those rects redraw (no full repaint); unchanged value redraws nothing; `bind_checked` both directions |
+| `T59` | `lvgl` anim | All 7 `lv_anim_path_*` endpoints and monotonicity; `lv_anim_start` delay + ease-out timing, `completed_cb` once; playback with its own duration and delay; restart on the same var + exec_cb replaces |
+| `T60` | `lvgl` anim | Bezier LUT within 1/512 of the analytic curve for 6 curves incl. near-vertical and back/overshoot easings; lands exactly on the end value; plain (non-object) var (`INV-N3`) |
+| `T61` | `lvgl` anim | Timeline offsets and playtime, `set_progress` scrubbing, forward play, reverse from the end, pause freezes progress, settles to 0-frame idle (`INV-N1`) |
+| `T62` | `lvgl` anim | Deleting an object mid-animation cancels its anim without `completed_cb` and drops it from the timeline; recycled slots are never animated (`INV-N2`) |
 
 ---
 
@@ -287,12 +300,13 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T58) ===
+=== ws-optimi Host Render Suite (T48..T62) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
 [PASS] T55..T58 (Phase 1 M2 subjects, coalescing, two-way binding, async sets, binders)
-=== Summary: 11 PASSED, 0 FAILED ===
+[PASS] T59..T62 (Phase 1 M3 lv_anim paths, bezier LUT, timelines, delete safety)
+=== Summary: 15 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 
