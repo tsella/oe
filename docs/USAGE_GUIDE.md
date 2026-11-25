@@ -1,6 +1,6 @@
 # `ws-optimi` (`optimi_embedded`) Usage Guide — Goal → Minimal Implementation
 
-> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.3.0 public headers (the §15–§19 snippets are compile-checked on host) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
+> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.3.1 public headers (the §15–§19 snippets are compile-checked on host) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
 
 ---
 
