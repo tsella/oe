@@ -39,6 +39,28 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
 // Render a full screen into an offscreen PSRAM surface (for zero-copy slide transitions)
 void oe_ui_render_screen_full(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen, oe_gfx_surface_t *s);
 
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+// ============================================================================
+// Gradient backgrounds (CONFIG_OE_UI_GRADIENTS, LVGL Pro parity M5)
+// ============================================================================
+// Paint cards, modals, buttons and screens with `grad` instead of style.bg_color (NULL = solid).
+// `grad` is not copied: keep it alive (static/const) for as long as the object uses it.
+void oe_ui_set_bg_grad(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const oe_ui_grad_t *grad);
+
+// Fill the rounded rect (x, y, w, h, radius) of `s` with `g`, limited to `clip` (NULL = whole
+// surface), with an optional 1 px border. Geometry in `g` is relative to (x, y) and (w, h).
+// Per pixel this is one table lookup: colours are built once per call into a 256-entry RGB565
+// LUT, radial distance is integer-incremental and conical angles come from a 257-entry atan
+// table, both computed once per row for half the row and mirrored. Also usable to pre-render a
+// static gradient into a PSRAM surface once.
+void oe_ui_grad_fill_rrect(oe_gfx_surface_t *s, const oe_ui_grad_t *g, int x, int y, int w, int h,
+                           int radius, oe_ui_color_t border, bool has_border,
+                           const oe_gfx_rect_t *clip);
+// Extra full-repaint bands a screen backdrop of `g` needs to keep each band inside the frame
+// budget (0 for solid / linear, 1 radial, 2 conical); used by oe_ui_render_budgeted().
+int  oe_ui_grad_extra_bands(const oe_ui_grad_t *g);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

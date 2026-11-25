@@ -57,7 +57,7 @@ static void lv_on_value_change(oe_ui_obj_t *obj, int32_t value, void *hook_ctx) 
 #if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES
 static void lv_on_obj_state_change(oe_ui_obj_t *obj, void *hook_ctx) {
     (void)hook_ctx;
-    lv_obj_refresh_style(obj);
+    oe_lvgl_ext_styles_on_state(obj); // Re-cascade; style transitions animate the change (M5)
 }
 #endif
 

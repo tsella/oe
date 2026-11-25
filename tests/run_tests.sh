@@ -52,6 +52,7 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FONTS_OBJ"
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -pthread \
   -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
+  -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
@@ -62,8 +63,11 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_display.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_styles.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_grad.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_subjects.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_anim.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_translation.cpp" \

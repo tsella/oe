@@ -69,6 +69,17 @@ menu "Optimi Embedded LVGL Compatibility Extensions (oe_lvgl_compat)"
         range 1 64
         default 8
 
+    config OE_LVGL_TRANSITION_MAX
+        int "Style transition slots (STYLES + ANIM)"
+        depends on OE_LVGL_EXT_STYLES && OE_LVGL_EXT_ANIM
+        range 1 128
+        default 16
+        help
+            lv_style_transition_dsc_t support: when a state change re-cascades styles, listed
+            props (radius, bg colour/opa, border width/colour, text colour) animate instead of
+            snapping. One slot per animating (object, prop), 12 B each in PSRAM; each also uses
+            an oe_ui anim slot while it runs. A full pool snaps the extra props.
+
     config OE_LVGL_EXT_TRANSLATION
         bool "Enable lv_translation_* packs, lv_tr() & lv_label_set_translation_tag (LVGL 9.4 API)"
         default n

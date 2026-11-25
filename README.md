@@ -158,7 +158,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 | **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` spring fields). |
 | **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
 | **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
-| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 15-widget showcase (QWERTY keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** shows the Phase 1 M1 animation engine: 7 easing curves, staggered delays, 3 cycles with playback, `done_cb` completion, then back to 0-frame idle. Serial key `l` scrolls to the card and plays it. Card 6 **Timeline** (M3): `lv_anim_timeline_t` with staggered offsets, bezier/overshoot/bounce paths, scrub slider and reverse; serial key `t`. |
+| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 15-widget showcase (QWERTY keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** shows the Phase 1 M1 animation engine: 7 easing curves, staggered delays, 3 cycles with playback, `done_cb` completion, then back to 0-frame idle. Serial key `l` scrolls to the card and plays it. Card 6 **Timeline** (M3): `lv_anim_timeline_t` with staggered offsets, bezier/overshoot/bounce paths, scrub slider and reverse; serial key `t`. Card 7 **Language** (M4): EN/HE/AR/RU tagged labels with RTL alignment; serial key `r`. Card 8 **Gradients + transitions** (M5): dithered vertical/horizontal/radial/conical swatches and buttons whose pressed/checked styles animate; serial key `k` times every gradient kind full-screen, then cycles the screen backdrop (radial/conical/linear/none). |
 | — | `zero-copy-circle-swipe` | `< >` | **`10.43 / 10.69 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
 
 ---
@@ -190,7 +190,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
-* 🛡️ **[Formal State Machines (`SM-1`–`SM-12`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 65 regression tests (`T01`–`T68`; `T63`–`T65` are reserved for M5).
+* 🛡️ **[Formal State Machines (`SM-1`–`SM-13`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 68 regression tests (`T01`–`T68`).
 * 🛠️ **[Developing `ws-optimi`](docs/DEVELOPING.md)** — Performance mandate, state-machine discipline, and verification workflow for changes to the SDK itself.
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
 

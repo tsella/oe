@@ -187,6 +187,39 @@ static void draw_rrect_styled(oe_gfx_surface_t *s, int x, int y, int w, int h, i
     }
 }
 
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+// Gradient to paint `o` with, or NULL for a solid fill. Descriptors flagged MAIN_IS_BG (built by
+// the bg_grad_color style props) take stop 0 from the current bg colour, so bg_color
+// transitions and state dimming carry into the gradient.
+static const oe_ui_grad_t *obj_grad(const oe_ui_obj_t *o, oe_ui_color_t bg, oe_ui_grad_t *tmp) {
+    const oe_ui_grad_t *g = o->style.grad;
+    if (!g || g->dir == OE_UI_GRAD_DIR_NONE || g->stops_count == 0) return NULL;
+    if (g->flags & OE_UI_GRAD_F_MAIN_IS_BG) {
+        *tmp = *g;
+        tmp->stops[0].color = bg;
+        return tmp;
+    }
+    return g;
+}
+#endif
+
+// Solid or gradient rounded-rect background (+ optional 1 px border)
+static void draw_bg_rrect(const oe_ui_obj_t *o, oe_gfx_surface_t *s, int x, int y, int w, int h,
+                          int radius, oe_ui_color_t bg, oe_ui_color_t bd, bool has_border,
+                          oe_ui_dither_t dither, const oe_gfx_rect_t *clip) {
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+    oe_ui_grad_t tmp;
+    const oe_ui_grad_t *g = obj_grad(o, bg, &tmp);
+    if (g) {
+        oe_ui_grad_fill_rrect(s, g, x, y, w, h, radius, bd, has_border, clip);
+        return;
+    }
+#else
+    (void)o;
+#endif
+    draw_rrect_styled(s, x, y, w, h, radius, bg, bd, has_border, dither, clip);
+}
+
 static void draw_disc_clipped(oe_gfx_surface_t *s, int cx, int cy, int r, uint16_t c_be,
                               const oe_gfx_rect_t *clip) {
     int r2 = r * r;
@@ -507,8 +540,8 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             if (o->style.has_bg || o->style.border_width > 0) {
                 oe_ui_color_t bg = o->style.bg_color;
                 oe_ui_color_t bd = o->style.border_color;
-                draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
-                                  bg, bd, o->style.border_width > 0, dither, &eff_clip);
+                draw_bg_rrect(o, s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius,
+                              bg, bd, o->style.border_width > 0, dither, &eff_clip);
             }
             if (o->data.img_be && o->data.img_w > 0 && o->data.img_h > 0) {
                 // Code Review P1-9: blit bound canvas / image buffer (clipped, row memcpy)
@@ -549,10 +582,10 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             if (disabled) { bg = dim_color(bg, 35); fg = dim_color(fg, 50); }
             else if (pressed) { bg = dim_color(bg, 72); }
             int inset = pressed ? 1 : 0;
-            draw_rrect_styled(s, o->abs_x + inset, o->abs_y + inset,
-                              o->w - 2 * inset, o->h - 2 * inset, o->style.radius,
-                              bg, o->style.border_color, o->style.border_width > 0,
-                              dither, &eff_clip);
+            draw_bg_rrect(o, s, o->abs_x + inset, o->abs_y + inset,
+                          o->w - 2 * inset, o->h - 2 * inset, o->style.radius,
+                          bg, o->style.border_color, o->style.border_width > 0,
+                          dither, &eff_clip);
             draw_aligned_text(s, font,
                               o->abs_x, o->abs_y, o->w, o->h,
                               o->data.text, to_rgb(fg), OE_UI_TEXT_CENTER, &eff_clip);
@@ -848,15 +881,30 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
     }
 }
 
+// Screen background for `r`: solid bg colour, or the screen's gradient
+static void paint_backdrop(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r,
+                           uint16_t bg_be) {
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+    const oe_ui_obj_t *scr = ctx->active_screen;
+    oe_ui_grad_t tmp;
+    const oe_ui_grad_t *g = obj_grad(scr, scr->style.bg_color, &tmp);
+    if (g) {
+        oe_ui_grad_fill_rrect(s, g, 0, 0, OE_DISP_W, s->height, 0, scr->style.bg_color, false, r);
+        return;
+    }
+#else
+    (void)ctx;
+#endif
+    for (int y = r->y0; y <= r->y1; y++) fill_span_clipped(s, r->x0, r->x1, y, bg_be, r);
+}
+
 // Paint one screen-space rectangle completely: background + widget tree (or keyboard overlay)
 static void paint_region(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r,
                          bool kb_open, bool dd_open, uint16_t bg_be) {
     if (kb_open) {
         paint_keyboard_overlay(ctx, s, ctx->active_keyboard, r);
     } else {
-        for (int y = r->y0; y <= r->y1; y++) {
-            fill_span_clipped(s, r->x0, r->x1, y, bg_be, r);
-        }
+        paint_backdrop(ctx, s, r, bg_be);
         paint_widget(ctx, s, ctx->active_screen, r);
         if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, r);
     }
@@ -886,7 +934,7 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
         if (kb_open) {
             paint_keyboard_overlay(ctx, s, ctx->active_keyboard, &full);
         } else {
-            oe_gfx_clear(s, bg);
+            paint_backdrop(ctx, s, &full, bg_be);
             paint_widget(ctx, s, ctx->active_screen, &full);
             if (dd_open) paint_dropdown_popup(ctx, s, ctx->active_dropdown, &full);
         }
@@ -905,7 +953,11 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
             }
         }
         if (ctx->band_active) {
-            int rows = (s->height + OE_UI_FULL_REPAINT_BANDS - 1) / OE_UI_FULL_REPAINT_BANDS;
+            int bands = OE_UI_FULL_REPAINT_BANDS;
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+            if (budgeted) bands += oe_ui_grad_extra_bands(ctx->active_screen->style.grad); // M5
+#endif
+            int rows = (s->height + bands - 1) / bands;
             rows = (rows + 1) & ~1;                           // CO5300 2-px row alignment
             int y0 = ctx->band_next_y;
             int y1 = y0 + rows - 1;

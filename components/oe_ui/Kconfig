@@ -27,4 +27,15 @@ menu "Optimi Embedded UI (oe_ui)"
             bands on consecutive frames. Painting all 466 rows in PSRAM at once costs ~18 ms
             plus a ~10 ms push, which exceeds the 16 ms frame budget. 1 = old one-shot behaviour.
 
+    config OE_UI_GRADIENTS
+        bool "Gradient backgrounds (vertical, horizontal, linear, radial, conical)"
+        default n
+        help
+            Lets cards, modals, buttons and screens paint an oe_ui_grad_t (LVGL 9.4
+            lv_grad_dsc_t shape) instead of a solid bg colour, with PAD/REPEAT/REFLECT extend
+            and a 4x4 Bayer dither against RGB565 banding. Per pixel it costs one LUT lookup;
+            radial and conical work is per row (full screen: linear 9.8 ms, radial 15.9 ms,
+            conical 27.3 ms). ~10.5 KB Flash + 1.9 KB internal DRAM (row buffers).
+            Off: the renderer ignores style.grad.
+
 endmenu

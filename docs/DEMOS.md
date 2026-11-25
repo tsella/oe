@@ -93,6 +93,20 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * The slider and the rotary dial are both two-way bound (`lv_slider_bind_value`, `lv_arc_bind_value`) to one `lv_subject_t`. The label (`"OLED BRIGHTNESS: %d%%"`) and the odometer (`lv_label_bind_text` on a ROLLER rolls its digits) follow it, and a plain observer sets the panel brightness. Dragging either control moves the other in the same frame. No event callbacks remain on the card.
 * The bar and the label under `BATTERY` are bound to a `battery` subject fed by the 1 Hz telemetry task through `lv_subject_set_int_async()` (`demo_ui_kit_set_battery_async`). An unchanged reading delivers nothing (`INV-S1`), so the kit still idles at **0 frames** with telemetry running.
 
+### Card 8: Gradients + transitions (LVGL Pro Parity Phase 1 M5)
+
+* Four 66×66 swatches painted from `lv_grad_dsc_t` descriptors (vertical, 3-stop horizontal, radial, 4-stop conical), all with the 4×4 Bayer dither. Below them, **HOLD: MORPH** (bg colour and radius animate to the pressed style over 260 ms with `ease_out`; letting go mid-flight reverses from where it is) and **TAP: GLOW** (toggles `LV_STATE_CHECKED`: bg, border colour and border width animate).
+* Serial `k` first times each gradient kind full-screen into a scratch PSRAM surface, then cycles the **screen backdrop** through radial → conical → linear → none:
+
+  | Dithered 466×466 | Full screen | ⅓ band |
+  | :--- | ---: | ---: |
+  | Vertical | 9.39 ms | 3.21 ms |
+  | Linear (diagonal) | 9.80 ms | 3.35 ms |
+  | Radial | 15.91 ms | 4.96 ms |
+  | Conical | 27.33 ms | 8.84 ms |
+
+  A plain PSRAM clear of the same area costs ≈ 7.5 ms, so linear is at the write floor. Behind a radial backdrop a full repaint takes 4 bands, behind a conical one 5, so with the Easing Lab and timeline running over each backdrop the kit drew 1,456 frames, max **14.11 ms**, 0 slow.
+
 ### Card 6: Timeline (LVGL Pro Parity Phase 1 M3)
 
 * Four chips fly in on one `lv_anim_timeline_t` at `+0`, `+150`, `+300` and `+450 ms` offsets (600 ms each, 1,050 ms playtime), each on a different path: `overshoot`, `ease_out`, a CSS "back" `lv_anim_path_custom_bezier3` (`0.68, -0.55, 0.27, 1.55`) and `bounce`. The exec callback is plain `lv_obj_set_x`.

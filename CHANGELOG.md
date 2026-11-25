@@ -37,6 +37,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * `lv_obj_send_event()` and `lv_event_get_param()` in the core shim.
   * `tools/check_translations.py`: lists translation glyphs missing from the UI fonts and strings over 63 bytes. It runs in CI.
   * oe-ui-kit card 7 (LANGUAGE): EN/HE/AR/RU buttons; serial `r` steps to the next language.
+* **LVGL Pro parity Phase 1, M5 (style transitions & gradients)**:
+  * `CONFIG_OE_UI_GRADIENTS` (`oe_ui`): `oe_ui_grad_t` (LVGL 9.4 `lv_grad_dsc_t` shape: up to 4 stops; vertical, horizontal, linear, radial, conical; PAD / REPEAT / REFLECT) for cards, modals, buttons and screen backdrops via `oe_ui_set_bg_grad()`, plus `oe_ui_grad_fill_rrect()` for any surface. 4×4 Bayer dither in LUT-index space (mean-exact, flat runs ≤ 6 px). Full-screen dithered: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms. Banded full repaints use one more band behind a radial screen backdrop and two more behind a conical one. ≈ 10.5 KB Flash, 1,868 B DRAM.
+  * `oe_lvgl_compat`: `lv_grad_*` init functions, `LV_GRAD_*` positions, `lv_obj_set_style_bg_grad`, the `bg_grad_color` / `bg_grad_dir` / `bg_main_stop` / `bg_grad_stop` props (stop 0 follows `bg_color`) and their `lv_style_set_*` forms; `LV_PCT` / `lv_pct` (gradient coordinates and `lv_obj_set_size`).
+  * Style transitions (`STYLES` + `ANIM`): `lv_style_transition_dsc_t`, `lv_style_transition_dsc_init`, `lv_style_set_transition`, `lv_obj_set_style_transition`, `lv_style_prop_t` ids. Radius, bg colour/opa, border width/colour and text colour animate from the rendered value on state changes and retarget mid-flight (`CONFIG_OE_LVGL_TRANSITION_MAX`, default 16). New SM-13 `INV-X1`..`INV-X3`.
+  * Host tests `T63`–`T65`.
+  * oe-ui-kit card 8 (GRADIENTS + TRANSITIONS); serial `k` benchmarks every gradient kind full-screen and cycles the screen backdrop.
 ### Fixed
 * Truncated label, button and checkbox text no longer splits a UTF-8 sequence.
 * **Full-screen `oe_ui` repaints no longer blow the 16 ms budget**: a full invalidation through `oe_ui_step_and_render()` is painted as `OE_UI_FULL_REPAINT_BANDS` (3) horizontal bands on consecutive frames. In the UI kit that cuts the worst frame from 29.6 ms to 11.9 ms, with pixel-identical output (`T54`). Added `oe_ui_render_budgeted()`, `oe_ui_render_pending()` and `oe_ui_render_complete()`; `oe_ui_render()` is still one-shot. Demos restore their chrome per repainted region via `demo_draw_chrome_clipped()`.
@@ -44,6 +50,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 * **False `[SLOW_FRAME]` on `rgb-cube` after the benchmark sweep.** The `[BENCH_SUMMARY]` table was printed inside the last demo's frame, so about 3 ms of log output was counted as render time (around 16.4 ms). The summary now prints after the frame is timed, and two board sweeps show 0 slow frames.
 
 ### Changed
+* `oe_ui_style_t`: the unused `bg_grad_color` / `has_grad` fields are replaced by `const oe_ui_grad_t *grad`.
+* `lv_obj_add_state()` / `lv_obj_clear_state()` now call the state hook, so state styles re-cascade on programmatic changes as they do in LVGL.
+* Showcase: `CONFIG_OE_UI_MAX_OBJECTS` 96 → 112 (card 8 needs 11 objects; the kit had used all 96).
 * `oe_ui_step_and_render()` now runs the `on_frame` hook **after** input and animations (right before render), so whatever they change is delivered and drawn in the same frame.
 * **Split `AGENTS.md`**: it is now the integration guide for firmware built on the `oe_*` components (component picks, init order, hardware rules, 60 FPS app rules). The SDK-maintainer mandate, state-machine discipline and verification workflow moved to `docs/DEVELOPING.md`, which `CLAUDE.md` also loads.
 * New `oe_ui_ctx_t::on_value_change` hook, fired for every user-driven `OE_UI_EV_VALUE_CHANGED` before the widget's own `on_event`. Two-way binders use it instead of the widget's event slot.

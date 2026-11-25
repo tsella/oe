@@ -164,19 +164,25 @@ int32_t lv_anim_path_custom_bezier3(const lv_anim_t *a) {
     return lerp_q15(a->start_value, a->end_value, y);
 }
 
-static void path_setup(path_t *p, const lv_anim_t *a) {
+oe_ui_anim_path_cb_t oe_lvgl_anim_path_q15(lv_anim_path_cb_t cb) {
     static const struct { lv_anim_path_cb_t lv; oe_ui_anim_path_cb_t q15; } map[] = {
         { lv_anim_path_linear, oe_ui_anim_path_linear },     { lv_anim_path_ease_in, oe_ui_anim_path_ease_in },
         { lv_anim_path_ease_out, oe_ui_anim_path_ease_out }, { lv_anim_path_ease_in_out, oe_ui_anim_path_ease_in_out },
         { lv_anim_path_overshoot, oe_ui_anim_path_overshoot }, { lv_anim_path_bounce, oe_ui_anim_path_bounce },
         { lv_anim_path_step, oe_ui_anim_path_step },
     };
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (cb == map[i].lv) return map[i].q15;
+    }
+    return NULL;
+}
+
+static void path_setup(path_t *p, const lv_anim_t *a) {
     p->kind = P_Q15;
     p->q15  = oe_ui_anim_path_linear;
     if (!a->path_cb) return;
-    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
-        if (a->path_cb == map[i].lv) { p->q15 = map[i].q15; return; }
-    }
+    oe_ui_anim_path_cb_t q15 = oe_lvgl_anim_path_q15(a->path_cb);
+    if (q15) { p->q15 = q15; return; }
     if (a->path_cb == lv_anim_path_custom_bezier3) {
         float x1, y1, x2, y2;
         bez_params(a, &x1, &y1, &x2, &y2);

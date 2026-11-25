@@ -7,7 +7,7 @@
 // idle and 4x4 Bayer dithering support. Port existing LVGL screens by swapping
 // `#include "lvgl.h"` for `oe_lvgl_compat` with minimal or zero refactoring.
 
-#include "oe_ui_core.h"
+#include "oe_ui.h"
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
 #endif
@@ -213,9 +213,19 @@ static inline void lv_obj_set_pos(lv_obj_t *o, lv_coord_t x, lv_coord_t y) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx && o) oe_ui_set_pos(ctx, o, x, y);
 }
+// LV_PCT(x): x % of the parent's size in lv_obj_set_size/width/height, or of the object's own
+// size in gradient coordinates (LV_GRAD_CENTER etc.). Other setters take plain pixels.
+#define LV_PCT(x) OE_UI_COORD_PCT(x)
+static inline int32_t lv_pct(int32_t x) { return LV_PCT(x); }
+static inline lv_coord_t oe_lvgl_resolve_pct(lv_coord_t v, int16_t ref) {
+    return OE_UI_COORD_IS_PCT(v) ? (lv_coord_t)((ref * (v - OE_UI_COORD_PCT_BASE)) / 100) : v;
+}
 static inline void lv_obj_set_size(lv_obj_t *o, lv_coord_t w, lv_coord_t h) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o) oe_ui_set_size(ctx, o, w, h);
+    if (!ctx || !o) return;
+    int16_t pw = o->parent ? o->parent->w : ctx->dirty.width;
+    int16_t ph = o->parent ? o->parent->h : ctx->dirty.height;
+    oe_ui_set_size(ctx, o, oe_lvgl_resolve_pct(w, pw), oe_lvgl_resolve_pct(h, ph));
 }
 static inline void lv_obj_set_width(lv_obj_t *o, lv_coord_t w) {
     if (o) lv_obj_set_size(o, w, o->h);
@@ -247,6 +257,8 @@ static inline void lv_obj_clear_flag(lv_obj_t *o, uint16_t flag) {
 }
 static inline void lv_obj_remove_flag(lv_obj_t *o, uint16_t flag) { lv_obj_clear_flag(o, flag); }
 
+// Programmatic state changes re-cascade state styles (and start style transitions) like input
+// does; the switch/enable helpers already notify for the bits they own.
 static inline void lv_obj_add_state(lv_obj_t *o, uint16_t state) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !o) return;
@@ -254,7 +266,9 @@ static inline void lv_obj_add_state(lv_obj_t *o, uint16_t state) {
         oe_ui_switch_set_checked(ctx, o, true, false);
     }
     if (state & LV_STATE_DISABLED) oe_ui_set_enabled(ctx, o, false);
+    uint16_t before = o->state;
     o->state |= state;
+    if (o->state != before) oe_ui_notify_state(ctx, o);
     oe_ui_invalidate(ctx, o);
 }
 static inline void lv_obj_clear_state(lv_obj_t *o, uint16_t state) {
@@ -264,7 +278,9 @@ static inline void lv_obj_clear_state(lv_obj_t *o, uint16_t state) {
         oe_ui_switch_set_checked(ctx, o, false, false);
     }
     if (state & LV_STATE_DISABLED) oe_ui_set_enabled(ctx, o, true);
+    uint16_t before = o->state;
     o->state &= (uint16_t)~state;
+    if (o->state != before) oe_ui_notify_state(ctx, o);
     oe_ui_invalidate(ctx, o);
 }
 static inline void lv_obj_remove_state(lv_obj_t *o, uint16_t state) { lv_obj_clear_state(o, state); }
@@ -354,6 +370,96 @@ static inline void lv_obj_set_style_pad_row(lv_obj_t *o, lv_coord_t g, lv_style_
 static inline void lv_obj_set_style_pad_column(lv_obj_t *o, lv_coord_t g, lv_style_selector_t sel) {
     lv_obj_set_style_pad_row(o, g, sel);
 }
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+// ----------------------------------------------------------------------------
+// 5b. Gradients (CONFIG_OE_UI_GRADIENTS; LVGL 9.4 lv_grad_dsc_t API, LVGL Pro parity M5)
+// ----------------------------------------------------------------------------
+// lv_grad_dsc_t is oe_ui_grad_t: fill it with the lv_grad_* init functions (its geometry lives
+// in flat fields, not LVGL's `params` union). Stop opacity is accepted and ignored (gradients
+// render opaque); radial focal circles are accepted and ignored (concentric only). The oe
+// extension is the 4x4 Bayer dither, on by default (oe_lvgl_grad_set_dither to turn it off).
+typedef oe_ui_grad_t      lv_grad_dsc_t;
+typedef oe_ui_grad_stop_t lv_grad_stop_t;
+typedef enum {
+    LV_GRAD_DIR_NONE    = OE_UI_GRAD_DIR_NONE,
+    LV_GRAD_DIR_VER     = OE_UI_GRAD_DIR_VER,
+    LV_GRAD_DIR_HOR     = OE_UI_GRAD_DIR_HOR,
+    LV_GRAD_DIR_LINEAR  = OE_UI_GRAD_DIR_LINEAR,
+    LV_GRAD_DIR_RADIAL  = OE_UI_GRAD_DIR_RADIAL,
+    LV_GRAD_DIR_CONICAL = OE_UI_GRAD_DIR_CONICAL,
+} lv_grad_dir_t;
+typedef enum {
+    LV_GRAD_EXTEND_PAD     = OE_UI_GRAD_EXTEND_PAD,
+    LV_GRAD_EXTEND_REPEAT  = OE_UI_GRAD_EXTEND_REPEAT,
+    LV_GRAD_EXTEND_REFLECT = OE_UI_GRAD_EXTEND_REFLECT,
+} lv_grad_extend_t;
+#define LV_GRADIENT_MAX_STOPS OE_UI_GRAD_MAX_STOPS
+#define LV_GRAD_LEFT   LV_PCT(0)
+#define LV_GRAD_RIGHT  LV_PCT(100)
+#define LV_GRAD_TOP    LV_PCT(0)
+#define LV_GRAD_BOTTOM LV_PCT(100)
+#define LV_GRAD_CENTER LV_PCT(50)
+
+static inline void lv_grad_init_stops(lv_grad_dsc_t *g, const lv_color_t colors[], const lv_opa_t opa[],
+                                      const uint8_t fracs[], int num_stops) {
+    if (!g || !colors || num_stops < 1) return;
+    if (num_stops > LV_GRADIENT_MAX_STOPS) num_stops = LV_GRADIENT_MAX_STOPS;
+    g->stops_count = (uint8_t)num_stops;
+    for (int i = 0; i < num_stops; i++) {
+        g->stops[i].color = colors[i];
+        g->stops[i].opa   = opa ? opa[i] : LV_OPA_COVER;
+        g->stops[i].frac  = fracs ? fracs[i] : (uint8_t)(num_stops > 1 ? (255 * i) / (num_stops - 1) : 0);
+    }
+    g->dither = 1;
+}
+static inline void oe_lvgl_grad_geom(lv_grad_dsc_t *g, lv_grad_dir_t dir, int32_t x0, int32_t y0,
+                                     int32_t x1, int32_t y1, lv_grad_extend_t ext) {
+    g->dir = (uint8_t)dir;
+    g->extend = (uint8_t)ext;
+    g->x0 = (int16_t)x0; g->y0 = (int16_t)y0;
+    g->x1 = (int16_t)x1; g->y1 = (int16_t)y1;
+    g->dither = 1;
+}
+static inline void lv_grad_horizontal_init(lv_grad_dsc_t *g) {
+    if (g) oe_lvgl_grad_geom(g, LV_GRAD_DIR_HOR, 0, 0, 0, 0, LV_GRAD_EXTEND_PAD);
+}
+static inline void lv_grad_vertical_init(lv_grad_dsc_t *g) {
+    if (g) oe_lvgl_grad_geom(g, LV_GRAD_DIR_VER, 0, 0, 0, 0, LV_GRAD_EXTEND_PAD);
+}
+static inline void lv_grad_linear_init(lv_grad_dsc_t *g, int32_t from_x, int32_t from_y, int32_t to_x,
+                                       int32_t to_y, lv_grad_extend_t extend) {
+    if (g) oe_lvgl_grad_geom(g, LV_GRAD_DIR_LINEAR, from_x, from_y, to_x, to_y, extend);
+}
+static inline void lv_grad_radial_init(lv_grad_dsc_t *g, int32_t center_x, int32_t center_y, int32_t to_x,
+                                       int32_t to_y, lv_grad_extend_t extend) {
+    if (g) oe_lvgl_grad_geom(g, LV_GRAD_DIR_RADIAL, center_x, center_y, to_x, to_y, extend);
+}
+static inline void lv_grad_radial_set_focal(lv_grad_dsc_t *g, int32_t center_x, int32_t center_y, int32_t radius) {
+    (void)g; (void)center_x; (void)center_y; (void)radius; // Concentric gradients only
+}
+static inline void lv_grad_conical_init(lv_grad_dsc_t *g, int32_t center_x, int32_t center_y,
+                                        int32_t start_angle, int32_t end_angle, lv_grad_extend_t extend) {
+    if (!g) return;
+    oe_lvgl_grad_geom(g, LV_GRAD_DIR_CONICAL, center_x, center_y, 0, 0, extend);
+    g->start_angle = (int16_t)start_angle;
+    g->end_angle   = (int16_t)end_angle;
+}
+static inline void oe_lvgl_grad_set_dither(lv_grad_dsc_t *g, bool on) { if (g) g->dither = on ? 1 : 0; }
+
+// The descriptor is not copied: keep it static, as LVGL requires too.
+static inline void lv_obj_set_style_bg_grad(lv_obj_t *o, const lv_grad_dsc_t *g, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_set_bg_grad(ctx, o, g);
+}
+// Two-stop gradient from bg_color to bg_grad_color (per-object descriptor in a PSRAM side table;
+// replaces a descriptor set with lv_obj_set_style_bg_grad)
+void lv_obj_set_style_bg_grad_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel);
+void lv_obj_set_style_bg_grad_dir(lv_obj_t *o, lv_grad_dir_t dir, lv_style_selector_t sel);
+void lv_obj_set_style_bg_main_stop(lv_obj_t *o, int32_t frac, lv_style_selector_t sel);
+void lv_obj_set_style_bg_grad_stop(lv_obj_t *o, int32_t frac, lv_style_selector_t sel);
+#endif // OE_UI_GRADIENTS
+
 static inline void lv_obj_set_flex_flow(lv_obj_t *o, lv_flex_flow_t flow) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx && o) oe_ui_set_layout(ctx, o, (oe_ui_layout_t)flow, o->align_main, o->align_cross, o->style.gap);

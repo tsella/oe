@@ -1129,6 +1129,329 @@ static bool test_T68_delete_tagged_label_clears_bit() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// LVGL Pro parity M5: style transitions & gradients
+// ---------------------------------------------------------------------------
+static inline uint32_t rgb_of(oe_ui_color_t c) { return ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b; }
+
+// T63: a pressed-state transition animates from the rendered value, a release mid-flight
+// retargets from there with no jump, unlisted props snap, and everything settles to 0 frames.
+static bool test_T63_style_transition_retarget_and_settle() {
+    oe_ui_obj_t *scr = NULL;
+    oe_ui_ctx_t *ui = tr_ctx(&scr);
+    HostSurface hs;
+    int64_t t = 0;
+    lv_obj_t *btn = lv_button_create(scr);
+    lv_obj_set_pos(btn, 40, 40);
+    lv_obj_set_size(btn, 160, 60);
+
+    static const lv_style_prop_t props[] = { LV_STYLE_BG_COLOR, LV_STYLE_RADIUS, LV_STYLE_PROP_INV };
+    static lv_style_transition_dsc_t trd;
+    lv_style_transition_dsc_init(&trd, props, lv_anim_path_linear, 200, 0, NULL);
+    static lv_style_t st_def, st_pr;
+    lv_style_init(&st_def);
+    lv_style_set_bg_color(&st_def, lv_color_hex(0xFF0000));
+    lv_style_set_radius(&st_def, 4);
+    lv_style_set_text_color(&st_def, lv_color_hex(0xFFFFFF));
+    lv_style_set_transition(&st_def, &trd);
+    lv_style_init(&st_pr);
+    lv_style_set_bg_color(&st_pr, lv_color_hex(0x0000FF));
+    lv_style_set_radius(&st_pr, 20);
+    lv_style_set_text_color(&st_pr, lv_color_hex(0x00FF00)); // Not listed: snaps
+    lv_style_set_transition(&st_pr, &trd);
+    lv_obj_add_style(btn, &st_def, LV_STATE_DEFAULT);
+    lv_obj_add_style(btn, &st_pr, LV_STATE_PRESSED);
+    settle(ui, &hs.s, &t);
+    ASSERT_TRUE(rgb_of(btn->style.bg_color) == 0xFF0000 && btn->style.radius == 4, "default style applied");
+    ASSERT_TRUE(oe_lvgl_transition_count() == 0, "no transition before a state change");
+
+    lv_obj_add_state(btn, LV_STATE_PRESSED);
+    ASSERT_TRUE(rgb_of(btn->style.bg_color) == 0xFF0000 && btn->style.radius == 4, "starts from the rendered value");
+    ASSERT_TRUE(rgb_of(btn->style.text_color) == 0x00FF00, "unlisted prop snaps");
+    ASSERT_TRUE(oe_lvgl_transition_count() == 2, "bg_color + radius animate");
+    for (int i = 0; i < 6; i++) frame(ui, &hs.s, &t); // ~96 ms of 200 ms
+    oe_ui_color_t mid = btn->style.bg_color;
+    int mid_r = btn->style.radius;
+    ASSERT_TRUE(mid.r > 40 && mid.r < 215 && mid.b > 40 && mid.b < 215 && mid.g == 0, "colour mid-flight in RGB888");
+    ASSERT_TRUE(mid_r > 4 && mid_r < 20, "radius mid-flight");
+
+    lv_obj_clear_state(btn, LV_STATE_PRESSED); // Retarget back to red from the current value
+    ASSERT_TRUE(rgb_of(btn->style.bg_color) == rgb_of(mid) && btn->style.radius == mid_r, "retarget: no jump");
+    ASSERT_TRUE(oe_lvgl_transition_count() == 2, "retarget reuses the two slots");
+    frame(ui, &hs.s, &t);
+    frame(ui, &hs.s, &t);
+    ASSERT_TRUE(btn->style.bg_color.r > mid.r && btn->style.bg_color.b < mid.b, "heads back to red");
+    ASSERT_TRUE(btn->style.radius <= mid_r, "radius heads back to 4");
+
+    settle(ui, &hs.s, &t);
+    ASSERT_TRUE(rgb_of(btn->style.bg_color) == 0xFF0000 && btn->style.radius == 4, "settles on the default style");
+    ASSERT_TRUE(oe_lvgl_transition_count() == 0 && oe_ui_anim_active_count(ui) == 0, "slots freed");
+    ASSERT_TRUE(!frame(ui, &hs.s, &t), "0-frame idle after the transition");
+
+    // A transition that finishes is exact; deleting the target mid-flight frees its slots
+    lv_obj_add_state(btn, LV_STATE_PRESSED);
+    frame(ui, &hs.s, &t);
+    ASSERT_TRUE(oe_lvgl_transition_count() == 2, "running again");
+    lv_obj_delete(btn);
+    ASSERT_TRUE(oe_lvgl_transition_count() == 0, "delete frees transition slots");
+    settle(ui, &hs.s, &t);
+    ASSERT_TRUE(oe_ui_anim_active_count(ui) == 0, "no orphan anims");
+    return true;
+}
+
+static inline int px_luma(uint16_t be) {
+    uint16_t v = (uint16_t)((be >> 8) | (be << 8));
+    return ((v >> 11) & 0x1F) * 2 + ((v >> 5) & 0x3F) + (v & 0x1F) * 2;
+}
+static inline uint16_t px_at(const oe_gfx_surface_t *s, int x, int y) { return s->px[y * OE_DISP_W + x]; }
+
+static oe_ui_grad_t grad2(uint32_t c0, uint32_t c1, bool dither) {
+    oe_ui_grad_t g = {};
+    lv_color_t cols[2] = { lv_color_hex(c0), lv_color_hex(c1) };
+    lv_grad_init_stops(&g, cols, NULL, NULL, 2);
+    oe_lvgl_grad_set_dither(&g, dither);
+    return g;
+}
+
+static void clear_to(oe_gfx_surface_t *s, uint16_t v) {
+    for (int i = 0; i < OE_DISP_W * OE_DISP_H; i++) s->px[i] = v;
+}
+
+// T64: endpoints, monotonicity and extend modes per direction (dither off), rounded clip and
+// border, the clip rect, and the oe_ui / lv_obj paths that paint through the same engine.
+static bool test_T64_gradient_endpoints_and_monotonicity() {
+    HostSurface hs;
+    oe_gfx_surface_t *s = &hs.s;
+    const uint16_t K = oe_rgb565_be(0, 0, 0), W = oe_rgb565_be(255, 255, 255), SENT = 0x3412;
+    oe_ui_color_t none = oe_ui_rgb(0, 0, 0);
+
+    // Vertical: top row stop 0, bottom row stop 1, non-decreasing down a column
+    oe_ui_grad_t g = grad2(0x000000, 0xFFFFFF, false);
+    lv_grad_vertical_init(&g);
+    oe_lvgl_grad_set_dither(&g, false);
+    clear_to(s, SENT);
+    oe_ui_grad_fill_rrect(s, &g, 20, 20, 400, 400, 0, none, false, NULL);
+    ASSERT_TRUE(px_at(s, 200, 20) == K && px_at(s, 200, 419) == W, "VER endpoints");
+    for (int y = 21; y < 420; y++) ASSERT_TRUE(px_luma(px_at(s, 200, y)) >= px_luma(px_at(s, 200, y - 1)), "VER monotonic");
+    ASSERT_TRUE(px_at(s, 19, 200) == SENT && px_at(s, 420, 200) == SENT, "VER stays inside the rect");
+
+    // Horizontal
+    lv_grad_horizontal_init(&g);
+    oe_lvgl_grad_set_dither(&g, false);
+    clear_to(s, SENT);
+    oe_ui_grad_fill_rrect(s, &g, 20, 20, 400, 400, 0, none, false, NULL);
+    ASSERT_TRUE(px_at(s, 20, 200) == K && px_at(s, 419, 200) == W, "HOR endpoints");
+    for (int x = 21; x < 420; x++) ASSERT_TRUE(px_luma(px_at(s, x, 200)) >= px_luma(px_at(s, x - 1, 200)), "HOR monotonic");
+
+    // Linear diagonal with PAD outside the vector
+    lv_grad_linear_init(&g, 100, 100, 300, 300, LV_GRAD_EXTEND_PAD);
+    oe_lvgl_grad_set_dither(&g, false);
+    oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+    ASSERT_TRUE(px_at(s, 50, 50) == K && px_at(s, 100, 100) == K, "LINEAR pads with stop 0 before the start");
+    ASSERT_TRUE(px_at(s, 300, 300) == W && px_at(s, 380, 390) == W, "LINEAR pads with stop 1 after the end");
+    for (int d = 101; d < 300; d++) ASSERT_TRUE(px_luma(px_at(s, d, d)) >= px_luma(px_at(s, d - 1, d - 1)), "LINEAR monotonic");
+    ASSERT_TRUE(px_at(s, 150, 250) == px_at(s, 250, 150), "LINEAR constant along perpendiculars");
+
+    // Repeat / reflect along a 100 px horizontal vector
+    lv_grad_linear_init(&g, 0, 0, 100, 0, LV_GRAD_EXTEND_REPEAT);
+    oe_lvgl_grad_set_dither(&g, false);
+    oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 50, 0, none, false, NULL);
+    ASSERT_TRUE(abs(px_luma(px_at(s, 10, 5)) - px_luma(px_at(s, 110, 5))) <= 2 &&
+                abs(px_luma(px_at(s, 60, 5)) - px_luma(px_at(s, 260, 5))) <= 2, "REPEAT period");
+    ASSERT_TRUE(px_luma(px_at(s, 99, 5)) > px_luma(px_at(s, 101, 5)), "REPEAT wraps to stop 0");
+    lv_grad_linear_init(&g, 0, 0, 100, 0, LV_GRAD_EXTEND_REFLECT);
+    oe_lvgl_grad_set_dither(&g, false);
+    oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 50, 0, none, false, NULL);
+    ASSERT_TRUE(abs(px_luma(px_at(s, 90, 5)) - px_luma(px_at(s, 110, 5))) <= 2, "REFLECT mirrors at the end");
+    ASSERT_TRUE(px_luma(px_at(s, 150, 5)) < px_luma(px_at(s, 110, 5)), "REFLECT runs back down");
+
+    // Radial: black centre, white beyond the radius, symmetric, monotonic along a ray
+    lv_grad_radial_init(&g, LV_GRAD_CENTER, LV_GRAD_CENTER, 350, 200, LV_GRAD_EXTEND_PAD); // r = 150
+    oe_lvgl_grad_set_dither(&g, false);
+    clear_to(s, SENT);
+    oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+    ASSERT_TRUE(px_at(s, 200, 200) == K, "RADIAL centre is stop 0");
+    ASSERT_TRUE(px_at(s, 380, 200) == W && px_at(s, 5, 5) == W, "RADIAL pads with stop 1");
+    for (int x = 201; x < 360; x++) ASSERT_TRUE(px_luma(px_at(s, x, 200)) >= px_luma(px_at(s, x - 1, 200)), "RADIAL monotonic");
+    for (int d = 1; d < 190; d += 7) {
+        ASSERT_TRUE(px_at(s, 200 - d, 200) == px_at(s, 200 + d, 200) &&
+                    px_at(s, 200, 200 - d) == px_at(s, 200 + d, 200), "RADIAL symmetric");
+    }
+    ASSERT_TRUE(abs(px_luma(px_at(s, 200 + 71, 200 + 71)) - px_luma(px_at(s, 300, 200))) <= 2, "RADIAL distance is Euclidean");
+
+    // Conical: full turn clockwise from +x
+    lv_grad_conical_init(&g, LV_GRAD_CENTER, LV_GRAD_CENTER, 0, 360, LV_GRAD_EXTEND_PAD);
+    oe_lvgl_grad_set_dither(&g, false);
+    oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+    int prev = -1;
+    for (int deg = 3; deg < 358; deg += 3) {
+        double a = deg * 3.14159265358979 / 180.0;
+        int px = 200 + (int)lround(120 * cos(a)), py = 200 + (int)lround(120 * sin(a));
+        int l = px_luma(px_at(s, px, py));
+        ASSERT_TRUE(l >= prev - 1, "CONICAL monotonic clockwise");
+        prev = std::max(prev, l);
+    }
+    ASSERT_TRUE(px_luma(px_at(s, 320, 202)) < 12 && px_luma(px_at(s, 320, 198)) > 115, "CONICAL seam at 0 degrees");
+    // Half turn with PAD: the gap takes the nearer end
+    lv_grad_conical_init(&g, LV_GRAD_CENTER, LV_GRAD_CENTER, 0, 180, LV_GRAD_EXTEND_PAD);
+    oe_lvgl_grad_set_dither(&g, false);
+    oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+    ASSERT_TRUE(px_at(s, 200 - 100, 200 - 30) == W, "CONICAL gap near the end -> stop 1"); // ~197 deg
+    ASSERT_TRUE(px_at(s, 200 + 100, 200 - 30) == K, "CONICAL gap near the start -> stop 0"); // ~343 deg
+
+    // Rounded corners + border + clip
+    g = grad2(0x000000, 0xFFFFFF, false);
+    lv_grad_vertical_init(&g);
+    oe_lvgl_grad_set_dither(&g, false);
+    clear_to(s, SENT);
+    const uint16_t R = oe_rgb565_be(255, 0, 0);
+    oe_gfx_rect_t clip = { 0, 0, 465, 240 };
+    oe_ui_grad_fill_rrect(s, &g, 40, 40, 300, 300, 40, oe_ui_rgb(255, 0, 0), true, &clip);
+    ASSERT_TRUE(px_at(s, 40, 40) == SENT && px_at(s, 339, 40) == SENT, "corners stay outside the radius");
+    ASSERT_TRUE(px_at(s, 40, 200) == R && px_at(s, 339, 200) == R && px_at(s, 190, 40) == R, "1 px border");
+    ASSERT_TRUE(px_at(s, 190, 41) != R && px_at(s, 190, 41) != SENT, "gradient inside the border");
+    ASSERT_TRUE(px_at(s, 190, 241) == SENT && px_at(s, 40, 300) == SENT, "clip rect respected");
+
+    // Through oe_ui: a card with a descriptor paints exactly what the engine paints
+    oe_ui_obj_t *scr = NULL;
+    oe_ui_ctx_t *ui = tr_ctx(&scr);
+    static oe_ui_grad_t cg;
+    cg = grad2(0x102030, 0xF0E0D0, true);
+    lv_grad_radial_init(&cg, LV_GRAD_CENTER, LV_GRAD_CENTER, LV_GRAD_RIGHT, LV_GRAD_CENTER, LV_GRAD_EXTEND_REFLECT);
+    lv_obj_t *card = lv_obj_create(scr);
+    lv_obj_set_pos(card, 60, 80);
+    lv_obj_set_size(card, 200, 120);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x102030), 0);
+    lv_obj_set_style_radius(card, 0, 0);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_set_style_bg_grad(card, &cg, 0);
+    render_full(ui, scr, s);
+    HostSurface ref;
+    clear_to(&ref.s, 0);
+    oe_ui_grad_fill_rrect(&ref.s, &cg, 60, 80, 200, 120, 0, none, false, NULL);
+    for (int y = 80; y < 200; y += 3) {
+        for (int x = 60; x < 260; x += 3) ASSERT_TRUE(px_at(s, x, y) == px_at(&ref.s, x, y), "card == engine");
+    }
+
+    // bg_grad_color props: stop 0 follows bg_color, LV_PCT sizes resolve against the parent
+    lv_obj_t *c2 = lv_obj_create(scr);
+    lv_obj_set_pos(c2, 0, 300);
+    lv_obj_set_size(c2, LV_PCT(50), 100);
+    ASSERT_TRUE(c2->w == OE_DISP_W / 2, "LV_PCT width");
+    lv_obj_set_style_radius(c2, 0, 0);
+    lv_obj_set_style_border_width(c2, 0, 0);
+    lv_obj_set_style_bg_color(c2, lv_color_hex(0xFF0000), 0);
+    lv_obj_set_style_bg_grad_color(c2, lv_color_hex(0x0000FF), 0);
+    lv_obj_set_style_bg_grad_dir(c2, LV_GRAD_DIR_HOR, 0);
+    render_full(ui, scr, s);
+    ASSERT_TRUE(px_at(s, 0, 350) == R && px_at(s, c2->w - 1, 350) == oe_rgb565_be(0, 0, 255), "simple props: bg -> grad colour");
+    lv_obj_set_style_bg_color(c2, lv_color_hex(0x00FF00), 0);
+    render_full(ui, scr, s);
+    ASSERT_TRUE(px_at(s, 0, 350) == oe_rgb565_be(0, 255, 0), "stop 0 tracks bg_color");
+
+    // Screen backdrop gradient, painted through the banded renderer
+    static oe_ui_grad_t sg;
+    sg = grad2(0x000000, 0x00FF00, false);
+    lv_grad_vertical_init(&sg);
+    oe_lvgl_grad_set_dither(&sg, false);
+    lv_obj_delete(card);
+    lv_obj_delete(c2);
+    lv_obj_set_style_bg_grad(scr, &sg, 0);
+    int64_t t = 0;
+    settle(ui, s, &t);
+    ASSERT_TRUE(px_at(s, 233, 0) == K && px_at(s, 233, OE_DISP_H - 1) == oe_rgb565_be(0, 255, 0), "screen gradient");
+
+    // Expensive backdrops repaint in more bands (radial +1, conical +2), pixel-identical to a
+    // one-shot render
+    static oe_ui_grad_t rgs[2];
+    for (int kind = 0; kind < 2; kind++) {
+        oe_ui_grad_t &rg = rgs[kind]; // Distinct descriptors: set_bg_grad ignores the same pointer
+        rg = grad2(0x1E293B, 0x000000, true);
+        if (kind == 0) lv_grad_radial_init(&rg, LV_GRAD_CENTER, LV_GRAD_CENTER, LV_GRAD_RIGHT, LV_GRAD_CENTER, LV_GRAD_EXTEND_PAD);
+        else           lv_grad_conical_init(&rg, LV_GRAD_CENTER, LV_GRAD_CENTER, 270, 630, LV_GRAD_EXTEND_PAD);
+        lv_obj_set_style_bg_grad(scr, &rg, 0);
+        int frames = 0;
+        while (frame(ui, s, &t) && frames < 20) frames++;
+        ASSERT_TRUE(frames == OE_UI_FULL_REPAINT_BANDS + 1 + kind, "extra repaint bands for radial/conical");
+        HostSurface one;
+        clear_to(&one.s, 0);
+        oe_ui_grad_fill_rrect(&one.s, &rg, 0, 0, OE_DISP_W, OE_DISP_H, 0, none, false, NULL);
+        ASSERT_TRUE(memcmp(s->px, one.s.px, sizeof(uint16_t) * OE_DISP_W * OE_DISP_H) == 0, "banded == one-shot");
+    }
+    lv_obj_set_style_bg_grad(scr, NULL, 0);
+    return true;
+}
+
+// T65: a 4x4 Bayer-dithered shallow gradient (one RGB565 G step per ~33 rows) never stays flat
+// for more than 6 px (the 4-row Bayer cell plus alignment; 32 px undithered) and its 4-row cell
+// averages never step backwards; same for horizontal and along a radial ray.
+static int max_window_run(const std::vector<long> &v) { // Longest run of equal 4-line sums
+    int best = 1, run = 1;
+    long prev = -1;
+    for (size_t i = 0; i + 3 < v.size(); i++) {
+        long w = v[i] + v[i + 1] + v[i + 2] + v[i + 3];
+        run  = (w == prev) ? run + 1 : 1;
+        best = std::max(best, run);
+        prev = w;
+    }
+    return best;
+}
+
+static bool cells_monotonic(const std::vector<long> &v) {
+    for (size_t b = 4; b + 3 < v.size(); b += 4) {
+        if (v[b] + v[b + 1] + v[b + 2] + v[b + 3] < v[b - 4] + v[b - 3] + v[b - 2] + v[b - 1]) return false;
+    }
+    return true;
+}
+
+static bool test_T65_dithered_gradient_has_no_wide_bands() {
+    HostSurface hs;
+    oe_gfx_surface_t *s = &hs.s;
+    oe_ui_color_t none = oe_ui_rgb(0, 0, 0);
+    for (int dither = 0; dither <= 1; dither++) {
+        oe_ui_grad_t g = grad2(0x000000, 0x303030, dither != 0);
+        lv_grad_vertical_init(&g);
+        oe_lvgl_grad_set_dither(&g, dither != 0);
+        oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+        std::vector<long> rows(400, 0), cols(400, 0);
+        for (int y = 0; y < 400; y++)
+            for (int x = 0; x < 400; x++) rows[y] += px_luma(px_at(s, x, y));
+        if (dither) {
+            ASSERT_TRUE(max_window_run(rows) <= 6, "VER dithered: flat for at most 6 px");
+            ASSERT_TRUE(cells_monotonic(rows), "VER dithered: 4-row cells never step back");
+            ASSERT_TRUE(rows[0] == 0 && rows[399] == 400L * px_luma(oe_rgb565_be(0x30, 0x30, 0x30)), "endpoints exact");
+        } else {
+            ASSERT_TRUE(max_window_run(rows) > 20, "undithered reference bands (sanity)");
+        }
+
+        lv_grad_horizontal_init(&g);
+        oe_lvgl_grad_set_dither(&g, dither != 0);
+        oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+        for (int y = 0; y < 400; y++)
+            for (int x = 0; x < 400; x++) cols[x] += px_luma(px_at(s, x, y));
+        if (dither) ASSERT_TRUE(max_window_run(cols) <= 6 && cells_monotonic(cols), "HOR dithered: no wide bands");
+        else        ASSERT_TRUE(max_window_run(cols) > 20, "undithered HOR reference bands");
+    }
+
+    // Radial: a 4-px-wide strip along +x, +y, -x and -y
+    for (int dither = 0; dither <= 1; dither++) {
+        oe_ui_grad_t g = grad2(0x000000, 0x303030, dither != 0);
+        lv_grad_radial_init(&g, 200, 200, 400, 200, LV_GRAD_EXTEND_PAD);
+        oe_lvgl_grad_set_dither(&g, dither != 0);
+        oe_ui_grad_fill_rrect(s, &g, 0, 0, 400, 400, 0, none, false, NULL);
+        std::vector<long> ring(196, 0);
+        for (int d = 0; d < 196; d++) {
+            for (int k = 0; k < 4; k++) {
+                ring[d] += px_luma(px_at(s, 200 + d, 198 + k)) + px_luma(px_at(s, 200 - d, 198 + k));
+                ring[d] += px_luma(px_at(s, 198 + k, 200 + d)) + px_luma(px_at(s, 198 + k, 200 - d));
+            }
+        }
+        if (dither) ASSERT_TRUE(max_window_run(ring) <= 6, "RADIAL dithered: no wide rings");
+        else        ASSERT_TRUE(max_window_run(ring) > 10, "undithered radial reference bands (~16 px steps)");
+    }
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T68) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -1146,6 +1469,9 @@ int main() {
     RUN_TEST("T60 lvgl      bezier LUT within 1/512 of the analytic curve", test_T60_bezier_lut_accuracy);
     RUN_TEST("T61 lvgl      timeline offsets, scrub, reverse, pause, settle", test_T61_timeline_offsets_scrub_reverse);
     RUN_TEST("T62 lvgl      deleting an animated target mid-flight is safe", test_T62_delete_target_mid_animation);
+    RUN_TEST("T63 lvgl      style transition: rendered start, retarget mid-flight, settle", test_T63_style_transition_retarget_and_settle);
+    RUN_TEST("T64 oe_ui     gradients: endpoints, monotonic, extend, clip, card/screen paths", test_T64_gradient_endpoints_and_monotonicity);
+    RUN_TEST("T65 oe_ui     Bayer-dithered gradients: flat <= 6 px (32 px undithered), monotonic cells", test_T65_dithered_gradient_has_no_wide_bands);
     RUN_TEST("T66 lvgl      translation lookup, first pack wins, tag fallback", test_T66_translation_lookup_and_fallback);
     RUN_TEST("T67 lvgl      EN->HE->AR->RU redraws only tagged labels, RTL right-aligns", test_T67_language_switch_redraws_only_tagged_labels);
     RUN_TEST("T68 lvgl      deleting a tagged label clears its bit", test_T68_delete_tagged_label_clears_bit);

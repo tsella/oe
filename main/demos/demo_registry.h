@@ -31,6 +31,7 @@ extern const oe_demo_t g_demo_rgb_cube;
 void demo_ui_kit_play_easing_lab(void);
 void demo_ui_kit_play_timeline(void);  // Phase 1 M3 timeline card (serial 't')
 void demo_ui_kit_next_language(void);  // Phase 1 M4 language card (serial 'r')
+void demo_ui_kit_cycle_backdrop(void); // Phase 1 M5 gradient bench + screen backdrop (serial 'k')
 // Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
 void demo_ui_kit_set_battery_async(int percent);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];

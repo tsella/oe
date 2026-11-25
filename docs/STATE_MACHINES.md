@@ -222,6 +222,15 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-L2`: A language switch writes only tagged labels. Untagged widgets are untouched, and switching to the active language dirties nothing.
   * `INV-L3`: Deleting a tagged label clears its bit (the `on_delete` fan-out), so a recycled pool slot is never re-translated. Rebinding the context clears all tags but keeps packs and the language.
 
+## SM-13: `oe_lvgl_compat` — Style Transitions (`CONFIG_OE_LVGL_EXT_STYLES` + `CONFIG_OE_LVGL_EXT_ANIM`)
+* **Trigger**: the `on_state_change` hook (input, `oe_ui_set_enabled`, switch toggles, and since M5 `lv_obj_add_state` / `lv_obj_clear_state`) re-cascades the object's styles *with* transitions; `lv_obj_add_style` / `remove_style` / `refresh_style` re-cascade *without* them (running transitions stop at the new targets).
+* **Slot states** (one per animating object + prop, `CONFIG_OE_LVGL_TRANSITION_MAX` slots, PSRAM): `FREE` → (state change moves a prop listed in the new state's transition: `from` = the value rendered right now, `to` = the cascaded target; the prop is written back to `from` and one `oe_ui` exec anim starts, Q8 progress, path from the transition) → `RUNNING` → (anim done | a later state change leaves the prop unlisted or already at its target | non-animated re-cascade | the object is deleted | context rebind) → `FREE`. A state change while `RUNNING` **retargets**: same slot and anim (oe_ui replace semantics on target + per-prop exec + slot), `from` = the current rendered value.
+* **Props**: radius, bg colour (track colour on slider/bar/arc/switch, as `lv_obj_set_style_bg_color` routes it), bg opa, border width, border colour, text colour. Colours mix per channel in RGB888 and are quantised to RGB565 only when drawn.
+* **Invariants**:
+  * `INV-X1`: A state change never makes a listed prop jump: the first value written is the one that was rendered, both for a fresh start and for a retarget.
+  * `INV-X2`: At most one running anim per (object, prop); every slot is released by completion, stop, delete or rebind, so no orphan `oe_ui` anim is left and the context settles to `OE_DIRTY_CLEAN` (extends `INV-U4`).
+  * `INV-X3`: An unlisted prop, a transition with `time == 0`, or a full slot pool snaps to the cascaded value, exactly as without transitions.
+
 ---
 
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
@@ -292,6 +301,9 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T60` | `lvgl` anim | Bezier LUT within 1/512 of the analytic curve for 6 curves incl. near-vertical and back/overshoot easings; lands exactly on the end value; plain (non-object) var (`INV-N3`) |
 | `T61` | `lvgl` anim | Timeline offsets and playtime, `set_progress` scrubbing, forward play, reverse from the end, pause freezes progress, settles to 0-frame idle (`INV-N1`) |
 | `T62` | `lvgl` anim | Deleting an object mid-animation cancels its anim without `completed_cb` and drops it from the timeline; recycled slots are never animated (`INV-N2`) |
+| `T63` | `lvgl` transition | Pressed-state transition starts from the rendered value, unlisted prop snaps, colour mid-flight in RGB888, release mid-flight retargets with no jump and reuses the slots, settles on the default style with 0 slots and 0-frame idle, deleting the target mid-flight frees its slots (`INV-X1`..`INV-X3`) |
+| `T64` | `oe_ui` gradient | Endpoints and monotonicity for vertical, horizontal, linear (incl. PAD outside the vector and constant perpendiculars), radial (symmetric, Euclidean) and conical (clockwise, seam, PAD gap → nearer end); `REPEAT` period and `REFLECT` mirror; rounded corners, 1 px border and clip rect; card and screen paint through the same engine; `bg_grad_color` props follow `bg_color`; `LV_PCT` sizes; radial / conical screen backdrops repaint in 4 / 5 bands, identical to a one-shot render |
+| `T65` | `oe_ui` gradient | Bayer-dithered shallow ramps (vertical, horizontal, radial) never stay flat for more than 6 px (vs > 20 / > 10 px undithered) and 4-row cells never step back; endpoints exact |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -319,8 +331,9 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T54 (frame-budgeted banded full repaint)
 [PASS] T55..T58 (Phase 1 M2 subjects, coalescing, two-way binding, async sets, binders)
 [PASS] T59..T62 (Phase 1 M3 lv_anim paths, bezier LUT, timelines, delete safety)
+[PASS] T63..T65 (Phase 1 M5 style transitions, gradient geometry + extend + banding, Bayer dither)
 [PASS] T66..T68 (Phase 1 M4 translation lookup, language switch + RTL, tagged-label delete)
-=== Summary: 18 PASSED, 0 FAILED ===
+=== Summary: 21 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

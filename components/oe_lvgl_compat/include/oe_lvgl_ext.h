@@ -9,6 +9,7 @@
 //   5. OE_LVGL_EXT_SUBJECTS : lv_subject_t observers & widget data binding (LVGL 9 API)
 //   6. OE_LVGL_EXT_ANIM     : lv_anim_t animations, bezier paths & lv_anim_timeline_t
 //   7. OE_LVGL_EXT_TRANSLATION : lv_translation_* static packs, lv_tr() & tagged labels
+//   (STYLES + ANIM: style transitions; STYLES + CONFIG_OE_UI_GRADIENTS: gradient style props)
 // ============================================================================
 
 #include <stdint.h>
@@ -66,10 +67,40 @@ enum {
     OE_STY_TEXT_ALIGN   = (1u << 7),
     OE_STY_PAD_ALL      = (1u << 8),
     OE_STY_PAD_GAP      = (1u << 9),
+    OE_STY_BG_GRAD_COLOR = (1u << 10), // Gradient props need CONFIG_OE_UI_GRADIENTS
+    OE_STY_BG_GRAD_DIR  = (1u << 11),
+    OE_STY_BG_MAIN_STOP = (1u << 12),
+    OE_STY_BG_GRAD_STOP = (1u << 13),
+    OE_STY_BG_GRAD      = (1u << 14),
+    OE_STY_TRANSITION   = (1u << 15), // Needs OE_LVGL_EXT_ANIM
 };
 
+// LVGL 9.4 style property ids (lv_style_prop_t values) that oe_lvgl_compat understands. Style
+// transitions animate RADIUS, BG_COLOR, BG_OPA, BORDER_WIDTH, BORDER_COLOR and TEXT_COLOR of
+// LV_PART_MAIN; other ids in a transition's props[] are ignored.
+typedef uint8_t lv_style_prop_t;
+enum {
+    LV_STYLE_PROP_INV      = 0,
+    LV_STYLE_RADIUS        = 12,
+    LV_STYLE_PAD_ROW       = 20,
+    LV_STYLE_PAD_COLUMN    = 21,
+    LV_STYLE_BG_COLOR      = 28,
+    LV_STYLE_BG_OPA        = 29,
+    LV_STYLE_BG_GRAD_DIR   = 32,
+    LV_STYLE_BG_MAIN_STOP  = 33,
+    LV_STYLE_BG_GRAD_STOP  = 34,
+    LV_STYLE_BG_GRAD_COLOR = 35,
+    LV_STYLE_BG_GRAD       = 38,
+    LV_STYLE_BORDER_WIDTH  = 48,
+    LV_STYLE_BORDER_COLOR  = 49,
+    LV_STYLE_TEXT_COLOR    = 88,
+    LV_STYLE_TRANSITION    = 104,
+};
+
+typedef struct lv_style_transition_dsc_t lv_style_transition_dsc_t;
+
 typedef struct {
-    uint16_t            mask;
+    uint32_t            mask;
     lv_color_t          bg_color;
     lv_opa_t            bg_opa;
     lv_color_t          border_color;
@@ -80,6 +111,12 @@ typedef struct {
     lv_text_align_t     text_align;
     int8_t              pad_all;
     int8_t              pad_gap;
+    lv_color_t          bg_grad_color;
+    uint8_t             bg_grad_dir;
+    uint8_t             bg_main_stop;
+    uint8_t             bg_grad_stop;
+    const void         *bg_grad;      // const lv_grad_dsc_t *
+    const lv_style_transition_dsc_t *transition;
 } lv_style_t;
 
 void lv_style_init(lv_style_t *style);
@@ -96,11 +133,20 @@ void lv_style_set_pad_all(lv_style_t *s, lv_coord_t p);
 void lv_style_set_pad_row(lv_style_t *s, lv_coord_t g);
 void lv_style_set_pad_column(lv_style_t *s, lv_coord_t g);
 
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+void lv_style_set_bg_grad_color(lv_style_t *s, lv_color_t c);
+void lv_style_set_bg_grad_dir(lv_style_t *s, lv_grad_dir_t dir);
+void lv_style_set_bg_main_stop(lv_style_t *s, int32_t frac);
+void lv_style_set_bg_grad_stop(lv_style_t *s, int32_t frac);
+void lv_style_set_bg_grad(lv_style_t *s, const lv_grad_dsc_t *g);
+#endif
+
 void lv_obj_add_style(lv_obj_t *obj, const lv_style_t *style, lv_style_selector_t sel);
 void lv_obj_remove_style(lv_obj_t *obj, const lv_style_t *style, lv_style_selector_t sel);
 void lv_obj_refresh_style(lv_obj_t *obj);
 void oe_lvgl_ext_styles_reset(void);
 void oe_lvgl_ext_styles_clear_idx(uint16_t pool_idx);
+void oe_lvgl_ext_styles_on_state(lv_obj_t *obj); // State hook: re-cascade with transitions
 
 #endif // OE_LVGL_EXT_STYLES
 
@@ -451,6 +497,45 @@ void oe_lvgl_anim_reset(void);
 void oe_lvgl_anim_on_delete(const lv_obj_t *obj);
 
 #endif // OE_LVGL_EXT_ANIM
+
+// ============================================================================
+// Extension 6b: Style transitions (OE_LVGL_EXT_STYLES + OE_LVGL_EXT_ANIM, LVGL Pro parity M5)
+// ============================================================================
+// When a PRESSED/CHECKED/FOCUSED/DISABLED change re-cascades styles, the props listed in the
+// transition of the new state's styles animate from their current rendered value instead of
+// snapping. Colours interpolate in RGB888 (quantised to RGB565 only when drawn); a state flip
+// mid-flight retargets from the current value. Paths: the built-in lv_anim_path_* (others run
+// linear). One pool slot per animating (object, prop).
+#if defined(OE_LVGL_EXT_STYLES) && OE_LVGL_EXT_STYLES && defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
+
+#ifndef OE_LVGL_TRANSITION_MAX
+#ifdef CONFIG_OE_LVGL_TRANSITION_MAX
+#define OE_LVGL_TRANSITION_MAX CONFIG_OE_LVGL_TRANSITION_MAX
+#else
+#define OE_LVGL_TRANSITION_MAX 16
+#endif
+#endif
+
+struct lv_style_transition_dsc_t {
+    const lv_style_prop_t *props;     // LV_STYLE_PROP_INV-terminated
+    void                  *user_data;
+    lv_anim_path_cb_t      path_xcb;  // NULL = linear
+    uint32_t               time;      // ms
+    uint32_t               delay;     // ms
+};
+
+void lv_style_transition_dsc_init(lv_style_transition_dsc_t *tr, const lv_style_prop_t props[],
+                                  lv_anim_path_cb_t path_cb, uint32_t time, uint32_t delay,
+                                  void *user_data);
+void lv_style_set_transition(lv_style_t *s, const lv_style_transition_dsc_t *tr);
+// Local transition (all states; the selector is ignored)
+void lv_obj_set_style_transition(lv_obj_t *obj, const lv_style_transition_dsc_t *tr, lv_style_selector_t sel);
+// oe extension: number of (object, prop) transitions running
+uint32_t oe_lvgl_transition_count(void);
+// Internal: built-in LVGL path -> Q15 path (NULL for custom paths)
+oe_ui_anim_path_cb_t oe_lvgl_anim_path_q15(lv_anim_path_cb_t cb);
+
+#endif // STYLES && ANIM
 
 // ============================================================================
 // Extension 7: Translations (LVGL 9.4 lv_translation_* / lv_tr / lv_label_set_translation_tag)

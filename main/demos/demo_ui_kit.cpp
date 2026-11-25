@@ -7,7 +7,7 @@
 
 #include "demo_registry.h"
 #include "oe_ui.h"
-#include "lvgl.h" // oe_lvgl_compat: lv_subject_* data binding (Phase 1 M2)
+#include "lvgl.h" // oe_lvgl_compat: subjects (M2), anims (M3), translations (M4), gradients + transitions (M5)
 #include "oe_co5300.h"
 #include "oe_es8311.h"
 #include "oe_power.h"
@@ -389,6 +389,171 @@ void demo_ui_kit_next_language(void) {
     tr_set((s_tr_cur + 1) % TR_LANGS);
 }
 
+// ---------------------------------------------------------------------------
+// Card 8: GRADIENTS + TRANSITIONS — LVGL Pro parity Phase 1 M5
+// ---------------------------------------------------------------------------
+// Four lv_grad_dsc_t swatches (vertical, horizontal, radial, conical; Bayer-dithered) and two
+// buttons whose PRESSED / CHECKED styles carry an lv_style_transition_dsc_t, so bg colour,
+// radius and border animate instead of snapping (release mid-flight retargets smoothly).
+// Serial 'k' times every gradient kind full-screen, then cycles the screen backdrop through
+// none / radial / conical / linear so the banded live repaint can be benchmarked ('b').
+static lv_grad_dsc_t s_g_sw[4];
+static lv_grad_dsc_t s_g_scr[3];
+static const char *const k_g_scr_names[4] = { "NONE", "RADIAL", "CONICAL", "LINEAR" };
+static int          s_g_scr_cur = 0;
+static bool         s_g_benched = false;
+static oe_ui_obj_t *s_g_status  = NULL;
+static oe_ui_obj_t *s_g_card    = NULL;
+
+static const lv_style_prop_t k_tr_props[] = {
+    LV_STYLE_BG_COLOR, LV_STYLE_RADIUS, LV_STYLE_BORDER_COLOR, LV_STYLE_BORDER_WIDTH, LV_STYLE_PROP_INV,
+};
+static lv_style_transition_dsc_t s_tr_dsc;
+static lv_style_t s_st_morph, s_st_morph_pr, s_st_glow, s_st_glow_on;
+
+static void on_btn_glow(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1300);
+    if (lv_obj_has_state(ev->target, LV_STATE_CHECKED)) lv_obj_clear_state(ev->target, LV_STATE_CHECKED);
+    else                                                 lv_obj_add_state(ev->target, LV_STATE_CHECKED);
+}
+
+static void grad_init(void) {
+    const lv_color_t c_ver[2] = { s_ui->theme.primary, lv_color_hex(0x05070D) };
+    const lv_color_t c_hor[3] = { lv_color_hex(0xFF3D7F), lv_color_hex(0xFFB020), lv_color_hex(0x22D3EE) };
+    const lv_color_t c_rad[2] = { lv_color_hex(0xFFF3B0), lv_color_hex(0x7C2D12) };
+    const lv_color_t c_con[4] = { lv_color_hex(0xEF4444), lv_color_hex(0x22C55E), lv_color_hex(0x3B82F6), lv_color_hex(0xEF4444) };
+    lv_grad_init_stops(&s_g_sw[0], c_ver, NULL, NULL, 2);
+    lv_grad_vertical_init(&s_g_sw[0]);
+    lv_grad_init_stops(&s_g_sw[1], c_hor, NULL, NULL, 3);
+    lv_grad_horizontal_init(&s_g_sw[1]);
+    lv_grad_init_stops(&s_g_sw[2], c_rad, NULL, NULL, 2);
+    lv_grad_radial_init(&s_g_sw[2], LV_GRAD_CENTER, LV_GRAD_CENTER, LV_GRAD_RIGHT, LV_GRAD_CENTER, LV_GRAD_EXTEND_PAD);
+    lv_grad_init_stops(&s_g_sw[3], c_con, NULL, NULL, 4);
+    lv_grad_conical_init(&s_g_sw[3], LV_GRAD_CENTER, LV_GRAD_CENTER, 0, 360, LV_GRAD_EXTEND_PAD);
+
+    // Full-screen backdrops: dark, shallow ramps (the hardest case for RGB565 banding)
+    const lv_color_t c_bg[2] = { lv_color_hex(0x1E293B), lv_color_hex(0x000000) };
+    for (int i = 0; i < 3; i++) lv_grad_init_stops(&s_g_scr[i], c_bg, NULL, NULL, 2);
+    lv_grad_radial_init(&s_g_scr[0], LV_GRAD_CENTER, LV_GRAD_CENTER, LV_GRAD_RIGHT, LV_GRAD_CENTER, LV_GRAD_EXTEND_PAD);
+    lv_grad_conical_init(&s_g_scr[1], LV_GRAD_CENTER, LV_GRAD_CENTER, 270, 270 + 360, LV_GRAD_EXTEND_PAD);
+    lv_grad_linear_init(&s_g_scr[2], 0, 0, LV_GRAD_RIGHT, LV_GRAD_BOTTOM, LV_GRAD_EXTEND_PAD);
+}
+
+// Full-screen render cost of each gradient kind into a scratch PSRAM surface (not a UI frame)
+static void grad_bench(void) {
+    oe_gfx_surface_t t = {};
+    if (!oe_gfx_surface_alloc(&t)) {
+        ESP_LOGW("ui_kit", "[GRAD] bench: no PSRAM for a scratch surface");
+        return;
+    }
+    lv_grad_dsc_t ver = s_g_scr[0];
+    lv_grad_vertical_init(&ver);
+    const struct { const char *name; const lv_grad_dsc_t *g; } k[] = {
+        { "vertical", &ver }, { "linear", &s_g_scr[2] }, { "radial", &s_g_scr[0] }, { "conical", &s_g_scr[1] },
+    };
+    const oe_gfx_rect_t band = { 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(OE_DISP_H / 3) };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        int64_t best_full = INT64_MAX, best_band = INT64_MAX;
+        for (int rep = 0; rep < 3; rep++) {
+            int64_t t0 = esp_timer_get_time();
+            oe_ui_grad_fill_rrect(&t, k[i].g, 0, 0, OE_DISP_W, OE_DISP_H, 0, lv_color_black(), false, NULL);
+            int64_t t1 = esp_timer_get_time();
+            oe_ui_grad_fill_rrect(&t, k[i].g, 0, 0, OE_DISP_W, OE_DISP_H, 0, lv_color_black(), false, &band);
+            int64_t t2 = esp_timer_get_time();
+            if (t1 - t0 < best_full) best_full = t1 - t0;
+            if (t2 - t1 < best_band) best_band = t2 - t1;
+        }
+        ESP_LOGI("ui_kit", "[GRAD] %-8s dithered full 466x466 %5d us | 1/3 band %5d us", k[i].name,
+                 (int)best_full, (int)best_band);
+    }
+    oe_gfx_surface_free(&t);
+}
+
+// Serial 'k' (main.cpp)
+void demo_ui_kit_cycle_backdrop(void) {
+    if (!s_ui || !s_scr) return;
+    if (!s_g_benched) {
+        grad_bench();
+        s_g_benched = true;
+    }
+    s_g_scr_cur = (s_g_scr_cur + 1) % 4;
+    lv_obj_set_style_bg_grad(s_scr, s_g_scr_cur ? &s_g_scr[s_g_scr_cur - 1] : NULL, 0);
+    if (s_g_status) lv_label_set_text_fmt(s_g_status, "BACKDROP: %s  (SERIAL K)", k_g_scr_names[s_g_scr_cur]);
+    ESP_LOGI("ui_kit", "[GRAD] screen backdrop -> %s", k_g_scr_names[s_g_scr_cur]);
+}
+
+static void build_grad_card(void) {
+    grad_init();
+    lv_style_transition_dsc_init(&s_tr_dsc, k_tr_props, lv_anim_path_ease_out, 260, 0, NULL);
+
+    s_g_card = oe_ui_card_create(s_ui, s_scroll, 320, 236);
+    if (!s_g_card) return;
+    oe_ui_set_layout(s_ui, s_g_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_g_card, "GRADIENTS + TRANSITIONS");
+    if (title) {
+        oe_ui_set_size(s_ui, title, 290, 20);
+        title->style.text_color = s_ui->theme.text_muted;
+    }
+    oe_ui_obj_t *sw_row = oe_ui_card_create(s_ui, s_g_card, 292, 70);
+    if (sw_row) {
+        sw_row->style.has_bg = false;
+        sw_row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, sw_row, 0, 0);
+        oe_ui_set_layout(s_ui, sw_row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 0);
+        for (int i = 0; i < 4; i++) {
+            oe_ui_obj_t *sw = oe_ui_card_create(s_ui, sw_row, 66, 66);
+            if (!sw) break;
+            sw->style.radius = 16;
+            sw->style.border_width = 0;
+            lv_obj_set_style_bg_grad(sw, &s_g_sw[i], 0);
+        }
+    }
+    oe_ui_obj_t *b_row = oe_ui_card_create(s_ui, s_g_card, 292, 52);
+    if (b_row) {
+        b_row->style.has_bg = false;
+        b_row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, b_row, 0, 0);
+        oe_ui_set_layout(s_ui, b_row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 8);
+
+        lv_style_init(&s_st_morph);
+        lv_style_set_bg_color(&s_st_morph, s_ui->theme.primary);
+        lv_style_set_radius(&s_st_morph, 8);
+        lv_style_set_transition(&s_st_morph, &s_tr_dsc);
+        lv_style_init(&s_st_morph_pr);
+        lv_style_set_bg_color(&s_st_morph_pr, s_ui->theme.danger);
+        lv_style_set_radius(&s_st_morph_pr, 24);
+        lv_style_set_transition(&s_st_morph_pr, &s_tr_dsc);
+        oe_ui_obj_t *b1 = oe_ui_button_create(s_ui, b_row, "HOLD: MORPH", 140, 48);
+        if (b1) {
+            lv_obj_add_style(b1, &s_st_morph, LV_STATE_DEFAULT);
+            lv_obj_add_style(b1, &s_st_morph_pr, LV_STATE_PRESSED);
+        }
+
+        lv_style_init(&s_st_glow);
+        lv_style_set_bg_color(&s_st_glow, s_ui->theme.bg_card_elevated);
+        lv_style_set_border_color(&s_st_glow, s_ui->theme.border);
+        lv_style_set_border_width(&s_st_glow, 1);
+        lv_style_set_transition(&s_st_glow, &s_tr_dsc);
+        lv_style_init(&s_st_glow_on);
+        lv_style_set_bg_color(&s_st_glow_on, s_ui->theme.success);
+        lv_style_set_border_color(&s_st_glow_on, lv_color_white());
+        lv_style_set_border_width(&s_st_glow_on, 3);
+        lv_style_set_transition(&s_st_glow_on, &s_tr_dsc);
+        oe_ui_obj_t *b2 = oe_ui_button_create(s_ui, b_row, "TAP: GLOW", 140, 48);
+        if (b2) {
+            lv_obj_add_style(b2, &s_st_glow, LV_STATE_DEFAULT);
+            lv_obj_add_style(b2, &s_st_glow_on, LV_STATE_CHECKED);
+            oe_ui_set_event_cb(b2, on_btn_glow, NULL);
+        }
+    }
+    s_g_status = oe_ui_label_create(s_ui, s_g_card, "BACKDROP: NONE  (SERIAL K)");
+    if (s_g_status) {
+        oe_ui_set_size(s_ui, s_g_status, 290, 20);
+        s_g_status->style.text_color = s_ui->theme.text_muted;
+    }
+}
+
 static void on_btn_toast(const oe_ui_event_t *ev) {
     if (!s_ui) return;
     if (ev->code == OE_UI_EV_CLICKED) {
@@ -669,6 +834,9 @@ static void ui_kit_build(void) {
         }
     }
 
+    // --- Card 8: Gradients + style transitions (Phase 1 M5) ---
+    build_grad_card();
+
     // --- Floating Toast, Modal & Built-in QWERTY Keyboard Overlays ---
     s_toast = oe_ui_toast_create(s_ui, s_scr);
 
@@ -684,6 +852,9 @@ static void ui_kit_build(void) {
     tr_set(0); // After the keyboard exists, so it follows the language too
 
     oe_ui_screen_load(s_ui, s_scr);
+    int used = 0;
+    for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) used += s_ui->pool[i].in_use ? 1 : 0;
+    ESP_LOGI("ui_kit", "object pool: %d / %d in use", used, OE_UI_MAX_OBJECTS);
 }
 
 static void ui_kit_init(void) {

@@ -60,6 +60,26 @@ oe_ui_set_default_font(ui, &oe_font_ui_20);    // Large SF Rounded 20
 
 See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 15 primitives, Bayer dithering, and live font switching together.
 
+### Gradient backgrounds (`CONFIG_OE_UI_GRADIENTS`)
+
+Cards, modals, buttons and screens can paint an `oe_ui_grad_t` instead of their solid `bg_color`. The descriptor has the shape of LVGL 9.4's `lv_grad_dsc_t` (up to 4 stops, `VER` / `HOR` / `LINEAR` / `RADIAL` / `CONICAL`, `PAD` / `REPEAT` / `REFLECT` extend). Coordinates are relative to the object, in pixels or `OE_UI_COORD_PCT(p)`.
+
+```cpp
+static oe_ui_grad_t g = {
+    .stops = { { oe_ui_hex(0xFFF3B0), 255, 0 }, { oe_ui_hex(0x7C2D12), 255, 255 } },
+    .stops_count = 2, .dir = OE_UI_GRAD_DIR_RADIAL, .extend = OE_UI_GRAD_EXTEND_PAD, .dither = 1,
+    .x0 = OE_UI_COORD_PCT(50), .y0 = OE_UI_COORD_PCT(50), // centre
+    .x1 = OE_UI_COORD_PCT(100), .y1 = OE_UI_COORD_PCT(50), // a point on the end circle
+};
+oe_ui_set_bg_grad(ui, card, &g);  // Not copied: keep it static. NULL = solid again.
+// After editing *g in place, call oe_ui_invalidate(ui, card) (same pointer = no change seen).
+```
+
+* **Cost**: colours are a 256-entry RGB565 LUT built per paint call; per pixel it is one LUT load (linear), plus a per-row distance or angle buffer for radial and conical, evaluated exactly near the centre and every 8 px further out. Measured full-screen: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms (a solid clear is ≈ 7.5 ms). Partial repaints cost in proportion to their area. Banded full repaints add 1 band behind a radial screen backdrop and 2 behind a conical one.
+* **Dither** (`dither = 1`): the Bayer offset is applied in LUT-index space and spans one RGB565 step of the finest changing channel, so the dithered average equals the RGB888 colour and a shallow ramp never stays flat for more than 6 px (`T65`).
+* `oe_ui_grad_fill_rrect()` paints a descriptor into any surface region, for example to pre-render a static gradient once.
+* Footprint: ≈ 10.5 KB Flash and 1,868 B internal DRAM (row buffers) when enabled; 0 B when off.
+
 ---
 
 ## 4. State Machine & Memory Discipline Notes

@@ -55,7 +55,9 @@ if (oe_ui_step_and_render(ui, &fb, &touch, now_us, dt_s)) {
 | **Widgets** | `lv_label_*`, `lv_btn_create` / `lv_button_create`, `lv_switch_create`, `lv_checkbox_*`, `lv_slider_*`, `lv_arc_*`, `lv_bar_*`, `lv_dropdown_*`, `lv_textarea_*`, `lv_keyboard_*`, `lv_chart_*` |
 | **Events** | `lv_obj_add_event_cb`, `lv_obj_send_event` (returns `bool`, not `lv_result_t`), `lv_event_get_code`, `lv_event_get_target`, `lv_event_get_user_data`, `lv_event_get_param` (`ALL`, `PRESSED`, `RELEASED`, `CLICKED`, `LONG_PRESSED`, `VALUE_CHANGED`, `SCROLL`, `TRANSLATION_LANGUAGE_CHANGED`) |
 | **Tick & Main Loop** | `lv_tick_inc`, `lv_tick_set_cb`, `lv_tick_get`, `lv_tick_elaps`, `lv_timer_handler` / `lv_task_handler` (returns `16` ms while anything animates or a finger is down, `LV_NO_TIMER_READY` when fully idle). Bind surfaces with `oe_lvgl_bind_display(front, back)` and feed touch with `oe_lvgl_feed_touch(&sample)`. |
-| **OE Extensions** | `lv_oe_set_dither(mode)`, `lv_oe_set_default_font(font)` |
+| **Gradients** (`CONFIG_OE_UI_GRADIENTS`) | `lv_grad_dsc_t`, `lv_grad_init_stops`, `lv_grad_vertical_init` / `horizontal_init` / `linear_init` / `radial_init` / `conical_init` (`LV_GRAD_EXTEND_PAD/REPEAT/REFLECT`), `LV_GRAD_LEFT/RIGHT/TOP/BOTTOM/CENTER`, `lv_obj_set_style_bg_grad`, `lv_obj_set_style_bg_grad_color` / `bg_grad_dir` / `bg_main_stop` / `bg_grad_stop`, and the matching `lv_style_set_*` with styles. Up to 4 stops. Fill descriptors through the init functions (geometry is in flat fields, not LVGL's `params` union). Stop opacity and `lv_grad_radial_set_focal` are accepted and ignored; gradients are dithered by default (`oe_lvgl_grad_set_dither`). `LV_PCT(x)` / `lv_pct` work in gradient coordinates and in `lv_obj_set_size/width/height` |
+| **Style transitions** (`STYLES` + `ANIM`) | `lv_style_transition_dsc_t`, `lv_style_transition_dsc_init`, `lv_style_set_transition`, `lv_obj_set_style_transition` (all states), `lv_style_prop_t` ids `LV_STYLE_RADIUS`, `BG_COLOR`, `BG_OPA`, `BORDER_WIDTH`, `BORDER_COLOR`, `TEXT_COLOR` (other ids are ignored), built-in `lv_anim_path_*` (custom paths run linear). `lv_obj_add_state` / `clear_state` re-cascade state styles, as in LVGL |
+| **OE Extensions** | `lv_oe_set_dither(mode)`, `lv_oe_set_default_font(font)`, `oe_lvgl_grad_set_dither`, `oe_lvgl_transition_count` |
 
 > **LVGL Pro parity, Phase 1 M1** (`oe_ui`, always on): integer `exec` animations via `oe_ui_anim_start_ex()` with delay, repeat (incl. infinite), playback, `done_cb`, LVGL replace semantics and Q15 easing paths (`linear`, `ease_in/out/in_out`, `overshoot`, `bounce`, `step`). `lv_anim_*` / `lv_anim_timeline_*` shims build on this in M3. Cost: **+446 B Flash** in `liboe_ui.a`, **0 B DRAM**; `oe_ui_ctx_t` grows 28,160 → 30,216 B on ESP32-S3 (88 B × `CONFIG_OE_UI_MAX_ANIMS` = 32 slots, PSRAM-resident). See [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md).
 
@@ -79,6 +81,8 @@ Measured directly via `xtensa-esp32s3-elf-size -t build/esp-idf/oe_lvgl_compat/l
 | **5. Subjects & Data Binding** | `CONFIG_OE_LVGL_EXT_SUBJECTS` | `oe_lvgl_ext_subjects.cpp.obj` | **`2,887 B`** linked (`2.82 KB`) | **`~350 B`** + `1,536 B` PSRAM pool | `+2,887 B` / `+350 B` | LVGL 9 `lv_subject_*` (int/float/pointer/color/string, `previous`), `lv_subject_add_observer(_obj)`, `lv_observer_remove`, `lv_label/slider/arc/bar/dropdown_bind_*`, `lv_obj_bind_checked`, `lv_obj_bind_flag_if_*` / `lv_obj_bind_state_if_*`; per-frame coalescing; `lv_subject_set_*_async()` for other tasks (`CONFIG_OE_LVGL_MAX_OBSERVERS`, default 48) |
 | **6. Animations & Timelines** | `CONFIG_OE_LVGL_EXT_ANIM` | `oe_lvgl_ext_anim.cpp.obj` | **`2,841 B`** linked (`2.77 KB`) | **`0 B`** + `46.6 KB` PSRAM (first use) | `+2,841 B` / `+0 B` | LVGL 9 `lv_anim_t` (`init/set_*/start/delete/get`, delay, repeat, playback duration + delay, `completed_cb`), `lv_anim_path_*` + `lv_anim_path_custom_bezier3` (65-point Q15 LUT, ≤ 1/512), `lv_anim_timeline_*` (offsets, start/pause/reverse, `set_progress` scrubbing; `CONFIG_OE_LVGL_TIMELINE_MAX` 4 × `_MAX_ANIMS` 8), `lv_obj_set_x/y` as exec callbacks |
 | **7. Translations** | `CONFIG_OE_LVGL_EXT_TRANSLATION` | `oe_lvgl_ext_translation.cpp.obj` | **`1,587 B`** (`1.55 KB`) | **`3 B`** + `1,020 B` PSRAM `.bss` | `+1,587 B` / `+3 B` | LVGL 9.4 `lv_translation_add_static` (row-major by tag, NULL-terminated languages/tags), `lv_translation_set_language` / `get_language` / `get_language_index`, `lv_tr` / `lv_translation_get` (falls back to the tag), `lv_label_set_translation_tag`, `LV_EVENT_TRANSLATION_LANGUAGE_CHANGED` (param = language); sorted tag index (`CONFIG_OE_LVGL_TRANSLATION_MAX_TAGS` 256, `_MAX_PACKS` 4); switches matching built-in keyboards. Not provided: `lv_translation_add_dynamic` and its per-string setters. A tag that is in no pack must outlive its label. Check packs with `tools/check_translations.py` (missing glyphs, strings over 63 bytes) |
+| **8. Style transitions** | `STYLES` + `ANIM` (`CONFIG_OE_LVGL_TRANSITION_MAX`, 16) | inside `oe_lvgl_ext_styles.cpp.obj` | **≈ `1.5 KB`** linked | **`0 B`** + `256 B` PSRAM | `+1.5 KB` / `+0 B` | `lv_style_transition_dsc_*`, `lv_style_set_transition`, `lv_obj_set_style_transition`: on a state change the listed props animate from the rendered value (RGB888 colour mixing, retarget mid-flight). See SM-13 |
+| **9. Gradients** | `CONFIG_OE_UI_GRADIENTS` (an `oe_ui` option) | `oe_ui_grad.cpp.obj` + `oe_lvgl_ext_grad.cpp.obj` | **≈ `10.5 KB`** + `0.4 KB` linked | **`1,868 B`** + `4.2 KB` PSRAM | `+10.9 KB` / `+1,868 B` | Vertical / horizontal / linear / radial / conical gradients with PAD / REPEAT / REFLECT and Bayer dither for cards, buttons, modals and screens. Full-screen dithered: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms; banded full repaints add bands behind radial / conical screen backdrops. The DRAM is two row buffers read once per pixel |
 | **Total (`liboe_lvgl_compat.a`, all 4 ON)** | All 4 `=y` | All 5 `.obj` files | **`7,174 B` (`7.01 KB`)** | **`9,013 B` (`8.80 KB`)** | **`+5.79 KB` / `+8.05 KB`** | Full LVGL v8/v9 compat + all 4 extensions (`oe_ui` + compat = `34.18 KB` total, **> 11× smaller** than LVGL v8.4) |
 
 \* *Enabling `CONFIG_OE_LVGL_EXT_MULTI_CB` compiles out the baseline single-slot `s_lv_cbs[64]` (`270 B` Flash, `768 B` DRAM) inside `oe_lvgl_compat.cpp.obj` (`1,244 B → 974 B` Flash; `772 B → 4 B` DRAM), so the true net cost is only `+462 B` Flash and `+2,560 B` DRAM.*
@@ -97,6 +101,24 @@ Measured directly via `xtensa-esp32s3-elf-size -t build/esp-idf/oe_lvgl_compat/l
 ### Quick Usage Snippets
 
 ```cpp
+// 0. Gradient + press transition (CONFIG_OE_UI_GRADIENTS=y, STYLES + ANIM)
+static lv_grad_dsc_t grad;
+static const lv_color_t cols[2] = { lv_color_hex(0xFFF3B0), lv_color_hex(0x7C2D12) };
+lv_grad_init_stops(&grad, cols, NULL, NULL, 2);
+lv_grad_radial_init(&grad, LV_GRAD_CENTER, LV_GRAD_CENTER, LV_GRAD_RIGHT, LV_GRAD_CENTER, LV_GRAD_EXTEND_PAD);
+lv_obj_set_style_bg_grad(card, &grad, 0);
+
+static const lv_style_prop_t props[] = { LV_STYLE_BG_COLOR, LV_STYLE_RADIUS, LV_STYLE_PROP_INV };
+static lv_style_transition_dsc_t tr;
+lv_style_transition_dsc_init(&tr, props, lv_anim_path_ease_out, 260, 0, NULL);
+static lv_style_t st, st_pr;
+lv_style_init(&st);    lv_style_set_bg_color(&st, lv_color_hex(0x3B82F6));    lv_style_set_radius(&st, 8);
+lv_style_init(&st_pr); lv_style_set_bg_color(&st_pr, lv_color_hex(0xEF4444)); lv_style_set_radius(&st_pr, 24);
+lv_style_set_transition(&st, &tr);
+lv_style_set_transition(&st_pr, &tr);
+lv_obj_add_style(btn, &st, LV_STATE_DEFAULT);
+lv_obj_add_style(btn, &st_pr, LV_STATE_PRESSED);
+
 // 1. Shared CSS style sheet cascade (CONFIG_OE_LVGL_EXT_STYLES=y)
 static lv_style_t s_card, s_checked;
 lv_style_init(&s_card);

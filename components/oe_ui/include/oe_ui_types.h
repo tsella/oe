@@ -53,6 +53,11 @@ extern "C" {
 #define OE_UI_DROPDOWN_OPT_LEN 20
 #define OE_UI_KB_MAX_COLS      11
 
+// Gradient backgrounds (LVGL Pro parity M5): opt-in, the renderer ignores style.grad without it
+#if defined(CONFIG_OE_UI_GRADIENTS) && !defined(OE_UI_GRADIENTS)
+#define OE_UI_GRADIENTS 1
+#endif
+
 // Built-in multi-language keyboard layouts (LTR + RTL)
 typedef enum {
     OE_UI_KB_EN = 0, // English QWERTY (LTR)
@@ -185,11 +190,56 @@ typedef enum {
 } oe_ui_trans_t;
 
 // Style descriptor (zero heap allocation, copy-by-value)
+// ---------------------------------------------------------------------------
+// Gradient descriptor (LVGL 9.4 lv_grad_dsc_t shape; oe_lvgl_compat typedefs it as such).
+// The app owns it: style.grad points at it, so it must outlive every object using it.
+// ---------------------------------------------------------------------------
+#define OE_UI_GRAD_MAX_STOPS 4
+// Coordinates relative to the object's top-left corner, in px or as a percentage of its size
+#define OE_UI_COORD_PCT_BASE   0x2000
+#define OE_UI_COORD_PCT(p)     ((int16_t)(OE_UI_COORD_PCT_BASE + (p))) // p in -1000..1000
+#define OE_UI_COORD_IS_PCT(v)  ((v) >= OE_UI_COORD_PCT_BASE - 1000 && (v) <= OE_UI_COORD_PCT_BASE + 1000)
+
+typedef enum {
+    OE_UI_GRAD_DIR_NONE = 0,
+    OE_UI_GRAD_DIR_VER,     // Top -> bottom
+    OE_UI_GRAD_DIR_HOR,     // Left -> right
+    OE_UI_GRAD_DIR_LINEAR,  // (x0,y0) -> (x1,y1), any angle
+    OE_UI_GRAD_DIR_RADIAL,  // Centre (x0,y0), radius = distance to (x1,y1)
+    OE_UI_GRAD_DIR_CONICAL, // Centre (x0,y0), start_angle -> end_angle (degrees, clockwise from +x)
+} oe_ui_grad_dir_t;
+
+typedef enum {
+    OE_UI_GRAD_EXTEND_PAD = 0, // Outside the range: the end colours
+    OE_UI_GRAD_EXTEND_REPEAT,
+    OE_UI_GRAD_EXTEND_REFLECT,
+} oe_ui_grad_extend_t;
+
+typedef struct {
+    oe_ui_color_t color;
+    uint8_t       opa;  // Kept for LVGL source compatibility; gradients render opaque
+    uint8_t       frac; // Stop position 0..255
+} oe_ui_grad_stop_t;
+
+#define OE_UI_GRAD_F_MAIN_IS_BG 0x01u // Stop 0 follows the object's bg_color (bg_grad_color props)
+
+typedef struct {
+    oe_ui_grad_stop_t stops[OE_UI_GRAD_MAX_STOPS];
+    uint8_t           stops_count;
+    uint8_t           dir;         // oe_ui_grad_dir_t
+    uint8_t           extend;      // oe_ui_grad_extend_t
+    uint8_t           dither;      // 1 = 4x4 Bayer ordered dither against RGB565 banding
+    uint8_t           flags;       // OE_UI_GRAD_F_*
+    int16_t           x0, y0;      // Linear start / radial and conical centre
+    int16_t           x1, y1;      // Linear end / a point on the radial end circle
+    int16_t           start_angle; // Conical, degrees
+    int16_t           end_angle;
+} oe_ui_grad_t;
+
 typedef struct {
     oe_ui_color_t      bg_color;
-    oe_ui_color_t      bg_grad_color;
+    const oe_ui_grad_t *grad;     // NULL = solid bg_color (needs OE_UI_GRADIENTS to render)
     bool               has_bg;
-    bool               has_grad;
     oe_ui_color_t      border_color;
     uint8_t            border_width;
     uint8_t            radius;
