@@ -42,6 +42,9 @@ static void lv_on_obj_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx) {
 #if defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
     oe_lvgl_anim_on_delete(obj);     // Timelines stop driving the deleted object
 #endif
+#if defined(OE_LVGL_EXT_TRANSLATION) && OE_LVGL_EXT_TRANSLATION
+    oe_lvgl_translation_on_delete(obj); // Recycled slot is no longer a tagged label
+#endif
 }
 
 #if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
@@ -109,6 +112,9 @@ void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
 #if defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
     oe_lvgl_anim_reset();
 #endif
+#if defined(OE_LVGL_EXT_TRANSLATION) && OE_LVGL_EXT_TRANSLATION
+    oe_lvgl_translation_reset(); // Packs and the language survive a rebind; tagged labels don't
+#endif
 }
 
 oe_ui_ctx_t *oe_lvgl_get_ctx(void) {
@@ -166,6 +172,25 @@ void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter
     s_lv_cbs[idx].filter    = filter;
     s_lv_cbs[idx].user_data = user_data;
     oe_ui_set_event_cb(obj, lv_event_trampoline, user_data);
+#endif
+}
+
+bool lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param) {
+#if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
+    return oe_lvgl_multicb_send(obj, code, param);
+#else
+    if (!obj || !s_lv_ctx) return false;
+    ptrdiff_t idx = obj - s_lv_ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return false;
+    const lv_cb_slot_t *slot = &s_lv_cbs[idx];
+    if (!slot->cb || (slot->filter != LV_EVENT_ALL && slot->filter != code)) return false;
+    lv_event_t lve = {};
+    lve.code      = code;
+    lve.target    = obj;
+    lve.user_data = slot->user_data;
+    lve.param     = param;
+    slot->cb(&lve);
+    return true;
 #endif
 }
 

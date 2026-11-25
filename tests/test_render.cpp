@@ -922,8 +922,215 @@ static bool test_T62_delete_target_mid_animation() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// LVGL Pro parity M4: translations
+// ---------------------------------------------------------------------------
+static oe_ui_ctx_t *tr_ctx(oe_ui_obj_t **scr_out) {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    lv_translation_deinit();
+    auto *scr = oe_ui_screen_create(&ui);
+    ui.active_screen = scr;
+    scr->layout = OE_UI_LAYOUT_NONE;
+    oe_ui_screen_load(&ui, scr);
+    if (scr_out) *scr_out = scr;
+    return &ui;
+}
+
+// T66: lookup, first-pack-wins, and fallback to the tag for missing data
+static bool test_T66_translation_lookup_and_fallback() {
+    tr_ctx(NULL);
+    static const char *langs[] = { "en", "he", NULL };
+    static const char *tags[]  = { "hello", "bye", "only_en", NULL };
+    static const char *trs[]   = { "HELLO", "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D", // שלום
+                                   "BYE",   "\xD7\x91\xD7\x99\xD7\x99",         // ביי
+                                   "ONLY",  NULL };
+    ASSERT_TRUE(strcmp(lv_tr("hello"), "hello") == 0, "no language yet -> tag");
+    lv_translation_pack_t *p = lv_translation_add_static(langs, tags, trs);
+    ASSERT_TRUE(p && lv_translation_get_language_index(p, "he") == 1 &&
+                lv_translation_get_language_index(p, "fr") == -1, "language index");
+    lv_translation_set_language("en");
+    ASSERT_TRUE(strcmp(lv_tr("bye"), "BYE") == 0, "en lookup");
+    lv_translation_set_language("he");
+    ASSERT_TRUE(strcmp(lv_tr("hello"), trs[1]) == 0 && strcmp(lv_translation_get_language(), "he") == 0, "he lookup");
+    ASSERT_TRUE(strcmp(lv_tr("only_en"), "only_en") == 0, "NULL translation -> tag");
+    ASSERT_TRUE(strcmp(lv_tr("nope"), "nope") == 0 && lv_tr(NULL) != NULL, "unknown tag -> tag, never NULL");
+    lv_translation_set_language("fr");
+    ASSERT_TRUE(strcmp(lv_tr("hello"), "hello") == 0, "unknown language -> tag");
+
+    // Second pack: its own tags resolve; a tag both packs define comes from the first pack
+    static const char *langs2[] = { "he", NULL };
+    static const char *tags2[]  = { "hello", "extra", NULL };
+    static const char *trs2[]   = { "OTHER", "EXTRA-HE" };
+    ASSERT_TRUE(lv_translation_add_static(langs2, tags2, trs2) != NULL, "second pack");
+    lv_translation_set_language("he");
+    ASSERT_TRUE(strcmp(lv_tr("hello"), trs[1]) == 0 && strcmp(lv_tr("extra"), "EXTRA-HE") == 0, "first pack wins");
+
+    // Sorted index: 60 tags registered in reverse order all resolve to their own row
+    static char names[60][8];
+    static const char *big_tags[61];
+    static const char *big_trs[60];
+    static const char *big_langs[] = { "xx", NULL };
+    for (int i = 0; i < 60; i++) {
+        snprintf(names[i], sizeof(names[i]), "k%02d", 59 - i);
+        big_tags[i] = names[i];
+        big_trs[i]  = names[59 - i]; // Row i translates to the reverse name
+    }
+    big_tags[60] = NULL;
+    ASSERT_TRUE(lv_translation_add_static(big_langs, big_tags, big_trs) != NULL, "big pack");
+    lv_translation_set_language("xx");
+    for (int i = 0; i < 60; i++) {
+        ASSERT_TRUE(strcmp(lv_tr(big_tags[i]), big_trs[i]) == 0, "binary search hit");
+    }
+    lv_translation_deinit();
+    ASSERT_TRUE(strcmp(lv_tr("hello"), "hello") == 0 && lv_translation_get_language()[0] == '\0', "deinit");
+    return true;
+}
+
+static int         g_lang_events = 0;
+static const char *g_lang_param  = NULL;
+static void on_lang_changed(lv_event_t *e) {
+    if (lv_event_get_code(e) != LV_EVENT_TRANSLATION_LANGUAGE_CHANGED) return;
+    g_lang_events++;
+    g_lang_param = (const char *)lv_event_get_param(e);
+}
+
+// Leftmost / rightmost lit pixel columns inside a widget's rect (-1 if none)
+static void lit_span(const oe_gfx_surface_t *s, const oe_ui_obj_t *o, int *l, int *r) {
+    *l = -1; *r = -1;
+    for (int y = o->abs_y; y < o->abs_y + o->h; y++) {
+        for (int x = o->abs_x; x < o->abs_x + o->w; x++) {
+            if (s->px[y * OE_DISP_W + x] == 0) continue;
+            if (*l < 0 || x < *l) *l = x;
+            if (x > *r) *r = x;
+        }
+    }
+}
+
+// T67: EN -> HE -> AR -> RU re-renders only tagged labels, right-aligns RTL, fires the event
+static bool test_T67_language_switch_redraws_only_tagged_labels() {
+    oe_ui_obj_t *scr = NULL;
+    oe_ui_ctx_t *ui = tr_ctx(&scr);
+    static const char *langs[] = { "en", "he", "ar", "ru", NULL };
+    static const char *tags[]  = { "title", "ok", NULL };
+    static const char *trs[]   = {
+        "SETTINGS", "\xD7\x94\xD7\x92\xD7\x93\xD7\xA8\xD7\x95\xD7\xAA",             // הגדרות
+        "\xD8\xA5\xD8\xB9\xD8\xAF\xD8\xA7\xD8\xAF\xD8\xA7\xD8\xAA",                 // إعدادات
+        "\xD0\x9D\xD0\x90\xD0\xA1\xD0\xA2\xD0\xA0\xD0\x9E\xD0\x99\xD0\x9A\xD0\x98", // НАСТРОЙКИ
+        "OK", "\xD7\x90\xD7\x99\xD7\xA9\xD7\x95\xD7\xA8",                           // אישור
+        "\xD9\x85\xD9\x88\xD8\xA7\xD9\x81\xD9\x82",                                 // موافق
+        "\xD0\x94\xD0\x90" };                                                        // ДА
+    ASSERT_TRUE(lv_translation_add_static(langs, tags, trs) != NULL, "pack");
+    lv_translation_set_language("en");
+
+    lv_obj_t *title = lv_label_create(scr);
+    lv_obj_t *ok    = lv_label_create(scr);
+    lv_obj_t *plain = lv_label_create(scr);
+    oe_ui_set_size(ui, title, 300, 30); oe_ui_set_pos(ui, title, 83, 150);
+    oe_ui_set_size(ui, ok, 120, 30);    oe_ui_set_pos(ui, ok, 173, 220);
+    oe_ui_set_size(ui, plain, 200, 30); oe_ui_set_pos(ui, plain, 133, 300);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_AUTO, 0);
+    lv_label_set_translation_tag(title, "title");
+    lv_label_set_translation_tag(ok, "ok");
+    lv_label_set_text(plain, "STATIC");
+    lv_obj_add_event_cb(title, on_lang_changed, LV_EVENT_TRANSLATION_LANGUAGE_CHANGED, NULL);
+    ASSERT_TRUE(strcmp(title->data.text, "SETTINGS") == 0 && oe_lvgl_translation_tagged_count() == 2, "tagged");
+    ASSERT_TRUE(strcmp(oe_lvgl_label_get_translation_tag(ok), "ok") == 0 &&
+                oe_lvgl_label_get_translation_tag(plain) == NULL, "tag getter");
+
+    HostSurface s;
+    int64_t t = 0;
+    settle(ui, &s.s, &t);
+    int l, r;
+    lit_span(&s.s, title, &l, &r);
+    ASSERT_TRUE(l >= 0 && l < title->abs_x + 8 && r < title->abs_x + title->w - 40, "EN title is left-aligned");
+
+    const char *seq[]   = { "he", "ar", "ru" };
+    const bool  rtl[]   = { true, true, false };
+    const int   row[]   = { 1, 2, 3 };
+    for (int k = 0; k < 3; k++) {
+        oe_gfx_clear_dirty(&s.s);
+        g_lang_events = 0;
+        lv_translation_set_language(seq[k]);
+        ASSERT_TRUE(g_lang_events == 1 && g_lang_param && strcmp(g_lang_param, seq[k]) == 0, "event + param");
+        ASSERT_TRUE(strcmp(title->data.text, trs[row[k]]) == 0 && strcmp(ok->data.text, trs[4 + row[k]]) == 0,
+                    "tagged labels re-resolved");
+        ASSERT_TRUE(strcmp(plain->data.text, "STATIC") == 0, "untagged label untouched");
+        ASSERT_TRUE(oe_lvgl_translation_is_rtl() == rtl[k], "rtl flag");
+        frame(ui, &s.s, &t); // One frame shows the new language
+        oe_gfx_rect_t db;
+        ASSERT_TRUE(surface_dirty_bounds(&s.s, &db) && !s.s.dirty.full, "partial redraw");
+        ASSERT_TRUE(db.y0 >= title->abs_y - 4 && db.y1 <= ok->abs_y + ok->h + 4, "only tagged label rects redrawn");
+        ASSERT_TRUE(!frame(ui, &s.s, &t), "idle again after one frame");
+        lit_span(&s.s, title, &l, &r);
+        if (rtl[k]) {
+            ASSERT_TRUE(r > title->abs_x + title->w - 8 && l > title->abs_x + 40, "RTL title is right-aligned");
+        } else {
+            ASSERT_TRUE(l < title->abs_x + 8, "RU title is left-aligned");
+        }
+    }
+
+    // Same language again: nothing changes, nothing is redrawn
+    oe_gfx_clear_dirty(&s.s);
+    lv_translation_set_language("ru");
+    ASSERT_TRUE(!frame(ui, &s.s, &t) && !oe_gfx_is_dirty(&s.s), "same language redraws nothing");
+
+    // Keyboard tie-in: switches the built-in layout when the language is in its list
+    oe_ui_obj_t *kb = oe_ui_keyboard_create(ui, scr);
+    oe_ui_keyboard_set_lang_mask(ui, kb, (uint8_t)((1u << OE_UI_KB_EN) | (1u << OE_UI_KB_HE)));
+    lv_translation_set_language("he-IL");
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_HE, "he-IL selects the Hebrew keyboard");
+    lv_translation_set_language("ar");
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_HE, "language outside the mask leaves the keyboard");
+    lv_translation_set_language("en");
+    ASSERT_TRUE(oe_ui_keyboard_get_lang(kb) == OE_UI_KB_EN, "en selects the English keyboard");
+    lv_translation_deinit();
+    return true;
+}
+
+// T68: deleting a tagged label clears its bit; the recycled slot is never re-translated
+static bool test_T68_delete_tagged_label_clears_bit() {
+    oe_ui_obj_t *scr = NULL;
+    oe_ui_ctx_t *ui = tr_ctx(&scr);
+    static const char *langs[] = { "en", "es", NULL };
+    static const char *tags[]  = { "yes", NULL };
+    static const char *trs[]   = { "YES", "S\xC3\x8D" }; // SÍ
+    lv_translation_add_static(langs, tags, trs);
+    lv_translation_set_language("en");
+
+    lv_obj_t *a = lv_label_create(scr);
+    lv_obj_t *b = lv_label_create(scr);
+    lv_label_set_translation_tag(a, "yes");
+    lv_label_set_translation_tag(b, "yes");
+    ASSERT_TRUE(oe_lvgl_translation_tagged_count() == 2, "two tagged");
+    ptrdiff_t slot = a - ui->pool;
+    lv_obj_delete(a);
+    ASSERT_TRUE(oe_lvgl_translation_tagged_count() == 1, "delete clears the bit");
+
+    lv_obj_t *c = lv_label_create(scr); // Reuses a's pool slot
+    ASSERT_TRUE(c - ui->pool == slot, "slot recycled");
+    lv_label_set_text(c, "MINE");
+    lv_translation_set_language("es");
+    ASSERT_TRUE(strcmp(c->data.text, "MINE") == 0, "recycled label keeps its own text");
+    ASSERT_TRUE(strcmp(b->data.text, trs[1]) == 0, "surviving tagged label translated");
+
+    lv_label_set_translation_tag(b, NULL);
+    lv_translation_set_language("en");
+    ASSERT_TRUE(oe_lvgl_translation_tagged_count() == 0 && strcmp(b->data.text, trs[1]) == 0, "NULL tag untags");
+
+    // A label tagged before its pack exists resolves when the pack is added
+    lv_label_set_translation_tag(c, "later");
+    static const char *tags2[] = { "later", NULL };
+    static const char *trs2[]  = { "LATER", "LUEGO" };
+    lv_translation_add_static(langs, tags2, trs2);
+    ASSERT_TRUE(strcmp(c->data.text, "LATER") == 0, "late pack resolves tagged label");
+    lv_translation_deinit();
+    return true;
+}
+
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T62) ===\n");
+    std::printf("=== ws-optimi Host Render Suite (T48..T68) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);
@@ -939,6 +1146,9 @@ int main() {
     RUN_TEST("T60 lvgl      bezier LUT within 1/512 of the analytic curve", test_T60_bezier_lut_accuracy);
     RUN_TEST("T61 lvgl      timeline offsets, scrub, reverse, pause, settle", test_T61_timeline_offsets_scrub_reverse);
     RUN_TEST("T62 lvgl      deleting an animated target mid-flight is safe", test_T62_delete_target_mid_animation);
+    RUN_TEST("T66 lvgl      translation lookup, first pack wins, tag fallback", test_T66_translation_lookup_and_fallback);
+    RUN_TEST("T67 lvgl      EN->HE->AR->RU redraws only tagged labels, RTL right-aligns", test_T67_language_switch_redraws_only_tagged_labels);
+    RUN_TEST("T68 lvgl      deleting a tagged label clears its bit", test_T68_delete_tagged_label_clears_bit);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

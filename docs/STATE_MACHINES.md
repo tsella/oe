@@ -212,6 +212,16 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-N2`: Deleting an animated object cancels its anims (no `completed_cb`) and removes it from every timeline, so a recycled pool slot is never driven.
   * `INV-N3`: Bezier paths are sampled once at start into a 65-point LUT spaced along the curve parameter (dense where the curve is steep); per frame a 6-step binary search and one multiply stay within 1/512 of the analytic curve, with no divide, float or iteration.
 
+## SM-12: `oe_lvgl_compat` — Translations (`CONFIG_OE_LVGL_EXT_TRANSLATION`)
+* **Module state**: the active language (`""` until the first `lv_translation_set_language`), up to `CONFIG_OE_LVGL_TRANSLATION_MAX_PACKS` registered packs (the app's `static const` arrays; each pack stores its active-language column, `-1` when absent) and a shared sorted tag index (`CONFIG_OE_LVGL_TRANSLATION_MAX_TAGS` × 2 B; tags beyond it are searched linearly).
+* **Label states**: `UNTAGGED` → (`lv_label_set_translation_tag(label, tag)`: tag stored, text = `lv_tr(tag)`) → `TAGGED` → (`set_translation_tag(label, NULL)` or deleting the label) → `UNTAGGED`. Tagged labels are one bit per pool slot.
+* **Language switch** (`lv_translation_set_language`, UI task only): store the name → recompute every pack's column → re-resolve each tagged label (`oe_ui_label_set_text` dirties only labels whose text changed) → switch each built-in keyboard whose layout mask contains the language → send `LV_EVENT_TRANSLATION_LANGUAGE_CHANGED` (param = language name) to every live object's matching callbacks. Nothing runs per frame; the next frame shows the new language.
+* **Storage**: 1,020 B PSRAM `.bss` with defaults, 3 B internal DRAM.
+* **Invariants**:
+  * `INV-L1`: `lv_tr()` never returns `NULL`. An unknown tag, an unknown language or a `NULL` translation returns the tag; the first pack that contains the tag decides.
+  * `INV-L2`: A language switch writes only tagged labels. Untagged widgets are untouched, and switching to the active language dirties nothing.
+  * `INV-L3`: Deleting a tagged label clears its bit (the `on_delete` fan-out), so a recycled pool slot is never re-translated. Rebinding the context clears all tags but keeps packs and the language.
+
 ---
 
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
@@ -282,6 +292,9 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T60` | `lvgl` anim | Bezier LUT within 1/512 of the analytic curve for 6 curves incl. near-vertical and back/overshoot easings; lands exactly on the end value; plain (non-object) var (`INV-N3`) |
 | `T61` | `lvgl` anim | Timeline offsets and playtime, `set_progress` scrubbing, forward play, reverse from the end, pause freezes progress, settles to 0-frame idle (`INV-N1`) |
 | `T62` | `lvgl` anim | Deleting an object mid-animation cancels its anim without `completed_cb` and drops it from the timeline; recycled slots are never animated (`INV-N2`) |
+| `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
+| `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
+| `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
 
 ---
 
@@ -300,13 +313,14 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T62) ===
+=== ws-optimi Host Render Suite (T48..T68) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
 [PASS] T55..T58 (Phase 1 M2 subjects, coalescing, two-way binding, async sets, binders)
 [PASS] T59..T62 (Phase 1 M3 lv_anim paths, bezier LUT, timelines, delete safety)
-=== Summary: 15 PASSED, 0 FAILED ===
+[PASS] T66..T68 (Phase 1 M4 translation lookup, language switch + RTL, tagged-label delete)
+=== Summary: 18 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

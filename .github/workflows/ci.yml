@@ -22,6 +22,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: Host tests (-O2 -Wall -Wextra -Werror)
         run: ./tests/run_tests.sh
+      - name: Translation glyph coverage (tools/check_translations.py)
+        run: python3 tools/check_translations.py main/demos/*.cpp tests/test_render.cpp
 
   host-tests-sanitized:
     name: Host suite (ASan + UBSan)

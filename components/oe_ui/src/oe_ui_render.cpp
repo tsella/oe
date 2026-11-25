@@ -215,6 +215,10 @@ static void draw_aligned_text_dir(oe_gfx_surface_t *s, const oe_bm_font_t *font,
                                   const oe_gfx_rect_t *clip, oe_text_dir_t dir) {
     if (!str || !*str) return;
     if (!font) font = &oe_font_ui_15;
+    if (align == OE_UI_TEXT_AUTO) {
+        bool rtl = (dir == OE_TEXT_DIR_RTL) || (dir == OE_TEXT_DIR_AUTO && oe_text_detect_rtl(str, false));
+        align = rtl ? OE_UI_TEXT_RIGHT : OE_UI_TEXT_LEFT;
+    }
     int tw = oe_gfx_text_width_dir(font, str, dir);
     int tx = rx;
     if (align == OE_UI_TEXT_CENTER) tx = rx + (rw - tw) / 2;

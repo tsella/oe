@@ -18,6 +18,9 @@ endif()
 if(CONFIG_OE_LVGL_EXT_ANIM)
     list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_anim.cpp")
 endif()
+if(CONFIG_OE_LVGL_EXT_TRANSLATION)
+    list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_translation.cpp")
+endif()
 
 idf_component_register(
     SRCS ${OE_LVGL_SRCS}

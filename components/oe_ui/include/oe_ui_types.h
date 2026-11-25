@@ -160,6 +160,7 @@ typedef enum {
     OE_UI_TEXT_LEFT = 0,
     OE_UI_TEXT_CENTER,
     OE_UI_TEXT_RIGHT,
+    OE_UI_TEXT_AUTO,    // LEFT for LTR text, RIGHT for RTL (resolved per draw from text_dir / content)
 } oe_ui_text_align_t;
 
 // Event codes

@@ -59,6 +59,27 @@ void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev) {
     }
 }
 
+bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !obj) return false;
+    ptrdiff_t idx = obj - ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return false;
+    const multi_cb_list_t *list = &s_multi_cbs[idx];
+    bool ran = false;
+    for (uint8_t i = 0; i < list->count; i++) {
+        const multi_cb_slot_t *s = &list->slots[i];
+        if (!s->cb || (s->filter != LV_EVENT_ALL && s->filter != code)) continue;
+        lv_event_t lve = {};
+        lve.code      = code;
+        lve.target    = obj;
+        lve.user_data = s->user_data;
+        lve.param     = param;
+        s->cb(&lve);
+        ran = true;
+    }
+    return ran;
+}
+
 void oe_lvgl_multicb_add(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !obj || !cb) return;

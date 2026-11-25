@@ -8,7 +8,10 @@ static void safe_copy(char *dst, size_t dst_sz, const char *src) {
     if (!dst || dst_sz == 0) return;
     if (!src) { dst[0] = '\0'; return; }
     size_t n = strlen(src);
-    if (n >= dst_sz) n = dst_sz - 1;
+    if (n >= dst_sz) {
+        n = dst_sz - 1;
+        while (n > 0 && ((uint8_t)src[n] & 0xC0) == 0x80) n--; // Never split a UTF-8 sequence
+    }
     memcpy(dst, src, n);
     dst[n] = '\0';
 }

@@ -131,7 +131,7 @@ typedef enum {
 } lv_align_t;
 
 typedef enum {
-    LV_TEXT_ALIGN_AUTO   = OE_UI_TEXT_LEFT,
+    LV_TEXT_ALIGN_AUTO   = OE_UI_TEXT_AUTO,  // LVGL semantics: right-aligns RTL text
     LV_TEXT_ALIGN_LEFT   = OE_UI_TEXT_LEFT,
     LV_TEXT_ALIGN_CENTER = OE_UI_TEXT_CENTER,
     LV_TEXT_ALIGN_RIGHT  = OE_UI_TEXT_RIGHT,
@@ -160,6 +160,7 @@ typedef enum {
     LV_EVENT_VALUE_CHANGED,
     LV_EVENT_SCROLL,
     LV_EVENT_READY,
+    LV_EVENT_TRANSLATION_LANGUAGE_CHANGED, // param = new language name (const char *)
 } lv_event_code_t;
 
 typedef struct {
@@ -167,6 +168,7 @@ typedef struct {
     lv_obj_t       *target;
     void           *user_data;
     int32_t         value;
+    void           *param;     // lv_obj_send_event() payload (NULL for oe_ui input events)
 } lv_event_t;
 
 typedef void (*lv_event_cb_t)(lv_event_t *e);
@@ -174,8 +176,12 @@ typedef void (*lv_event_cb_t)(lv_event_t *e);
 static inline lv_event_code_t lv_event_get_code(lv_event_t *e)      { return e ? e->code : LV_EVENT_ALL; }
 static inline lv_obj_t       *lv_event_get_target(lv_event_t *e)    { return e ? e->target : NULL; }
 static inline void           *lv_event_get_user_data(lv_event_t *e) { return e ? e->user_data : NULL; }
+static inline void           *lv_event_get_param(lv_event_t *e)     { return e ? e->param : NULL; }
 
 void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data);
+// Deliver `code` to obj's registered callbacks (filter-matched), synchronously on the UI task.
+// LVGL returns lv_result_t; the shim returns true when at least one callback ran.
+bool lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param);
 
 // ----------------------------------------------------------------------------
 // 4. Screen & Base Object API

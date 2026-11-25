@@ -12,6 +12,8 @@
 #include "oe_es8311.h"
 #include "oe_power.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -333,6 +335,60 @@ void demo_ui_kit_play_timeline(void) {
     tl_play(false);
 }
 
+// ---------------------------------------------------------------------------
+// Card 7: LANGUAGE — LVGL Pro parity Phase 1 M4 (lv_translation_* + tagged labels)
+// ---------------------------------------------------------------------------
+// One static pack (flash only). Tapping a language button calls lv_translation_set_language():
+// the four tagged labels re-resolve, Hebrew/Arabic right-align (LV_TEXT_ALIGN_AUTO), the
+// keyboard switches layout, and the status label hears LV_EVENT_TRANSLATION_LANGUAGE_CHANGED.
+// Russian strings are upper case: the bundled UI fonts carry Cyrillic capitals only
+// (tools/check_translations.py checks every string against oe_font_ui_15/20 in CI).
+static constexpr int TR_LANGS = 4;
+static const char *k_tr_langs[TR_LANGS + 1] = { "en", "he", "ar", "ru", NULL };
+static const char *k_tr_tags[] = { "tr_title", "tr_bright", "tr_batt", "tr_hello", NULL };
+static const char *k_tr_strings[] = {
+    "TRANSLATIONS", "תרגומים",    "ترجمات",         "ПЕРЕВОДЫ",
+    "BRIGHTNESS",   "בהירות",     "السطوع",         "ЯРКОСТЬ",
+    "BATTERY",      "סוללה",      "البطارية",       "БАТАРЕЯ",
+    "HELLO, WORLD", "שלום עולם",  "مرحبا بالعالم",  "ПРИВЕТ, МИР",
+};
+static const char *const k_tr_btn[TR_LANGS] = { "EN", "HE", "AR", "RU" };
+static oe_ui_obj_t *s_tr_card   = NULL;
+static oe_ui_obj_t *s_tr_status = NULL;
+static int          s_tr_cur    = 0;
+
+static void tr_set(int idx) {
+    s_tr_cur = idx;
+    int64_t t0 = esp_timer_get_time();
+    lv_translation_set_language(k_tr_langs[idx]);
+    ESP_LOGI("ui_kit", "[LANG] %s set in %d us (%u tagged labels)", k_tr_langs[idx],
+             (int)(esp_timer_get_time() - t0), (unsigned)oe_lvgl_translation_tagged_count());
+}
+
+static void on_btn_lang(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1150);
+    tr_set((int)(intptr_t)ev->user_data);
+}
+
+static void on_lang_changed(lv_event_t *e) {
+    const char *lang = (const char *)lv_event_get_param(e);
+    lv_label_set_text_fmt(lv_event_get_target(e), "LANG=%s  %s", lang ? lang : "?",
+                          oe_lvgl_translation_is_rtl() ? "RTL" : "LTR");
+}
+
+// Serial 'r' (main.cpp): scroll the language card into view and step to the next language.
+void demo_ui_kit_next_language(void) {
+    if (!s_ui || !s_scroll || !s_tr_card) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    float want  = (float)(s_tr_card->y - 8);
+    s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    tr_set((s_tr_cur + 1) % TR_LANGS);
+}
+
 static void on_btn_toast(const oe_ui_event_t *ev) {
     if (!s_ui) return;
     if (ev->code == OE_UI_EV_CLICKED) {
@@ -582,6 +638,37 @@ static void ui_kit_build(void) {
     oe_ui_set_event_cb(b_tl_rev, on_btn_tl_reverse, NULL);
     tl_build_anims();
 
+    // --- Card 7: Language (Phase 1 M4 lv_translation_*) ---
+    lv_translation_add_static(k_tr_langs, k_tr_tags, k_tr_strings);
+    s_tr_card = oe_ui_card_create(s_ui, s_scroll, 320, 236);
+    oe_ui_set_layout(s_ui, s_tr_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 6);
+    for (int i = 0; k_tr_tags[i]; i++) {
+        oe_ui_obj_t *lbl = oe_ui_label_create(s_ui, s_tr_card, "");
+        if (!lbl) break; // Pool exhausted (CONFIG_OE_UI_MAX_OBJECTS): skip, never crash
+        oe_ui_set_size(s_ui, lbl, 290, 26);
+        lbl->style.font       = &oe_font_ui_20; // mono_15 (the kit default) has no HE/AR/RU glyphs
+        lbl->style.text_align = (i == 0) ? OE_UI_TEXT_CENTER : OE_UI_TEXT_AUTO;
+        if (i == 0) lbl->style.text_color = s_ui->theme.primary;
+        lv_label_set_translation_tag(lbl, k_tr_tags[i]);
+    }
+    s_tr_status = oe_ui_label_create(s_ui, s_tr_card, "LANG=en  LTR");
+    if (s_tr_status) {
+        oe_ui_set_size(s_ui, s_tr_status, 290, 20);
+        s_tr_status->style.text_color = s_ui->theme.text_muted;
+        lv_obj_add_event_cb(s_tr_status, on_lang_changed, LV_EVENT_TRANSLATION_LANGUAGE_CHANGED, NULL);
+    }
+    oe_ui_obj_t *tr_row = oe_ui_card_create(s_ui, s_tr_card, 292, 44);
+    if (tr_row) {
+        tr_row->style.has_bg = false;
+        tr_row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, tr_row, 0, 0);
+        oe_ui_set_layout(s_ui, tr_row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 6);
+        for (int i = 0; i < TR_LANGS; i++) {
+            oe_ui_obj_t *b = oe_ui_button_create(s_ui, tr_row, k_tr_btn[i], 66, 40);
+            if (b) oe_ui_set_event_cb(b, on_btn_lang, (void *)(intptr_t)i);
+        }
+    }
+
     // --- Floating Toast, Modal & Built-in QWERTY Keyboard Overlays ---
     s_toast = oe_ui_toast_create(s_ui, s_scr);
 
@@ -594,6 +681,7 @@ static void ui_kit_build(void) {
     oe_ui_set_event_cb(m_ok, on_btn_close_modal, NULL);
 
     s_kb = oe_ui_keyboard_create(s_ui, s_scr);
+    tr_set(0); // After the keyboard exists, so it follows the language too
 
     oe_ui_screen_load(s_ui, s_scr);
 }

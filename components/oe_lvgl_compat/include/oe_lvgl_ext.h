@@ -8,6 +8,7 @@
 //   4. OE_LVGL_EXT_MEDIA    : lv_canvas, lv_img, BMP decoder & SVG path rasterizer
 //   5. OE_LVGL_EXT_SUBJECTS : lv_subject_t observers & widget data binding (LVGL 9 API)
 //   6. OE_LVGL_EXT_ANIM     : lv_anim_t animations, bezier paths & lv_anim_timeline_t
+//   7. OE_LVGL_EXT_TRANSLATION : lv_translation_* static packs, lv_tr() & tagged labels
 // ============================================================================
 
 #include <stdint.h>
@@ -38,6 +39,9 @@
 #endif
 #if defined(CONFIG_OE_LVGL_EXT_ANIM) && !defined(OE_LVGL_EXT_ANIM)
 #define OE_LVGL_EXT_ANIM 1
+#endif
+#if defined(CONFIG_OE_LVGL_EXT_TRANSLATION) && !defined(OE_LVGL_EXT_TRANSLATION)
+#define OE_LVGL_EXT_TRANSLATION 1
 #endif
 
 #ifdef __cplusplus
@@ -142,6 +146,7 @@ void oe_lvgl_multicb_add(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter
 uint32_t lv_obj_remove_event_cb(lv_obj_t *obj, lv_event_cb_t cb);
 uint32_t lv_obj_remove_event_cb_with_user_data(lv_obj_t *obj, lv_event_cb_t cb, void *user_data);
 void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev);
+bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param);
 
 #endif // OE_LVGL_EXT_MULTI_CB
 
@@ -446,6 +451,73 @@ void oe_lvgl_anim_reset(void);
 void oe_lvgl_anim_on_delete(const lv_obj_t *obj);
 
 #endif // OE_LVGL_EXT_ANIM
+
+// ============================================================================
+// Extension 7: Translations (LVGL 9.4 lv_translation_* / lv_tr / lv_label_set_translation_tag)
+// ============================================================================
+// * Packs are the app's own `static const` arrays (flash); registering one copies only 4
+//   pointers + a sorted tag index (CONFIG_OE_LVGL_TRANSLATION_MAX_TAGS uint16 slots, PSRAM).
+// * languages[] and tags[] are NULL-terminated; translations[] is row-major by tag:
+//   translations[tag_idx * lang_count + lang_idx] (a NULL entry = untranslated).
+// * Lookup: the first pack that has the tag wins. A missing translation, unknown language or
+//   unknown tag returns the tag itself (LVGL semantics). lv_tr() never returns NULL.
+// * lv_translation_set_language() re-resolves only the tagged labels (a per-pool-slot bitset),
+//   switches every keyboard whose layout list contains the language ("en", "he", "ar", "es",
+//   "ru", or a "he-IL"-style variant), and sends LV_EVENT_TRANSLATION_LANGUAGE_CHANGED
+//   (param = language name) to every widget with a matching callback. All of it happens
+//   synchronously on the UI task, so the next frame shows the new language.
+// * RTL: Hebrew/Arabic text resolves through OE_TEXT_DIR_AUTO; labels set to
+//   LV_TEXT_ALIGN_AUTO also right-align. Label text is capped at OE_UI_TEXT_MAX - 1 bytes
+//   (tools/check_translations.py flags longer strings and glyphs missing from the fonts).
+// * Differences from LVGL: lv_translation_add_dynamic() and friends are not provided (no heap
+//   per string); a tag that is not in any pack must outlive the label (it is not copied).
+#if defined(OE_LVGL_EXT_TRANSLATION) && OE_LVGL_EXT_TRANSLATION
+
+#if defined(CONFIG_OE_LVGL_TRANSLATION_MAX_PACKS)
+#define OE_LVGL_TRANSLATION_MAX_PACKS CONFIG_OE_LVGL_TRANSLATION_MAX_PACKS
+#elif !defined(OE_LVGL_TRANSLATION_MAX_PACKS)
+#define OE_LVGL_TRANSLATION_MAX_PACKS 4
+#endif
+#if defined(CONFIG_OE_LVGL_TRANSLATION_MAX_TAGS)
+#define OE_LVGL_TRANSLATION_MAX_TAGS CONFIG_OE_LVGL_TRANSLATION_MAX_TAGS
+#elif !defined(OE_LVGL_TRANSLATION_MAX_TAGS)
+#define OE_LVGL_TRANSLATION_MAX_TAGS 256
+#endif
+
+typedef struct lv_translation_pack_t {
+    const char *const *languages;
+    const char *const *tags;
+    const char *const *translations;
+    uint16_t           lang_count;
+    uint16_t           tag_count;
+    uint16_t           index_base;   // First slot in the shared sorted-tag index
+    uint16_t           indexed;      // Tags covered by the index (== tag_count unless the pool ran out)
+    int16_t            cur_lang;     // Index of the active language in this pack, -1 if absent
+} lv_translation_pack_t;
+
+void                   lv_translation_init(void);   // No-op: the module is ready after lv_init()
+void                   lv_translation_deinit(void); // Forget every pack and tag; language -> none
+lv_translation_pack_t *lv_translation_add_static(const char *languages[], const char *tags[],
+                                                 const char *translations[]);
+void                   lv_translation_set_language(const char *lang);
+const char            *lv_translation_get_language(void); // "" before the first set_language
+const char            *lv_translation_get(const char *tag);
+static inline const char *lv_tr(const char *tag) { return lv_translation_get(tag); }
+int32_t                lv_translation_get_language_index(lv_translation_pack_t *pack, const char *lang_name);
+
+// Label shim: show lv_tr(tag) now and on every language change. NULL clears the tag.
+void lv_label_set_translation_tag(lv_obj_t *label, const char *tag);
+
+// oe extensions
+bool        oe_lvgl_translation_is_rtl(void);                  // Active language is he/ar/fa/ur
+const char *oe_lvgl_label_get_translation_tag(const lv_obj_t *label); // NULL if untagged
+uint32_t    oe_lvgl_translation_tagged_count(void);
+
+// Internal: fan-out from oe_lvgl_compat.cpp
+void oe_lvgl_translation_reset(void);
+void oe_lvgl_translation_on_delete(const lv_obj_t *obj);
+
+#endif // OE_LVGL_EXT_TRANSLATION
 
 #ifdef __cplusplus
 }

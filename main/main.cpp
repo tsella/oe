@@ -284,6 +284,8 @@ extern "C" void app_main(void) {
             demo_ui_kit_play_easing_lab(); // Phase 1 M1 animation engine showcase
         } else if ((cmd == 't' || cmd == 'T') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_play_timeline();   // Phase 1 M3 lv_anim_timeline_t showcase
+        } else if ((cmd == 'r' || cmd == 'R') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_next_language();   // Phase 1 M4 lv_translation_* showcase
         } else if (cmd == 'i' || cmd == 'I') {
             ESP_LOGI(TAG, "[IMU] present=%d screen_a=(%.2f, %.2f, %.2f)g tilt=(%.2f, %.2f) g=(%.2f, %.2f, %.2f)rad/s",
                      (int)sys.imu.present, sys.imu.ax, sys.imu.ay, sys.imu.az,

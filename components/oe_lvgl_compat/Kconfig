@@ -69,4 +69,26 @@ menu "Optimi Embedded LVGL Compatibility Extensions (oe_lvgl_compat)"
         range 1 64
         default 8
 
+    config OE_LVGL_EXT_TRANSLATION
+        bool "Enable lv_translation_* packs, lv_tr() & lv_label_set_translation_tag (LVGL 9.4 API)"
+        default n
+        help
+            Static translation packs (the app's const arrays, 0 RAM per string), lv_tr(),
+            lv_translation_set_language() with tagged-label refresh, matching keyboard layout
+            switch and LV_EVENT_TRANSLATION_LANGUAGE_CHANGED. Nothing runs per frame.
+
+    config OE_LVGL_TRANSLATION_MAX_PACKS
+        int "Max translation packs"
+        depends on OE_LVGL_EXT_TRANSLATION
+        range 1 16
+        default 4
+
+    config OE_LVGL_TRANSLATION_MAX_TAGS
+        int "Sorted tag index size (all packs)"
+        depends on OE_LVGL_EXT_TRANSLATION
+        range 8 4096
+        default 256
+        help
+            2 B per tag in PSRAM. Tags beyond the index still resolve, by linear search.
+
 endmenu
