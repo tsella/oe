@@ -1,6 +1,6 @@
 # `ws-optimi` (`optimi_embedded`) Usage Guide — Goal → Minimal Implementation
 
-> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.3.1 public headers (the §15–§19 snippets are compile-checked on host) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
+> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.4.0 public headers (the §15–§21 snippets are compile-checked on host) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
 
 ---
 
@@ -29,6 +29,7 @@
 | [18](#18-gradient-backgrounds--animated-style-transitions) | Dithered vertical/linear/radial/conical gradients and state-change style transitions | `oe_ui` (`GRADIENTS`), `oe_lvgl_compat` (`STYLES` + `ANIM`) |
 | [19](#19-animated-screen-loads-move--over--out--fade) | `lv_screen_load_anim` slides (`~10.4 ms`) and fades (`~14.3 ms`) between screens | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
 | [20](#20-swipeable-pages-tileview--tabview) | Swipe between full-screen pages or tabs at `~10.3 ms` per frame, however busy they are | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
+| [21](#21-settings-screens-roller-scale-button-matrix-spinbox-table-msgbox) | Rollers, gauges, keypads, spinboxes, tables and message boxes from LVGL 8 / 9 code; a key press repaints one key | `oe_lvgl_compat` |
 
 ---
 
@@ -891,6 +892,80 @@ void build(lv_obj_t *scr) {
 ```
 
 Bind a back surface (`oe_lvgl_bind_display(front, back)`, or natively `oe_ui_set_back_surface(ui, &back)`; the screen-load transitions share it). A swipe then renders the incoming page into it once (about two budgeted frames) and every frame pushes one composite of the two surfaces straight to the panel, so a frame costs a composite push and not a repaint. Changes outside the tileview still render during the swipe; changes inside it wait until it ends. Without a back surface the pages slide by plain repaints, fine for small tileviews. A horizontal drag on a page goes to the tileview, a vertical one to a scrollable page inside it, and a press catches a moving tileview. `VALUE_CHANGED` is sent for user swipes and tab taps, not for `lv_tileview_set_tile` / `lv_tabview_set_active`. See SM-17 in [`STATE_MACHINES.md`](STATE_MACHINES.md).
+
+---
+
+## 21. Settings Screens: Roller, Scale, Button Matrix, Spinbox, Table, Msgbox
+
+**Goal**: The LVGL widgets a watch settings or instrument screen needs, compiled unchanged from LVGL 9 or LVGL 8 code. A value change repaints only what moved: a needle's slice, one key, one cell (`~1.6 ms` per key press on the ui-kit card).
+
+**`REQUIRES`**: `oe_lvgl_compat` (each family links only when you create one: grids 8.2 KB, scale 4.9 KB, roller 3.7 KB, msgbox 2.5 KB)
+
+```cpp
+#include "lvgl.h"
+
+static const char *keys[] = { "1", "2", "3", "\n", "4", "5", "6", "\n", "C", "0", "OK", "" };
+
+static void on_key(lv_event_t *e) {
+    lv_obj_t *m = (lv_obj_t *)lv_event_get_target(e);
+    uint32_t id = *(uint32_t *)lv_event_get_param(e);              // The pressed button
+    const char *txt = lv_buttonmatrix_get_button_text(m, id);
+    (void)txt;
+}
+
+static void on_ok(lv_event_t *e) { (void)e; }
+
+void build_settings(lv_obj_t *scr) {
+    lv_obj_t *r = lv_roller_create(scr);                             // Option picker
+    lv_roller_set_options(r, "Off\n5 min\n15 min\n1 h", LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_visible_row_count(r, 3);
+
+    lv_obj_t *s = lv_scale_create(scr);                              // Round gauge + needle
+    lv_obj_set_size(s, 200, 200);
+    lv_scale_set_mode(s, LV_SCALE_MODE_ROUND_INNER);
+    lv_scale_set_range(s, 0, 100);
+    lv_scale_set_total_tick_count(s, 21);
+    lv_scale_set_major_tick_every(s, 5);
+    lv_obj_t *needle = lv_line_create(s);
+    lv_scale_set_line_needle_value(s, needle, 70, 42);
+
+    lv_obj_t *pad = lv_buttonmatrix_create(scr);                     // One object, 12 keys
+    lv_buttonmatrix_set_map(pad, keys);
+    lv_buttonmatrix_set_button_width(pad, 10, 2);                    // "OK" is double width
+    lv_buttonmatrix_set_button_ctrl(pad, 10, LV_BUTTONMATRIX_CTRL_CLICK_TRIG);
+    lv_obj_add_event_cb(pad, on_key, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *sb = lv_spinbox_create(scr);                           // -99.9 .. 99.9
+    lv_spinbox_set_digit_format(sb, 3, 2);
+    lv_spinbox_set_range(sb, -999, 999);
+    lv_spinbox_set_value(sb, 215);
+
+    lv_obj_t *t = lv_table_create(scr);                              // Grows as cells are set
+    lv_table_set_column_width(t, 0, 120);
+    lv_table_set_cell_value(t, 0, 0, "Battery");
+    lv_table_set_cell_value_fmt(t, 0, 1, "%d %%", 82);
+
+    lv_obj_t *mb = lv_msgbox_create(NULL);                           // Modal over the screen
+    lv_msgbox_add_title(mb, "Saved");
+    lv_msgbox_add_text(mb, "Settings stored.");
+    lv_obj_t *ok = lv_msgbox_add_footer_button(mb, "OK");
+    lv_obj_add_event_cb(ok, on_ok, LV_EVENT_CLICKED, NULL);
+}
+
+// The same screen written for LVGL 8 compiles too:
+void build_v8(lv_obj_t *scr) {
+    lv_obj_t *pad = lv_btnmatrix_create(scr);
+    lv_btnmatrix_set_map(pad, keys);
+    lv_btnmatrix_set_btn_ctrl(pad, 10, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_obj_t *t = lv_table_create(scr);
+    lv_table_set_col_cnt(t, 2);
+    lv_table_set_col_width(t, 0, 120);
+    lv_obj_t *m = lv_meter_create(scr);
+    (void)m;
+}
+```
+
+A button matrix, spinbox or table is **one** pool object however many keys or cells it has; the key map is not copied (keep it `static`), table text is. `VALUE_CHANGED` on a button matrix carries the button id as the event param and fires on press, or on release for `CLICK_TRIG` buttons. `lv_spinbox_increment` / `decrement` send `VALUE_CHANGED`, `lv_spinbox_set_value` does not. A msgbox created on `NULL` is modal: it dims the screen and traps taps until closed (`lv_msgbox_close` or `close_async`). What is accepted but not drawn (button repeat, RECOLOR, table cell wrapping) is listed in [`LVGL_PRO_PHASE2.md` §4](LVGL_PRO_PHASE2.md#4-deferred-items).
 
 ---
 

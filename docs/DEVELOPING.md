@@ -25,7 +25,7 @@ Read the relevant guide before touching hardware-facing code:
 | **Hardware Lessons Log** | [`hardware/lessons.md`](hardware/lessons.md) |
 | **Demo Showcase** | [`DEMOS.md`](DEMOS.md) |
 
-## 2. Repository Layout (`v0.3.1`)
+## 2. Repository Layout (`v0.4.0`)
 
 ```text
 ws-optimi/

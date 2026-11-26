@@ -6,7 +6,7 @@
 
 *Turn a `466×466` QSPI smartwatch display into a **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouse — with **zero LVGL**, **zero Arduino_GFX**, and **zero Waveshare BSP**.*
 
-[![Version](https://img.shields.io/badge/Release-v0.3.1-0EA5E9?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v0.4.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 [![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C844%2F1%2C844%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
@@ -29,7 +29,7 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 
 * 🚀 **2×–12× Faster Than Stock BSP + LVGL** — `80 MHz` QSPI + 16-band circular chord clipping (`10.43 ms` full-circle push/swipe) + **zero-PSRAM ping-pong DMA streaming** (`4.47 ms` 3D engine, `6.13 ms` Bayer globe, `11.09 ms` full-screen shaders).
 * ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 18 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
-* 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `10×`** (`~380 KB` → **`37.2 KB` Flash, `0 B` Internal DRAM**), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
+* 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `8×`** (`~380 KB` → **`47.4 KB` Flash** for the always-linked core, `136 KB` with every widget, gradients and the full shim; `0 B` internal DMA SRAM), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
 * 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
 * 🛡️ **Zero-Guesswork Hardware Reliability (`101/101` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
 
@@ -111,7 +111,7 @@ lv_obj_add_event_cb(btn, on_launch_cb, LV_EVENT_CLICKED, NULL);
 lv_scr_load(scr);
 ```
 
-Need **CSS `lv_style_t` cascades & transitions**, **`LV_LAYOUT_GRID`**, **4 simultaneous callbacks/widget**, **Canvas / BMP / SVG**, **`lv_subject_t` data binding**, **`lv_anim_t` timelines**, or **runtime translations**? Toggle each of the **7 opt-in extensions** independently via `idf.py menuconfig` (`0 B` when off, `11.4 KB` Flash total linked when all 7 are on — see exact per-extension ELF byte table in [docs/LVGL_PORTING.md](docs/LVGL_PORTING.md)).
+Need **CSS `lv_style_t` cascades & transitions**, **`LV_LAYOUT_GRID`**, **4 simultaneous callbacks/widget**, **Canvas / BMP / SVG**, **`lv_subject_t` data binding**, **`lv_anim_t` timelines**, or **runtime translations**? Toggle each of the **7 opt-in extensions** independently via `idf.py menuconfig` (`0 B` when off, `19.9 KB` Flash for the whole shim when all 7 are on, incl. the Phase 2 composites — see exact per-extension ELF byte table in [docs/LVGL_PORTING.md](docs/LVGL_PORTING.md)).
 
 ---
 
@@ -128,8 +128,8 @@ Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency 
 ### 🎛️ Retained-Mode UI & Drop-In LVGL Porting
 | Component | Exact Flash / DRAM | What You Get |
 | :--- | :---: | :--- |
-| **`oe_ui`** | `37.2 KB` / `0 B` *(+`12.2 KB` / `1.8 KB` w/ gradients)* | **26 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label, Spinner, LED, Line, Image, Image Button, Scale, Roller, Tileview, Button Matrix, Spinbox, Table), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, animated screen loads (all LVGL 9 directions + fades), opt-in dithered linear/radial/conical gradients, 0-frame idle. |
-| **`oe_lvgl_compat`** | `11.4 KB` / `410 B` *(all extensions, linked)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 7 Kconfig opt-in extensions: `lv_style_t` cascades with style transitions, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths, `lv_subject_t` data binding, `lv_anim_t` + timelines, `lv_translation_*`; plus `lv_grad_*` and `lv_screen_load_anim`. |
+| **`oe_ui`** | `47.4 KB` / `20 B` core *(Phase 2 widgets link only when used: image 33.9 KB, grids 8.2 KB, scale 4.9 KB, tileview 4.7 KB, roller 3.7 KB; +`13.0 KB` / `3.1 KB` w/ gradients)* | **26 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label, Spinner, LED, Line, Image, Image Button, Scale, Roller, Tileview, Button Matrix, Spinbox, Table), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, animated screen loads (all LVGL 9 directions + fades), opt-in dithered linear/radial/conical gradients, 0-frame idle. |
+| **`oe_lvgl_compat`** | `19.9 KB` / `499 B` *(all extensions + composites, linked)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 7 Kconfig opt-in extensions: `lv_style_t` cascades with style transitions, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths, `lv_subject_t` data binding, `lv_anim_t` + timelines, `lv_translation_*`; plus `lv_grad_*` and `lv_screen_load_anim`. |
 
 ### 🌈 Procedural Shaders & Real-Time Audio
 | Component | Exact Flash / DRAM | What You Get |
@@ -183,7 +183,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 | **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` spring fields). |
 | **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
 | **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
-| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 20-widget showcase (multi-language RTL keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** (M1, key `l`): 7 easing curves, delays, repeats & `done_cb`. Card 6 **Timeline** (M3, key `t`): `lv_anim_timeline_t` stagger, bezier/overshoot/bounce, scrub & reverse. Card 7 **Language** (M4, key `r`): EN/HE/AR/RU tagged labels with RTL alignment. Card 8 **Gradients + transitions** (M5, key `k`): dithered vertical/horizontal/radial/conical swatches & animated state styles. Card 9 **Spinner + LED + Line** (Phase 2 M1, key `v`). Card 10 **Image + Image Button** (Phase 2 M2, key `x` spin / `q` painter bench). Key `w` runs animated screen loads (M6) across all directions and fades. |
+| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 26-widget showcase (multi-language RTL keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** (M1, key `l`): 7 easing curves, delays, repeats & `done_cb`. Card 6 **Timeline** (M3, key `t`): `lv_anim_timeline_t` stagger, bezier/overshoot/bounce, scrub & reverse. Card 7 **Language** (M4, key `r`): EN/HE/AR/RU tagged labels with RTL alignment. Card 8 **Gradients + transitions** (M5, key `k`): dithered vertical/horizontal/radial/conical swatches & animated state styles. Card 9 **Spinner + LED + Line** (Phase 2 M1, key `v`). Card 10 **Image + Image Button** (Phase 2 M2, key `x` spin / `q` painter bench). Card 11 **Scale** (M3, key `y`), 12 **Roller** (M4, key `o`), 13 **List + Menu + Msgbox** (M5, key `u`), 14 **Tabview + Tileview** with swipe composites (M6, key `z`), 15 **Button Matrix + Spinbox + Table** (M7, key `;`). Key `w` runs animated screen loads (M6) across all directions and fades. |
 | — | `zero-copy-circle-swipe` | `< >` | **`9.98 / 10.24 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
 
 ---
