@@ -6,6 +6,7 @@ Host-side scripts and utilities for capturing live hardware output, generating b
 
 | Tool | Category | Purpose | External Dependencies |
 | :--- | :--- | :--- | :--- |
+| [glslc.py](glslc.py) | Shader Compiler | Compile Shadertoy-style GLSL (`vec3 mainImage(vec2 uv)`) into either live-reloadable row-vectorized VM bytecode (`.oesh`, `--push` in ~5 ms) or native `IRAM_ATTR` C++ (`--target cpp`) | None (stdlib Python; POSIX `termios` for `--push`) |
 | [record_video.py](record_video.py) | Capture | Record 60 FPS H.264 MP4s directly from live ESP32-S3 hardware via virtual-clock stepped capture (`'Z'`) | `ffmpeg` (stdlib Python only; no `pyserial`) |
 | [screencap.py](screencap.py) | Capture | Capture a single `466×466` PNG screenshot over USB-Serial/JTAG (`SCREENCAP` protocol) | `Pillow` (no `pyserial`) |
 | [fluid_video.cpp](fluid_video.cpp) | Capture (Host Sim) | Compile and render `main/demos/fluid_sim.h` natively on the host at 60 FPS with scripted touch/tilt into an MP4 | `clang++` (C++20), `ffmpeg` |
@@ -78,6 +79,21 @@ clang++ -std=c++20 -O2 -Imain/demos tools/dot_burst_video.cpp -o /tmp/dot_burst_
 ---
 
 ## 2. Asset & Code Generators
+
+### `glslc.py` — Dual-Backend GLSL Shader Compiler (Row-Vector VM + Native C++)
+Compiles a Shadertoy-style GLSL subset (`float`, `vec2`, `vec3`, swizzles, `uv`, `iTime`, `iMouse`, `iTouch`, `iImu`, `sin`/`cos`/`length`/`distance`/`dot`/`atan`/`abs`/`min`/`max`/`clamp`/`fract`/`floor`/`step`/`smoothstep`/`mix`/`palette`) into either:
+- **`--target vm`**: Compact `.oesh` bytecode (108–166 B) for [../components/oe_shader/include/oe_shader_vm.h](../components/oe_shader/include/oe_shader_vm.h), with `--push` for **~5–11 ms live hot-reload** over USB-Serial/JTAG (`'U'` command) without reflashing (`13.16–14.24 ms` @ 60 FPS on ESP32-S3 at `--scale 4`).
+- **`--target cpp`**: Standalone zero-overhead `IRAM_ATTR` C++ `oe_shader_row_fn_t` using `oe_sh_*` fixed-point LUTs (bit-for-bit identical to `--target vm`).
+
+```bash
+# Live hot-reload onto ESP32-S3 over USB in ~5 ms (locked 60 FPS at scale 4)
+python3 tools/glslc.py examples/shaders/neon_vortex.glsl --target vm --push
+python3 tools/glslc.py examples/shaders/plasma_rings.glsl --target vm --push
+python3 tools/glslc.py --stop   # Exit live VM shader mode
+
+# Transpile the exact same GLSL into a native IRAM_ATTR C++ shader header
+python3 tools/glslc.py examples/shaders/neon_vortex.glsl --target cpp -o neon_vortex.h
+```
 
 ### `gen_smooth_fonts.py` — Multi-Language 4-Bit Anti-Aliased Font Generator
 Rasterizes macOS system TTFs (SF Compact Rounded, SF Mono, New York, SF Hebrew, SF Arabic, with fallbacks) into 4-bit alpha-packed C glyph tables with tabular fixed-width digits and Unicode coverage for ASCII, European Latin-Extended, Russian Cyrillic, Hebrew RTL, and Arabic base + Presentation Forms-B (connected cursive + Lam-Alef ligatures).

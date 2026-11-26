@@ -20,6 +20,51 @@
 
 #include "demos/demo_registry.h"
 #include "video_rec.h"
+#include "oe_shader_vm.h"
+
+// Live USB-Serial/JTAG hot-reloaded GLSL VM shader ('U' + uint16_t len + .oesh blob)
+static EXT_RAM_BSS_ATTR oe_shvm_prog_t s_live_vm_prog;
+static EXT_RAM_BSS_ATTR uint32_t       s_live_vm_pal32[256];
+static bool                            s_live_vm_active = false;
+static bool                            s_live_vm_pal_ready = false;
+
+static void live_vm_handle_upload(void) {
+    uint8_t hdr[2];
+    if (!vrec_read_exact(hdr, 2, 1500)) {
+        const char *e = "\n<<<SHVM_ERR>>>\n";
+        vrec_write_all((const uint8_t *)e, strlen(e));
+        return;
+    }
+    uint16_t len = (uint16_t)hdr[0] | ((uint16_t)hdr[1] << 8);
+    if (len == 0) {
+        s_live_vm_active = false;
+        const char *ok = "\n<<<SHVM_OK>>>\n";
+        vrec_write_all((const uint8_t *)ok, strlen(ok));
+        return;
+    }
+    if (len > OE_SHVM_MAX_BLOB) {
+        const char *e = "\n<<<SHVM_ERR>>>\n";
+        vrec_write_all((const uint8_t *)e, strlen(e));
+        return;
+    }
+    uint8_t blob[OE_SHVM_MAX_BLOB];
+    if (!vrec_read_exact(blob, len, 2000) || !oe_shader_vm_load(&s_live_vm_prog, blob, len)) {
+        const char *e = "\n<<<SHVM_ERR>>>\n";
+        vrec_write_all((const uint8_t *)e, strlen(e));
+        return;
+    }
+    if (!s_live_vm_pal_ready) {
+        oe_shader_build_cosine_palette(s_live_vm_pal32,
+                                       0.50f, 0.50f, 0.50f,
+                                       0.50f, 0.50f, 0.50f,
+                                       1.00f, 1.00f, 1.00f,
+                                       0.00f, 0.33f, 0.67f);
+        s_live_vm_pal_ready = true;
+    }
+    s_live_vm_active = true;
+    const char *ok = "\n<<<SHVM_OK>>>\n";
+    vrec_write_all((const uint8_t *)ok, strlen(ok));
+}
 
 static const char *TAG = "oe_optimi";
 
@@ -333,6 +378,11 @@ extern "C" void app_main(void) {
             vrec_run_session(g_demos[s_cur_idx], &s_fb_cur, &s_fb_next, &sys);
             prev_us = esp_timer_get_time();
             continue;
+        } else if (cmd == 'U' && !s_sliding) {
+            live_vm_handle_upload();
+            s_cur_perf = {};
+            prev_us = esp_timer_get_time();
+            continue;
         }
 
         // 2. Physical hardware buttons
@@ -450,6 +500,26 @@ extern "C" void app_main(void) {
             float ms = (float)(esp_timer_get_time() - sw_t0) / 1000.0f;
             sys.last_frame_ms = ms;
             perf_record(&s_swipe_perf, ms);
+        } else if (s_live_vm_active) {
+            oe_shader_t vm_sh = oe_shader_vm_make_shader("glsl-vm", &s_live_vm_prog);
+            oe_shader_uniforms_t u = {};
+            u.u_time       = (float)sys.now_us * 1e-6f;
+            u.u_time_i     = (int16_t)(u.u_time * 64.0f);
+            u.u_touch_gx   = (int16_t)(tp.x >> 1);
+            u.u_touch_gy   = (int16_t)(tp.y >> 1);
+            u.u_touch_down = tp.pressed;
+            u.u_imu_x      = sys.imu.tilt_x;
+            u.u_imu_y      = sys.imu.tilt_y;
+            u.u_imu_shake  = sys.imu.shake;
+            u.u_pal32      = s_live_vm_pal32;
+            u.u_user       = &s_live_vm_prog;
+            oe_shader_render_stream(&vm_sh, &u, NULL);
+            drew = true;
+            float ms = (float)(esp_timer_get_time() - f_start) / 1000.0f;
+            sys.last_frame_ms = ms;
+            perf_record(&s_cur_perf, ms);
+            sys.avg_frame_ms = (float)(s_cur_perf.sum_ms / s_cur_perf.frames);
+            sys.slow_frames  = s_cur_perf.slow_frames;
         } else {
             bool for_demo = !s_touch_is_nav;
             if (g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &tp, for_demo, &sys)) {
