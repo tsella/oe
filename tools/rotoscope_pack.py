@@ -62,7 +62,18 @@ def deconvolve_silhouettes(raw_frames):
     Therefore S(t) = U(t) & U(t+1) & ... & U(t+K-1) recovers the COMPLETE,
     UNBROKEN single-frame silhouette including fast-moving arms, hands, and hair!"""
     n = len(raw_frames)
-    pals   = [f[0] for f in raw_frames]
+    raw_pals = [f[0] for f in raw_frames]
+    # 5-frame temporal majority filter on palette IDs to kill 1..2 frame flickers
+    # (e.g., Acid Lime frames 321-322 briefly dipping below green threshold)
+    pals = list(raw_pals)
+    for t in range(n):
+        lo = max(0, t - 2)
+        hi = min(n, t + 3)
+        win = raw_pals[lo:hi]
+        best_p = max(set(win), key=win.count)
+        if win.count(best_p) >= 3:
+            pals[t] = best_p
+
     unions = [f[1] for f in raw_frames]
     cores  = [f[2] for f in raw_frames]
 
@@ -92,11 +103,24 @@ def deconvolve_silhouettes(raw_frames):
                 mask = cores[t].copy()
 
         if mask.any():
-            # Strip 2px bottom/top letterbox border artifacts
-            mask[:2, :] = False
-            mask[-2:, :] = False
+            # Extend row 2 / row -3 to the very top/bottom edges instead of blanking them:
+            # removes any 1px letterbox border artifact WITHOUT cutting 4px off the dancer's legs!
+            mask[0, :]  = mask[2, :]
+            mask[1, :]  = mask[2, :]
+            mask[-1, :] = mask[-3, :]
+            mask[-2, :] = mask[-3, :]
             mask = ndimage.binary_closing(mask, iterations=1)
             mask = ndimage.binary_opening(mask, iterations=1)
+            # Fill tiny interior pinholes (< 120 px^2) so Douglas-Peucker never produces
+            # self-crossing sliver holes (prevents scanline tears in Acid Lime!)
+            filled = ndimage.binary_fill_holes(mask)
+            holes = filled & ~mask
+            if holes.any():
+                hlbl, hnum = ndimage.label(holes)
+                for hid in range(1, hnum + 1):
+                    hcomp = (hlbl == hid)
+                    if int(np.sum(hcomp)) < 120:
+                        mask |= hcomp
             # Enforce human-form anatomical connectivity:
             # 1) Find largest connected component (main torso/body)
             # 2) Any secondary limb component within 16 px of the main body is smoothly

@@ -18,6 +18,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+
+static const char *SOTA_TAG = "sota_mod";
 
 // ============================================================================
 // Authentic Palettes (Matched Directly to Spaceballs "State of the Art" 1992)
@@ -32,9 +36,9 @@ typedef struct {
 } sota_palette_t;
 
 static sota_palette_t s_pals[4];
-static uint16_t       s_acid_blocks[15][15];
+static EXT_RAM_BSS_ATTR uint16_t s_acid_blocks[15][15];
 static uint32_t       s_acid_seed_cached = 0xFFFFFFFFu;
-static uint8_t        s_div32[OE_DISP_W];
+static EXT_RAM_BSS_ATTR uint8_t  s_div32[OE_DISP_W];
 
 static void init_palettes(void) {
     // 0: HEATWAVE — pure white bg, tangerine -> burnt orange -> rust -> dark espresso silhouette
@@ -127,7 +131,7 @@ static void refresh_acid_blocks(uint32_t seed) {
 // ============================================================================
 static constexpr uint32_t AUD_SR = 16000;
 
-static oe_mod_player_t       s_mod = {};
+static EXT_RAM_BSS_ATTR oe_mod_player_t s_mod;
 static std::atomic<bool>     s_audio_on{false};
 static std::atomic<int>      s_mod_load_req{-1}; // >= 0: track index to load on audio worker
 static int                   s_track_idx = 0;    // 0..SOTA_MOD_TRACK_COUNT-1
@@ -148,10 +152,22 @@ static size_t spaceballs_audio_cb(int16_t *out_mono, size_t max_samples, void *u
 
 static void start_music(int track_idx) {
     s_mod_load_req.store(track_idx, std::memory_order_release);
-    if (s_audio_on.load(std::memory_order_acquire)) return;
+    if (s_audio_on.load(std::memory_order_acquire)) {
+        ESP_LOGI(SOTA_TAG, "Switched MOD track -> %d/%d (%s)",
+                 track_idx + 1, SOTA_MOD_TRACK_COUNT, k_sota_mod_tracks[track_idx].name);
+        return;
+    }
     s_audio_on.store(true, std::memory_order_release);
-    if (oe_es8311_async_stream(spaceballs_audio_cb, NULL, 74) != ESP_OK) {
+    esp_err_t err = oe_es8311_async_stream(spaceballs_audio_cb, NULL, 76);
+    if (err != ESP_OK) {
         s_audio_on.store(false, std::memory_order_release);
+        ESP_LOGE(SOTA_TAG, "oe_es8311_async_stream FAILED: %s (free_iram=%u)",
+                 esp_err_to_name(err),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    } else {
+        ESP_LOGI(SOTA_TAG, "Started MOD track %d/%d (%s) free_iram=%u",
+                 track_idx + 1, SOTA_MOD_TRACK_COUNT, k_sota_mod_tracks[track_idx].name,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     }
 }
 
@@ -188,8 +204,8 @@ typedef struct {
     uint16_t              phase;     // animated raster phase
 } sota_stream_ctx_t;
 
-// Precomputed 466-row raster copper bar LUT (updated once/frame in ~0.01 ms!)
-static uint16_t s_copper_rows[OE_DISP_H];
+// Precomputed 466-row raster copper bar LUT (0 B internal DRAM via PSRAM)
+static EXT_RAM_BSS_ATTR uint16_t s_copper_rows[OE_DISP_H];
 
 static void build_copper_rows(uint8_t bg_mode, uint8_t energy, uint16_t phase) {
     const int pulse = (int)energy >> 2; // 0..63
