@@ -70,6 +70,7 @@ The components meet the frame budget on their own. These rules keep your app cod
 5. **Spend PSRAM to save frame time.** Render static screens, long lists and backgrounds into PSRAM surfaces once, then scroll or transition between them.
 6. **Measure on the board.** Time `render + push` per frame with `esp_timer_get_time()` and log anything over 16 ms. The serial benchmark in this repo's showcase (`b` in `idf.py monitor`) shows the format.
 7. **Use the driver state machines as documented.** Call each API only from the contexts its header and [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) allow. Don't hold `oe_i2c_lock()` across a frame, and don't call blocking driver functions from an ISR.
+8. **Read and keep [`BLACKMAGIC.md`](BLACKMAGIC.md).** It logs the performance tricks and pitfalls that changed measured numbers on this board (code generation, pixel maths, memory, display pipeline). Check it before optimizing. **Whenever you learn a trick or a pitfall that changes a measured number, add it there** with the measurement and where it is used. Re-evaluate entries when the code, toolchain or clocks around them change, and update or delete the ones that no longer hold.
 
 ## 5. Testing Your App Off-Board
 

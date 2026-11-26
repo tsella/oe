@@ -107,6 +107,14 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 
   A plain PSRAM clear of the same area costs ≈ 7.5 ms, so linear is at the write floor. Behind a radial backdrop a full repaint takes 4 bands, behind a conical one 5, so with the Easing Lab and timeline running over each backdrop the kit drew 1,456 frames, max **14.11 ms**, 0 slow.
 
+## Demo 11: `neon-fluid` (replaces `smoke-imu`)
+
+* **What**: a touch fluid playground in the spirit of WebGL fluid demos (`main/demos/fluid_sim.h`). Velocity and pressure live on a `44×44` grid (semi-Lagrangian advection, vorticity confinement, 10 warm-started Gauss-Seidel sweeps); the dye that you see lives on a finer `66×66` grid (about 7 px per cell) as one packed RGB word per cell. The round screen is the container wall: velocity outside the circle is held at zero, so the fluid swirls along the visible edge. Each dye cell is shaded once (neon tonemap, bloom computed on the coarse grid and interpolated, specular glints from the dye's height field); pixels are 2×2 blocks interpolated on packed RGB565 lanes, synthesised straight into the CO5300 stream's SRAM DMA bands.
+* **Two cores**: core 0 renders and streams frame *k* (front colour and particle buffers) while a worker pinned to core 1 computes frame *k+1* (back buffers); one semaphore hand-off each way per frame.
+* **Input**: drag paints dye and momentum (a new touch picks a new hue). **Tilt is gravity**: the dyed fluid is heavier than the clear fluid, so tilting pours the colour downhill where it pools against the round wall, and the 1,024 particles rise like bubbles; the ambient emitters move up the slope so the colour pours from above. Lying flat (tilt < 0.08, a dead zone) there is no pull. A shake splashes the middle; BOOT cycles NEON / LIQUID METAL / INK.
+* **Silicon**: stream 12.2 ms (render 10.7 ms of it); simulation 11.9 ms on core 1 (vorticity 0.9, velocity advection 0.8, pressure 1.7, dye 2.5, particles 1.1, bloom + shading 4.8); `b` sweep **12.55 ms** avg, **14.81 ms** max, 0 slow.
+* **Video**: `tools/fluid_video.cpp` renders the same engine to an exact 60 fps MP4 on the host (`... -1 tilt` also sweeps gravity around the dial); the board itself cannot record video.
+
 ### Card 9: spinner + LED + line (LVGL Pro Parity Phase 2 M1)
 
 * **LOAD** (or serial `v`, which also scrolls the card into view) shows a 52 px `lv_spinner` for 2 s, then hides it and steps the row of three `lv_led`s (red, amber, green; the others drop to `LV_LED_BRIGHT_MIN`). Under the row an `lv_line` sparkline (10 points, 4 px) sizes itself to its points.

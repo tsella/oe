@@ -17,7 +17,7 @@ const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
     &g_demo_bytebeat,
     &g_demo_ui_kit,
     &g_demo_plasma,
-    &g_demo_smoke,
+    &g_demo_fluid,
     &g_demo_3d_imu,
     &g_demo_shader_tunnel,
     &g_demo_shader_metaballs,

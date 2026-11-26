@@ -5,6 +5,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Demos
+* **`neon-fluid` replaces `smoke-imu`** (demo 11, serial `a`): fixed-point Navier-Stokes with a 44×44 velocity grid and a 66×66 dye grid, vorticity confinement, the round screen as the container wall, per-cell bloom and specular glints, streamed into the DMA bands. Drag to paint; tilt is gravity (the heavier dyed fluid pours and pools, 1,024 particles rise as bubbles); shake to splash; BOOT for NEON / LIQUID METAL / INK. The simulation runs on core 1 while core 0 renders and streams: 12.55 ms avg, 14.81 ms max, 0 slow. The engine (`main/demos/fluid_sim.h`) is portable: `tools/fluid_video.cpp` renders it to MP4 on the host.
+* `BLACKMAGIC.md`: a measured log of performance tricks and pitfalls; `AGENTS.md` asks every change to keep it current.
+
 ### Changed (breaking, `CONFIG_OE_LVGL_EXT_MEDIA`)
 * `lv_img_dsc_t` is now LVGL's own layout (shared with `lv_image_dsc_t`) instead of the old `{ w, h, data_rgb565_be, color_key_black }` struct, so converter output compiles unchanged. `oe_lv_img_blit_buf()` accepts any supported descriptor.
 

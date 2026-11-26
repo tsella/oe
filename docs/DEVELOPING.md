@@ -88,7 +88,8 @@ Follow these rules before you modify or add any stateful driver (display DMA, to
    source ~/esp/esp-idf/export.sh && idf.py build
    ```
 3. **Hardware pass** for render, display, touch or power changes. Flash to `/dev/cu.usbmodem*`, then run the serial benchmark (`b` in `idf.py monitor`) and confirm `slow(>16ms)=0` for every affected demo.
-4. **Docs**: update [`STATE_MACHINES.md`](STATE_MACHINES.md) if any state, invariant or bug status changed. Update the user-facing guide ([`USAGE_GUIDE.md`](USAGE_GUIDE.md), the component docs, [`AGENTS.md`](../AGENTS.md)) if a public API, Kconfig option or hardware behavior changed. Add a `CHANGELOG.md` entry under `[Unreleased]`.
+4. **Performance log**: if the change taught you a trick or a pitfall that moved a measured number, add or update its entry in [`BLACKMAGIC.md`](../BLACKMAGIC.md) (and delete entries it disproves).
+5. **Docs**: update [`STATE_MACHINES.md`](STATE_MACHINES.md) if any state, invariant or bug status changed. Update the user-facing guide ([`USAGE_GUIDE.md`](USAGE_GUIDE.md), the component docs, [`AGENTS.md`](../AGENTS.md)) if a public API, Kconfig option or hardware behavior changed. Add a `CHANGELOG.md` entry under `[Unreleased]`.
 
 ## 6. Adding a Demo
 

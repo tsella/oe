@@ -16,7 +16,7 @@ extern const oe_demo_t g_demo_lcars_hud;
 extern const oe_demo_t g_demo_bytebeat;
 extern const oe_demo_t g_demo_ui_kit;
 extern const oe_demo_t g_demo_plasma;
-extern const oe_demo_t g_demo_smoke;
+extern const oe_demo_t g_demo_fluid;
 extern const oe_demo_t g_demo_3d_imu;
 extern const oe_demo_t g_demo_shader_tunnel;
 extern const oe_demo_t g_demo_shader_metaballs;
