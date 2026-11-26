@@ -6,6 +6,17 @@
 node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…
 ```
 
+## Web Studio
+
+Open the printed link (it carries the access token, which the page keeps for the tab and removes from the address bar).
+
+* **Screen**: the selected page as the board draws it (the real renderer on the host, refreshed after every change), with outlines for the objects. Click to select, drag or use the arrow keys to move (Shift: 10 px), Delete to remove. Clicking part of a reused component (`<use>`) selects the instance.
+* **Add to page**: inserts a widget (with starter content for structured ones) into the selected container or the page.
+* **Selection**: every attribute of the selected element, editable in place; `name=value` adds one (the list suggests the attributes the schema allows); problems with that element are listed under it.
+* **Flow**: every page as a thumbnail of its real render, with a trace for each `go:` action labelled by event and animation. Drag from one page to another to add a flow: the selected widget gets `<on tap="go:…">`, or a new button is added.
+* **Source** edits the XML directly. **History** lists saved versions with a diff against the working copy and loads any of them. **Problems** lists diagnostics; click one to select its element.
+* **Language** previews the translations; **Save** asks for a message and writes a new version; **Export C** writes the generated files next to the project. Edits made by other clients (another tab, an agent) appear live.
+
 ---
 
 ## 1. Workspace, Working Copies and Versions
@@ -74,4 +85,5 @@ The server is a local tool:
 * Request bodies are capped at 4 MB and files at 4 MB.
 * Project paths are confined to the workspace.
 * `preview` compiles generated C, never user strings: every attribute is type-checked and emitted as an escaped C literal or a validated identifier. Compilers and the preview are started without a shell.
+* `OE_STUDIO_TOKEN` (16+ characters) pins the token for scripted setups; otherwise each run draws a new one.
 * `serve` writes `.oe-studio/server.json` (`0600`, the URL and token) into the workspace for `oe-studio mcp`, and removes it on exit.

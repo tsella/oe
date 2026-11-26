@@ -217,3 +217,18 @@ test('S47 web: static files are served with a CSP; traversal is refused', async 
   assert.equal((await fetch(`${base}/..%2fpackage.json`)).status, 404);
   assert.equal((await fetch(`${base}/%2e%2e/lib/server.js`)).status, 404);
 });
+
+test('S48 web: the studio page loads its script and styles, with no inline script', async () => {
+  const html = await (await fetch(`${base}/`)).text();
+  assert.match(html, /<script type="module" src="studio\.js"><\/script>/);
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/.test(html), 'no inline <script> (the CSP forbids it)');
+  assert.ok(!/\son[a-z]+=/.test(html), 'no inline event handlers');
+  const js = await fetch(`${base}/studio.js`);
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type'), /javascript/);
+  const css = await fetch(`${base}/studio.css`);
+  assert.match(css.headers.get('content-type'), /css/);
+  const { spawnSync } = await import('node:child_process');
+  const check = spawnSync(process.execPath, ['--check', path.join(here, '../web/studio.js')], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+});

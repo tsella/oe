@@ -190,7 +190,6 @@ lv_obj_t *watch_part_nav_button_create(lv_obj_t *parent, const char * in_label)
     lv_obj_add_style(o0, &watch_style_pill_main, 0);
     lv_obj_add_style(o0, &watch_style_pill_main_pressed, LV_STATE_PRESSED);
     lv_obj_t *o0_l = lv_label_create(o0);
-    WATCH_SRC(o0_l, 33, 5);
     lv_label_set_text(o0_l, in_label);
     lv_obj_center(o0_l);
     lv_obj_add_style(o0_l, &watch_style_pill_main_text, 0);
@@ -279,7 +278,6 @@ static lv_obj_t *watch_page_settings_create(void)
     lv_obj_add_style(o6, &watch_style_pill_main, 0);
     lv_obj_add_style(o6, &watch_style_pill_main_pressed, LV_STATE_PRESSED);
     lv_obj_t *o6_l = lv_label_create(o6);
-    WATCH_SRC(o6_l, 56, 5);
     lv_label_set_translation_tag(o6_l, "back");
     lv_obj_center(o6_l);
     lv_obj_add_style(o6_l, &watch_style_pill_main_text, 0);

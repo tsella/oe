@@ -106,7 +106,9 @@ if (cmd === 'validate') {
   }
   if (pos.length > 1) die(USAGE);
   let studio;
-  try { studio = createStudioServer({ dir: path.resolve(pos[0] || '.'), port }); } catch (e) { die(e.message); }
+  const fixed = process.env.OE_STUDIO_TOKEN; // Scripts and dev setups may pin the token (16+ characters)
+  if (fixed !== undefined && fixed.length < 16) die('OE_STUDIO_TOKEN must be at least 16 characters');
+  try { studio = createStudioServer({ dir: path.resolve(pos[0] || '.'), port, ...(fixed ? { token: fixed } : {}) }); } catch (e) { die(e.message); }
   studio.listen().then(({ port: p, url }) => {
     const lock = lockFile(studio.ws.root);
     fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });

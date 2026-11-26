@@ -112,3 +112,10 @@ test('S37 cli: preview writes a PNG and the rectangles', { skip }, () => {
   assert.equal(bad.status, 3);
   fs.rmSync(dir, { recursive: true });
 });
+
+test('S37b preview: concurrent previews of a new project share one build', { skip }, async () => {
+  const uniq = `${process.pid}-${Date.now()}`;
+  const { model } = analyze(`<oe-project name="race"><page name="a"><label text="${uniq}"/></page><page name="b"><label text="b"/></page></oe-project>`);
+  const rs = await Promise.all([preview(model, { page: 'a' }), preview(model, { page: 'b' }), preview(model, { page: 'a', ms: 100 }), preview(model, { page: 'b', ms: 100 })]);
+  assert.deepEqual(rs.map((r) => r.page), ['a', 'b', 'a', 'b']);
+});

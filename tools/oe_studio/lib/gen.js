@@ -596,7 +596,7 @@ export function generate(model) {
     }
     applyLooks(o, w);
     if (textChild) {
-      lines.push(`lv_obj_t *${textChild} = lv_label_create(${o});`, src(textChild, w));
+      lines.push(`lv_obj_t *${textChild} = lv_label_create(${o});`); // Not an XML element: untagged, so a click selects the button
       setText(textChild, a.text, 'lv_label_set_text');
       lines.push(`lv_obj_center(${textChild});`);
       applyLooks(textChild, w, { textOnly: true });

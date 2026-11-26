@@ -98,6 +98,8 @@ export function buildRuntime() {
   return runtimePromise;
 }
 
+const appBuilds = new Map(); // key -> Promise: concurrent requests for one app share a build
+
 /** Build the preview program for an analysed model; cached by the generated C. Returns its path. */
 export async function buildApp(model) {
   const objs = await buildRuntime();
@@ -107,24 +109,38 @@ export async function buildApp(model) {
   for (const [k, v] of Object.entries(g.files)) { h.update(k); h.update(v); }
   h.update(stubs);
   h.update(objs.join('\n'));
-  const dir = path.join(cacheDir(), `app-${h.digest('hex').slice(0, 16)}`);
+  const key = h.digest('hex').slice(0, 16);
+  const dir = path.join(cacheDir(), `app-${key}`);
   const exe = path.join(dir, process.platform === 'win32' ? 'preview.exe' : 'preview');
   if (fs.existsSync(exe)) return { exe, gen: g };
-  fs.mkdirSync(dir, { recursive: true });
-  for (const [k, v] of Object.entries(g.files)) fs.writeFileSync(path.join(dir, k), v);
-  fs.writeFileSync(path.join(dir, 'stubs.c'), stubs);
-  const name = model.name;
-  const steps = [
-    [cc(), ['-std=c11', ...OPT, ...DEFINES, '-DOE_STUDIO_PREVIEW', ...INCLUDES, `-I${dir}`, '-c', path.join(dir, `${name}_gen.c`), '-o', path.join(dir, 'gen.o')]],
-    [cc(), ['-std=c11', ...OPT, ...DEFINES, ...INCLUDES, '-c', path.join(dir, 'stubs.c'), '-o', path.join(dir, 'stubs.o')]],
-  ];
-  for (const [c, a] of steps) {
-    const r = await run(c, a);
-    if (r.code !== 0) throw new Error(`compiling the generated C failed:\n${r.err}`);
+  if (!appBuilds.has(key)) {
+    const job = (async () => {
+      // Build in a private directory and rename it into place: safe against other processes too
+      const tmp = fs.mkdtempSync(path.join(cacheDir(), `app-${key}.tmp-`));
+      try {
+        const name = model.name;
+        for (const [k, v] of Object.entries(g.files)) fs.writeFileSync(path.join(tmp, k), v);
+        fs.writeFileSync(path.join(tmp, 'stubs.c'), stubs);
+        const steps = [
+          [cc(), ['-std=c11', ...OPT, ...DEFINES, '-DOE_STUDIO_PREVIEW', ...INCLUDES, `-I${tmp}`, '-c', path.join(tmp, `${name}_gen.c`), '-o', path.join(tmp, 'gen.o')]],
+          [cc(), ['-std=c11', ...OPT, ...DEFINES, ...INCLUDES, '-c', path.join(tmp, 'stubs.c'), '-o', path.join(tmp, 'stubs.o')]],
+        ];
+        for (const [c, a] of steps) {
+          const r = await run(c, a);
+          if (r.code !== 0) throw new Error(`compiling the generated C failed:\n${r.err}`);
+        }
+        const link = await run(cxx(), [...objs, path.join(tmp, 'gen.o'), path.join(tmp, 'stubs.o'), '-pthread', '-o', path.join(tmp, path.basename(exe))]);
+        if (link.code !== 0) throw new Error(`linking the preview failed:\n${link.err}`);
+        try { fs.renameSync(tmp, dir); } catch { /* Another process finished first: use its build */ }
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+      if (!fs.existsSync(exe)) throw new Error('the preview build did not produce a program');
+    })();
+    appBuilds.set(key, job);
+    job.finally(() => appBuilds.delete(key)).catch(() => {});
   }
-  const link = await run(cxx(), [...objs, path.join(dir, 'gen.o'), path.join(dir, 'stubs.o'), '-pthread', '-o', `${exe}.tmp`]);
-  if (link.code !== 0) throw new Error(`linking the preview failed:\n${link.err}`);
-  fs.renameSync(`${exe}.tmp`, exe);
+  await appBuilds.get(key);
   return { exe, gen: g };
 }
 
