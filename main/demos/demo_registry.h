@@ -37,6 +37,7 @@ void demo_ui_kit_widgets_load(void);    // Phase 2 M1 spinner / LED / line card 
 void demo_ui_kit_images_spin(void);     // Phase 2 M2 image card (serial 'x')
 void demo_ui_kit_images_bench(void);    // Phase 2 M2 image painter timings (serial 'q')
 void demo_ui_kit_scale_sweep(void);     // Phase 2 M3 scale card (serial 'y')
+void demo_ui_kit_roller_fling(void);    // Phase 2 M4 roller card (serial 'o')
 // Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
 void demo_ui_kit_set_battery_async(int percent);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];

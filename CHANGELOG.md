@@ -6,6 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+* **LVGL Pro parity Phase 2, M4 (roller)**: `oe_ui` roller (`oe_ui_picker_*`) with LVGL 8 / 9 `lv_roller_*`: drag, fling and tap with a spring snap (state machine SM-16), visible row count, normal and infinite modes, `LV_PART_SELECTED` band and text colours, `lv_obj_set_style_text_line_space`, and `lv_roller_bind_value` in the subjects extension. A roller inside a scroll container owns its vertical drags. 3.6 KB Flash + 6.2 KB PSRAM pool, linked only when a roller is created. `oe-ui-kit` card 12 (serial `o`); host tests `T91`–`T93`.
 * **LVGL Pro parity Phase 2, M3 (scale)**: `oe_ui` scale widget (round inner / outer and four linear modes; ticks, labels, sections, meter indicators) with LVGL 9 `lv_scale_*` (incl. sections, `lv_scale_section_set_style`, line and image needles) and LVGL 8 `lv_meter_*` (arcs, scale lines, line / image needles, indicator values) on top. Needle and arc value changes repaint only the swept slice. New style properties `line_*`, `arc_*` and `length` (`lv_style_set_*`, `lv_obj_set_style_*`, per scale part). ≈ 7.9 KB Flash, linked only when a scale is created. `oe-ui-kit` card 11 (serial `y`); host tests `T88`–`T90`. The showcase raises `CONFIG_OE_UI_MAX_OBJECTS` to 144.
 
 ### Fixed

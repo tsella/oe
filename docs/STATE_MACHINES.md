@@ -249,6 +249,14 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-B3`: A press is never swallowed by a stale "down" state: `PRESSED` always ends once the pin has been up for 30 ms, and `oe_btn_settling()` makes the idle loop poll every 10 ms until it does.
 * **Bug fixed (`R3`, found by hand on the board)**: the Round 2 ISR (`R2-P1-7`) read the pin level at the first edge after a 30 ms quiet window, and every bounce reset that window. A read mid-bounce either missed the press (level still up) or left the FSM "down" after a release (level still low), swallowing the next press, so BOOT felt unresponsive. Regression test `T87`.
 
+## SM-16: `oe_ui` — Roller Motion (`oe_ui_picker.cpp`, LVGL Pro parity Phase 2 M4)
+* **States** (`data.pk_state`; position `data.anim_val` in rows, speed `data.anim_vel` in rows/s, selection `data.value`): `IDLE` → (press: speed 0, catch a moving list) → held (`PRESSED`, then `DRAGGING` after a 10 px vertical move: the rows follow the finger, rubber band 0.35 past the ends unless infinite) → (release with speed: `FLING`, capped at 40 rows/s; tap without a drag: `SNAP` to the tapped row; release without speed: `SNAP` to the nearest row) → `FLING` (`exp(-3.2 t)` decay, damped further past the ends) → (speed < 2.5 rows/s) → `SNAP` (critically damped spring) → (within 0.004 rows and 0.05 rows/s: settle exactly on the row) → `IDLE`.
+* **Programmatic** `oe_ui_picker_set_selected` / `lv_roller_set_selected`: sets `value` at once; animated sets `SNAP` (infinite: to the nearest copy of the row), others jump.
+* **Invariants**:
+  * `INV-R1`: At rest (`IDLE`, no finger) the position is exactly an integer row and `value` is that row (wrapped in infinite mode); `tick` returns `false` and invalidates nothing, so an idle roller costs 0 frames.
+  * `INV-R2`: One `VALUE_CHANGED` per user gesture that changes the selection, sent when the list settles; programmatic sets and gestures ending on the same row send none.
+  * `INV-R3`: While held, `tick` never moves the list (a pressed list stays caught); a vertical drag over a roller inside a scroll container is owned by the roller, not the scroll.
+
 ---
 
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
@@ -344,6 +352,9 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T88` | `lvgl` render | `lv_scale`: round inner major ticks at rotation + k * range / n (incl. 12 o'clock for the mid value), labels, a section recolouring its tick; linear bottom min-left / max-right with ticks below; vertical left min at the bottom; partial == full render |
 | `T89` | `lvgl` render | `lv_scale` needles: line needle from the centre at the value's angle, length clamped to the radius; image needle rotated in 0.1-degree units with its pivot on the centre |
 | `T90` | `lvgl` render | `lv_meter` (LVGL 8): arc band and needle value changes repaint only part of the meter and match a full render; tick colour range; section owner lookup and the LVGL 9.0 `lv_scale_section_set_range` |
+| `T91` | `lvgl` render | `lv_roller`: 3-row content size and width from the longest option, selected text and band in their `LV_PART_SELECTED` colours, select by string, over-64-option lists truncated and reported, infinite wrap-around row above option 0, partial == full render |
+| `T92` | `oe_ui` | SM-16: drag 2 rows + slow release settles exactly on row 2 with one event, inside a scroll container that does not scroll; a hard fling clamps at the last option; a tap selects that row; a caught fling stays put while held and snaps on release; programmatic sets are silent (`INV-R1`–`INV-R3`) |
+| `T93` | `lvgl` subjects | `lv_roller_bind_value`: subject → roller at bind and on change, user pick → subject |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -365,8 +376,8 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 [PASS] T87 (SM-15 button debounce)
-=== Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T86, T88..T90) ===
+=== Summary: 48 PASSED, 0 FAILED ===
+=== ws-optimi Host Render Suite (T48..T86, T88..T93) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -382,7 +393,10 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T77 (M1 LVGL fidelity: caps, glow, off-view spinner)
 [PASS] T78..T80 (Phase 2 M2 image formats, lv_image / lv_img, lv_imagebutton)
 [PASS] T81 (cost-aware bands)
-=== Summary: 34 PASSED, 0 FAILED ===
+[PASS] T82..T86 (Round 2 review regressions)
+[PASS] T88..T90 (Phase 2 M3 lv_scale, needles, lv_meter)
+[PASS] T91..T93 (Phase 2 M4 lv_roller, SM-16 motion, binding)
+=== Summary: 45 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

@@ -942,6 +942,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             break;
         }
 
+        case OE_UI_TYPE_PICKER:
+            draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius, o->style.bg_color,
+                              o->style.border_color, o->style.border_width > 0, dither, &eff_clip);
+            if (oe_ui_picker_ops) oe_ui_picker_ops->paint(s, o, &eff_clip);
+            break;
+
         case OE_UI_TYPE_SCALE:
             if (oe_ui_scale_paint_hook) oe_ui_scale_paint_hook(s, o, &eff_clip);
             break;

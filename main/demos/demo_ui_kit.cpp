@@ -582,6 +582,78 @@ static void on_btn_detail_back(const oe_ui_event_t *ev) {
     if (ev->code == OE_UI_EV_CLICKED) scr_next();
 }
 
+// ---------------------------------------------------------------------------
+// Card 12: ROLLER — LVGL Pro parity Phase 2 M4 (lv_roller, SM-16)
+// ---------------------------------------------------------------------------
+// A month roller (normal) and a minutes roller (infinite, 5 rows). Drag, fling or tap a row; the
+// list snaps with a critically damped spring and reports one VALUE_CHANGED when it rests. Serial
+// 'o' scrolls here and flings the minutes roller (the release path a finger takes), then the kit
+// idles at 0 frames.
+static oe_ui_obj_t *s_r_card   = NULL;
+static lv_obj_t    *s_r_month  = NULL;
+static lv_obj_t    *s_r_min    = NULL;
+static oe_ui_obj_t *s_r_status = NULL;
+
+static void r_show(void) {
+    if (!s_r_status || !s_r_month || !s_r_min) return;
+    char m[12], mm[4];
+    lv_roller_get_selected_str(s_r_month, m, sizeof(m));
+    lv_roller_get_selected_str(s_r_min, mm, sizeof(mm));
+    oe_ui_label_set_text_fmt(s_ui, s_r_status, "%s  :%s", m, mm);
+}
+static void on_roller(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_VALUE_CHANGED) return;
+    play_ui_click(900);
+    r_show();
+}
+void demo_ui_kit_roller_fling(void) {
+    if (!s_ui || !s_scroll || !s_r_card || !s_r_min || !oe_ui_picker_ops) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    float want  = (float)(s_r_card->y - 8);
+    s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    oe_ui_picker_ops->press(s_ui, s_r_min);
+    oe_ui_picker_ops->release(s_ui, s_r_min, -1400.0f); // A firm upward flick
+}
+
+static void build_roller_card(void) {
+    s_r_card = oe_ui_card_create(s_ui, s_scroll, 320, 236);
+    if (!s_r_card) return;
+    oe_ui_set_layout(s_ui, s_r_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_r_card, "ROLLER");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    oe_ui_obj_t *row = oe_ui_card_create(s_ui, s_r_card, 292, 150);
+    if (row) {
+        row->style.has_bg = false;
+        row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, row, 0, 0);
+        oe_ui_set_layout(s_ui, row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 8);
+        s_r_month = lv_roller_create(row);
+        if (s_r_month) {
+            lv_roller_set_options(s_r_month, "January\nFebruary\nMarch\nApril\nMay\nJune\nJuly\n"
+                                             "August\nSeptember\nOctober\nNovember\nDecember", LV_ROLLER_MODE_NORMAL);
+            lv_roller_set_selected(s_r_month, 2, LV_ANIM_OFF);
+            oe_ui_set_event_cb(s_r_month, on_roller, NULL);
+        }
+        s_r_min = lv_roller_create(row);
+        if (s_r_min) {
+            lv_roller_set_options(s_r_min, "00\n05\n10\n15\n20\n25\n30\n35\n40\n45\n50\n55", LV_ROLLER_MODE_INFINITE);
+            lv_roller_set_visible_row_count(s_r_min, 5);
+            lv_obj_set_style_bg_color(s_r_min, lv_color_hex(0x22C55E), LV_PART_SELECTED);
+            lv_obj_set_style_text_color(s_r_min, lv_color_hex(0x04130A), LV_PART_SELECTED);
+            oe_ui_set_event_cb(s_r_min, on_roller, NULL);
+        }
+    }
+    s_r_status = oe_ui_label_create(s_ui, s_r_card, "");
+    if (s_r_status) {
+        oe_ui_set_size(s_ui, s_r_status, 290, 20);
+        s_r_status->style.text_color = s_ui->theme.text_muted;
+    }
+    r_show();
+}
+
 static void build_detail_screen(void) {
     s_detail = oe_ui_screen_create(s_ui);
     if (!s_detail) return;
@@ -1277,6 +1349,9 @@ static void ui_kit_build(void) {
 
     // --- Card 11: Scale + needle (Phase 2 M3) ---
     build_scale_card();
+
+    // --- Card 12: Roller (Phase 2 M4) ---
+    build_roller_card();
 
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();

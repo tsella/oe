@@ -26,6 +26,7 @@ typedef enum : uint8_t {
     K_ARC,
     K_BAR,
     K_DROPDOWN,
+    K_ROLLER,
     K_CHECKED,
     K_FLAG,
     K_STATE,
@@ -599,6 +600,12 @@ static void binder_cb(lv_observer_t *o, lv_subject_t *s) {
             if (v >= 0 && v <= 255) oe_ui_dropdown_set_selected(ctx, obj, (uint8_t)v);
             break;
         }
+        case K_ROLLER: { // Through the ops table: binding does not pull the picker code in
+            int32_t v = subject_as_int(s);
+            if (v >= 0 && oe_ui_picker_ops && obj->type == OE_UI_TYPE_PICKER && v != obj->data.value)
+                oe_ui_picker_ops->set_selected(ctx, obj, (uint32_t)v, false);
+            break;
+        }
         case K_CHECKED: {
             bool want = subject_as_int(s) != 0;
             if (want != oe_ui_switch_is_checked(obj)) oe_ui_switch_set_checked(ctx, obj, want, true);
@@ -643,6 +650,7 @@ lv_observer_t *lv_slider_bind_value(lv_obj_t *obj, lv_subject_t *subject)   { re
 lv_observer_t *lv_arc_bind_value(lv_obj_t *obj, lv_subject_t *subject)      { return bind(obj, subject, K_ARC, NULL, CMP_EQ, 0, 0); }
 lv_observer_t *lv_bar_bind_value(lv_obj_t *obj, lv_subject_t *subject)      { return bind(obj, subject, K_BAR, NULL, CMP_EQ, 0, 0); }
 lv_observer_t *lv_dropdown_bind_value(lv_obj_t *obj, lv_subject_t *subject) { return bind(obj, subject, K_DROPDOWN, NULL, CMP_EQ, 0, 0); }
+lv_observer_t *lv_roller_bind_value(lv_obj_t *obj, lv_subject_t *subject) { return bind(obj, subject, K_ROLLER, NULL, CMP_EQ, 0, 0); }
 lv_observer_t *lv_obj_bind_checked(lv_obj_t *obj, lv_subject_t *subject)    { return bind(obj, subject, K_CHECKED, NULL, CMP_EQ, 0, 0); }
 
 #define OE_BIND_CMP(NAME, KIND, CMP)                                                                   \
@@ -722,7 +730,8 @@ void oe_lvgl_subjects_on_value(lv_obj_t *obj, int32_t value) {
         switch (o->kind) {
             case K_SLIDER:
             case K_ARC:
-            case K_DROPDOWN: v = value; break;
+            case K_DROPDOWN:
+            case K_ROLLER:   v = value; break;
             case K_CHECKED:  v = value ? 1 : 0; break;
             default:         continue; // One-way binders ignore widget input
         }

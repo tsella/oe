@@ -369,7 +369,8 @@ static inline bool lv_obj_has_state(const lv_obj_t *o, uint16_t state) {
 static inline void lv_obj_set_style_bg_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !o) return;
-    if ((sel & 0xFF0000) == LV_PART_INDICATOR || (sel & 0xFF0000) == LV_PART_KNOB) {
+    if ((sel & 0xFF0000) == LV_PART_INDICATOR || (sel & 0xFF0000) == LV_PART_KNOB ||
+        (sel & 0xFF0000) == LV_PART_SELECTED) { // Roller / dropdown selection
         o->style.accent_color = c;
     } else if (o->type == OE_UI_TYPE_SLIDER || o->type == OE_UI_TYPE_BAR ||
                o->type == OE_UI_TYPE_ARC    || o->type == OE_UI_TYPE_SWITCH) {
@@ -410,10 +411,10 @@ static inline void lv_obj_set_style_radius(lv_obj_t *o, lv_coord_t r, lv_style_s
     oe_ui_invalidate(ctx, o);
 }
 static inline void lv_obj_set_style_text_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    (void)sel;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !o) return;
-    o->style.text_color = c;
+    if ((sel & 0xFF0000) == LV_PART_SELECTED && o->type == OE_UI_TYPE_PICKER) o->data.pk_sel_text = c;
+    else o->style.text_color = c;
     oe_ui_invalidate(ctx, o);
 }
 static inline void lv_obj_set_style_text_font(lv_obj_t *o, const lv_font_t *f, lv_style_selector_t sel) {
@@ -1334,6 +1335,52 @@ static inline void lv_meter_set_indicator_end_value(lv_obj_t *o, lv_meter_indica
     if (!ctx || !o || !in) return;
     oe_ui_scale_set_indicator_value(ctx, o, in, in->start, value);
     oe_lv_meter_update_img(o, in);
+}
+
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M4: lv_roller (option picker; LVGL 8 and 9)
+// ----------------------------------------------------------------------------
+typedef enum { LV_ROLLER_MODE_NORMAL = 0, LV_ROLLER_MODE_INFINITE } lv_roller_mode_t;
+static inline lv_obj_t *lv_roller_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_picker_create(ctx, parent) : NULL;
+}
+static inline void lv_roller_set_options(lv_obj_t *o, const char *options, lv_roller_mode_t mode) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_picker_set_options(ctx, o, options, mode == LV_ROLLER_MODE_INFINITE);
+}
+static inline void lv_roller_set_selected(lv_obj_t *o, uint32_t sel_opt, lv_anim_enable_t anim) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_picker_set_selected(ctx, o, sel_opt, anim == LV_ANIM_ON);
+}
+static inline bool lv_roller_set_selected_str(lv_obj_t *o, const char *sel_opt, lv_anim_enable_t anim) {
+    if (!o || !sel_opt) return false;
+    char buf[96];
+    for (uint32_t i = 0, n = oe_ui_picker_get_count(o); i < n; i++) {
+        oe_ui_picker_get_option_str(o, i, buf, sizeof(buf));
+        if (strcmp(buf, sel_opt) == 0) { lv_roller_set_selected(o, i, anim); return true; }
+    }
+    return false;
+}
+static inline void lv_roller_set_visible_row_count(lv_obj_t *o, uint32_t rows) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_picker_set_visible_rows(ctx, o, (uint8_t)(rows > 255 ? 255 : rows));
+}
+static inline uint32_t lv_roller_get_selected(const lv_obj_t *o) { return oe_ui_picker_get_selected(o); }
+static inline void lv_roller_get_selected_str(const lv_obj_t *o, char *buf, uint32_t buf_size) {
+    oe_ui_picker_get_option_str(o, oe_ui_picker_get_selected(o), buf, buf_size);
+}
+static inline const char *lv_roller_get_options(const lv_obj_t *o) { return oe_ui_picker_get_options(o); }
+static inline uint32_t lv_roller_get_option_count(const lv_obj_t *o) { return oe_ui_picker_get_count(o); }
+static inline uint16_t lv_roller_get_option_cnt(const lv_obj_t *o) { return (uint16_t)oe_ui_picker_get_count(o); } // LVGL 8
+// Row spacing (LVGL `text_line_space`) of a roller
+static inline void lv_obj_set_style_text_line_space(lv_obj_t *o, int32_t space, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || o->type != OE_UI_TYPE_PICKER) return;
+    o->data.pk_line_space = (int8_t)(space < 0 ? 0 : (space > 100 ? 100 : space));
+    oe_ui_picker_set_visible_rows(ctx, o, o->data.pk_rows); // Refit the height
+    oe_ui_invalidate(ctx, o);
 }
 
 // Bonus OE-native superpower accessible right from ported LVGL apps:

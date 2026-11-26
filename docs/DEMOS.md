@@ -133,6 +133,11 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * A 160 px LVGL 9 `lv_scale` (`ROUND_INNER`, 21 ticks, labels) with green / amber / red sections styled through `lv_scale_section_set_style`, a line needle set by `lv_scale_set_line_needle_value`, and a horizontal linear scale. **SWEEP** (or serial `y`) animates the needle 0 → 100 → 0 with `lv_anim`.
 * **Silicon**: needle frames 4.3 ms avg (each repaints only the needle's slice), max 14.3 ms (the scroll-in band), 0 slow; idle afterwards 0 frames.
 
+### Card 12: roller (LVGL Pro Parity Phase 2 M4)
+
+* A 12-month `lv_roller` (3 rows) and an infinite minutes roller (5 rows, green `LV_PART_SELECTED` band). Drag, fling or tap; each settled pick clicks and updates the status line. Serial `o` scrolls here and flings the minutes roller through the same release path a finger takes.
+* **Silicon**: two `o` runs (scroll-in repaint + fling): 2.24 ms avg, max **10.66 ms**, 0 slow; idle afterwards 0 frames. Object pool 133 / 144.
+
 ### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
 
 * Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.

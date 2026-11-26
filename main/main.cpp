@@ -298,6 +298,8 @@ extern "C" void app_main(void) {
             demo_ui_kit_images_spin();      // Phase 2 M2 image card
         } else if ((cmd == 'y' || cmd == 'Y') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_scale_sweep();      // Phase 2 M3 scale card
+        } else if ((cmd == 'o' || cmd == 'O') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_roller_fling();     // Phase 2 M4 roller card
         } else if ((cmd == 'q' || cmd == 'Q') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_images_bench();     // Phase 2 M2 image painter timings
             continue;                       // Not a UI frame: don't time this iteration

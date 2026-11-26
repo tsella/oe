@@ -284,6 +284,7 @@ static bool is_obj_enabled(const oe_ui_obj_t *obj) {
 }
 
 const oe_ui_img_ops_t *oe_ui_img_ops = NULL; // Set by oe_ui_image.cpp when images are used
+const oe_ui_picker_ops_t *oe_ui_picker_ops = NULL; // Set by oe_ui_picker.cpp when pickers are used
 
 static oe_gfx_rect_t obj_screen_rect(const oe_ui_obj_t *obj) {
     int e = oe_ui_obj_ext(obj);
@@ -1000,6 +1001,10 @@ static void dispatch_ev(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t c
     obj->on_event(&ev);
 }
 
+void oe_ui_emit_value_changed(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t value) {
+    if (ctx && obj && obj->in_use) dispatch_ev(ctx, obj, OE_UI_EV_VALUE_CHANGED, value, obj->abs_x, obj->abs_y);
+}
+
 // SM-14 (oe_ui_screen.cpp): called by oe_ui_obj_delete before a slot is recycled
 void oe_ui_screen_trans_forget(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
     oe_ui_scr_trans_t *tr = &ctx->scr_trans;
@@ -1115,6 +1120,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             } else if (hit->type == OE_UI_TYPE_ARC) {
                 ctx->ptr_state = OE_UI_PTR_DRAGGING;
                 update_arc_from_pt(ctx, hit, tp->x, tp->y);
+            } else if (hit->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
+                oe_ui_picker_ops->press(ctx, hit); // Catches a moving list; drag or tap decides next
+                ctx->ptr_state = OE_UI_PTR_PRESSED;
             } else if (hit->type == OE_UI_TYPE_SCROLL) {
                 ctx->ptr_state = OE_UI_PTR_SCROLLING;
                 ctx->scroll_obj = hit;
@@ -1135,8 +1143,14 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             int16_t ddx = (int16_t)abs(tp->x - ctx->press_x);
             int16_t ddy = (int16_t)abs(tp->y - ctx->press_y);
 
+            // A picker keeps its own vertical drags (it scrolls rows, not the page)
+            if (ddy > DRAG_THRESH_PX && ctx->captured_obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
+                ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+                oe_ui_notify_state(ctx, ctx->captured_obj);
+                ctx->ptr_state = OE_UI_PTR_DRAGGING;
+                oe_ui_picker_ops->drag(ctx, ctx->captured_obj, (int16_t)(tp->y - ctx->press_y));
             // INV-U2: Hand off vertical drag (> 10 px) to enclosing scroll container cleanly!
-            if (ddy > DRAG_THRESH_PX && ctx->scroll_obj) {
+            } else if (ddy > DRAG_THRESH_PX && ctx->scroll_obj) {
                 ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
                 oe_ui_notify_state(ctx, ctx->captured_obj);
                 oe_ui_invalidate(ctx, ctx->captured_obj);
@@ -1166,6 +1180,8 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 update_slider_from_x(ctx, ctx->captured_obj, tp->x);
             } else if (ctx->captured_obj->type == OE_UI_TYPE_ARC) {
                 update_arc_from_pt(ctx, ctx->captured_obj, tp->x, tp->y);
+            } else if (ctx->captured_obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
+                oe_ui_picker_ops->drag(ctx, ctx->captured_obj, (int16_t)(tp->y - ctx->press_y));
             }
         } else if (ctx->ptr_state == OE_UI_PTR_SCROLLING && ctx->scroll_obj) {
             oe_ui_obj_t *sc = ctx->scroll_obj;
@@ -1199,6 +1215,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             }
             dispatch_ev(ctx, obj, OE_UI_EV_RELEASED, obj->data.value, tp->x, tp->y);
             if (!obj->in_use) goto release_done; // Code Review P1-8: deleted inside callback
+            if (obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops && ctx->ptr_state == OE_UI_PTR_DRAGGING) {
+                oe_ui_picker_ops->release(ctx, obj, tp->vy); // Fling or snap (SM-16)
+            }
 
             bool inside = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);
             if (obj->type == OE_UI_TYPE_KEYBOARD && ctx->active_keyboard == obj) {
@@ -1223,6 +1242,8 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                     obj->data.dd_open    = true;
                     ctx->active_dropdown = obj;
                     oe_ui_invalidate_all(ctx);
+                } else if (obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
+                    oe_ui_picker_ops->tap(ctx, obj, tp->y); // Tapped a row: snap to it
                 } else if (obj->type == OE_UI_TYPE_TEXT_INPUT) {
                     oe_ui_obj_t *kb = find_screen_keyboard(ctx->active_screen);
                     if (kb) oe_ui_keyboard_open(ctx, kb, obj);
@@ -1573,6 +1594,8 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
             } else {
                 o->data.scroll_vy = 0.0f;
             }
+        } else if (o->type == OE_UI_TYPE_PICKER) {
+            if (oe_ui_picker_ops && oe_ui_picker_ops->tick(ctx, o, dt_s)) any_active = true;
         } else if (o->type == OE_UI_TYPE_SPINNER) {
             // Runs only while some of it is on screen: hidden, off the active screen, or scrolled
             // out of every clipping ancestor (a scroll viewport) costs 0 frames

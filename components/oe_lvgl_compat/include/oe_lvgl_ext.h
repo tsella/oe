@@ -371,6 +371,7 @@ lv_observer_t *lv_slider_bind_value(lv_obj_t *obj, lv_subject_t *subject);    //
 lv_observer_t *lv_arc_bind_value(lv_obj_t *obj, lv_subject_t *subject);       // two-way
 lv_observer_t *lv_bar_bind_value(lv_obj_t *obj, lv_subject_t *subject);       // one-way
 lv_observer_t *lv_dropdown_bind_value(lv_obj_t *obj, lv_subject_t *subject);  // two-way
+lv_observer_t *lv_roller_bind_value(lv_obj_t *obj, lv_subject_t *subject);    // two-way (LVGL 9.1+)
 lv_observer_t *lv_obj_bind_checked(lv_obj_t *obj, lv_subject_t *subject);     // two-way, switch/checkbox
 
 lv_observer_t *lv_obj_bind_flag_if_eq(lv_obj_t *obj, lv_subject_t *subject, uint16_t flag, int32_t ref_value);

@@ -2801,6 +2801,173 @@ static bool test_T90_meter_indicators() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M4: lv_roller (option picker, SM-16)
+// ---------------------------------------------------------------------------
+static int g_pk_events = 0, g_pk_last = -1;
+static void on_pk(const oe_ui_event_t *ev) {
+    if (ev->code == OE_UI_EV_VALUE_CHANGED) { g_pk_events++; g_pk_last = ev->value; }
+}
+// Run frames until the picker rests (or a limit), returning the frame count
+static int pk_settle(oe_ui_ctx_t *ui, HostSurface &s, int64_t &t) {
+    int f = 0;
+    oe_touch_sample_t none = {};
+    while (f < 400 && oe_ui_step_and_render(ui, &s.s, &none, t, 0.016f)) { t += 16000; f++; }
+    return f;
+}
+
+// T91: rows, the selection band (selected text in its own colour), infinite wrap-around, content
+// size, and partial redraws equal to a full render.
+static bool test_T91_roller_render() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    lv_obj_t *r = lv_roller_create(scr);
+    lv_roller_set_options(r, "Alpha\nBeta\nGamma\nDelta", LV_ROLLER_MODE_NORMAL);
+    lv_obj_set_pos(r, 150, 150);
+    lv_obj_set_style_text_color(r, lv_color_hex(0xFF0000), LV_PART_SELECTED);
+    lv_obj_set_style_bg_color(r, lv_color_hex(0x0000FF), LV_PART_SELECTED);
+    ASSERT_TRUE(lv_roller_get_option_count(r) == 4 && r->h == 3 * oe_ui_picker_row_height(r), "3 rows tall");
+    ASSERT_TRUE(r->w > 40 && r->w < 160, "width follows the longest option");
+    lv_roller_set_selected(r, 1, LV_ANIM_OFF);
+    HostSurface live, ref;
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &live.s);
+    const int cy = r->abs_y + r->h / 2, rh = oe_ui_picker_row_height(r);
+    ASSERT_TRUE(count_color_in(&live.s, r->abs_x, cy - 6, r->abs_x + r->w - 1, cy + 6, oe_rgb565_be(255, 0, 0)) > 10,
+                "selected text in its colour inside the band");
+    ASSERT_TRUE(count_color_in(&live.s, r->abs_x, cy - rh / 2, r->abs_x + r->w - 1, cy + rh / 2 - 1,
+                               oe_rgb565_be(0, 0, 255)) > 100, "band in the selected bg colour");
+    char buf[16];
+    lv_roller_get_selected_str(r, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "Beta") == 0, "selected string");
+    {   // Over 64 options: truncated, reported
+        static char many[400];
+        many[0] = 0;
+        for (int k = 0; k < 70; k++) snprintf(many + strlen(many), sizeof(many) - strlen(many), k ? "\n%d" : "%d", k);
+        lv_obj_t *big = lv_roller_create(scr);
+        ASSERT_TRUE(!oe_ui_picker_set_options(&ui, big, many, false) && lv_roller_get_option_count(big) == 64, "70 options -> 64, false");
+        ASSERT_TRUE(oe_ui_picker_set_options(&ui, big, "x\ny", false) && lv_roller_get_option_count(big) == 2, "fits -> true");
+        oe_ui_obj_delete(&ui, big);
+    }
+    ASSERT_TRUE(lv_roller_set_selected_str(r, "Delta", LV_ANIM_OFF) && lv_roller_get_selected(r) == 3, "select by string");
+    oe_ui_render(&ui, &live.s);
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "partial == full render");
+    // Infinite: the row above option 0 is the last option
+    lv_obj_t *inf = lv_roller_create(scr);
+    lv_roller_set_options(inf, "A\nB\nC", LV_ROLLER_MODE_INFINITE);
+    lv_obj_set_pos(inf, 20, 300);
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &live.s);
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "infinite partial == full");
+    ASSERT_TRUE(count_color_in(&live.s, inf->abs_x, inf->abs_y + 2, inf->abs_x + inf->w - 1, inf->abs_y + rh - 3,
+                               oe_ui_rgb(0, 0, 0).r == 0 ? oe_rgb565_be(ui.theme.text_primary.r, ui.theme.text_primary.g,
+                                                                       ui.theme.text_primary.b) : 0) > 5,
+                "infinite: a row is drawn above the first option");
+    return true;
+}
+
+// T92: SM-16 interaction. Drag + slow release snaps to the nearest row and reports once; a fast
+// fling decelerates and clamps at the end; a tap on a row selects it; catching a moving list stops
+// it; inside a scroll container the drag scrolls the rows, not the page; programmatic sets are
+// silent.
+static bool test_T92_roller_interaction() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    auto *sc = oe_ui_scroll_create(&ui, scr, 300, 300);
+    oe_ui_set_pos(&ui, sc, 83, 83);
+    auto *body = oe_ui_card_create(&ui, sc, 280, 800);
+    lv_obj_t *r = lv_roller_create(body);
+    lv_roller_set_options(r, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9", LV_ROLLER_MODE_NORMAL);
+    lv_obj_set_pos(r, 80, 40);
+    oe_ui_set_event_cb(r, on_pk, NULL);
+    HostSurface s;
+    int64_t t = 1000000;
+    pk_settle(&ui, s, t);
+    const int rh = oe_ui_picker_row_height(r);
+    const int x = r->abs_x + r->w / 2, y0 = r->abs_y + r->h / 2;
+    auto touch = [&](int yy, bool down, bool edge, float vy) {
+        oe_touch_sample_t tp = touch_at(x, yy, down, edge);
+        tp.vy = vy;
+        oe_ui_step_and_render(&ui, &s.s, &tp, t, 0.016f);
+        t += 16000;
+    };
+    // 1. Drag up 2 rows, release slowly
+    touch(y0, true, true, 0);
+    for (int k = 1; k <= 8; k++) touch(y0 - (2 * rh * k) / 8, true, false, 0);
+    ASSERT_TRUE(sc->data.scroll_y == 0.0f, "the drag moved the rows, not the scroll container");
+    touch(y0 - 2 * rh, false, true, -30.0f);
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 2 && g_pk_events == 1 && g_pk_last == 2, "settled on row 2, one event");
+    ASSERT_TRUE(r->data.pk_state == OE_UI_PICKER_IDLE && r->data.anim_val == 2.0f, "at rest exactly on the row");
+    // 2. Hard fling up: decelerates past several rows, clamps at the last
+    touch(y0, true, true, 0);
+    touch(y0 - rh, true, false, 0);
+    touch(y0 - rh, false, true, -4000.0f);
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 9 && g_pk_events == 2, "fling clamps at the last option");
+    // 3. Tap the row above the centre
+    touch(y0 - rh, true, true, 0);
+    touch(y0 - rh, false, true, 0);
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 8 && g_pk_events == 3, "tap selects that row");
+    // 4. Catch a moving list: press during a fling stops it
+    touch(y0, true, true, 0);
+    touch(y0 + rh, true, false, 0);
+    touch(y0 + rh, false, true, 3000.0f);
+    touch(y0, true, true, 0); // Catch
+    float caught = r->data.anim_val;
+    for (int k = 0; k < 5; k++) touch(y0, true, false, 0);
+    ASSERT_TRUE(r->data.anim_val == caught && r->data.anim_vel == 0.0f, "held list stays put");
+    touch(y0, false, true, 0);
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(r->data.anim_val == (float)lroundf(r->data.anim_val), "released: snaps onto a row");
+    // 5. Programmatic sets are silent (animated or not)
+    int before = g_pk_events;
+    lv_roller_set_selected(r, 4, LV_ANIM_ON);
+    pk_settle(&ui, s, t);
+    lv_roller_set_selected(r, 1, LV_ANIM_OFF);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 1 && g_pk_events == before, "set_selected reports nothing");
+    return true;
+}
+
+// T93: lv_roller_bind_value is two-way: subject sets select, user picks set the subject.
+static bool test_T93_roller_binding() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    static lv_subject_t subj;
+    lv_subject_init_int(&subj, 3);
+    lv_obj_t *r = lv_roller_create(scr);
+    lv_roller_set_options(r, "a\nb\nc\nd\ne", LV_ROLLER_MODE_NORMAL);
+    lv_obj_set_pos(r, 150, 150);
+    lv_roller_bind_value(r, &subj);
+    HostSurface s;
+    int64_t t = 1000000;
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 3, "subject -> roller");
+    lv_subject_set_int(&subj, 1);
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 1, "subject change -> roller");
+    const int rh = oe_ui_picker_row_height(r), x = r->abs_x + r->w / 2, y0 = r->abs_y + r->h / 2;
+    oe_touch_sample_t dn = touch_at(x, y0 + rh, true, true), up = touch_at(x, y0 + rh, false, true);
+    oe_ui_step_and_render(&ui, &s.s, &dn, t, 0.016f); t += 16000;
+    oe_ui_step_and_render(&ui, &s.s, &up, t, 0.016f); t += 16000;
+    pk_settle(&ui, s, t);
+    ASSERT_TRUE(lv_roller_get_selected(r) == 2 && lv_subject_get_int(&subj) == 2, "user pick -> subject");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -2845,6 +3012,9 @@ int main() {
     RUN_TEST("T88 lvgl      lv_scale: round tick angles, labels, sections; linear and vertical directions", test_T88_scale_geometry);
     RUN_TEST("T89 lvgl      lv_scale line / image needles: centre, length, clamp, rotation", test_T89_scale_needles);
     RUN_TEST("T90 lvgl      lv_meter: arc / needle partial repaints == full, tick colours, section owner", test_T90_meter_indicators);
+    RUN_TEST("T91 lvgl      lv_roller: rows, selection band colours, wrap-around, content size, partial == full", test_T91_roller_render);
+    RUN_TEST("T92 oe_ui     roller SM-16: drag/snap, fling clamp, tap, catch, scroll capture, silent sets", test_T92_roller_interaction);
+    RUN_TEST("T93 lvgl      lv_roller_bind_value two-way", test_T93_roller_binding);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

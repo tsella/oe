@@ -90,6 +90,7 @@ done
   "$ROOT_DIR/components/oe_ui/src/oe_ui_scale_pool.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_scale.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_picker.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \

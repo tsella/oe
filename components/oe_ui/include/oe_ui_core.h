@@ -195,6 +195,31 @@ oe_ui_obj_t *oe_ui_scale_owner_of(const void *section_or_indicator);
 oe_ui_scale_ext_t *oe_ui_scale_ext(const oe_ui_obj_t *sc, bool create);
 extern void (*oe_ui_scale_paint_hook)(void *surface, const oe_ui_obj_t *sc, const oe_gfx_rect_t *clip);
 
+// LVGL Pro parity Phase 2, M4: option picker (lv_roller). Options are '\n'-separated and copied
+// (LVGL semantics) into a pool (8 pickers, 512 B / 64 options each).
+oe_ui_obj_t *oe_ui_picker_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+bool        oe_ui_picker_set_options(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, const char *options, bool infinite);
+void        oe_ui_picker_set_selected(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, uint32_t index, bool animate);
+void        oe_ui_picker_set_visible_rows(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, uint8_t rows);
+uint32_t    oe_ui_picker_get_selected(const oe_ui_obj_t *pk);
+uint32_t    oe_ui_picker_get_count(const oe_ui_obj_t *pk);
+const char *oe_ui_picker_get_options(const oe_ui_obj_t *pk);
+// Copies option `index` into buf (NUL-terminated); returns its length
+uint32_t    oe_ui_picker_get_option_str(const oe_ui_obj_t *pk, uint32_t index, char *buf, uint32_t size);
+int         oe_ui_picker_row_height(const oe_ui_obj_t *pk);
+typedef struct {
+    void (*paint)(void *surface, const oe_ui_obj_t *pk, const oe_gfx_rect_t *clip);
+    bool (*tick)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, float dt_s); // true while moving
+    void (*press)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk);
+    void (*drag)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, int16_t dy_from_press);
+    void (*release)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, float vy_px_s);
+    void (*tap)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, int16_t y);
+    void (*set_selected)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, uint32_t index, bool animate);
+} oe_ui_picker_ops_t;
+extern const oe_ui_picker_ops_t *oe_ui_picker_ops; // Set by oe_ui_picker_create()
+// Send a user-driven OE_UI_EV_VALUE_CHANGED (fires ctx->on_value_change first, like the built-ins)
+void oe_ui_emit_value_changed(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t value);
+
 oe_ui_obj_t *oe_ui_imgbtn_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 // Any of left/mid/right may be NULL; mid is tiled between left and right. A state without
 // images falls back to CHECKED_RELEASED (checked states) and then RELEASED, as in LVGL.

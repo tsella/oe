@@ -132,7 +132,20 @@ typedef enum {
     OE_UI_TYPE_IMAGE,       // Image from an LVGL v8/v9 image descriptor, with scale/rotation (lv_image)
     OE_UI_TYPE_IMGBTN,      // Button drawn from left/mid/right images per state (lv_imagebutton)
     OE_UI_TYPE_SCALE,       // Round / linear scale: ticks, labels, sections, indicators (lv_scale, lv_meter)
+    OE_UI_TYPE_PICKER,      // Option picker: drag / fling / snap rows (lv_roller; ROLLER is the odometer)
 } oe_ui_type_t;
+
+// Picker motion (SM-16)
+typedef enum {
+    OE_UI_PICKER_IDLE = 0, // At rest on the selected row
+    OE_UI_PICKER_DRAG,     // Following the finger
+    OE_UI_PICKER_FLING,    // Released with speed: decelerating
+    OE_UI_PICKER_SNAP,     // Spring to a row (after a fling, a tap or an animated set)
+} oe_ui_picker_state_t;
+
+#define OE_UI_PICKER_MAX_OPTIONS 64
+#define OE_UI_PICKER_TEXT_BYTES  512
+struct oe_ui_picker_opts_s; // Options storage (pool, oe_ui_picker.cpp)
 
 // Scale modes (values match LVGL 9 lv_scale_mode_t)
 typedef enum {
@@ -565,6 +578,18 @@ typedef struct {
             bool     sc_cap;                // Draw a centre cap under the needles (LVGL 8 meter)
             oe_ui_color_t sc_minor_col;     // Major = style.accent_color, main = track_color,
         };                                  // labels = text_color
+        struct {                       // OE_UI_TYPE_PICKER (selected = value, position = anim_val rows,
+                                       // speed = anim_vel rows/s)
+            struct oe_ui_picker_opts_s *pk_opts;
+            float         pk_drag_pos;      // Position when the finger went down
+            int32_t       pk_target;        // SNAP: row to settle on
+            uint8_t       pk_state;         // oe_ui_picker_state_t
+            uint8_t       pk_rows;          // Visible rows
+            int8_t        pk_line_space;    // Extra px between rows
+            bool          pk_infinite;      // Options repeat (LV_ROLLER_MODE_INFINITE)
+            bool          pk_user;          // The motion came from touch: report VALUE_CHANGED
+            oe_ui_color_t pk_sel_text;      // Text colour inside the selection band
+        };
         struct {                       // OE_UI_TYPE_IMGBTN: [state][left, mid, right]
             const oe_ui_img_dsc_t *ib_src[OE_UI_IMGBTN_NUM][3];
         };
