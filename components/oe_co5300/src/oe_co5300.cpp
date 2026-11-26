@@ -26,12 +26,14 @@ static spi_device_handle_t s_spi        = NULL;
 static uint16_t           *s_dma_buf[2] = { NULL, NULL };
 static int                 s_actual_hz  = 0;
 static bool                s_idle_mode  = false;
-static uint16_t           *s_capture_fb = NULL;  // Optional stream tee target (P2-4)
+static uint16_t           *s_capture_fb     = NULL;  // Optional stream tee target (P2-4)
+static uint32_t            s_capture_chunks = 0;
 
 // Copy a synthesized stream chunk (w x h at x0,y0) into the capture surface (if armed).
 static inline void capture_chunk(const uint16_t *src, int x0, int y0, int w, int h) {
     uint16_t *fb = s_capture_fb;
     if (!fb) return;
+    s_capture_chunks++;
     for (int r = 0; r < h; r++) {
         memcpy(&fb[(size_t)(y0 + r) * OE_DISP_W + x0], src + (size_t)r * w, (size_t)w * sizeof(uint16_t));
     }
@@ -39,10 +41,15 @@ static inline void capture_chunk(const uint16_t *src, int x0, int y0, int w, int
 
 void oe_co5300_set_stream_capture(uint16_t *fb_be) {
     s_capture_fb = fb_be;
+    if (fb_be) s_capture_chunks = 0;
 }
 
 bool oe_co5300_stream_capture_armed(void) {
     return s_capture_fb != NULL;
+}
+
+uint32_t oe_co5300_stream_capture_chunks(void) {
+    return s_capture_chunks;
 }
 
 struct circle_band_t { int y0, y1, x0, x1; };

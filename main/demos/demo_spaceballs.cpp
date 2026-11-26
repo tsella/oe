@@ -15,8 +15,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_heap_caps.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 // ============================================================================
 // Native 466x466 Vector Pose History Ring (0 PSRAM pixel mask traffic!)

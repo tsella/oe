@@ -3,8 +3,7 @@
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include "esp_rom_sys.h"
 
 #include <math.h>
 #include <string.h>
@@ -94,7 +93,7 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
     // Soft reset, then configure auto-increment + ±4g @ 250 Hz + ±512 dps @ 250 Hz + LPF
     write_reg(REG_RESET, 0xB0);
     oe_i2c_unlock();
-    vTaskDelay(pdMS_TO_TICKS(15));
+    esp_rom_delay_us(15000);
 
     if (!oe_i2c_lock(50)) {
         detach();

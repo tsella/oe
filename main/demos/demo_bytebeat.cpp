@@ -8,8 +8,6 @@
 
 #include <atomic>
 #include <stdio.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 static constexpr int SCOPE_SAMPLES = 256;
 static constexpr int SC_X0 = 62;

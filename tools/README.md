@@ -1,0 +1,130 @@
+# `tools/` — Host Utilities & Asset Generators
+
+Host-side scripts and utilities for capturing live hardware output, generating bundled fonts/images/charts, and validating translation packs. Run all commands from the repository root (`/Users/tsella/Develop/ws-optimi` or your clone root).
+
+## Index
+
+| Tool | Category | Purpose | External Dependencies |
+| :--- | :--- | :--- | :--- |
+| [record_video.py](record_video.py) | Capture | Record 60 FPS H.264 MP4s directly from live ESP32-S3 hardware via virtual-clock stepped capture (`'Z'`) | `ffmpeg` (stdlib Python only; no `pyserial`) |
+| [screencap.py](screencap.py) | Capture | Capture a single `466×466` PNG screenshot over USB-Serial/JTAG (`SCREENCAP` protocol) | `Pillow` (no `pyserial`) |
+| [fluid_video.cpp](fluid_video.cpp) | Capture (Host Sim) | Compile and render `main/demos/fluid_sim.h` natively on the host at 60 FPS with scripted touch/tilt into an MP4 | `clang++` (C++20), `ffmpeg` |
+| [gen_smooth_fonts.py](gen_smooth_fonts.py) | Asset Generator | Rasterize 4-bit anti-aliased multi-language Unicode bitmap fonts (Latin-Ext, Cyrillic, Hebrew RTL, connected Arabic RTL) into `oe_fonts.h`/`.c` | `Pillow`, macOS system TTFs |
+| [gen_demo_images.py](gen_demo_images.py) | Asset Generator | Generate LVGL-9-format `RGB565A8` and `A8` C image arrays for the `oe-ui-kit` image card (`main/demos/kit_images.c`) | None (stdlib only) |
+| [check_translations.py](check_translations.py) | Validation | Verify `lv_translation_add_static()` packs against `oe_fonts.c` glyphs, 63-byte label buffer limits, and `tags × languages` matrix sizes | None (stdlib only) |
+| [gen_bench_chart.py](gen_bench_chart.py) | Charts | Render light & dark SVG charts of the three-way UI stack benchmark (`bench/README.md`) | None (stdlib only) |
+| [gen_benchmark_charts.py](gen_benchmark_charts.py) | Charts | Render the 5 dark-mode PNG benchmark report charts (`01`–`05`) into `docs/benchmarks/charts/` | `matplotlib`, `numpy` |
+
+---
+
+## 1. Capture & Recording
+
+### `record_video.py` — Live Hardware 60 FPS Video Recorder
+Drives the ESP32-S3-Touch-AMOLED-1.75C in deterministic virtual-clock stepped capture mode (`'Z'` over native USB-Serial/JTAG, implemented in [../main/video_rec.h](../main/video_rec.h)). Each frame advances the demo's virtual clock by `1 / fps` seconds, optionally injects emulated touch presses/strokes, captures the exact rendered pixels (stream demos via `oe_co5300_set_stream_capture`, framebuffer demos from `s_fb_cur`), transfers them with circular PackBits RGB565-BE RLE + Adler-32 verification (~500 KB/s), and pipes raw RGB24 frames into `ffmpeg`.
+
+```bash
+# Record 30 seconds (1,800 frames @ 60 FPS) of neon-fluid ('a') with 5 random touch strokes
+python3 tools/record_video.py --demo a --length 30 --fps 60 --presses 5 --seed 42 --out neon_fluid_60fps.mp4
+
+# Record the currently displayed demo for 5 seconds without switching or injecting touch
+python3 tools/record_video.py --demo "" --length 5 --presses 0 --out current_demo.mp4
+```
+
+**Options:**
+- `--port PATH` — Serial port (default: auto-detect first `/dev/cu.usbmodem*`).
+- `--demo KEY` — Single-character demo shortcut sent before recording (default: `a` = `neon-fluid`; pass `""` to record the active demo).
+- `-l, --length SEC` — Video duration in seconds (overrides `--frames` using `round(length * fps)`).
+- `--frames N` — Total frames to capture when `--length` is omitted (default: `300`).
+- `--fps N` — Virtual clock step and output MP4 framerate (default: `60`).
+- `--presses N` — Number of emulated random touch strokes inside the central circular canvas, avoiding the top/bottom nav bezel (default: `5`; `0` disables).
+- `--seed N` — RNG seed for reproducible emulated presses (default: `42`).
+- `--out PATH` — Output MP4 path (default: `capture_60fps.mp4`).
+- `--ffmpeg PATH` — Explicit `ffmpeg` binary path (auto-searches `PATH`, `~/.local/bin/ffmpeg`, Homebrew).
+- `--codec {h264,h265}` — Video encoder: `h264` (`libx264`, default) or `h265` (`libx265` with `hvc1` tag for macOS/QuickTime).
+- `--crf N` — Encoder CRF quality (default: `16` for `h264`, `20` for `h265`).
+
+### `screencap.py` — Single-Frame Hardware Screenshot
+Connects over POSIX `termios` (raw 8N1, no `pyserial`), optionally sends a text command, triggers `SCREENCAP`, decodes the Base64 + RLE RGB565-BE VRAM dump, applies a circular mask, and writes a `466×466` PNG.
+
+```bash
+python3 tools/screencap.py -o screenshot.png
+python3 tools/screencap.py -p /dev/cu.usbmodem1101 -c SHOW_CLOCK -o clock.png
+```
+
+**Options:** `-p/--port`, `-o/--out` (required), `-c/--cmd` (optional pre-capture command).
+
+### `fluid_video.cpp` — Host-Side `neon-fluid` Renderer
+Standalone C++20 host driver that compiles the exact simulation engine from [../main/demos/fluid_sim.h](../main/demos/fluid_sim.h) and pipes 60 FPS frames directly to `ffmpeg` (useful for fast offline iteration on fluid tuning without flashing).
+
+```bash
+clang++ -std=c++20 -O2 -Imain/demos tools/fluid_video.cpp -o /tmp/fluid_video
+/tmp/fluid_video 900 neon_fluid_sim.mp4 -1 tilt
+```
+
+**Positional args:** `[frames=600] [out=fluid.mp4] [mode=0]` (`0`=neon, `1`=metal, `2`=ink, `-1`=cycle all three) `[tilt]` (any 4th arg enables a 0.8 g gravity sweep after 2 s).
+
+---
+
+## 2. Asset & Code Generators
+
+### `gen_smooth_fonts.py` — Multi-Language 4-Bit Anti-Aliased Font Generator
+Rasterizes macOS system TTFs (SF Compact Rounded, SF Mono, New York, SF Hebrew, SF Arabic, with fallbacks) into 4-bit alpha-packed C glyph tables with tabular fixed-width digits and Unicode coverage for ASCII, European Latin-Extended, Russian Cyrillic, Hebrew RTL, and Arabic base + Presentation Forms-B (connected cursive + Lam-Alef ligatures).
+
+```bash
+python3 tools/gen_smooth_fonts.py
+```
+
+**Outputs:**
+- [../components/oe_gfx/include/oe_fonts.h](../components/oe_gfx/include/oe_fonts.h)
+- [../components/oe_gfx/src/oe_fonts.c](../components/oe_gfx/src/oe_fonts.c)
+
+### `gen_demo_images.py` — LVGL 9 Image Asset Generator (`oe-ui-kit`)
+Analytically renders 4×4 supersampled sprites (`kit_orb` 64×64 `RGB565A8`, `kit_bolt` 32×32 `A8`, and 3-slice pill button sets `kit_pill_*` in released/pressed/checked states) using the exact C layout emitted by LVGL 9's `LVGLImage.py`.
+
+```bash
+python3 tools/gen_demo_images.py
+```
+
+**Output:** [../main/demos/kit_images.c](../main/demos/kit_images.c)
+
+---
+
+## 3. Validation
+
+### `check_translations.py` — Static Translation Pack Linter
+Parses every `lv_translation_add_static(languages, tags, translations)` call in the specified C/C++ source files and fails (exit code `1`) if:
+1. Any translation contains a glyph missing from the checked bundled fonts in `oe_fonts.c` (Arabic base letters `U+0621..U+064A` are validated alongside their shaped presentation forms).
+2. Any translated string exceeds `OE_UI_TEXT_MAX - 1` (`63` bytes).
+3. The `translations[]` array length does not equal `tags × languages`.
+
+```bash
+python3 tools/check_translations.py main/demos/demo_ui_kit.cpp
+python3 tools/check_translations.py --fonts ui_15,ui_20 --max-bytes 63 main/demos/*.cpp
+```
+
+---
+
+## 4. Benchmark Charts
+
+### `gen_bench_chart.py` — Three-Way UI Stack SVG Charts
+Generates dependency-free light and dark SVG charts of the real-board measurements from [../bench/README.md](../bench/README.md) comparing Stock BSP + LVGL 8.4, LVGL 8.4 on `oe_*` drivers, and `optimi_embedded`.
+
+```bash
+python3 tools/gen_bench_chart.py
+```
+
+**Outputs:**
+- `docs/benchmarks/charts/ui_stack_benchmark_light.svg`
+- `docs/benchmarks/charts/ui_stack_benchmark_dark.svg`
+
+### `gen_benchmark_charts.py` — Full Benchmark Report PNG Charts
+Generates the 5 dark-mode `matplotlib` charts embedded in [../docs/benchmarks/BENCHMARK_REPORT.md](../docs/benchmarks/BENCHMARK_REPORT.md):
+1. `01_frame_latency_stock_vs_optimi.png`
+2. `02_all_demos_60fps_budget.png`
+3. `03_touch_and_bus_efficiency.png`
+4. `04_flash_and_ram_footprint.png`
+5. `05_optimization_waterfall.png`
+
+```bash
+python3 tools/gen_benchmark_charts.py
+```

@@ -63,7 +63,8 @@ uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1,
 // frame to PSRAM; arming this for ONE frame before a swipe / wake captures the exact current
 // frame (costs PSRAM writes, so never leave it armed during normal rendering).
 void oe_co5300_set_stream_capture(uint16_t *fb_be);
-bool oe_co5300_stream_capture_armed(void); // Partial-rect streamers should push full frames while armed
+bool oe_co5300_stream_capture_armed(void);
+uint32_t oe_co5300_stream_capture_chunks(void); // Partial-rect streamers should push full frames while armed
 
 // Zero-copy horizontal swipe composite (~10.35 ms @ 80 MHz).
 uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be,

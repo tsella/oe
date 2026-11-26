@@ -19,6 +19,7 @@
 #include "oe_wifi.h"
 
 #include "demos/demo_registry.h"
+#include "video_rec.h"
 
 static const char *TAG = "oe_optimi";
 
@@ -311,6 +312,10 @@ extern "C" void app_main(void) {
             s_bench_stage_t0 = f_start;
             if (s_cur_idx != 0) start_transition(0, +1, &sys);
             ESP_LOGI(TAG, "[BENCH] Starting automated %d-demo 60 FPS sweep...", OE_DEMO_COUNT);
+        } else if (cmd == 'Z' && !s_sliding) {
+            vrec_run_session(g_demos[s_cur_idx], &s_fb_cur, &s_fb_next, &sys);
+            prev_us = esp_timer_get_time();
+            continue;
         }
 
         // 2. Physical hardware buttons
