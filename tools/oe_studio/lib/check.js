@@ -38,7 +38,7 @@ export function loadCheck(file, opts = {}) {
   const projFile = path.resolve(path.dirname(file), a.project);
   if (!fs.existsSync(projFile)) { err(root, `project '${a.project}' not found`); return { check: null, diags }; }
   const text = opts.project && path.resolve(opts.project.file) === projFile ? opts.project.text : fs.readFileSync(projFile, 'utf8');
-  const an = analyze(text, { file: projFile, dir: path.dirname(projFile) });
+  const an = analyze(text, { file: projFile, dir: path.dirname(projFile), root: opts.root || process.cwd() });
   const projErrors = an.diags.filter((d) => d.level === 'error');
   if (projErrors.length) { diags.push(...projErrors); return { check: null, diags }; }
   const model = an.model;

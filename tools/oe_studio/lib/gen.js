@@ -92,6 +92,7 @@ export function generate(model) {
     if (t === 'float') return `lv_subject_get_float(&${V}.${name})`;
     if (t === 'string') return `lv_subject_get_string(&${V}.${name})`;
     if (t === 'bool') return `(lv_subject_get_int(&${V}.${name}) != 0)`;
+    if (t === 'color') return `lv_subject_get_color(&${V}.${name})`;
     return `lv_subject_get_int(&${V}.${name})`;
   };
   const varType = (name) => model.vars[name].type;
@@ -105,6 +106,7 @@ export function generate(model) {
     switch (n.k) {
       case 'num': return n.float ? { t: 'float', c: `${Number.isInteger(n.v) ? `${n.v}.0` : n.v}f` } : { t: 'int', c: `(int32_t)${n.v}` };
       case 'str': return { t: 'string', c: cstr(n.v) };
+      case 'color': return { t: 'color', c: `lv_color_hex(${hex6(n.v)})` };
       case 'bool': return { t: 'bool', c: n.v ? 'true' : 'false' };
       case 'var': return { t: varType(n.name), c: varC(n.name) };
       case 'un': {
@@ -131,6 +133,7 @@ export function generate(model) {
           case '%': used.add('mod'); return { t: 'int', c: `${P}_mod(${a.c}, ${b.c})` };
           case '==': case '!=':
             if (a.t === 'string') return { t: 'bool', c: `(strcmp(${a.c}, ${b.c}) ${n.op} 0)` };
+            if (a.t === 'color') return { t: 'bool', c: `(${n.op === '!=' ? '!' : ''}lv_color_eq(${a.c}, ${b.c}))` };
             return { t: 'bool', c: `(${a.c} ${n.op} ${b.c})` };
           case '<': case '<=': case '>': case '>=': return { t: 'bool', c: `(${a.c} ${n.op} ${b.c})` };
           case '&&': case '||': return { t: 'bool', c: `(${a.c} ${n.op} ${b.c})` };
@@ -284,7 +287,7 @@ export function generate(model) {
     const cv = value && typeof value === 'object' && value.k === 'input' ? `in_${value.name}` : value && typeof value === 'object' && value.k === 'const' ? constC(value) : typeof value === 'string' ? cstr(value) : typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value);
     lines.push(apply(o, cv, typeof value === 'boolean' ? 'bool' : 'int', userData));
   };
-  const constC = (v) => (typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : String(v.v));
+  const constC = (v) => (v.type === 'color' ? `lv_color_hex(${hex6(v.v)})` : typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : String(v.v));
   const textArg = (t) => {
     if (t === undefined) return null;
     if (t.k === 'input') return { input: `in_${t.name}` };
@@ -312,8 +315,16 @@ export function generate(model) {
       }
     }
     for (const p of w.look || []) {
-      if (!textOnly) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC(p.part, p.state)});`);
-      else if (p.part === 'main' && TEXT_PROPS.has(p.prop)) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC('main', p.state)});`);
+      if (textOnly && !(p.part === 'main' && TEXT_PROPS.has(p.prop))) continue;
+      const fn = `lv_obj_set_style_${LOOK_PROPS[p.prop].fn}`;
+      const sel = selC(textOnly ? 'main' : p.part, p.state);
+      if (p.value && typeof p.value === 'object' && p.value.k === 'expr') {
+        // Bound look property: re-applied whenever a variable it reads changes
+        const t = LOOK_PROPS[p.prop].type;
+        bind(o, p.value, (oo, v) => `${fn}(${oo}, ${t === 'color' ? v : t === 'opa' ? `(lv_opa_t)(${v})` : `(int32_t)(${v})`}, ${sel});`);
+        continue;
+      }
+      lines.push(`${fn}(${o}, ${lookValueC(p.prop, p.value)}, ${sel});`);
     }
   };
 
@@ -368,6 +379,7 @@ export function generate(model) {
         if (v.type === 'string') out.push(`lv_subject_copy_string(&${V}.${act.var}, ${ex.c});`);
         else if (v.type === 'float') out.push(`lv_subject_set_float(&${V}.${act.var}, (float)(${ex.c}));`);
         else if (v.type === 'bool') out.push(`lv_subject_set_int(&${V}.${act.var}, (${ex.c}) ? 1 : 0);`);
+        else if (v.type === 'color') out.push(`lv_subject_set_color(&${V}.${act.var}, ${ex.c});`);
         else out.push(`lv_subject_set_int(&${V}.${act.var}, ${clampC(act.var, `(int32_t)(${ex.c})`)});`);
         break;
       }
@@ -382,6 +394,9 @@ export function generate(model) {
       case 'play': out.push(`${P}_play_${act.motion}();`); break;
       case 'stop': out.push(`${P}_stop_${act.motion}();`); break;
       case 'lang': out.push(`lv_translation_set_language(${cstr(act.lang)});`); break;
+      case 'raw': out.push(...act.lines); break; // Internal: generated statements
+      case 'show': out.push(`${P}_show_${act.msgbox}();`); break;
+      case 'close': out.push(`${P}_close_${act.msgbox}();`); break;
       case 'spinbox-write': // Internal: a linked spinbox writes its var on VALUE_CHANGED
         out.push(`lv_subject_set_int(&${V}.${act.var}, ${clampC(act.var, 'lv_spinbox_get_value((lv_obj_t *)lv_event_get_target(e))')});`);
         break;
@@ -400,7 +415,8 @@ export function generate(model) {
     for (const on of ons) for (const [ev, acts] of Object.entries(on.events)) (evs[ev] ||= []).push(...acts);
     if (!Object.keys(evs).length) return;
     const name = nid('ev_');
-    const body = Object.entries(evs).map(([ev, acts]) => `    case ${EVENTS[ev]}:\n${acts.map((a) => actionC(a, '        ')).join('\n')}\n        break;`).join('\n');
+    const EV = { ...EVENTS, __lang: 'LV_EVENT_TRANSLATION_LANGUAGE_CHANGED' };
+    const body = Object.entries(evs).map(([ev, acts]) => `    case ${EV[ev]}:\n${acts.map((a) => actionC(a, '        ')).join('\n')}\n        break;`).join('\n');
     handlers.push(`static void ${name}(lv_event_t *e)\n{\n    switch (lv_event_get_code(e)) {\n${body}\n    default:\n        break;\n    }\n    (void)e;\n}`);
     fwd.add(`static void ${name}(lv_event_t *e);`);
     lines.push(`lv_obj_add_event_cb(${o}, ${name}, LV_EVENT_ALL, NULL);`);
@@ -408,9 +424,10 @@ export function generate(model) {
   };
 
   let ov = 0;
+  let tableTr = [];
   const newObj = () => `o${ov++}`;
   // Source position of an object (no-op outside oe-studio previews; maps pixels back to XML)
-  const src = (o, n) => `${PU}_SRC(${o}, ${n.line}, ${n.col});`;
+  const src = (o, n) => (n.inc || n.node?.inc ? `${PU}_SRC(${o}, 0, 0);` : `${PU}_SRC(${o}, ${n.line}, ${n.col});`);
 
   /** Emit a widget; returns its C variable. */
   const emitWidget = (w, parent, local) => {
@@ -427,7 +444,12 @@ export function generate(model) {
         if (inp.type === 'bool') return v ? 'true' : 'false';
         return String(v ?? 0);
       });
+      if (part.hole) {
+        lines.push(`lv_obj_t *${o}_h = NULL;`);
+        args.push(`&${o}_h`);
+      }
       lines.push(`lv_obj_t *${o} = ${P}_part_${w.part}_create(${[parent, ...args].join(', ')});`);
+      for (const p of (w.flavor && part.flavors[w.flavor]) || []) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC(p.part, p.state)});`);
     } else {
       lines.push(`lv_obj_t *${o} = ${WIDGETS[w.kind].c}(${parent});`);
     }
@@ -582,11 +604,63 @@ export function generate(model) {
         if (a.rollover !== undefined) lines.push(`lv_spinbox_set_rollover(${o}, ${a.rollover});`);
         if (a.value !== undefined) bind(o, a.value, (oo, v) => `lv_spinbox_set_value(${oo}, (int32_t)(${v}));`);
         break;
+      case 'chart': {
+        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_chart_set_range(${o}, LV_CHART_AXIS_PRIMARY_Y, ${a.min ?? 0}, ${a.max ?? 100});`);
+        for (const s of w.subs) {
+          const ser = `${o}_s`;
+          lines.push(`lv_chart_series_t *${ser} = lv_chart_add_series(${o}, ${s.attrs.color !== undefined ? colorC(s.attrs.color) : 'lv_color_hex(0x38BDF8)'}, LV_CHART_AXIS_PRIMARY_Y);`);
+          for (const v of s.attrs.values || []) lines.push(`lv_chart_set_next_value(${o}, ${ser}, ${v});`);
+          if (s.attrs.push !== undefined) bind(o, s.attrs.push, (oo, v, t, ud) => `lv_chart_set_next_value(${oo}, (lv_chart_series_t *)${ud}, (int32_t)(${v}));`, { userData: ser });
+        }
+        break;
+      }
+      case 'menu': {
+        const pages = {};
+        const pageSubs = w.subs.filter((x) => x.kind === 'menu-page');
+        pageSubs.forEach((pg, i) => {
+          const pv = `${o}_p${i}`;
+          pages[pg.attrs.id] = pv;
+          lines.push(`lv_obj_t *${pv} = lv_menu_page_create(${o}, ${pg.attrs.title !== undefined ? cstr(pg.attrs.title) : 'NULL'});`, src(pv, pg));
+          stats.objects++;
+          lines.push(`${idLvalue(pg.attrs.id, local)} = ${pv};`);
+          ctxIds[pg.attrs.id] = idLvalue(pg.attrs.id, local);
+        });
+        let k = 0;
+        const items = (parentVar, list) => {
+          for (const it of list) {
+            if (it.kind === 'menu-separator') { lines.push(`(void)lv_menu_separator_create(${parentVar});`); stats.objects++; continue; }
+            const v = `${o}_i${k++}`;
+            lines.push(`lv_obj_t *${v} = ${it.kind === 'menu-section' ? 'lv_menu_section_create' : 'lv_menu_cont_create'}(${parentVar});`, src(v, it));
+            stats.objects++;
+            if (it.attrs.id) { lines.push(`${idLvalue(it.attrs.id, local)} = ${v};`); ctxIds[it.attrs.id] = idLvalue(it.attrs.id, local); }
+            if (it.kind === 'menu-item') {
+              if (it.attrs.text !== undefined) {
+                const l = `${v}_l`;
+                lines.push(`lv_obj_t *${l} = lv_label_create(${v});`);
+                setText(l, it.attrs.text, 'lv_label_set_text');
+                stats.objects++;
+              }
+              if (it.attrs.page) post.push(`lv_menu_set_load_page_event(${o}, ${v}, ${pages[it.attrs.page]});`);
+              else if (it.on.length) lines.push(`lv_obj_add_flag(${v}, LV_OBJ_FLAG_CLICKABLE);`); // A menu container is not clickable by itself
+            }
+            emitContainerBody(v, it, local);
+            items(v, it.subs);
+          }
+        };
+        pageSubs.forEach((pg, i) => { emitContainerBody(pages[pg.attrs.id], pg, local); items(`${o}_p${i}`, pg.subs); });
+        if (a['root-back']) lines.push(`lv_menu_set_mode_root_back_button(${o}, LV_MENU_ROOT_BACK_BUTTON_ENABLED);`);
+        post.push(`lv_menu_set_page(${o}, ${pages[a.root]});`);
+        break;
+      }
       case 'table':
         (a.cols || []).forEach((cw, i) => lines.push(`lv_table_set_column_width(${o}, ${i}, ${cw});`));
+        tableTr = [];
         for (const s of w.subs) {
           const { r, c: col, text, merge } = s.attrs;
-          if (text && 'lit' in text) lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, ${cstr(text.lit)});`);
+          if (text && 'tag' in text) { // Translated cell: set now and again on every language change
+            lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, lv_tr(${cstr(text.tag)}));`);
+            tableTr.push(`lv_table_set_cell_value((lv_obj_t *)lv_event_get_target(e), ${r}, ${col}, lv_tr(${cstr(text.tag)}));`);
+          } else if (text && 'lit' in text) lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, ${cstr(text.lit)});`);
           else if (text && text.k === 'input') lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, in_${text.name});`);
           else if (text) bind(o, text, (oo, v) => `lv_table_set_cell_value(${oo}, ${r}, ${col}, ${v});`);
           if (merge) lines.push(`lv_table_add_cell_ctrl(${o}, ${r}, ${col}, LV_TABLE_CELL_CTRL_MERGE_RIGHT);`);
@@ -604,11 +678,15 @@ export function generate(model) {
     applyFlex(o, a);
     applyFlags(o, a);
     const extra = w.link ? linkC(o, w) : [];
+    if (w.kind === 'table' && tableTr.length) extra.push({ events: { __lang: [{ k: 'raw', lines: tableTr }] } });
     attachEvents(o, [...w.on, ...extra]);
-    for (const ch of w.children) emitWidget(ch, o, local);
+    if (w.hole) lines.push(`if (hole) *hole = ${o};`);
+    const into = w.kind === 'use' && model.parts[w.part].hole ? `(${o}_h ? ${o}_h : ${o})` : o;
+    for (const ch of w.children) emitWidget(ch, into, local);
     return o;
   };
   const emitContainerBody = (t, s, local) => {
+    if (s.hole) lines.push(`if (hole) *hole = ${t};`);
     applyLooks(t, { attrs: {}, look: s.look || [] });
     applyFlex(t, s.attrs);
     attachEvents(t, s.on);
@@ -640,12 +718,17 @@ export function generate(model) {
 
   // ---------------- parts ----------------
   const partFns = [];
+  function partParams(part) {
+    const ps = Object.entries(part.inputs).map(([k, inp]) => `${{ int: 'int32_t', string: 'const char *', color: 'lv_color_t', bool: 'bool' }[inp.type]} in_${k}`);
+    if (part.hole) ps.push('lv_obj_t **hole');
+    return ps;
+  }
   for (const [pname, part] of Object.entries(model.parts)) {
     if (!part.build) continue;
     lines.length = 0; post.length = 0; ov = 0; ctxIds = {};
-    const params = Object.entries(part.inputs).map(([k, inp]) => `${{ int: 'int32_t', string: 'const char *', color: 'lv_color_t', bool: 'bool' }[inp.type]} in_${k}`);
+    const params = partParams(part);
     const localIds = new Set();
-    const collect = (w) => { if (w.attrs.id) localIds.add(w.attrs.id); w.children.forEach(collect); w.subs.forEach((s) => { if (s.attrs.id) localIds.add(s.attrs.id); s.children.forEach(collect); }); };
+    const collect = (w) => { if (w.attrs.id) localIds.add(w.attrs.id); w.children.forEach(collect); w.subs.forEach(collect); };
     collect(part.build);
     const root = emitWidget(part.build, 'parent', true);
     const sig = `lv_obj_t *${P}_part_${pname}_create(${['lv_obj_t *parent', ...params].join(', ')})`;
@@ -671,7 +754,7 @@ export function generate(model) {
     applyFlex(scr, pg.attrs);
     attachEvents(scr, pg.on);
     const ids = [];
-    const collect = (w) => { if (w.attrs.id) ids.push(w.attrs.id); w.children.forEach(collect); w.subs.forEach((s) => { if (s.attrs.id) ids.push(s.attrs.id); s.children.forEach(collect); }); };
+    const collect = (w) => { if (w.attrs.id) ids.push(w.attrs.id); w.children.forEach(collect); w.subs.forEach(collect); };
     pg.children.forEach(collect);
     pageIds[pg.name] = ids;
     for (const w of pg.children) emitWidget(w, scr, false);
@@ -680,6 +763,53 @@ export function generate(model) {
     const stops = Object.entries(motionPages).filter(([, ps]) => ps.has(pg.name)).map(([m]) => `    ${P}_stop_${m}();`);
     forgetFns.push(`static void ${P}_page_${pg.name}_forget(void)\n{\n${stops.join('\n')}${stops.length ? '\n' : ''}${ids.map((id) => `    ${U}.${id} = NULL;`).join('\n')}${ids.length ? '\n' : ''}}`);
     stats.objects++;
+  }
+
+  // ---------------- message boxes ----------------
+  const msgboxFns = [];
+  const mbNames = Object.keys(model.msgboxes);
+  for (const [name, mb] of Object.entries(model.msgboxes)) {
+    lines.length = 0; post.length = 0; ov = 0; ctxIds = {};
+    const H = `${P}_mb_${name}`;
+    lines.push(`lv_obj_t *mb = lv_msgbox_create(NULL);`, 'if (!mb) return;', `${H} = mb;`, src('mb', mb));
+    const part = (kind, t) => {
+      if (t === undefined) return;
+      const a = textArg(t);
+      if (a.lit !== undefined) { lines.push(`(void)lv_msgbox_add_${kind}(mb, ${cstr(a.lit)});`); return; }
+      const v = `mb_${kind}`;
+      lines.push(`lv_obj_t *${v} = lv_msgbox_add_${kind}(mb, "");`);
+      setText(v, t, 'lv_label_set_text'); // @string follows the language; {expr} stays bound
+    };
+    part('title', mb.title);
+    part('text', mb.text);
+    mb.buttons.forEach((b, i) => {
+      const v = `mb_b${i}`;
+      const a = textArg(b.text);
+      let txt;
+      if (a.lit !== undefined) txt = cstr(a.lit);
+      else if (a.tag !== undefined) txt = `lv_tr(${cstr(a.tag)})`; // Button text is resolved when the box is shown
+      else {
+        const pre = [];
+        txt = exprC(a.expr.ast, pre).c;
+        lines.push(...pre);
+      }
+      lines.push(`lv_obj_t *${v} = lv_msgbox_add_footer_button(mb, ${txt});`, src(v, b));
+      attachEvents(v, b.on);
+    });
+    msgboxFns.push(`static lv_obj_t *${H};
+void ${P}_show_${name}(void)
+{
+    if (${H}) return;
+${bodyText([...lines, ...post]).map((l) => `    ${l}`).join('\n')}
+}
+void ${P}_close_${name}(void)
+{
+    if (!${H}) return;
+    lv_msgbox_close(${H});
+    ${H} = NULL;
+}`);
+    fwd.add(`void ${P}_show_${name}(void);`);
+    fwd.add(`void ${P}_close_${name}(void);`);
   }
 
   // ---------------- motions ----------------
@@ -775,7 +905,8 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) lv_anim_delete(${tgt},
   h.push(`/** Go to a page with a screen-load animation; remembered for ${P}_back(). */`, `void ${P}_go(${P}_page_t page, lv_screen_load_anim_t anim, uint32_t ms);`);
   h.push(`/** Return to the previous page with the reverse animation. */`, `void ${P}_back(void);`, `${P}_page_t ${P}_current(void);`);
   for (const m of Object.keys(model.motions)) h.push(`void ${P}_play_${m}(void);`, `void ${P}_stop_${m}(void);`);
-  for (const [pname, part] of Object.entries(model.parts)) if (part.build) h.push(`lv_obj_t *${P}_part_${pname}_create(${['lv_obj_t *parent', ...Object.entries(part.inputs).map(([k, inp]) => `${{ int: 'int32_t', string: 'const char *', color: 'lv_color_t', bool: 'bool' }[inp.type]} in_${k}`)].join(', ')});`);
+  for (const m of Object.keys(model.msgboxes)) h.push(`/** Show / close the message box ${m} (modal over the current page). */`, `void ${P}_show_${m}(void);`, `void ${P}_close_${m}(void);`);
+  for (const [pname, part] of Object.entries(model.parts)) if (part.build) h.push(`${part.hole ? '/** hole (may be NULL) receives the container that holds the children of a <use>. */\n' : ''}lv_obj_t *${P}_part_${pname}_create(${['lv_obj_t *parent', ...partParams(part)].join(', ')});`);
   const hTail = ['', '#ifdef __cplusplus', '}', '#endif', '', `#endif // ${PU}_GEN_H`, ''];
 
   const helpers = [];
@@ -813,7 +944,8 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) lv_anim_delete(${tgt},
     if (v.type === 'string') {
       varDefs.push(`static char ${P}_sv_${k}[${STR_BUF}], ${P}_sv_${k}_prev[${STR_BUF}];`);
       varInit.push(`    lv_subject_init_string(&${V}.${k}, ${P}_sv_${k}, ${P}_sv_${k}_prev, ${STR_BUF}, ${cstr(v.init)});`);
-    } else if (v.type === 'float') varInit.push(`    lv_subject_init_float(&${V}.${k}, ${Number.isInteger(v.init) ? `${v.init}.0` : v.init}f);`);
+    } else if (v.type === 'color') varInit.push(`    lv_subject_init_color(&${V}.${k}, lv_color_hex(${hex6(v.init)}));`);
+    else if (v.type === 'float') varInit.push(`    lv_subject_init_float(&${V}.${k}, ${Number.isInteger(v.init) ? `${v.init}.0` : v.init}f);`);
     else varInit.push(`    lv_subject_init_int(&${V}.${k}, ${typeof v.init === 'boolean' ? (v.init ? 1 : 0) : v.init});`);
   }
 
@@ -852,7 +984,7 @@ lv_obj_t *${P}_page(${P}_page_t page)
 static void ${P}_load(${P}_page_t page, lv_screen_load_anim_t anim, uint32_t ms)
 {
     const int from = ${P}_cur;
-    lv_obj_t *scr = ${P}_page(page);
+${mbNames.map((n) => `    ${P}_close_${n}(); // A message box belongs to the page it was shown on`).join('\n')}${mbNames.length ? '\n' : ''}    lv_obj_t *scr = ${P}_page(page);
     bool del = false;
     if (!scr) return;
     if (from >= 0 && from != (int)page && !${P}_page_keep[from]) {
@@ -914,13 +1046,14 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
   if (styleInit.length) body.push(`static void ${P}_styles_init(void)\n{\n${styleInit.join('\n')}\n}`, '');
   if (execFns.size) body.push(...execFns.values(), '');
   body.push(...motionFns.map((s) => `${s}\n`));
+  body.push(...msgboxFns.map((s) => `${s}\n`));
   body.push(...handlers.map((s) => `${s}\n`));
   body.push(...observers.map((s) => `${s}\n`));
   body.push(...partFns.map((s) => `${s}\n`));
   body.push(...pageFns.map((s) => `${s}\n`));
   body.push(...forgetFns.map((s) => `${s}\n`));
   body.push(nav, '', init, '');
-  const vt = { int: 'i', float: 'f', bool: 'b', string: 's' };
+  const vt = { int: 'i', float: 'f', bool: 'b', string: 's', color: 'c' };
   body.push('#ifdef OE_STUDIO_PREVIEW', `static void ${P}_studio_go(int page) { ${P}_go((${P}_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }`,
     `static const char *const ${P}_studio_pages[] = { ${[...pages.map(cstr), 'NULL'].join(', ')} };`,
     `static const oe_studio_var_t ${P}_studio_vars[] = {${varEntries.map(([k, v]) => ` { ${cstr(k)}, &${V}.${k}, '${vt[v.type]}' },`).join('')} { NULL, NULL, 0 } };`,

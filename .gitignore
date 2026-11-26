@@ -28,3 +28,6 @@ recordings/
 
 # oe-studio UI check output (actual / diff images of failed snapshots)
 **/tests/.out/
+
+# UI check golden images are part of the tests (overrides *.png above)
+!examples/oe_xml/**/tests/golden/**/*.png

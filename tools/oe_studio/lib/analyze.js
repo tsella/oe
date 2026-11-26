@@ -23,7 +23,7 @@ export function analyze(src, opts = {}) {
   const diags = [];
   const file = opts.file || 'project.xml';
   const dir = opts.dir || (opts.file ? path.dirname(opts.file) : null);
-  const diag = (level, node, code, msg) => diags.push({ level, file, line: node?.line || 0, col: node?.col || 0, code, msg });
+  const diag = (level, node, code, msg) => diags.push({ level, file: node?.inc || file, line: node?.line || 0, col: node?.col || 0, code, msg });
   const error = (n, code, msg) => diag('error', n, code, msg);
   const warn = (n, code, msg) => diag('warning', n, code, msg);
 
@@ -40,7 +40,7 @@ export function analyze(src, opts = {}) {
 
   const model = {
     name: 'ui', version: 0, start: null, panel: { w: 466, h: 466, shape: 'round' },
-    values: {}, looks: {}, vars: {}, assets: {}, strings: null, motions: {}, pages: [], parts: {}, ids: {},
+    values: {}, looks: {}, vars: {}, assets: {}, strings: null, motions: {}, msgboxes: {}, pages: [], parts: {}, ids: {},
   };
   if (root.name !== 'oe-project') {
     error(root, 'root', `root element must be <oe-project>, not <${root.name}>`);
@@ -71,6 +71,8 @@ export function analyze(src, opts = {}) {
     if (want === 'num' && !okNum && t !== 'bool') { error(a, 'expr-type', `${a.name}: expression is ${t}, a number is needed`); return null; }
     if (want === 'bool' && t !== 'bool' && t !== 'int') { error(a, 'expr-type', `${a.name}: expression is ${t}, a condition is needed`); return null; }
     if (want === 'string' && t === 'color') { error(a, 'expr-type', `${a.name}: a colour cannot be shown as text`); return null; }
+    if (want === 'color' && t !== 'color') { error(a, 'expr-type', `${a.name}: expression is ${t}, a colour is needed`); return null; }
+    if (want !== 'color' && want !== 'string' && t === 'color') { error(a, 'expr-type', `${a.name}: expression is a colour`); return null; }
     if (isConst(ast)) return { k: 'const', v: evalExpr(ast), type: t };
     return { k: 'expr', ast, type: t, src: text, used: [...used] };
   };
@@ -249,7 +251,16 @@ export function analyze(src, opts = {}) {
       if (look) {
         const lp = parseLookAttr(a.name);
         if (lp) {
-          const r = checkValue(node, a, LOOK_PROPS[lp.prop], ctx);
+          const lspec = LOOK_PROPS[lp.prop];
+          const ex = exprOf(a.value);
+          if (ex !== null) {
+            if (ctx.noExpr) { error(a, 'look-expr', `${a.name}: a shared <look> is fixed; bind {expressions} on the widget`); continue; }
+            if (!['color', 'opa', 'px', 'uint'].includes(lspec.type)) { error(a, 'look-expr', `${a.name}: '${lp.prop}' takes a fixed value`); continue; }
+            const r = checkExpr(node, a, ex, lspec.type === 'color' ? 'color' : 'num');
+            if (r) lookOut.push({ ...lp, value: r.k === 'const' ? r.v : r, line: a.line, col: a.col });
+            continue;
+          }
+          const r = checkValue(node, a, lspec, ctx);
           if (r !== undefined) lookOut.push({ ...lp, value: r, line: a.line, col: a.col });
           continue;
         }
@@ -284,7 +295,7 @@ export function analyze(src, opts = {}) {
         if (!v) { bad(`no <state-var name="${m[2]}">`); continue; }
         let rhs = m[3].trim();
         if (rhs.startsWith('{') && rhs.endsWith('}')) rhs = rhs.slice(1, -1);
-        const r = checkExpr(node, { ...a, name: a.name }, rhs, v.type === 'string' ? 'string' : v.type === 'bool' ? 'bool' : 'num');
+        const r = checkExpr(node, { ...a, name: a.name }, rhs, v.type === 'string' ? 'string' : v.type === 'bool' ? 'bool' : v.type === 'color' ? 'color' : 'num');
         if (!r) continue;
         if (v.type === 'int' && r.type === 'float') { bad('assigning a float to an int var (use an int expression)'); continue; }
         if (v.type === 'string' && r.type !== 'string') { bad('a string var needs text (join with . to convert)'); continue; }
@@ -307,6 +318,11 @@ export function analyze(src, opts = {}) {
         out.push({ k: 'toggle', var: m[1] });
         continue;
       }
+      if ((m = /^(show|close):([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) {
+        refs.push({ node, a, kind: 'msgbox', id: m[2] });
+        out.push({ k: m[1], msgbox: m[2] });
+        continue;
+      }
       if ((m = /^(play|stop):([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) {
         refs.push({ node, a, kind: 'motion', id: m[2] });
         out.push({ k: m[1], motion: m[2] });
@@ -317,12 +333,59 @@ export function analyze(src, opts = {}) {
         out.push({ k: 'lang', lang: m[1] });
         continue;
       }
-      bad('expected call:fn, go:page [anim] [ms], back, set:var=expr, inc:var[=n], dec:var[=n], toggle:var, play:motion, stop:motion or lang:code');
+      bad('expected call:fn, go:page [anim] [ms], back, set:var=expr, inc:var[=n], dec:var[=n], toggle:var, play:motion, stop:motion, show:msgbox, close:msgbox or lang:code');
     }
     return out;
   };
 
   // ---------- top level ----------
+  // <include file>: merge <oe-include> files (theme, strings, motions, parts, message boxes).
+  // Paths are relative, resolve inside opts.root (default: the project's folder), and may nest.
+  model.includes = [];
+  if (dir) {
+    // Includes resolve inside opts.root (the workspace, or the CLI's working folder) when the
+    // project is inside it, else inside the project's own folder
+    const pdir = fs.realpathSync(dir);
+    const rootReal = opts.root && fs.existsSync(opts.root) ? fs.realpathSync(opts.root) : null;
+    const base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : pdir;
+    const expand = (parent, depth, seen) => {
+      for (let i = 0; i < parent.children.length; i++) {
+        const inc = parent.children[i];
+        if (inc.type !== 'element' || inc.name !== 'include') continue;
+        const f = attr(inc, 'file');
+        const fromDir = inc.inc ? path.dirname(inc.inc) : dir;
+        const drop = (msg) => { error(inc, 'include', msg); parent.children.splice(i, 1); i--; };
+        if (!f) { drop('<include> needs file'); continue; }
+        if (path.isAbsolute(f)) { drop('include paths are relative'); continue; }
+        const full = path.resolve(fromDir, f);
+        if (!fs.existsSync(full)) { drop(`'${f}' not found`); continue; }
+        const real = fs.realpathSync(full);
+        if (real !== base && !real.startsWith(base + path.sep)) { drop(`'${f}' is outside ${base === pdir ? "the project's folder" : base}`); continue; }
+        if (seen.has(real)) { drop(`'${f}' includes itself`); continue; }
+        if (depth > 4) { drop('includes nest at most 4 deep'); continue; }
+        let sub;
+        try { sub = parseXml(fs.readFileSync(real, 'utf8')); } catch (e) {
+          if (e instanceof XmlError) { diags.push({ level: 'error', file: real, line: e.line, col: e.col, code: 'xml', msg: e.bare }); parent.children.splice(i, 1); i--; continue; }
+          throw e;
+        }
+        if (sub.name !== 'oe-include') { drop(`'${f}' must have an <oe-include> root`); continue; }
+        const mark = (n) => { n.inc = real; for (const c of n.children) if (c.type === 'element') mark(c); for (const a of n.attrs) a.inc = real; };
+        mark(sub);
+        model.includes.push(real);
+        expand(sub, depth + 1, new Set([...seen, real]));
+        const allowed = ['theme', 'strings', 'motion', 'part-def', 'msgbox'];
+        const kidsIn = sub.children.filter((c) => c.type === 'element');
+        for (const k of kidsIn) if (!allowed.includes(k.name)) error(k, 'unknown-element', `<${k.name}> is not allowed in <oe-include> (${allowed.join(', ')})`);
+        parent.children.splice(i, 1, ...kidsIn.filter((k) => allowed.includes(k.name)));
+        i += kidsIn.length - 1;
+      }
+    };
+    expand(root, 0, new Set([fs.existsSync(path.resolve(file)) ? fs.realpathSync(path.resolve(file)) : file]));
+  } else if (elements(root).some((k) => k.name === 'include')) {
+    for (const k of elements(root).filter((x) => x.name === 'include')) error(k, 'include', 'includes need the project folder (validate the file from disk)');
+    root.children = root.children.filter((c) => !(c.type === 'element' && c.name === 'include'));
+  }
+
   const top = checkAttrs(root, PROJECT['oe-project'].attrs);
   if (top.a.name) model.name = top.a.name;
   model.version = top.a.version ?? 0;
@@ -330,7 +393,7 @@ export function analyze(src, opts = {}) {
   if (root.children.some((c) => c.type === 'text')) error(root, 'text', 'text is not allowed directly in <oe-project>');
 
   const kids = elements(root);
-  const order = ['panel', 'theme', 'strings', 'motion', 'part-def', 'page'];
+  const order = ['panel', 'theme', 'strings', 'motion', 'part-def', 'msgbox', 'page'];
   for (const k of kids) if (!order.includes(k.name)) error(k, 'unknown-element', `<${k.name}> is not allowed in <oe-project> (expected ${order.join(', ')})`);
   const panels = kids.filter((k) => k.name === 'panel');
   if (panels.length > 1) error(panels[1], 'duplicate', 'only one <panel>');
@@ -383,6 +446,7 @@ export function analyze(src, opts = {}) {
       if (a.type === 'int') init = raw === undefined ? 0 : checkValue(n, rec, { type: 'int' });
       else if (a.type === 'float') { init = raw === undefined ? 0 : Number(raw); if (raw !== undefined && !/^-?\d+(\.\d+)?$/.test(raw)) { error(rec, 'type', 'expected a number'); init = 0; } }
       else if (a.type === 'bool') init = raw === undefined ? false : checkValue(n, rec, { type: 'bool' });
+      else if (a.type === 'color') init = raw === undefined ? 0 : checkValue(n, rec, { type: 'color' });
       else { init = raw ?? ''; if (Buffer.byteLength(init) > 63) error(rec, 'string-length', 'string vars hold at most 63 bytes'); }
       if ((a.min !== undefined || a.max !== undefined) && a.type !== 'int') error(n, 'range', 'min / max apply to int vars');
       if (a.min !== undefined && a.max !== undefined && a.min > a.max) error(n, 'range', 'min is greater than max');
@@ -393,22 +457,23 @@ export function analyze(src, opts = {}) {
       const name = attr(n, 'name');
       if (!name || !IDENT.test(name)) { error(n, 'missing-attr', '<look> needs a name (C identifier)'); continue; }
       if (!defineOnce(model.looks, name, n, 'look')) continue;
-      const { look } = checkAttrs(n, { name: PROJECT.look.attrs.name }, { look: true });
+      const { look } = checkAttrs(n, { name: PROJECT.look.attrs.name }, { look: true, ctx: { noExpr: true } });
       for (const lp of look) if (!LOOK_PROPS[lp.prop].shared) error(lp, 'look-inline', `'${lp.prop}' cannot be in a shared <look>; set it on the widget`);
       model.looks[name] = { props: look, line: n.line };
     }
   }
 
-  // Strings
+  // Strings (several blocks, e.g. from includes, merge when they list the same languages)
   const strs = kids.filter((k) => k.name === 'strings');
-  if (strs.length > 1) error(strs[1], 'duplicate', 'only one <strings>');
-  if (strs[0]) {
-    const sn = strs[0];
+  let langs = null;
+  const table = {};
+  for (const sn of strs) {
     const { a } = checkAttrs(sn, PROJECT.strings.attrs);
-    const langs = (a.langs || '').split(/\s+/).filter(Boolean);
-    for (const l of langs) if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(l)) error(sn, 'lang', `'${l}' is not a language code (en, he, pt-BR …)`);
-    if (new Set(langs).size !== langs.length) error(sn, 'lang', 'a language is listed twice');
-    const table = {};
+    const ls = (a.langs || '').split(/\s+/).filter(Boolean);
+    for (const l of ls) if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(l)) error(sn, 'lang', `'${l}' is not a language code (en, he, pt-BR …)`);
+    if (new Set(ls).size !== ls.length) error(sn, 'lang', 'a language is listed twice');
+    if (langs && ls.join(' ') !== langs.join(' ')) { error(sn, 'lang', `every <strings> block lists the same languages ("${langs.join(' ')}")`); continue; }
+    langs = langs || ls;
     for (const s of elements(sn)) {
       if (s.name !== 's') { error(s, 'unknown-element', `<${s.name}> is not allowed in <strings>`); continue; }
       const id = attr(s, 'id');
@@ -425,8 +490,8 @@ export function analyze(src, opts = {}) {
       for (const l of langs) if (!(l in tr)) warn(s, 'translation-missing', `string '${id}' has no '${l}' text (falls back to the id)`);
       table[id] = tr;
     }
-    model.strings = { langs, table };
   }
+  if (langs) model.strings = { langs, table };
 
   // Motions (targets resolved after pages)
   for (const mn of kids.filter((k) => k.name === 'motion')) {
@@ -468,13 +533,16 @@ export function analyze(src, opts = {}) {
       const pname = attr(node, 'part');
       const part = model.parts[pname];
       if (!part) { error(node, 'undefined-part', `no <part-def name="${pname}">`); return null; }
-      const specs = { ...COMMON, part: PROJECT.use.attrs.part };
+      const specs = { ...COMMON, part: PROJECT.use.attrs.part, flavor: PROJECT.use.attrs.flavor };
       for (const [k, inp] of Object.entries(part.inputs)) specs[k] = { type: inp.type === 'string' ? 'string' : inp.type === 'bool' ? 'bool' : inp.type };
       const { a } = checkAttrs(node, specs, { ctx: scope });
       w.attrs = a;
       w.look = [];
       w.part = pname;
       w.inputs = Object.fromEntries(Object.keys(part.inputs).map((k) => [k, a[k] ?? part.inputs[k].default]));
+      if (a.flavor !== undefined && !part.flavors[a.flavor]) error(node.attrs.find((x) => x.name === 'flavor'), 'undefined-flavor', `part '${pname}' has no <flavor name="${a.flavor}">`);
+      w.flavor = a.flavor;
+      w.slot = !!part.hole;
     } else {
       const specs = { ...COMMON, ...spec.attrs };
       if (spec.link) specs.link = { type: 'string', desc: 'Two-way bound state var' };
@@ -506,10 +574,13 @@ export function analyze(src, opts = {}) {
       if (ch.type !== 'element') continue;
       if (ch.name === 'on') { w.on.push(checkOn(ch, scope)); continue; }
       if (subs.includes(ch.name)) { w.subs.push(checkSub(ch, node.name, scope)); continue; }
-      if (spec?.container) { const c = checkWidget(ch, node.name, scope); if (c) w.children.push(c); continue; }
+      if (ch.name === 'hole') { markHole(w, ch, scope, !!spec?.container); continue; }
+      if (spec?.container || (isUse && w.slot)) { const c = checkWidget(ch, node.name, scope); if (c) w.children.push(c); continue; }
+      if (isUse) { error(ch, 'misplaced', `part '${w.part}' has no <hole/> for children`); continue; }
       error(ch, 'misplaced', `<${ch.name}> is not allowed inside <${node.name}>${subs.length ? ` (expected ${subs.map((x) => `<${x}>`).join(', ')}, <on>)` : ''}`);
     }
     if (node.name === 'keyboard' && !w.attrs.target) warn(node, 'keyboard-target', 'keyboard has no target textarea');
+    if (node.name === 'chart' && w.subs.length > 1) error(w.subs[1].node, 'chart-series', 'a chart has one <series> (the oe_ui chart draws a single line)');
     return w;
   };
 
@@ -528,10 +599,21 @@ export function analyze(src, opts = {}) {
       if (ch.type !== 'element') continue;
       if (ch.name === 'on' && (spec.events || spec.container)) { s.on.push(checkOn(ch, scope)); continue; }
       if (spec.children?.includes(ch.name)) { s.subs.push(checkSub(ch, node.name, scope)); continue; }
+      if (ch.name === 'hole') { markHole(s, ch, scope, !!spec.container); continue; }
       if (spec.container) { const c = checkWidget(ch, node.name, scope); if (c) s.children.push(c); continue; }
       error(ch, 'misplaced', `<${ch.name}> is not allowed inside <${node.name}>`);
     }
     return s;
+  };
+
+  // <hole/>: where a <use>'s children go (one per part, in a container of its build)
+  const markHole = (w, node, scope, container) => {
+    checkAttrs(node, {});
+    if (!scope.partRec) { error(node, 'misplaced', '<hole/> belongs in a <part-def> build'); return; }
+    if (!container) { error(node, 'misplaced', `<hole/> must be inside a container (<${w.kind}> holds no children)`); return; }
+    if (scope.partRec.hole) { error(node, 'duplicate', 'a part has one <hole/>'); return; }
+    scope.partRec.hole = true;
+    w.hole = true;
   };
 
   const checkOn = (node, scope) => {
@@ -541,12 +623,33 @@ export function analyze(src, opts = {}) {
     return { events: a, line: node.line, col: node.col };
   };
 
+  // Message boxes (shown by show:name, closed by close:name)
+  for (const mb of kids.filter((k) => k.name === 'msgbox')) {
+    const { a } = checkAttrs(mb, PROJECT.msgbox.attrs);
+    if (!a.name || !defineOnce(model.msgboxes, a.name, mb, 'msgbox')) continue;
+    const box = { name: a.name, title: a.title, text: a.text, buttons: [], line: mb.line, col: mb.col, inc: mb.inc };
+    for (const ch of elements(mb)) {
+      if (ch.name !== 'msgbox-button') { error(ch, 'unknown-element', `<${ch.name}> is not allowed in <msgbox> (msgbox-button)`); continue; }
+      const b = checkAttrs(ch, PROJECT['msgbox-button'].attrs).a;
+      const on = [];
+      for (const o of elements(ch)) {
+        if (o.name !== 'on') { error(o, 'misplaced', `<${o.name}> is not allowed in <msgbox-button>`); continue; }
+        on.push(checkOn(o, {}));
+      }
+      const btn = { kind: 'msgbox-button', text: b.text, on, line: ch.line, col: ch.col, attrs: { id: b.id }, children: [], subs: [], inc: ch.inc };
+      if (b.id) { if (ids[b.id]) error(ch, 'duplicate-id', `id '${b.id}' is already used at line ${ids[b.id].line}`); else ids[b.id] = btn; }
+      box.buttons.push(btn);
+    }
+    if (box.buttons.length > 4) error(mb, 'msgbox', 'a message box has at most 4 buttons');
+    model.msgboxes[a.name] = box;
+  }
+
   // Parts: before pages (pages use them)
   for (const pd of kids.filter((k) => k.name === 'part-def')) {
     const { a } = checkAttrs(pd, PROJECT['part-def'].attrs);
     if (!a.name || !defineOnce(model.parts, a.name, pd, 'part')) continue;
     if (a.name in WIDGETS) error(pd, 'duplicate', `'${a.name}' is a built-in widget`);
-    const part = { name: a.name, inputs: {}, build: null, line: pd.line };
+    const part = { name: a.name, inputs: {}, flavors: {}, build: null, hole: false, line: pd.line };
     const builds = [];
     for (const ch of elements(pd)) {
       if (ch.name === 'input') {
@@ -561,7 +664,12 @@ export function analyze(src, opts = {}) {
         } else def = inp.type === 'int' ? 0 : inp.type === 'bool' ? false : inp.type === 'color' ? 0xffffff : '';
         part.inputs[inp.name] = { type: inp.type, default: def };
       } else if (ch.name === 'build') builds.push(ch);
-      else error(ch, 'unknown-element', `<${ch.name}> is not allowed in <part-def> (input, build)`);
+      else if (ch.name === 'flavor') {
+        const fl = checkAttrs(ch, PROJECT.flavor.attrs, { look: true, ctx: { noExpr: true } });
+        if (!fl.a.name) continue;
+        if (fl.a.name in part.flavors) { error(ch, 'duplicate', `flavor '${fl.a.name}' twice`); continue; }
+        part.flavors[fl.a.name] = fl.look;
+      } else error(ch, 'unknown-element', `<${ch.name}> is not allowed in <part-def> (input, flavor, build)`);
     }
     if (builds.length !== 1) { error(pd, 'part-build', 'a <part-def> has exactly one <build>'); model.parts[a.name] = part; continue; }
     const b = builds[0];
@@ -569,7 +677,7 @@ export function analyze(src, opts = {}) {
     if (!WIDGETS[base]) { error(b, 'unknown-element', `base '${base}' is not a widget`); model.parts[a.name] = part; continue; }
     model.parts[a.name] = part; // Registered first so a part cannot use itself (checked below)
     const fake = { ...b, name: base, attrs: b.attrs.filter((x) => x.name !== 'base') };
-    const scope = { inputs: part.inputs, local: {}, part: a.name };
+    const scope = { inputs: part.inputs, local: {}, part: a.name, partRec: part };
     part.build = checkWidget(fake, null, scope);
     const selfUse = (w) => w && (w.part === a.name || w.children.some(selfUse));
     if (selfUse(part.build)) error(b, 'part-recursive', `part '${a.name}' uses itself`);
@@ -603,6 +711,7 @@ export function analyze(src, opts = {}) {
   for (const r of refs) {
     if (r.kind === 'page' && !pageNames[r.id]) error(r.a, 'undefined-page', `no <page name="${r.id}">`);
     if (r.kind === 'motion' && !model.motions[r.id]) error(r.a, 'undefined-motion', `no <motion name="${r.id}">`);
+    if (r.kind === 'msgbox' && !model.msgboxes[r.id]) error(r.a, 'undefined-msgbox', `no <msgbox name="${r.id}">`);
     if (r.kind === 'string' && !(model.strings && r.id in model.strings.table)) error(r.a, 'undefined-string', `no <s id="${r.id}"> in <strings>`);
     if (r.kind === 'lang' && !(model.strings && model.strings.langs.includes(r.id))) error(r.a, 'undefined-lang', `'${r.id}' is not in <strings langs>`);
     if (r.kind === 'id') {

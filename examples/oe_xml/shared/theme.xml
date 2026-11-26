@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shared by several projects with <include file="../shared/theme.xml"/>: values, a look,
+     common strings and a reusable panel part with a slot (<hole/>) and two flavors. -->
+<oe-include>
+  <theme>
+    <value name="bg_card" type="color" v="#141A24"/>
+    <value name="ink" type="color" v="#E6EAF2"/>
+    <value name="muted" type="color" v="#8A93A6"/>
+    <look name="chip" radius="22" bg="#222B3A" text-color="$ink" border="0" bg.pressed="#33405A"/>
+  </theme>
+  <strings langs="en he">
+    <s id="ok" en="OK" he="אישור"/>
+    <s id="cancel" en="Cancel" he="ביטול"/>
+  </strings>
+  <part-def name="panel">
+    <input name="title" type="string" default="Panel"/>
+    <flavor name="warm" border="2" border-color="#E0902C"/>
+    <flavor name="cool" border="2" border-color="#36D1DC"/>
+    <build base="box" w="300" h="120" radius="20" bg="$bg_card" pad="10" flow="column" gap="6" cross="center">
+      <label text="$title" text-color="$muted"/>
+      <box w="270" h="56" flow="row" main="center" cross="center" gap="10" bg-opa="0" border="0"><hole/></box>
+    </build>
+  </part-def>
+</oe-include>

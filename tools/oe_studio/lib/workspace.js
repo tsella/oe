@@ -149,7 +149,7 @@ export class Workspace extends EventEmitter {
   /** Analysis of a working copy (diagnostics + model), cached per revision. */
   analysis(d) {
     if (d._an && d._an.rev === d.rev) return d._an;
-    const r = analyze(d.text, { file: d.path, dir: path.dirname(d.abs) });
+    const r = analyze(d.text, { file: d.path, dir: path.dirname(d.abs), root: this.root }); // Includes stay inside the workspace
     d._an = { rev: d.rev, ...r };
     return d._an;
   }

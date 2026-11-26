@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Example oe-dialect project: a fitness face. Shows includes, colour state vars bound to looks,
+     a chart fed by an expression, a menu with a sub-page, a message box, translated table cells,
+     and a part with a slot and flavors. -->
+<oe-project name="fitness" version="0" start="today">
+  <include file="../shared/theme.xml"/>
+  <theme>
+    <state-var name="hr" type="int" v="72" min="30" max="220"/>
+    <state-var name="accent" type="color" v="#36D1DC"/>
+    <state-var name="haptics" type="bool" v="true"/>
+  </theme>
+  <strings langs="en he">
+    <s id="today" en="Today" he="היום"/>
+    <s id="settings" en="Settings" he="הגדרות"/>
+    <s id="rest" en="Rest" he="מנוחה"/>
+    <s id="peak" en="Peak" he="שיא"/>
+  </strings>
+  <msgbox name="reset" title="Reset today?" text="Heart rate goes back to 72.">
+    <msgbox-button id="reset_cancel" text="@cancel"><on tap="close:reset"/></msgbox-button>
+    <msgbox-button id="reset_ok" text="@ok"><on tap="set:hr=72; close:reset"/></msgbox-button>
+  </msgbox>
+
+  <page name="today" keep="true">
+    <label id="title" x="center" y="44" text="@today" text-color="{accent}" font="24"/>
+    <label id="bpm" x="center" y="80" text="{hr . ' bpm'}" font="28"/>
+    <chart id="trend" x="center" y="122" w="260" h="90" min="40" max="180" border="0" bg="#0B0F16">
+      <series color="#E0902C" values="70,72,75,80,78,74" push="{hr}"/>
+    </chart>
+    <use id="accent_panel" part="panel" title="Accent" flavor="cool" x="center" y="226">
+      <button id="cyan" w="96" h="44" look="chip" text="Cyan"><on tap="set:accent=#36D1DC"/></button>
+      <button id="amber" w="96" h="44" look="chip" text="Amber"><on tap="set:accent=#E0902C"/></button>
+    </use>
+    <button id="more" x="center" y="360" w="150" h="44" look="chip" text="@settings" border="2" border-color="{accent}">
+      <on tap="go:settings move-left 300"/>
+    </button>
+  </page>
+
+  <page name="settings">
+    <menu id="menu" root="main" x="center" y="center" w="340" h="340">
+      <menu-page id="main" title="Settings">
+        <menu-section>
+          <menu-item id="haptics_item" text="Haptics"><switch id="haptics_sw" link="haptics"/></menu-item>
+          <menu-item id="zones_item" text="Zones" page="zones"/>
+        </menu-section>
+        <menu-separator/>
+        <menu-item id="reset_item" text="Reset today"><on tap="show:reset"/></menu-item>
+        <menu-item id="done_item" text="Done"><on tap="go:today move-right 300"/></menu-item>
+      </menu-page>
+      <menu-page id="zones" title="Zones">
+        <table id="zones_table" cols="140,90">
+          <cell r="0" c="0" text="@rest"/><cell r="0" c="1" text="&lt; 100"/>
+          <cell r="1" c="0" text="@peak"/><cell r="1" c="1" text="{'&gt; ' . (hr + 60)}"/>
+        </table>
+      </menu-page>
+    </menu>
+  </page>
+</oe-project>

@@ -12,7 +12,7 @@ extern "C" {
 typedef struct {
     const char   *name;
     lv_subject_t *subject;
-    char          type; // 'i' int, 'f' float, 'b' bool (int subject), 's' string
+    char          type; // 'i' int, 'f' float, 'b' bool (int subject), 's' string, 'c' colour
 } oe_studio_var_t;
 
 typedef struct {

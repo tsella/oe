@@ -238,6 +238,7 @@ int run_script(oe_gfx_surface_t *front) {
                 case 'f': lv_subject_set_float(v->subject, (float)std::atof(a2)); break;
                 case 's': lv_subject_copy_string(v->subject, a2); break;
                 case 'b': lv_subject_set_int(v->subject, std::strcmp(a2, "true") == 0 || std::strcmp(a2, "1") == 0); break;
+                case 'c': lv_subject_set_color(v->subject, lv_color_hex((uint32_t)std::strtoul(a2[0] == '#' ? a2 + 1 : a2, nullptr, 16))); break;
                 default: lv_subject_set_int(v->subject, (int32_t)std::strtol(a2, nullptr, 10)); break;
             }
             frame_with(nullptr);
@@ -254,6 +255,7 @@ int run_script(oe_gfx_surface_t *front) {
                 case 'f': std::printf("%g", (double)lv_subject_get_float(v->subject)); break;
                 case 's': json_str(stdout, lv_subject_get_string(v->subject)); break;
                 case 'b': std::printf("%s", lv_subject_get_int(v->subject) ? "true" : "false"); break;
+                case 'c': std::printf("\"#%06lX\"", (unsigned long)(lv_color_to_u32(lv_subject_get_color(v->subject)) & 0xFFFFFFu)); break;
                 default: std::printf("%ld", (long)lv_subject_get_int(v->subject)); break;
             }
             std::printf("}\n");
@@ -340,6 +342,7 @@ int main(int argc, char **argv) {
             case 'f': lv_subject_set_float(v->subject, (float)std::atof(kv.second.c_str())); break;
             case 's': lv_subject_copy_string(v->subject, kv.second.c_str()); break;
             case 'b': lv_subject_set_int(v->subject, kv.second == "true" || kv.second == "1"); break;
+            case 'c': lv_subject_set_color(v->subject, lv_color_hex((uint32_t)std::strtoul(kv.second.c_str() + (kv.second[0] == '#'), nullptr, 16))); break;
             default: lv_subject_set_int(v->subject, (int32_t)std::strtol(kv.second.c_str(), nullptr, 10)); break;
         }
     }

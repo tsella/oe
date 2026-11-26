@@ -7,7 +7,7 @@
 //   .              string concatenation (either side is converted to text)
 //   + -            additive      * / %       multiplicative
 //   ! -            unary
-//   literals: 12  -3  1.5  'text' "text"  true false   names: state vars (and part inputs)
+//   literals: 12  -3  1.5  'text' "text"  true false  #RGB #RRGGBB   names: state vars
 //   calls:    fmt('%d / %d', a, b)  abs(x)  min(a, b)  max(a, b)
 //
 // Types are int, float, bool, string and color. Every expression is type-checked against the
@@ -50,6 +50,14 @@ function lex(src) {
       while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
       toks.push({ k: 'id', v: src.slice(i, j), pos });
       i = j;
+      continue;
+    }
+    if (c === '#') { // Colour literal: #RGB or #RRGGBB
+      const m = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])/.exec(src.slice(i));
+      if (!m) throw new ExprError('bad colour (use #RGB or #RRGGBB)', pos);
+      const h = m[1].length === 3 ? m[1].split('').map((x) => x + x).join('') : m[1];
+      toks.push({ k: 'color', v: parseInt(h, 16), pos });
+      i += m[0].length;
       continue;
     }
     if (c === "'" || c === '"') {
@@ -95,6 +103,7 @@ export function parseExpr(src) {
     const t = next();
     if (t.k === 'num') return { k: 'num', v: t.v, float: t.float, pos: t.pos };
     if (t.k === 'str') return { k: 'str', v: t.v, pos: t.pos };
+    if (t.k === 'color') return { k: 'color', v: t.v, pos: t.pos };
     if (t.k === 'id') {
       if (t.v === 'true' || t.v === 'false') return { k: 'bool', v: t.v === 'true', pos: t.pos };
       if (peek().k === 'op' && peek().v === '(') {
@@ -156,6 +165,7 @@ export function typeOf(ast, vars, used = new Set()) {
     switch (n.k) {
       case 'num': return n.float ? 'float' : 'int';
       case 'str': return 'string';
+      case 'color': return 'color';
       case 'bool': return 'bool';
       case 'var': {
         if (!(n.name in vars)) throw new ExprError(`unknown variable '${n.name}'`, n.pos);
@@ -245,7 +255,7 @@ export function fmtSpecs(pattern, pos = 0) {
 /** True when the AST reads no variables (it can be folded at generation time). */
 export function isConst(ast) {
   switch (ast.k) {
-    case 'num': case 'str': case 'bool': return true;
+    case 'num': case 'str': case 'bool': case 'color': return true;
     case 'var': return false;
     case 'un': return isConst(ast.a);
     case 'bin': return isConst(ast.a) && isConst(ast.b);
@@ -259,7 +269,7 @@ export function isConst(ast) {
 export function evalExpr(ast, env = {}) {
   const go = (n) => {
     switch (n.k) {
-      case 'num': case 'str': case 'bool': return n.v;
+      case 'num': case 'str': case 'bool': case 'color': return n.v;
       case 'var': return env[n.name];
       case 'un': return n.op === '-' ? -go(n.a) : !go(n.a);
       case 'tern': return go(n.c) ? go(n.a) : go(n.b);

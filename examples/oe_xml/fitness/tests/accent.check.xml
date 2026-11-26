@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A colour state var bound to looks; buttons placed in a part's slot; the chart follows hr. -->
+<oe-check project="../fitness.xml" name="accent">
+  <expect var="accent" value="#36D1DC"/>
+  <snapshot name="cyan"/>
+  <tap on="amber"/>
+  <expect var="accent" value="#E0902C"/>
+  <put var="hr" value="150"/>
+  <expect on="bpm" text="150 bpm"/>
+  <snapshot name="amber_150"/>
+</oe-check>

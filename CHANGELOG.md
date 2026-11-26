@@ -5,7 +5,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [0.6.0] — UI Tests & the Complete `oe` Dialect (2026-11-26)
+
+Phase 4 of the LVGL Pro parity plan, and the rest of the `oe` XML work. UI checks drive generated screens through the real renderer and input path and compare them with golden images, in CI, from the studio and over MCP. The dialect gains charts, menus, message boxes, colour state with bound looks, translated table cells, part slots and flavors, and shared include files. Host suites 102/102 (plus ASan + UBSan), 71 studio S-tests, 4 example checks with 8 goldens, and `b` sweep 18/18 with 0 slow. The XML APP still loads at 9.99 ms per frame. Existing code and XML need no changes.
+
 ### Added
+* **`oe` XML: the dialect is complete**:
+  * Colour state vars and `#RRGGBB` literals in expressions.
+  * `{expressions}` on a widget's colour, opacity and size look properties.
+  * Charts (`<series values push>`), drill-down menus (pages, sections, separators, widget items, page links), and message boxes (`show:` / `close:`, closed when the page changes).
+  * `@string` table cells that follow the language.
+  * Part slots (`<hole/>`) and flavors.
+  * `<include>` files for shared themes, strings and parts.
+  * A new example, `examples/oe_xml/fitness` (with `examples/oe_xml/shared/theme.xml`), has two checks and five goldens.
+  * The shim gains `lv_chart_add_series`, `lv_color_eq` and `lv_color_to_u32` (LVGL 9).
+  * S64–S68.
 * **LVGL Pro parity Phase 4 (UI tests)**: check files (`tests/*.check.xml`) tap, hold, drag, wait, set state and switch language on the real renderer and input path with a simulated clock. They check state vars, widget text, values, visibility and the current page, and compare snapshots with golden PNGs (tolerance and per-channel threshold; failures write actual and diff images). Tools: `oe-studio test` (one file or `--all`, `--update`), `oe-studio compare`, and `oe-studio preview --watch`. The studio runs a project's checks on its unsaved working copy (`POST /api/test`, MCP `run_tests`). The watch example ships two checks and three goldens, which CI runs. S55–S63; plan in [`docs/LVGL_PRO_PHASE4.md`](docs/LVGL_PRO_PHASE4.md).
 
 ---

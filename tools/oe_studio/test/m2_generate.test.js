@@ -15,7 +15,7 @@ const ROOT = path.join(here, '../../..');
 const EXAMPLE = path.join(ROOT, 'examples/oe_xml/watch/watch.xml');
 
 const gen = (src, dir) => {
-  const r = analyze(src, dir ? { file: path.join(dir, 'p.xml'), dir } : {});
+  const r = analyze(src, dir ? { file: path.join(dir, 'p.xml'), dir, root: ROOT } : {});
   const errs = r.diags.filter((d) => d.level === 'error');
   assert.deepEqual(errs, [], 'project validates');
   return generate(r.model);
@@ -44,13 +44,16 @@ function compile(files) {
 }
 
 test('S22 generate: committed example output is current and deterministic', () => {
-  const src = fs.readFileSync(EXAMPLE, 'utf8');
-  const a = gen(src, path.dirname(EXAMPLE));
-  const b = gen(src, path.dirname(EXAMPLE));
-  assert.deepEqual(a.files, b.files, 'same XML → same bytes');
-  for (const [name, text] of Object.entries(a.files)) {
-    const committed = fs.readFileSync(path.join(path.dirname(EXAMPLE), 'gen', name), 'utf8');
-    assert.equal(committed, text, `examples/oe_xml/watch/gen/${name} is stale: run oe-studio generate examples/oe_xml/watch/watch.xml`);
+  for (const ex of ['watch/watch.xml', 'fitness/fitness.xml']) {
+    const file = path.join(ROOT, 'examples/oe_xml', ex);
+    const src = fs.readFileSync(file, 'utf8');
+    const a = gen(src, path.dirname(file));
+    const b = gen(src, path.dirname(file));
+    assert.deepEqual(a.files, b.files, 'same XML → same bytes');
+    for (const [name, text] of Object.entries(a.files)) {
+      const committed = fs.readFileSync(path.join(path.dirname(file), 'gen', name), 'utf8');
+      assert.equal(committed, text, `examples/oe_xml/${path.dirname(ex)}/gen/${name} is stale: run oe-studio generate examples/oe_xml/${ex}`);
+    }
   }
 });
 

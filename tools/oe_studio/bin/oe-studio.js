@@ -43,7 +43,7 @@ if (cmd === 'validate') {
   const file = path.resolve(args[0]);
   let src;
   try { src = fs.readFileSync(file, 'utf8'); } catch (e) { die(`cannot read ${args[0]}: ${e.message}`); }
-  const { diags } = analyze(src, { file: args[0], dir: path.dirname(file) });
+  const { diags } = analyze(src, { file: args[0], dir: path.dirname(file), root: process.cwd() });
   if (flags.has('--json')) process.stdout.write(`${JSON.stringify(diags, null, 2)}\n`);
   else if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
   const errs = diags.filter((d) => d.level === 'error').length;
@@ -57,7 +57,7 @@ if (cmd === 'validate') {
   const file = path.resolve(pos[0]);
   let src;
   try { src = fs.readFileSync(file, 'utf8'); } catch (e) { die(`cannot read ${pos[0]}: ${e.message}`); }
-  const { model, diags } = analyze(src, { file: pos[0], dir: path.dirname(file) });
+  const { model, diags } = analyze(src, { file: pos[0], dir: path.dirname(file), root: process.cwd() });
   if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
   if (hasErrors(diags)) process.exit(1);
   const out = path.resolve(outIdx >= 0 ? rest[outIdx + 1] : path.join(path.dirname(file), 'gen'));
@@ -95,7 +95,7 @@ if (cmd === 'validate') {
   let src;
   try { src = fs.readFileSync(file, 'utf8'); } catch (e) { die(`cannot read ${pos[0]}: ${e.message}`); }
   const render = (text) => {
-    const { model, diags } = analyze(text, { file: pos[0], dir: path.dirname(file) });
+    const { model, diags } = analyze(text, { file: pos[0], dir: path.dirname(file), root: process.cwd() });
     if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
     if (hasErrors(diags)) return Promise.resolve(false);
     const t0 = Date.now();

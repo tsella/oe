@@ -211,8 +211,8 @@ test('S17 analyze: sub-elements of structured widgets', () => {
   assert.deepEqual(codes(page('<buttonmatrix><row><key text="1" ctrl="sticky"/></row></buttonmatrix>')), ['type']);
   assert.deepEqual(codes(page('<buttonmatrix><row><key text="1" w="20"/></row></buttonmatrix>')), ['type']);
   assert.deepEqual(codes(page('<table><cell r="0" text="A"/></table>')), ['missing-attr']);
-  assert.deepEqual(codes(page('<table><cell r="0" c="0" text="@x"/></table>')), ['type']);
-  assert.deepEqual(codes(page('<label/>', '<state-var name="c" type="color"/>')), ['type']);
+  assert.deepEqual(codes(page('<table><cell r="0" c="0" text="@x"/></table>')), ['undefined-string'], 'cells take @strings');
+  assert.deepEqual(codes(page('<label bg="{c}"/>', '<state-var name="c" type="color" v="#102030"/>')), [], 'colour vars bind looks');
   assert.deepEqual(codes(page('<scale><tile col="0" row="0"/></scale>')), ['misplaced']);
 });
 

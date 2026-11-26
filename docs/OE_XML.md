@@ -61,15 +61,16 @@ Named `<look>`s become shared `lv_style_t`s, applied with `look="a b"` in order.
 <label show-if="{volume > 0}" text="{volume > 80 ? 'Loud' : 'OK'}"/>
 ```
 
-* Types: `int` (with optional `min` / `max`), `float`, `bool` and `string` (≤ 63 bytes). They compile to LVGL 9 subjects (`lv_subject_t`), so other code can read and set them, from any task with the `_async` setters.
+* Types: `int` (with optional `min` / `max`), `float`, `bool`, `string` (≤ 63 bytes) and `color` (`#RRGGBB`). They compile to LVGL 9 subjects (`lv_subject_t`), so other code can read and set them, from any task with the `_async` setters.
 * `link="var"` binds a widget's value both ways: `slider`, `arc`, `bar` (one way), `dropdown`, `roller` and `spinbox` take int vars; `switch` and `checkbox` take bool or int.
+* Look properties written on a widget accept `{expressions}` too: colours (`bg="{accent}"`, `border-color="{busy ? #E0902C : accent}"`), opacities and pixel sizes (`border="{level / 10}"`). Shared `<look>`s and flavors are fixed.
 * Attributes typed `num`, `cond` or `text` accept `{expressions}`. The generator turns each into an observer that re-applies the attribute when a variable it reads changes. Nothing is polled, so idle stays at 0 frames.
 
 ## 4. Expressions
 
 | Kind | Syntax |
 | :--- | :--- |
-| Literals | `12`, `-3`, `1.5`, `'text'`, `"text"`, `true`, `false` |
+| Literals | `12`, `-3`, `1.5`, `'text'`, `"text"`, `true`, `false`, `#RGB`, `#RRGGBB` |
 | Variables | state-var names |
 | Arithmetic | `+ - * / %` (ints stay ints; `/` truncates like C) |
 | Text | `a . b` joins (numbers become text) |
@@ -77,7 +78,7 @@ Named `<look>`s become shared `lv_style_t`s, applied with `look="a b"` in order.
 | Choice | `c ? a : b` |
 | Functions | `fmt('pattern', …)` (`%d %i %u %x %X %s %f`, flags / width / precision), `abs(x)`, `min(a, b)`, `max(a, b)` |
 
-Expressions are type-checked. `'x' + 1` is an error (join text with `.`). So is a `fmt()` whose placeholders don't match its values, or an unknown variable. Expressions that read no variable are folded when the C is generated.
+Colours support `== != ?:` only. Expressions are type-checked. `'x' + 1` is an error (join text with `.`). So is a `fmt()` whose placeholders don't match its values, or an unknown variable. Expressions that read no variable are folded when the C is generated.
 
 ## 5. Events and Navigation
 
@@ -97,6 +98,7 @@ Expressions are type-checked. `'x' + 1` is an error (join text with `.`). So is 
 | `change` | `VALUE_CHANGED` | `set:var=expr` | sets a state var to an expression of its type |
 | `load` / `unload` | `SCREEN_LOADED` / `UNLOADED` (pages) | `inc:var[=n]` / `dec:var[=n]` / `toggle:var` | steps or flips a var |
 | | | `play:motion` / `stop:motion` | starts or stops a motion |
+| | | `show:box` / `close:box` | opens or closes a `<msgbox>` (§8b) |
 | | | `lang:code` | switches the UI language |
 
 Actions run left to right, separated by `;`.
@@ -124,6 +126,24 @@ A motion is an `lv_anim_timeline_t` of up to 8 steps: `x`, `y`, `w`, `h` on any 
 
 A part becomes `lv_obj_t *nav_button_create(lv_obj_t *parent, const char *label)`. `<use>` takes the common geometry attributes, one attribute per input, and `<on>` events. Ids inside a part are local to it. A part cannot use itself.
 
+**Slots and flavors.** A `<hole/>` inside a container of the build is where the children of a `<use>` go, and the generated function gains an `lv_obj_t **hole` parameter. A `<flavor name>` holds look properties that `<use flavor="…">` applies to the instance:
+
+```xml
+<part-def name="panel">
+  <input name="title" type="string"/>
+  <flavor name="warm" border="2" border-color="#E0902C"/>
+  <build base="box" w="300" h="120" flow="column">
+    <label text="$title"/>
+    <box w="270" h="56" flow="row"><hole/></box>
+  </build>
+</part-def>
+<use part="panel" title="Accent" flavor="warm"><button text="Cyan"/><button text="Amber"/></use>
+```
+
+## 7b. Includes
+
+`<include file="../shared/theme.xml"/>` merges another file's `<theme>`, `<strings>`, `<motion>`, `<part-def>` and `<msgbox>` elements. That file's root is `<oe-include>`, and it may include further files, up to four levels deep, with no cycles. Paths are relative and must stay inside the workspace (in the studio) or the working folder (on the command line), or else inside the project's folder. Strings blocks merge when they list the same languages. Diagnostics name the included file, and the preview does not map its elements to screen rectangles.
+
 ## 8. Translations
 
 ```xml
@@ -132,6 +152,34 @@ A part becomes `lv_obj_t *nav_button_create(lv_obj_t *parent, const char *label)
 </strings>
 <label text="@volume"/>      <!-- @id is a string; write @@ for a literal leading @ -->
 ```
+
+Table cells take `@id` too and follow language changes. Message-box titles and text follow them; message-box button text is resolved when the box opens.
+
+## 8b. Charts, Menus and Message Boxes
+
+```xml
+<chart min="40" max="180"><series color="#E0902C" values="70,72,75" push="{hr}"/></chart>
+
+<menu root="main">
+  <menu-page id="main" title="Settings">
+    <menu-section>
+      <menu-item text="Haptics"><switch link="haptics"/></menu-item>
+      <menu-item text="Zones" page="zones"/>
+    </menu-section>
+    <menu-separator/>
+    <menu-item text="Reset"><on tap="show:reset"/></menu-item>
+  </menu-page>
+  <menu-page id="zones" title="Zones"> … </menu-page>
+</menu>
+
+<msgbox name="reset" title="Reset today?" text="@reset_hint">       <!-- top level, like <motion> -->
+  <msgbox-button id="ok" text="@ok"><on tap="set:hr=72; close:reset"/></msgbox-button>
+</msgbox>
+```
+
+* **Charts** draw one line. `values` are the first points, and every new value of `push` adds one. A second `<series>` is an error, because the `oe_ui` chart has a single line.
+* **Menus** show one page at a time, with a header and a back button. `page` on an item opens that page; items can hold widgets and `<on>` actions. `root-back="true"` shows a back button on the first page too.
+* **Message boxes** are modal over the current page. `show:name` opens one, `close:name` closes it, and changing page closes any that are open. Each becomes `<name>_show_<box>()` / `<name>_close_<box>()` in the generated header. At most 4 buttons.
 
 Strings compile to an LVGL translation pack, and `@id` labels are tagged so that `lang:he` (or `lv_translation_set_language`) switches them, right-to-left included. A missing translation is a warning, and the label shows the id.
 
@@ -331,6 +379,24 @@ LVGL: `lv_keyboard_create`
 | :--- | :--- | :--- | :--- |
 | `target` | `ref:textarea` |  | Text input it types into |
 
+#### `<chart>`: Line chart (one series)
+
+LVGL: `lv_chart_create` · children: `<series>`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `min` | `int` | `0` |  |
+| `max` | `int` | `100` |  |
+
+#### `<menu>`: Drill-down menu: pages of items with a back button
+
+LVGL: `lv_menu_create` · children: `<menu-page>`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `root` * | `ref:menu-page` |  | First page |
+| `root-back` | `bool` |  | Back button on the first page too |
+
 #### `<spinner>`: Busy indicator
 
 LVGL: `lv_spinner_create`
@@ -498,6 +564,33 @@ LVGL: `lv_table_create` · children: `<cell>`
 | `id` | `ident` |  |  |
 | `text` * | `string` |  |  |
 
+#### `<series>` (in `<chart>`)
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `color` | `color` |  |  |
+| `values` | `list` |  | Initial points, oldest first |
+| `push` | `num` |  | Each new value of this expression is added as a point |
+
+#### `<menu-page>` (in `<menu>`)
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `id` * | `ident` |  |  |
+| `title` | `string` |  |  |
+
+#### `<menu-section>` (in `<menu-page>`)
+
+#### `<menu-item>` (in `<menu-page>`, `<menu-section>`)
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `id` | `ident` |  |  |
+| `text` | `text` |  |  |
+| `page` | `ref:menu-page` |  | Page this item opens |
+
+#### `<menu-separator>` (in `<menu-page>`, `<menu-section>`)
+
 #### `<tile>` (in `<tileview>`)
 
 | Attribute | Type | Default | Meaning |
@@ -536,7 +629,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | :--- | :--- | :--- | :--- |
 | `r` * | `uint` |  |  |
 | `c` * | `uint` |  |  |
-| `text` * | `text` |  | Text or {expr} (no @string: cells are not translated) |
+| `text` * | `text` |  | Text, @string (follows the language) or {expr} |
 | `merge` | `bool` |  | Merge with the cell to the right |
 
 ### Project elements
@@ -579,7 +672,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `name` * | `ident` |  |  |
-| `type` * | `int` \| `float` \| `string` \| `bool` |  |  |
+| `type` * | `int` \| `float` \| `string` \| `bool` \| `color` |  |  |
 | `v` | `string` |  |  |
 | `min` | `int` |  |  |
 | `max` | `int` |  |  |
@@ -641,6 +734,35 @@ LVGL: `lv_table_create` · children: `<cell>`
 | :--- | :--- | :--- | :--- |
 | `name` * | `ident` |  |  |
 
+#### `<flavor>`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `name` * | `ident` |  |  |
+
+#### `<hole>`
+
+#### `<msgbox>`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `name` * | `ident` |  |  |
+| `title` | `text` |  |  |
+| `text` | `text` |  |  |
+
+#### `<msgbox-button>`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `id` | `ident` |  |  |
+| `text` * | `text` |  |  |
+
+#### `<include>`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `file` * | `string` |  |  |
+
 #### `<input>`
 
 | Attribute | Type | Default | Meaning |
@@ -660,6 +782,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `part` * | `ident` |  |  |
+| `flavor` | `ident` |  | A <flavor> of the part |
 
 ### Events, screen animations and easings
 

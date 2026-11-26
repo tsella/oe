@@ -117,6 +117,8 @@ export const WIDGETS = {
   dropdown: { c: 'lv_dropdown_create', interactive: true, link: 'int', desc: 'Drop-down list', attrs: { options: { type: 'options', desc: 'Options, A|B|C' }, selected: { type: 'num', desc: 'Selected index' } }, w: 200, h: 48 },
   textarea: { c: 'lv_textarea_create', interactive: true, desc: 'Text input', attrs: { text: { type: 'string' }, placeholder: { type: 'string' }, 'one-line': { type: 'bool' }, password: { type: 'bool' } }, w: 300, h: 56 },
   keyboard: { c: 'lv_keyboard_create', interactive: true, desc: 'On-screen keyboard', attrs: { target: { type: 'ref:textarea', desc: 'Text input it types into' } }, w: 466, h: 200 },
+  chart: { c: 'lv_chart_create', desc: 'Line chart (one series)', attrs: { min: { type: 'int', default: 0 }, max: { type: 'int', default: 100 } }, children: ['series'], w: 300, h: 140 },
+  menu: { c: 'lv_menu_create', interactive: true, desc: 'Drill-down menu: pages of items with a back button', attrs: { root: { type: 'ref:menu-page', required: true, desc: 'First page' }, 'root-back': { type: 'bool', desc: 'Back button on the first page too' } }, children: ['menu-page'], w: '100%', h: '100%' },
   spinner: { c: 'lv_spinner_create', desc: 'Busy indicator', attrs: { ms: { type: 'uint', default: 1000, desc: 'Turn time' }, sweep: { type: 'uint', default: 60, desc: 'Arc length (degrees)' } }, w: 64, h: 64 },
   led: { c: 'lv_led_create', desc: 'Indicator light', attrs: { color: { type: 'color' }, brightness: { type: 'num', desc: '0–255' }, on: { type: 'cond' } }, w: 24, h: 24 },
   line: { c: 'lv_line_create', desc: 'Polyline', attrs: { points: { type: 'points', desc: "'x,y x,y …'" } }, w: 'content', h: 'content' },
@@ -139,11 +141,16 @@ export const SUB = {
   needle: { parents: ['scale'], attrs: { id: { type: 'ident' }, value: { type: 'num', required: true }, length: { type: 'int', default: 80 }, color: { type: 'color' }, width: { type: 'px' } } },
   'list-text': { parents: ['list'], attrs: { text: { type: 'string', required: true } } },
   'list-button': { parents: ['list'], attrs: { id: { type: 'ident' }, text: { type: 'string', required: true } }, events: true },
+  series: { parents: ['chart'], attrs: { color: { type: 'color' }, values: { type: 'list', desc: 'Initial points, oldest first' }, push: { type: 'num', desc: 'Each new value of this expression is added as a point' } } },
+  'menu-page': { parents: ['menu'], container: true, attrs: { id: { type: 'ident', required: true }, title: { type: 'string' } }, children: ['menu-item', 'menu-section', 'menu-separator'] },
+  'menu-section': { parents: ['menu-page'], container: true, attrs: {}, children: ['menu-item', 'menu-separator'] },
+  'menu-item': { parents: ['menu-page', 'menu-section'], container: true, events: true, attrs: { id: { type: 'ident' }, text: { type: 'text' }, page: { type: 'ref:menu-page', desc: 'Page this item opens' } } },
+  'menu-separator': { parents: ['menu-page', 'menu-section'], attrs: {} },
   tile: { parents: ['tileview'], container: true, attrs: { col: { type: 'uint', required: true }, row: { type: 'uint', required: true }, dir: { ...e('all', 'hor', 'ver', 'left', 'right', 'top', 'bottom', 'none'), default: 'all' }, ...FLEX } },
   tab: { parents: ['tabview'], container: true, attrs: { title: { type: 'string', required: true }, ...FLEX } },
   row: { parents: ['buttonmatrix'], attrs: {}, children: ['key'] },
   key: { parents: ['row'], attrs: { text: { type: 'string', required: true }, w: { type: 'uint', max: 15, desc: 'Width units (1–15)' }, ctrl: { type: 'flags', values: ['hidden', 'disabled', 'checkable', 'checked', 'click-trig', 'no-repeat'] } } },
-  cell: { parents: ['table'], attrs: { r: { type: 'uint', required: true }, c: { type: 'uint', required: true }, text: { type: 'text', required: true, notag: true, desc: 'Text or {expr} (no @string: cells are not translated)' }, merge: { type: 'bool', desc: 'Merge with the cell to the right' } } },
+  cell: { parents: ['table'], attrs: { r: { type: 'uint', required: true }, c: { type: 'uint', required: true }, text: { type: 'text', required: true, desc: 'Text, @string (follows the language) or {expr}' }, merge: { type: 'bool', desc: 'Merge with the cell to the right' } } },
 };
 
 export const EVENTS = {
@@ -166,7 +173,7 @@ export const EASES = { linear: 'lv_anim_path_linear', 'ease-in': 'lv_anim_path_e
 
 export const MOTION_PROPS = ['x', 'y', 'w', 'h', 'value'];
 
-export const VAR_TYPES = ['int', 'float', 'string', 'bool'];
+export const VAR_TYPES = ['int', 'float', 'string', 'bool', 'color'];
 
 /** Top-level structure. */
 export const PROJECT = {
@@ -183,9 +190,14 @@ export const PROJECT = {
   step: { attrs: { target: { type: 'ref:*', required: true }, prop: { ...e(...MOTION_PROPS), required: true }, from: { type: 'int', required: true }, to: { type: 'int', required: true }, ms: { type: 'uint', required: true }, delay: { type: 'uint' }, ease: { type: 'ease' } } },
   page: { attrs: { name: { type: 'ident', required: true }, keep: { type: 'bool', desc: 'Created at start and kept (otherwise created on each visit)' }, ...FLEX } },
   'part-def': { attrs: { name: { type: 'ident', required: true } } },
+  flavor: { attrs: { name: { type: 'ident', required: true } }, desc: 'Named look properties a <use flavor> applies to the part root' },
+  hole: { attrs: {}, desc: 'Where the children of a <use> go (inside a container of the build)' },
+  msgbox: { attrs: { name: { type: 'ident', required: true }, title: { type: 'text' }, text: { type: 'text' } }, desc: 'Modal message box, shown with show:name and closed with close:name' },
+  'msgbox-button': { attrs: { id: { type: 'ident' }, text: { type: 'text', required: true } } },
+  include: { attrs: { file: { type: 'string', required: true } }, desc: 'Merge the theme, strings, motions, parts and message boxes of another file (<oe-include>)' },
   input: { attrs: { name: { type: 'ident', required: true }, type: { ...e('int', 'string', 'color', 'bool'), required: true }, default: { type: 'string' } } },
   build: { attrs: { base: { type: 'string', required: true } } },
-  use: { attrs: { part: { type: 'ident', required: true } } },
+  use: { attrs: { part: { type: 'ident', required: true }, flavor: { type: 'ident', desc: 'A <flavor> of the part' } } },
 };
 
 /** Look-property attribute name → { prop, part, state } or null. Syntax: [part.]prop[.state] */

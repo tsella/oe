@@ -77,6 +77,8 @@ static inline uint32_t lv_task_handler(void) { return lv_timer_handler(); } // L
 #define LV_OPA_COVER  255
 
 static inline lv_color_t lv_color_hex(uint32_t c) { return oe_ui_hex(c); }
+static inline bool       lv_color_eq(lv_color_t a, lv_color_t b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+static inline uint32_t   lv_color_to_u32(lv_color_t c) { return 0xFF000000u | ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b; }
 static inline lv_color_t lv_color_make(uint8_t r, uint8_t g, uint8_t b) { return oe_ui_rgb(r, g, b); }
 static inline lv_color_t lv_color_white(void) { return oe_ui_rgb(255, 255, 255); }
 static inline lv_color_t lv_color_black(void) { return oe_ui_rgb(0, 0, 0); }
@@ -730,6 +732,18 @@ static inline void lv_chart_set_range(lv_obj_t *o, int axis, int32_t min_v, int3
     o->data.chart_min = (float)min_v;
     o->data.chart_max = (float)max_v;
     oe_ui_invalidate(ctx, o);
+}
+// LVGL 9 series API. The oe_ui chart draws one line: a series sets its colour and every series
+// feeds that line (several series per chart are a documented gap).
+typedef enum { LV_CHART_AXIS_PRIMARY_Y = 0x00, LV_CHART_AXIS_SECONDARY_Y = 0x01, LV_CHART_AXIS_PRIMARY_X = 0x02, LV_CHART_AXIS_SECONDARY_X = 0x04 } lv_chart_axis_t;
+static inline lv_chart_series_t *lv_chart_add_series(lv_obj_t *o, lv_color_t color, lv_chart_axis_t axis) {
+    static lv_chart_series_t s_series = 0; // Any non-NULL handle: lv_chart_set_next_value ignores it
+    (void)axis;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || o->type != OE_UI_TYPE_CHART) return NULL;
+    o->style.accent_color = color;
+    oe_ui_invalidate(ctx, o);
+    return &s_series;
 }
 static inline void lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, int32_t v) {
     (void)ser;

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Menu navigation, a switch inside a menu item, a modal message box, translated table cells. -->
+<oe-check project="../fitness.xml" name="menu">
+  <tap on="more"/>
+  <expect page="settings"/>
+  <expect on="haptics_sw" value="true"/>
+  <tap on="haptics_sw"/>
+  <expect var="haptics" value="false"/>
+  <put var="hr" value="140"/>
+  <tap on="reset_item"/>
+  <wait ms="200"/>
+  <expect on="reset_ok" shown="true"/>
+  <snapshot name="reset_box"/>
+  <tap on="reset_ok"/>
+  <expect var="hr" value="72"/>
+  <expect on="reset_ok" shown="false"/>
+  <tap on="zones_item"/>
+  <wait ms="300"/>
+  <expect on="zones_table" shown="true"/>
+  <snapshot name="zones"/>
+  <lang id="he"/>
+  <snapshot name="zones_he"/>
+</oe-check>
