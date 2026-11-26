@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The volume slider drives the volume state var both ways, and the label follows it. -->
+<oe-check project="../watch.xml" name="volume">
+  <expect var="volume" value="40"/>
+  <expect on="vol_label" text="Vol 40"/>
+  <expect on="vol_slider" value="40"/>
+  <drag from="vol_slider:left" to="vol_slider:right" ms="300"/>
+  <expect var="volume" value="100"/>
+  <expect on="vol_label" text="Vol 100"/>
+  <put var="volume" value="25"/>
+  <expect on="vol_slider" value="25"/>
+  <put var="batt" value="7"/>
+  <expect on="batt_label" text="7%"/>
+  <snapshot name="home"/>
+</oe-check>

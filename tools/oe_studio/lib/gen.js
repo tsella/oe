@@ -924,7 +924,8 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
   body.push('#ifdef OE_STUDIO_PREVIEW', `static void ${P}_studio_go(int page) { ${P}_go((${P}_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }`,
     `static const char *const ${P}_studio_pages[] = { ${[...pages.map(cstr), 'NULL'].join(', ')} };`,
     `static const oe_studio_var_t ${P}_studio_vars[] = {${varEntries.map(([k, v]) => ` { ${cstr(k)}, &${V}.${k}, '${vt[v.type]}' },`).join('')} { NULL, NULL, 0 } };`,
-    `const oe_studio_app_t oe_studio_app = { ${cstr(P)}, ${P}_init, ${P}_studio_go, ${P}_studio_pages, ${P}_studio_vars };`, '#endif', '');
+    `static int ${P}_studio_current(void) { return (int)${P}_current(); }`,
+    `const oe_studio_app_t oe_studio_app = { ${cstr(P)}, ${P}_init, ${P}_studio_go, ${P}_studio_pages, ${P}_studio_vars, ${P}_studio_current };`, '#endif', '');
 
   return {
     files: { [`${P}_gen.h`]: [...h, ...hTail].join('\n'), [`${P}_gen.c`]: body.join('\n') },

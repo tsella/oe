@@ -354,5 +354,29 @@ export class Workspace extends EventEmitter {
     return preview(model, opts);
   }
 
+  /**
+   * Run the UI checks of a project (tests/*.check.xml next to it whose project is this file)
+   * against the working copy. Returns { checks: [{ name, file, passed, results, snapshots }] }.
+   */
+  async test(rel, { update = false, name } = {}) {
+    const d = this.doc(rel);
+    const { loadCheck, runCheck, findChecks } = await import('./check.js');
+    const dir = path.join(path.dirname(d.abs), 'tests');
+    const files = fs.existsSync(dir) ? findChecks(dir) : [];
+    const out = [];
+    for (const f of files) {
+      const head = fs.readFileSync(f, 'utf8').slice(0, 4096);
+      const proj = /<oe-check\b[^>]*\bproject\s*=\s*"([^"]+)"/.exec(head)?.[1];
+      if (!proj || path.resolve(path.dirname(f), proj) !== d.abs) continue;
+      const { check, diags } = loadCheck(f, { project: { file: d.abs, text: d.text } });
+      const relf = path.relative(this.root, f).split(path.sep).join('/');
+      if (name && check?.name !== name) continue;
+      if (!check) { out.push({ name: path.basename(f), file: relf, passed: false, diags }); continue; }
+      const r = await runCheck(check, { update });
+      out.push({ ...r, file: relf, snapshots: r.snapshots.map((x) => ({ ...x, golden: x.golden && path.relative(this.root, x.golden), actual: x.actual && path.relative(this.root, x.actual), diff: x.diff && path.relative(this.root, x.diff) })) });
+    }
+    return { checks: out, passed: out.every((c) => c.passed) };
+  }
+
   schema() { return describe(); }
 }

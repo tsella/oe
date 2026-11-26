@@ -47,6 +47,7 @@ Every `/api` request needs the token printed at start: `Authorization: Bearer <t
 | `POST /api/generate` | `{ path, out? }` | Writes `<name>_gen.c/.h` (+ `_events.c` stubs) to `gen/` next to the project or `out` (inside the workspace): `{ dir, files, stats }` |
 | `GET /api/export` | `?path=` | `{ files: { name: text }, stubs, stats }` without writing |
 | `GET /api/preview` | `?path=&page=&lang=&ms=&set.<var>=<value>&format=json` | PNG, or `{ png (base64), w, h, page, pool, rects }` with `format=json`; `rects` map objects to XML `line:col` |
+| `POST /api/test` | `{ path, update?, name? }` | Runs `tests/*.check.xml` for this project on the working copy: `{ passed, checks: [{ name, file, passed, results, snapshots }] }` (§5) |
 | `GET /api/schema` | | The dialect schema (widgets, attributes, types, look properties, events) |
 | `GET /api/events` | | Server-sent events: `change` with `{ path, rev, why, version? }` after every edit, undo, save… |
 
@@ -98,11 +99,48 @@ If `oe-studio serve` is running on the same workspace, the MCP server sends ever
 | `validate` | Diagnostics with `line:col` |
 | `preview` | The real render as an MCP image, plus object rectangles mapped to XML positions |
 | `save`, `history`, `diff`, `restore` | Versions |
+| `run_tests` | Run the project's UI checks on the working copy |
 | `generate` | Write the LVGL 9 C next to the project |
 
 A failed call returns `isError` with the reason, and with the diagnostics when the project has errors. The server's instructions ask agents to read before editing, check with `validate` and `preview`, and then save.
 
-## 5. Security
+## 5. UI Tests
+
+Checks are scenarios written as XML, `<project dir>/tests/*.check.xml`. They run on the real renderer and the same input state machine as the board, with a simulated clock: touches go through `oe_lvgl_feed_touch` and `lv_timer_handler`, at 16 ms per frame.
+
+```bash
+node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml        # every check under the folder
+node tools/oe_studio/bin/oe-studio.js test my_ui/app/tests/login.check.xml --update   # rewrite its golden images
+node tools/oe_studio/bin/oe-studio.js compare a.png b.png --tolerance 0.5% --diff d.png
+node tools/oe_studio/bin/oe-studio.js preview my_ui/app/app.xml --out live.png --watch   # re-render on every save
+```
+
+```xml
+<oe-check project="../watch.xml" name="volume" page="home" lang="en">
+  <drag from="vol_slider:left" to="vol_slider:right" ms="300"/>
+  <expect var="volume" value="100"/>
+  <expect on="vol_label" text="Vol 100"/>
+  <tap on="nav"/>
+  <expect page="settings"/>
+  <snapshot name="settings" tolerance="0.2%"/>
+</oe-check>
+```
+
+| Step | Attributes | Does |
+| :--- | :--- | :--- |
+| `<tap>` · `<hold>` | `on="id[:anchor]"` or `at="x,y"`; `hold`: `ms` (700) | Press and release; a hold is a long press (no click) |
+| `<drag>` | `from`, `to` (`id[:anchor]` or `x,y`), `ms` (300) | Press, move in 16 ms steps, release with the drag's velocity |
+| `<wait>` | `ms` | Run frames (animations, coalesced bindings) |
+| `<put>` | `var`, `value` | Set a state var, as app code would |
+| `<lang>` · `<go>` | `id` · `page` | Switch language · load a page instantly |
+| `<expect var>` | `value` | The state var's value (`true` / `false` for bools) |
+| `<expect on>` | `text`, `value`, `shown` | A widget's label text, value (slider, arc, bar, roller, dropdown, spinbox; `true` / `false` for switches and checkboxes) or visibility; a widget whose page is gone is not shown |
+| `<expect page>` | page name | The current page, once any screen load has finished |
+| `<snapshot>` | `name`, `tolerance` (0.1%), `threshold` (8 per channel) | Compare the screen with `tests/golden/<check>/<name>.png` inside the round panel. The first run writes the golden; `--update` rewrites it. A failure writes `tests/.out/<check>/<name>.actual.png` and `.diff.png` (changed pixels in red) |
+
+Anchors are `center` (default), `left`, `right`, `top` and `bottom`, each a few pixels in from that edge. Each check starts on the start page (or `page`) after 1.5 s, so load-time motions have finished. Mistakes in a check are diagnosed with `line:col`, and a failed step says what it found (`volume is 40, expected 41`). The studio runs a project's checks against its unsaved working copy (`POST /api/test { path, update?, name? }`); agents use the MCP tool `run_tests`. CI runs every example check against the committed goldens.
+
+## 6. Security
 
 The server is a local tool:
 

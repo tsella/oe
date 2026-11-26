@@ -75,6 +75,7 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     'GET /api/validate': (q) => ({ diags: ws.validate(q.get('path')) }),
     'POST /api/generate': (q, b) => ws.generate(b.path, { out: b.out }),
     'GET /api/export': (q) => ws.exportFiles(q.get('path')),
+    'POST /api/test': (q, b) => ws.test(b.path, { update: !!b.update, name: b.name }),
   };
 
   const server = http.createServer(async (req, res) => {

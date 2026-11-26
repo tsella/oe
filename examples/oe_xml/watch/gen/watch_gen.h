@@ -26,7 +26,14 @@ extern watch_vars_t watch_vars;
 
 typedef struct {
     lv_obj_t *home_title;
+    lv_obj_t *batt_label;
     lv_obj_t *vol_slider;
+    lv_obj_t *vol_label;
+    lv_obj_t *nav;
+    lv_obj_t *dnd_box;
+    lv_obj_t *timeout_roller;
+    lv_obj_t *mood;
+    lv_obj_t *back;
 } watch_ui_t;
 extern watch_ui_t watch_ui;
 

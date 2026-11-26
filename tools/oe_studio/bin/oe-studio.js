@@ -16,12 +16,16 @@ import { generate, eventsStubs } from '../lib/gen.js';
 import { preview } from '../lib/preview.js';
 import { createStudioServer, lockFile } from '../lib/server.js';
 import { serveStdio } from '../lib/mcp.js';
+import { loadCheck, runCheck, findChecks, compareRgba } from '../lib/check.js';
+import { decodePng } from '../lib/png.js';
 
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
   oe-studio generate <project.xml> [--out <dir>]   (default: <project dir>/gen)
-  oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>]
+  oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>] [--watch]
   oe-studio serve [<workspace dir>] [--port <n>]   (default: the current directory, port 4466)
+  oe-studio test <file.check.xml>... | --all <dir>  [--update]   (UI tests; --update rewrites golden images)
+  oe-studio compare <a.png> <b.png> [--tolerance <pct>] [--threshold <0-255>] [--diff <out.png>]
   oe-studio mcp [<workspace dir>]                   (MCP server on stdio; uses a running serve when there is one)
   oe-studio schema [--markdown | --update-doc <docs/OE_XML.md>]`;
 
@@ -82,6 +86,7 @@ if (cmd === 'validate') {
     else if (a === '--set') { const kv = val(); const eq = kv.indexOf('='); if (eq < 1) die('--set takes var=value'); opt.set[kv.slice(0, eq)] = kv.slice(eq + 1); }
     else if (a === '--out') out = val();
     else if (a === '--rects') rects = val();
+    else if (a === '--watch') opt.watch = true;
     else if (a.startsWith('--')) die(`unknown option ${a}\n${USAGE}`);
     else pos.push(a);
   }
@@ -89,16 +94,35 @@ if (cmd === 'validate') {
   const file = path.resolve(pos[0]);
   let src;
   try { src = fs.readFileSync(file, 'utf8'); } catch (e) { die(`cannot read ${pos[0]}: ${e.message}`); }
-  const { model, diags } = analyze(src, { file: pos[0], dir: path.dirname(file) });
-  if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
-  if (hasErrors(diags)) process.exit(1);
-  const t0 = Date.now();
-  preview(model, opt).then((r) => {
-    fs.writeFileSync(out, r.png);
-    if (rects) fs.writeFileSync(rects, `${JSON.stringify(r.rects, null, 1)}\n`);
-    process.stderr.write(`${out}: page ${r.page}, ${r.w}×${r.h}, ${r.rects.length} objects, pool ${r.pool.used}/${r.pool.max} (${Date.now() - t0} ms)\n`);
-    if (r.pool.full) process.stderr.write(`warning: the object pool is full; some widgets were not created (raise CONFIG_OE_UI_MAX_OBJECTS)\n`);
-  }).catch((e) => die(e.message, 3));
+  const render = (text) => {
+    const { model, diags } = analyze(text, { file: pos[0], dir: path.dirname(file) });
+    if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
+    if (hasErrors(diags)) return Promise.resolve(false);
+    const t0 = Date.now();
+    return preview(model, opt).then((r) => {
+      fs.writeFileSync(out, r.png);
+      if (rects) fs.writeFileSync(rects, `${JSON.stringify(r.rects, null, 1)}\n`);
+      process.stderr.write(`${out}: page ${r.page}, ${r.w}×${r.h}, ${r.rects.length} objects, pool ${r.pool.used}/${r.pool.max} (${Date.now() - t0} ms)\n`);
+      if (r.pool.full) process.stderr.write(`warning: the object pool is full; some widgets were not created (raise CONFIG_OE_UI_MAX_OBJECTS)\n`);
+      return true;
+    });
+  };
+  if (!opt.watch) {
+    render(src).then((ok) => process.exit(ok ? 0 : 1)).catch((e) => die(e.message, 3));
+  } else {
+    // Re-render on every save of the project (debounced); errors are reported and the last image kept
+    let timer = null, last = src;
+    const again = () => {
+      let text;
+      try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+      if (text === last) return;
+      last = text;
+      render(text).catch((e) => process.stderr.write(`${e.message}\n`));
+    };
+    render(src).catch((e) => process.stderr.write(`${e.message}\n`));
+    fs.watch(path.dirname(file), (ev, name) => { if (name === path.basename(file)) { clearTimeout(timer); timer = setTimeout(again, 150); } });
+    process.stderr.write(`watching ${pos[0]} (Ctrl-C to stop)\n`);
+  }
 } else if (cmd === 'serve') {
   let port = 4466;
   const pos = [];
@@ -125,6 +149,49 @@ if (cmd === 'validate') {
   const dir = path.resolve(args[0] || '.');
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) die(`${dir} is not a directory`);
   serveStdio(dir);
+} else if (cmd === 'test') {
+  const update = flags.has('--update');
+  let files = [];
+  const allIdx = rest.indexOf('--all');
+  if (allIdx >= 0) { const d = rest[allIdx + 1]; if (!d || d.startsWith('--')) die(USAGE); files = findChecks(path.resolve(d)); }
+  files.push(...rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--all').map((x) => path.resolve(x)));
+  if (!files.length) die(allIdx >= 0 ? 'no *.check.xml files found' : USAGE);
+  (async () => {
+    let failed = 0, n = 0;
+    for (const f of files) {
+      const rel = path.relative(process.cwd(), f);
+      const { check, diags } = loadCheck(f);
+      if (diags.length) process.stderr.write(`${formatDiags(diags.map((d) => ({ ...d, file: path.relative(process.cwd(), d.file) })))}\n`);
+      if (!check) { failed++; process.stdout.write(`✖ ${rel}: invalid\n`); continue; }
+      const t0 = Date.now();
+      const r = await runCheck(check, { update });
+      n++;
+      if (!r.passed) failed++;
+      process.stdout.write(`${r.passed ? '✔' : '✖'} ${check.name} (${rel}, ${Date.now() - t0} ms)\n`);
+      for (const x of r.results) if (!x.ok || (x.op === 'snapshot' && x.msg)) process.stdout.write(`    ${x.ok ? ' ' : '✖'} ${rel}:${x.line}:${x.col} <${x.op}> ${x.msg}\n`);
+    }
+    process.stdout.write(`${files.length - failed}/${files.length} checks passed\n`);
+    process.exit(failed ? 1 : 0);
+  })().catch((e) => die(e.message, 3));
+} else if (cmd === 'compare') {
+  const opt = { tolerance: 0, threshold: 8, diff: null };
+  const pos = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--tolerance') opt.tolerance = Number(String(rest[++i]).replace('%', '')) / 100;
+    else if (rest[i] === '--threshold') opt.threshold = Number(rest[++i]);
+    else if (rest[i] === '--diff') opt.diff = rest[++i];
+    else if (rest[i].startsWith('--')) die(USAGE);
+    else pos.push(rest[i]);
+  }
+  if (pos.length !== 2 || !(opt.tolerance >= 0) || !(opt.threshold >= 0)) die(USAGE);
+  let a, b;
+  try { a = decodePng(fs.readFileSync(pos[0])); b = decodePng(fs.readFileSync(pos[1])); } catch (e) { die(e.message); }
+  if (a.w !== b.w || a.h !== b.h) { process.stdout.write(`sizes differ: ${a.w}×${a.h} vs ${b.w}×${b.h}\n`); process.exit(1); }
+  const c = compareRgba(a.rgba, b.rgba, a.w, a.h, opt.threshold);
+  if (opt.diff) fs.writeFileSync(opt.diff, c.diffPng);
+  const same = c.fraction <= opt.tolerance;
+  process.stdout.write(`${c.differing} of ${c.total} pixels differ (${(c.fraction * 100).toFixed(3)}%)${same ? '' : `, over ${(opt.tolerance * 100).toFixed(3)}%`}\n`);
+  process.exit(same ? 0 : 1);
 } else if (cmd === 'schema') {
   if (flags.has('--update-doc')) {
     // Rewrite the generated section of docs/OE_XML.md (between the schema markers)

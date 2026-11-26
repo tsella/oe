@@ -98,6 +98,25 @@ export function buildRuntime() {
   return runtimePromise;
 }
 
+/** Big-endian RGB565 frame → RGBA8888; with round, pixels outside the inscribed circle are transparent. */
+export function rgb565ToRgba(raw, w, h, round = true) {
+  const rgba = Buffer.alloc(w * h * 4);
+  const R = Math.min(w, h) / 2;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const v = (raw[i * 2] << 8) | raw[i * 2 + 1];
+      const o = i * 4;
+      rgba[o] = ((v >> 11) & 31) * 255 / 31;
+      rgba[o + 1] = ((v >> 5) & 63) * 255 / 63;
+      rgba[o + 2] = (v & 31) * 255 / 31;
+      const dx = x + 0.5 - w / 2, dy = y + 0.5 - h / 2;
+      rgba[o + 3] = round && dx * dx + dy * dy > R * R ? 0 : 255;
+    }
+  }
+  return rgba;
+}
+
 const appBuilds = new Map(); // key -> Promise: concurrent requests for one app share a build
 
 /** Build the preview program for an analysed model; cached by the generated C. Returns its path. */
@@ -172,21 +191,7 @@ export async function preview(model, opts = {}) {
     const raw = fs.readFileSync(path.join(tmp, 'frame.rgb'));
     const info = JSON.parse(fs.readFileSync(path.join(tmp, 'rects.json'), 'utf8'));
     const { w, h } = info;
-    const round = (opts.mask ?? true) && model.panel.shape === 'round';
-    const rgba = Buffer.alloc(w * h * 4);
-    const R = Math.min(w, h) / 2;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x;
-        const v = (raw[i * 2] << 8) | raw[i * 2 + 1];
-        const o = i * 4;
-        rgba[o] = ((v >> 11) & 31) * 255 / 31;
-        rgba[o + 1] = ((v >> 5) & 63) * 255 / 63;
-        rgba[o + 2] = (v & 31) * 255 / 31;
-        const dx = x + 0.5 - w / 2, dy = y + 0.5 - h / 2;
-        rgba[o + 3] = round && dx * dx + dy * dy > R * R ? 0 : 255;
-      }
-    }
+    const rgba = rgb565ToRgba(raw, w, h, (opts.mask ?? true) && model.panel.shape === 'round');
     const pool = { used: info.pool_used, max: info.pool_max, full: info.pool_used >= info.pool_max };
     return { png: encodePng(w, h, rgba), rgb565: raw, w, h, page: info.page, pool, rects: info.objects };
   } finally {

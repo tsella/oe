@@ -21,6 +21,7 @@ typedef struct {
     void                 (*go)(int page); // Instant load (no animation)
     const char *const     *pages;         // NULL-terminated
     const oe_studio_var_t *vars;          // { NULL } terminated
+    int                  (*current)(void); // Index of the shown page (-1 before init)
 } oe_studio_app_t;
 
 // Generated code calls this once per object it creates (source line:col of its XML element)

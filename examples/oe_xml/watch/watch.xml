@@ -36,11 +36,11 @@
   <page name="home" keep="true">
     <on load="play:intro"/>
     <label id="home_title" x="center" y="70" text="@home" look="title"/>
-    <label x="center" y="150" text="{fmt('%d%%', batt)}" font="28"/>
+    <label id="batt_label" x="center" y="150" text="{fmt('%d%%', batt)}" font="28"/>
     <bar x="center" y="220" w="220" h="10" link="batt" radius="5" indicator.bg="$accent"/>
     <slider id="vol_slider" x="center" y="280" w="260" link="volume"/>
-    <label x="center" y="310" text="{'Vol ' . volume}" text-color="$muted"/>
-    <use part="nav_button" x="center" y="360" label="Settings">
+    <label id="vol_label" x="center" y="310" text="{'Vol ' . volume}" text-color="$muted"/>
+    <use id="nav" part="nav_button" x="center" y="360" label="Settings">
       <on tap="go:settings move-left 300"/>
     </use>
   </page>
@@ -48,12 +48,12 @@
   <page name="settings">
     <label x="center" y="60" text="@settings" look="title"/>
     <box x="center" y="110" w="340" h="230" look="card" flow="column" gap="14" cross="center">
-      <checkbox text="Do not disturb" link="dnd"/>
+      <checkbox id="dnd_box" text="Do not disturb" link="dnd"/>
       <slider w="260" min="10" max="255" link="brightness"/>
-      <roller options="15 s|30 s|1 min|5 min" rows="3" link="timeout" w="160"/>
+      <roller id="timeout_roller" options="15 s|30 s|1 min|5 min" rows="3" link="timeout" w="160"/>
     </box>
-    <label x="center" y="350" text="{dnd ? 'Silent' : 'Ringing'}" text-color="$muted"/>
-    <button x="center" y="380" w="140" h="50" look="pill" text="@back">
+    <label id="mood" x="center" y="350" text="{dnd ? 'Silent' : 'Ringing'}" text-color="$muted"/>
+    <button id="back" x="center" y="380" w="140" h="50" look="pill" text="@back">
       <on tap="go:home move-right 300"/>
     </button>
   </page>

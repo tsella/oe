@@ -50,6 +50,14 @@ jobs:
         run: node --test test/
       - name: Validate the example projects (S22 also checks examples/oe_xml/*/gen is current)
         run: node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
+      - name: UI checks against the committed golden images
+        run: node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml
+      - name: Upload UI check differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oe-ui-check-output
+          path: examples/oe_xml/**/tests/.out/
 
   firmware:
     name: ESP-IDF v5.5 esp32s3 build

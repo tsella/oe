@@ -210,6 +210,7 @@ static lv_obj_t *watch_page_home_create(void)
     lv_obj_add_style(o0, &watch_style_title_main, 0);
     lv_obj_t *o1 = lv_label_create(scr);
     WATCH_SRC(o1, 39, 5);
+    watch_ui.batt_label = o1;
     lv_obj_align(o1, LV_ALIGN_TOP_MID, 0, 150);
     lv_obj_set_style_text_font(o1, &lv_font_montserrat_28, 0);
     lv_obj_t *o2 = lv_bar_create(scr);
@@ -225,10 +226,12 @@ static lv_obj_t *watch_page_home_create(void)
     lv_obj_align(o3, LV_ALIGN_TOP_MID, 0, 280);
     lv_obj_t *o4 = lv_label_create(scr);
     WATCH_SRC(o4, 42, 5);
+    watch_ui.vol_label = o4;
     lv_obj_align(o4, LV_ALIGN_TOP_MID, 0, 310);
     lv_obj_set_style_text_color(o4, lv_color_hex(0x8A93A6), 0);
     lv_obj_t *o5 = watch_part_nav_button_create(scr, "Settings");
     WATCH_SRC(o5, 43, 5);
+    watch_ui.nav = o5;
     lv_obj_align(o5, LV_ALIGN_TOP_MID, 0, 360);
     lv_obj_add_event_cb(o5, watch_ev_3, LV_EVENT_ALL, NULL);
     lv_subject_add_observer_obj(&watch_vars.batt, watch_obs_1, o1, NULL);
@@ -257,6 +260,7 @@ static lv_obj_t *watch_page_settings_create(void)
     lv_obj_set_style_pad_row(o1, 14, 0);
     lv_obj_t *o2 = lv_checkbox_create(o1);
     WATCH_SRC(o2, 51, 7);
+    watch_ui.dnd_box = o2;
     lv_checkbox_set_text(o2, "Do not disturb");
     lv_obj_t *o3 = lv_slider_create(o1);
     WATCH_SRC(o3, 52, 7);
@@ -264,15 +268,18 @@ static lv_obj_t *watch_page_settings_create(void)
     lv_slider_set_range(o3, 10, 255);
     lv_obj_t *o4 = lv_roller_create(o1);
     WATCH_SRC(o4, 53, 7);
+    watch_ui.timeout_roller = o4;
     lv_obj_set_width(o4, 160);
     lv_roller_set_options(o4, "15 s\n30 s\n1 min\n5 min", LV_ROLLER_MODE_NORMAL);
     lv_roller_set_visible_row_count(o4, 3);
     lv_obj_t *o5 = lv_label_create(scr);
     WATCH_SRC(o5, 55, 5);
+    watch_ui.mood = o5;
     lv_obj_align(o5, LV_ALIGN_TOP_MID, 0, 350);
     lv_obj_set_style_text_color(o5, lv_color_hex(0x8A93A6), 0);
     lv_obj_t *o6 = lv_button_create(scr);
     WATCH_SRC(o6, 56, 5);
+    watch_ui.back = o6;
     lv_obj_set_size(o6, 140, 50);
     lv_obj_align(o6, LV_ALIGN_TOP_MID, 0, 380);
     lv_obj_add_style(o6, &watch_style_pill_main, 0);
@@ -294,11 +301,18 @@ static void watch_page_home_forget(void)
 {
     watch_stop_intro();
     watch_ui.home_title = NULL;
+    watch_ui.batt_label = NULL;
     watch_ui.vol_slider = NULL;
+    watch_ui.vol_label = NULL;
+    watch_ui.nav = NULL;
 }
 
 static void watch_page_settings_forget(void)
 {
+    watch_ui.dnd_box = NULL;
+    watch_ui.timeout_roller = NULL;
+    watch_ui.mood = NULL;
+    watch_ui.back = NULL;
 }
 
 static lv_obj_t *(*const watch_page_create_fn[WATCH_PAGE__COUNT])(void) = { watch_page_home_create, watch_page_settings_create };
@@ -402,5 +416,6 @@ void watch_init(void)
 static void watch_studio_go(int page) { watch_go((watch_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }
 static const char *const watch_studio_pages[] = { "home", "settings", NULL };
 static const oe_studio_var_t watch_studio_vars[] = { { "volume", &watch_vars.volume, 'i' }, { "batt", &watch_vars.batt, 'i' }, { "dnd", &watch_vars.dnd, 'b' }, { "brightness", &watch_vars.brightness, 'i' }, { "timeout", &watch_vars.timeout, 'i' }, { NULL, NULL, 0 } };
-const oe_studio_app_t oe_studio_app = { "watch", watch_init, watch_studio_go, watch_studio_pages, watch_studio_vars };
+static int watch_studio_current(void) { return (int)watch_current(); }
+const oe_studio_app_t oe_studio_app = { "watch", watch_init, watch_studio_go, watch_studio_pages, watch_studio_vars, watch_studio_current };
 #endif

@@ -5,6 +5,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+* **LVGL Pro parity Phase 4 (UI tests)**: check files (`tests/*.check.xml`) tap, hold, drag, wait, set state and switch language on the real renderer and input path with a simulated clock. They check state vars, widget text, values, visibility and the current page, and compare snapshots with golden PNGs (tolerance and per-channel threshold; failures write actual and diff images). Tools: `oe-studio test` (one file or `--all`, `--update`), `oe-studio compare`, and `oe-studio preview --watch`. The studio runs a project's checks on its unsaved working copy (`POST /api/test`, MCP `run_tests`). The watch example ships two checks and three goldens, which CI runs. S55–S63; plan in [`docs/LVGL_PRO_PHASE4.md`](docs/LVGL_PRO_PHASE4.md).
+
 ---
 
 ## [0.5.0] — LVGL Pro Parity Phase 3: oe XML, Screen Studio & MCP (2026-11-26)

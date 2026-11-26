@@ -42,6 +42,7 @@ export const TOOLS = [
   { name: 'diff', description: 'Unified diff between two versions: numbers, "working" or "disk".', inputSchema: S({ path: PATH, a: { type: ['integer', 'string'] }, b: { type: ['integer', 'string'] } }, ['path', 'a']) },
   { name: 'restore', description: 'Load a saved version into the working copy (save to make it the newest version).', inputSchema: S({ path: PATH, n: { type: 'integer' } }, ['path', 'n']) },
   { name: 'validate', description: 'Diagnostics of the working copy (errors and warnings with line:col).', inputSchema: S({ path: PATH }, ['path']) },
+  { name: 'run_tests', description: 'Run the project\'s UI checks (tests/*.check.xml: taps, drags, expected vars / text / values / pages, golden snapshots) against the working copy. update rewrites golden images. Returns each step that failed with its line:col and what was found.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Only the check with this name' }, update: { type: 'boolean' } }, ['path']) },
   { name: 'generate', description: 'Write the generated LVGL 9 C (<name>_gen.c/.h and _events.c stubs) to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' } }, ['path']) },
   {
     name: 'preview',
@@ -67,6 +68,7 @@ function localBackend(ws) {
     restore: (a) => ws.restore(a.path, a.n),
     validate: (a) => ({ diags: ws.validate(a.path) }),
     generate: (a) => ws.generate(a.path, { out: a.out }),
+    run_tests: (a) => ws.test(a.path, { update: !!a.update, name: a.name }),
     preview: async (a) => {
       const r = await ws.preview(a.path, { page: a.page, lang: a.lang, set: a.set || {} });
       return { png: r.png.toString('base64'), page: r.page, pool: r.pool, rects: r.rects };
@@ -98,6 +100,7 @@ function httpBackend(url, token) {
     restore: (a) => call('POST', '/api/restore', a),
     validate: (a) => call('GET', `/api/validate?${q({ path: a.path })}`),
     generate: (a) => call('POST', '/api/generate', a),
+    run_tests: (a) => call('POST', '/api/test', a),
     preview: (a) => {
       const p = { path: a.path, page: a.page, lang: a.lang, format: 'json' };
       for (const [k, v] of Object.entries(a.set || {})) p[`set.${k}`] = v;
@@ -143,7 +146,7 @@ export async function handle(msg, ctx) {
         protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'oe-studio', version: VERSION },
-        instructions: 'Design screens for a 466x466 round AMOLED in the oe XML dialect. Read get_project before editing, edit with structured ops, check with validate and preview (it returns the real render), then save. dialect_reference explains the format.',
+        instructions: 'Design screens for a 466x466 round AMOLED in the oe XML dialect. Read get_project before editing, edit with structured ops, check with validate, preview (it returns the real render) and run_tests, then save. dialect_reference explains the format.',
       });
     }
     case 'notifications/initialized': case 'notifications/cancelled': return null;

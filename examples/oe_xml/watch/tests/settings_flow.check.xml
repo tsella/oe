@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Home → settings → home: page navigation, the checkbox link and its ternary label, Hebrew. -->
+<oe-check project="../watch.xml" name="settings_flow">
+  <tap on="nav"/>
+  <expect page="settings"/>
+  <expect on="mood" text="Ringing"/>
+  <tap on="dnd_box"/>
+  <expect var="dnd" value="true"/>
+  <expect on="mood" text="Silent"/>
+  <expect on="timeout_roller" value="1"/>
+  <snapshot name="settings"/>
+  <lang id="he"/>
+  <snapshot name="settings_he"/>
+  <lang id="en"/>
+  <tap on="back"/>
+  <expect page="home"/>
+  <expect on="home_title" shown="true"/>
+  <expect on="mood" shown="false"/>
+</oe-check>
