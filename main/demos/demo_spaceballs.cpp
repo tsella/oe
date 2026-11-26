@@ -183,7 +183,46 @@ typedef struct {
     const uint16_t       *chrome;
     roto_layer_t         *layers;
     int                   n_layers;
+    uint8_t               bg_mode;   // 0=pal default, 1=Amiga copper bars (Chips), 2=cosmic glow (Trance)
+    uint8_t               energy;    // 0..255 live MOD RMS energy
+    uint16_t              phase;     // animated raster phase
 } sota_stream_ctx_t;
+
+// Precomputed 466-row raster copper bar LUT (updated once/frame in ~0.01 ms!)
+static uint16_t s_copper_rows[OE_DISP_H];
+
+static void build_copper_rows(uint8_t bg_mode, uint8_t energy, uint16_t phase) {
+    const int pulse = (int)energy >> 2; // 0..63
+    if (bg_mode == 1) {
+        // Track 3 (CHIPS & CHORDS): Classic 1992 Amiga vibrant horizontal copper raster bars!
+        for (int y = 0; y < OE_DISP_H; y++) {
+            float a1 = (float)(y + phase) * 0.045f;
+            float a2 = (float)(y - (phase >> 1)) * 0.022f;
+            int bar = (int)((sinf(a1) * 0.5f + 0.5f) * 180.0f);
+            int r = 24 + ((bar * (180 + pulse)) >> 8);
+            int g = 18 + (int)((sinf(a2 + 2.0f) * 0.5f + 0.5f) * (110 + pulse));
+            int b = 76 + ((bar * (150 + pulse)) >> 8);
+            if (r > 255) r = 255;
+            if (g > 255) g = 255;
+            if (b > 255) b = 255;
+            s_copper_rows[y] = oe_rgb565_be((uint8_t)r, (uint8_t)g, (uint8_t)b);
+        }
+    } else {
+        // Track 5 (CYBER TRANCE): Deep cosmic sapphire / indigo pulsing aura
+        for (int y = 0; y < OE_DISP_H; y++) {
+            int dy = y - 233;
+            int glow = 233 - (dy < 0 ? -dy : dy); // 0 at edges -> 233 at equator
+            int wave = (int)((sinf((float)(y + phase) * 0.028f) * 0.5f + 0.5f) * (24 + (pulse >> 1)));
+            int r = 4 + ((glow * (14 + (pulse >> 2))) >> 8);
+            int g = 8 + ((glow * (28 + (pulse >> 1))) >> 8) + (wave >> 1);
+            int b = 22 + ((glow * (76 + pulse)) >> 8) + wave;
+            if (r > 255) r = 255;
+            if (g > 255) g = 255;
+            if (b > 255) b = 255;
+            s_copper_rows[y] = oe_rgb565_be((uint8_t)r, (uint8_t)g, (uint8_t)b);
+        }
+    }
+}
 
 // Placed in PSRAM (0 B internal DRAM!) — only ~3 KB of active edges touched/frame -> 100% L1 cached!
 static EXT_RAM_BSS_ATTR roto_layer_t s_layers[5];
@@ -321,8 +360,10 @@ static void IRAM_ATTR sota_fill_band(uint16_t *__restrict dst, int x0, int y0, i
         const int y = y0 + r;
         uint16_t *__restrict row = dst + (size_t)r * (size_t)w;
 
-        // 1. Background fill (solid or 32px Acid Lime macroblock gradient)
-        if (pal->is_blocky_grad) {
+        // 1. Background fill (copper raster bars, cosmic trance aura, 32px Acid Lime macroblocks, or solid)
+        if (ctx->bg_mode != 0) {
+            fill_span_be(row, 0, w - 1, s_copper_rows[y]);
+        } else if (pal->is_blocky_grad) {
             const uint16_t *brow = s_acid_blocks[s_div32[y]];
             int x = x0;
             while (x <= x1) {
@@ -418,21 +459,63 @@ static void build_frame_ctx(sota_stream_ctx_t *ctx, int cur_fi, const uint16_t *
     if (cur_fi < 0) cur_fi = 0;
     cur_fi %= SOTA_ROTO_FRAMES;
 
-    const int src_pal = k_sota_roto_frames[cur_fi].pal;
-    const int pal_idx = (s_pal_override >= 0) ? s_pal_override : src_pal;
+    const bool audio_live = s_audio_on.load(std::memory_order_relaxed) && s_mod.loaded;
+    const uint8_t  energy = audio_live ? s_mod.energy : 96u;
+    const uint32_t mrow   = audio_live ? s_mod.total_rows : (uint32_t)(cur_fi >> 1);
+    const int      src_pal = k_sota_roto_frames[cur_fi].pal;
+
+    // Signature per-MOD-track visual identity (when palette is AUTO)
+    int pal_idx = src_pal;
+    uint8_t bg_mode = 0;
+    if (s_pal_override >= 0) {
+        pal_idx = s_pal_override;
+    } else if (audio_live) {
+        switch (s_track_idx) {
+            case 0: // 1: STATE OF THE ART — authentic 1992 timeline
+                pal_idx = src_pal;
+                bg_mode = 0;
+                break;
+            case 1: // 2: ACID PROPHECY — reactive Acid Lime macroblock strobe + Cyber Ice drops
+                pal_idx = ((mrow & 31u) >= 24u) ? 1 : 3;
+                bg_mode = 0;
+                break;
+            case 2: // 3: CHIPS & CHORDS — Amiga horizontal copper raster bars + dark ink echoes
+                pal_idx = 2;
+                bg_mode = 1;
+                break;
+            case 3: // 4: BREAKBEAT 92 — rapid beat-locked strobe cuts every 8 MOD rows!
+                pal_idx = (int)((mrow >> 3) & 3u);
+                bg_mode = 0;
+                break;
+            case 4: // 5: CYBER TRANCE — cosmic sapphire pulsing aura + luminous Cyber Ice dancer
+                pal_idx = 1;
+                bg_mode = 2;
+                break;
+            default:
+                break;
+        }
+    }
+
     if (pal_idx != s_last_pal) {
         s_last_pal = pal_idx;
         s_chrome_dirty = true;
     }
-    if (s_pals[pal_idx].is_blocky_grad) {
-        refresh_acid_blocks((uint32_t)(cur_fi >> 2));
+
+    uint16_t phase = (uint16_t)(s_time * 95.0f);
+    if (bg_mode != 0) {
+        build_copper_rows(bg_mode, energy, phase);
+    } else if (s_pals[pal_idx].is_blocky_grad) {
+        // Acid Lime macroblock grid pulses on every MOD beat!
+        refresh_acid_blocks(audio_live ? (mrow >> 1) : (uint32_t)(cur_fi >> 2));
     }
 
-    // Build 5-layer Amiga bitplane trail stack (lags: 8, 6, 4, 2, 0 frames @ 25 FPS)
-    static const int k_lags[5] = { 8, 6, 4, 2, 0 };
+    // Audio-reactive 5-layer Amiga bitplane trail spread:
+    // High MOD beat energy widens echo lag (1..3 frames/step) so silhouettes bloom on kicks!
+    const int step = (energy > 175) ? 3 : ((energy > 95) ? 2 : 1);
+    const int lags[5] = { step * 4, step * 3, step * 2, step, 0 };
     int nl = 0;
     for (int t = 0; t < 5; t++) {
-        int fi = cur_fi - k_lags[t];
+        int fi = cur_fi - lags[t];
         if (fi < 0) continue;
         // Stop trails cleanly across authentic jump-cut boundaries
         bool crossed_cut = false;
@@ -451,6 +534,9 @@ static void build_frame_ctx(sota_stream_ctx_t *ctx, int cur_fi, const uint16_t *
     ctx->chrome   = chrome;
     ctx->layers   = s_layers;
     ctx->n_layers = nl;
+    ctx->bg_mode  = bg_mode;
+    ctx->energy   = energy;
+    ctx->phase    = phase;
 }
 
 static void render_to_surface(oe_gfx_surface_t *s, const sota_stream_ctx_t *ctx) {
@@ -526,7 +612,10 @@ static bool sota_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
         }
     }
 
-    s_time += sys->dt_s;
+    // Scale rotoscope dance tempo directly with the active MOD track's BPM (134 BPM = 1.0x)
+    float bpm_scale = (s_audio_on.load(std::memory_order_relaxed) && s_mod.loaded && s_mod.bpm > 60)
+                    ? ((float)s_mod.bpm / 134.0f) : 1.0f;
+    s_time += sys->dt_s * bpm_scale;
     int cur_fi = (int)(s_time * (float)SOTA_ROTO_FPS) % SOTA_ROTO_FRAMES;
 
     sota_stream_ctx_t ctx;

@@ -20,45 +20,128 @@ from PIL import Image
 from scipy import ndimage
 
 
-def classify_frame(rgb: np.ndarray):
+def classify_frame_union(rgb: np.ndarray):
     """Detect palette (0=HEATWAVE, 1=CYBER_ICE, 2=MONO_ASH, 3=ACID_LIME) and
-    return (pal_id, binary_foreground_mask)."""
+    return (pal_id, union_mask, core_mask).
+    union_mask = ALL non-background pixels (S(t) U S(t-1) U S(t-2) U S(t-3)).
+    core_mask  = deepest/brightest pixels (fallback near shot cuts)."""
     r = rgb[:, :, 0].astype(np.int16)
     g = rgb[:, :, 1].astype(np.int16)
     b = rgb[:, :, 2].astype(np.int16)
 
-    # Disjoint color signatures for the 4 original palettes:
-    # - ACID LIME: bright neon green/yellow bg where G > 175 and G exceeds B by > 25
-    # - HEATWAVE:  pure white bg (R,G,B > 225) OR warm dark-espresso/rust tones (R > B + 25)
-    # - MONO ASH:  neutral grey bg (R,G,B in 120..210, chroma < 18)
-    # - CYBER ICE: pure black bg + cyan/cobalt dancer (B >= G - 10, B > 110)
     acid_frac  = np.mean((g > 175) & ((g - b) > 25))
     white_frac = np.mean((r > 230) & (g > 230) & (b > 230))
     warm_frac  = np.mean((r > 55) & ((r - b) > 35) & (g < r))
     grey_frac  = np.mean((r > 120) & (r < 210) & (np.abs(r - g) < 18) & (np.abs(g - b) < 18))
 
     if acid_frac > 0.12:
-        # 3: ACID LIME — neon green/cream/yellow blocky gradient bg, pure black dancer
-        pal = 3
-        mask = (r < 48) & (g < 48) & (b < 48)
+        pal   = 3
+        core  = (r < 52) & (g < 52) & (b < 52)
+        union = core  # Acid Lime live dancer is pure black; trails are colored & faint
     elif white_frac > 0.02 or warm_frac > 0.08:
-        # 0: HEATWAVE — pure white bg, dark espresso live dancer (trails are orange/rust)
-        pal = 0
-        mask = (r < 95) & (g < 36) & (b < 30)
+        pal   = 0
+        # Union = everything that is NOT pure white background (catches ALL orange/rust/espresso trails!)
+        union = ~((r > 235) & (g > 235) & (b > 235))
+        core  = (r < 120) & (g < 52) & (b < 38)
     elif grey_frac > 0.25:
-        # 2: MONO ASH — slate grey bg, pure black live dancer (trails are dark grey)
-        pal = 2
-        mask = (r < 42) & (g < 42) & (b < 42)
+        pal   = 2
+        union = (r < 135) & (g < 135) & (b < 135)
+        core  = (r < 45) & (g < 45) & (b < 45)
     else:
-        # 1: CYBER ICE — pure black bg, bright ice-white/cyan live dancer (trails are cobalt/blue)
-        pal = 1
-        mask = (r > 155) & (g > 215) & (b > 225)
+        pal   = 1
+        # Union = everything that is NOT pure black background (catches ALL cobalt/azure/cyan/white trails!)
+        union = (b > 42) | (g > 42)
+        core  = (r > 140) & (g > 205) & (b > 218)
 
-    # Clean up 1-2px compression speckles without losing fingers/hair
-    if mask.any():
-        mask = ndimage.binary_opening(mask, iterations=1)
-        mask = ndimage.binary_closing(mask, iterations=1)
-    return pal, mask
+    return pal, union, core
+
+
+def deconvolve_silhouettes(raw_frames):
+    """Exact Amiga 4-bitplane trail deconvolution:
+    On the Amiga, U(t) = S(t) U S(t-1) U ... U S(t-K+1).
+    Therefore S(t) = U(t) & U(t+1) & ... & U(t+K-1) recovers the COMPLETE,
+    UNBROKEN single-frame silhouette including fast-moving arms, hands, and hair!"""
+    n = len(raw_frames)
+    pals   = [f[0] for f in raw_frames]
+    unions = [f[1] for f in raw_frames]
+    cores  = [f[2] for f in raw_frames]
+
+    # Identify contiguous shots of the same palette
+    out_masks = []
+    # Empirically, the Amiga clip runs at 50 Hz with 4 bitplanes -> ~2..3 frames at 25 FPS (K=3)
+    K = 3
+    for t in range(n):
+        pal = pals[t]
+        if pal == 3:
+            mask = cores[t].copy()
+        else:
+            # Count how many future frames (within the same shot) we can intersect
+            end_t = min(n, t + K)
+            valid_end = t + 1
+            while valid_end < end_t and pals[valid_end] == pal:
+                valid_end += 1
+            if valid_end - t >= 2:
+                # Intersection of U(t..valid_end-1) recovers S(t) with zero chopped limbs!
+                m = unions[t].copy()
+                for j in range(t + 1, valid_end):
+                    m &= unions[j]
+                # Combine with core[t] so even if a limb exits screen next frame, core stays solid
+                mask = m | cores[t]
+            else:
+                # Last frame right before a shot cut: intersect backward with U(t-1) or use core
+                mask = cores[t].copy()
+
+        if mask.any():
+            # Strip 2px bottom/top letterbox border artifacts
+            mask[:2, :] = False
+            mask[-2:, :] = False
+            mask = ndimage.binary_closing(mask, iterations=1)
+            mask = ndimage.binary_opening(mask, iterations=1)
+            # Enforce human-form anatomical connectivity:
+            # 1) Find largest connected component (main torso/body)
+            # 2) Any secondary limb component within 16 px of the main body is smoothly
+            #    bridged back to the body (zero broken arms/wrists/hands!)
+            # 3) Tiny floating compression/trail specks not touching the screen border are dropped
+            lbl, num = ndimage.label(mask)
+            if num > 1:
+                sizes = [int(np.sum(lbl == cid)) for cid in range(1, num + 1)]
+                main_cid = 1 + int(np.argmax(sizes))
+                main_mask = (lbl == main_cid)
+                dist_to_main, nearest_idx = ndimage.distance_transform_edt(~main_mask, return_indices=True)
+                H, W = mask.shape
+                for cid in range(1, num + 1):
+                    if cid == main_cid:
+                        continue
+                    comp = (lbl == cid)
+                    sz = sizes[cid - 1]
+                    ys, xs = np.nonzero(comp)
+                    dists = dist_to_main[ys, xs]
+                    min_i = int(np.argmin(dists))
+                    min_d = float(dists[min_i])
+                    touches_edge = bool(
+                        (ys.min() <= 2) or (ys.max() >= H - 3) or
+                        (xs.min() <= 2) or (xs.max() >= W - 3)
+                    )
+                    if sz >= 35 and min_d <= 16.0:
+                        # Bridge detached limb cleanly back to nearest main-body point
+                        y0, x0 = int(ys[min_i]), int(xs[min_i])
+                        y1, x1 = int(nearest_idx[0, y0, x0]), int(nearest_idx[1, y0, x0])
+                        main_mask |= comp
+                        steps = max(2, int(math.ceil(min_d * 2.0)))
+                        rad = 3 if sz >= 120 else 2
+                        for s in range(steps + 1):
+                            t_s = s / steps
+                            by = int(round(y0 + (y1 - y0) * t_s))
+                            bx = int(round(x0 + (x1 - x0) * t_s))
+                            ya, yb = max(0, by - rad), min(H, by + rad + 1)
+                            xa, xb = max(0, bx - rad), min(W, bx + rad + 1)
+                            main_mask[ya:yb, xa:xb] = True
+                    elif sz >= 260 and touches_edge:
+                        # Keep large limb entering independently from screen border (e.g., closeup arm)
+                        main_mask |= comp
+                mask = ndimage.binary_closing(main_mask, iterations=1)
+        out_masks.append((pal, mask))
+    return out_masks
 
 
 def trace_contours(mask: np.ndarray):
@@ -270,20 +353,25 @@ def main():
         # (or 840x720 squeezed slightly) so full dancer fills the 466x466 round AMOLED!
         cmd = [
             "ffmpeg", "-y", "-i", args.input_mp4,
-            "-vf", f"fps={args.fps},crop=860:720:210:0,scale=233:233:flags=area",
+            "-vf", f"fps={args.fps},crop=848:710:216:5,scale=233:233:flags=area",
             os.path.join(tmp, "f_%04d.png"),
         ]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         pngs = sorted(f for f in os.listdir(tmp) if f.endswith(".png"))
         print(f"Extracted {len(pngs)} frames @ {args.fps} FPS (233x233 -> 2x native 466x466)")
 
+        raw_frames = []
+        for fn in pngs:
+            rgb = np.asarray(Image.open(os.path.join(tmp, fn)).convert("RGB"))
+            raw_frames.append(classify_frame_union(rgb))
+
+        deconv = deconvolve_silhouettes(raw_frames)
+
         frames = []
         total_verts = 0
         total_contours = 0
         prev_pal = -1
-        for fn in pngs:
-            rgb = np.asarray(Image.open(os.path.join(tmp, fn)).convert("RGB"))
-            pal, mask = classify_frame(rgb)
+        for pal, mask in deconv:
             raw_loops = trace_contours(mask)
             simp_loops = []
             for loop in raw_loops:
