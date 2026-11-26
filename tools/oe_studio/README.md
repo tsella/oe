@@ -6,6 +6,7 @@ Validator, XML → C generator, host preview, web studio, HTTP API and MCP serve
 node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml   # file:line:col diagnostics; exit 1 on errors
 node tools/oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # LVGL 9 C → examples/oe_xml/watch/gen/
 node tools/oe_studio/bin/oe-studio.js preview examples/oe_xml/watch/watch.xml --page settings --out s.png   # host render (needs clang)
+node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml                        # studio + HTTP API (docs/OE_STUDIO.md)
 node tools/oe_studio/bin/oe-studio.js schema                                      # the dialect schema as JSON
 node tools/oe_studio/bin/oe-studio.js schema --update-doc docs/OE_XML.md          # refresh the generated reference (§9)
 cd tools/oe_studio && node --test test/                                           # S-suite
@@ -20,4 +21,5 @@ cd tools/oe_studio && node --test test/                                         
 | `lib/docs.js` | Markdown reference generated from the schema |
 | `lib/gen.js` | XML → LVGL 9 C generator (pages, navigation, subjects, observers, styles, motions, parts, translations, images) |
 | `lib/png.js` | PNG decoder (assets) and encoder (previews) on Node's zlib |
+| `lib/workspace.js`, `lib/edit.js`, `lib/diff.js`, `lib/server.js` | Working copies, versioned saves, structured edits, the HTTP API ([`docs/OE_STUDIO.md`](../../docs/OE_STUDIO.md)) |
 | `lib/preview.js` + [`../oe_preview/`](../oe_preview/) | Host preview: cached build of the real runtime + generated C, PNG and object rectangles |

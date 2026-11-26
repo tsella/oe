@@ -19,3 +19,6 @@ __pycache__/
 *.pyc
 .venv/
 !docs/benchmarks/charts/*.png
+
+# oe-studio workspace state (server lock file)
+.oe-studio/

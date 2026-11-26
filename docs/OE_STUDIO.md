@@ -1,0 +1,77 @@
+# `oe-studio` — Screen Studio, HTTP API and MCP Server
+
+`oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports plain LVGL 9 C, previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`tools/oe_studio/`](../tools/oe_studio/).
+
+```bash
+node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…
+```
+
+---
+
+## 1. Workspace, Working Copies and Versions
+
+* **Workspace**: the directory passed to `serve`. Projects are the `.xml` files in it, up to three folders deep, whose root is `<oe-project>`. `gen`, `build`, `.git`, `node_modules` and dot-folders are skipped. Paths in the API are relative to the workspace. Anything that resolves outside it, symlinks included, is refused.
+* **Working copy**: opening a project loads it into memory. Edits change the working copy and bump its **revision** (`rev`). Each client passes the `rev` it edited, and an edit made from an older revision is refused with `409` and the current `rev`. Undo and redo keep 100 steps. Previews, validation and export use the working copy, so you can try changes before saving.
+* **Versions**: `save` writes the file atomically and a copy to `.oe-history/<file>/<n>.xml`, with `{ n, time, message, bytes }` in `index.json`. The root's `version` attribute becomes `n`. A save names the version it started from (`baseVersion`, by default the one the working copy was loaded from). If someone saved in between, even another `oe-studio` process, the save is refused (`409`) and returns the newer version number. History, diff and restore work on these versions, and git works on top of them.
+* **Formatting**: structured edits rewrite the file in the studio's canonical form (two-space indent, attributes in their order, comments kept). Source edits (`/api/text`) keep your text exactly, even while it is not well-formed XML; `save` refuses ill-formed text.
+
+## 2. HTTP API
+
+Every `/api` request needs the token printed at start: `Authorization: Bearer <token>`, or `?token=` where headers cannot be set (`EventSource`, `<img>`). JSON in, JSON out. Errors are `{ "error": "…" }` with `400` (bad request), `401` (token), `403` (outside the workspace or cross-origin), `404`, `409` (stale `rev` or version; the body has the current one), `413` (body over 4 MB), `421` (wrong `Host`) or `422` (the project has errors; the body has `diags`).
+
+| Request | Body / query | Returns |
+| :--- | :--- | :--- |
+| `GET /api/projects` | | `{ root, projects: [{ path, name, version, dirty }] }` |
+| `POST /api/projects` | `{ path, name? }` | New project from a template, saved as version 1 |
+| `GET /api/project` | `?path=` | Project state: `{ path, rev, version, dirty, canUndo, canRedo, diags, text, outline, pages, vars, langs }` |
+| `POST /api/edit` | `{ path, rev?, ops: [...] }` | Project state after the operations (§3) |
+| `POST /api/text` | `{ path, rev?, text }` | Project state; the text is kept verbatim |
+| `POST /api/undo` · `/api/redo` · `/api/revert` | `{ path }` | Project state (`revert` reloads from disk) |
+| `POST /api/save` | `{ path, message?, baseVersion? }` | Project state with the new `version` |
+| `GET /api/history` | `?path=` | `{ history: [{ n, time, message, bytes }] }`, newest first |
+| `GET /api/version` | `?path=&n=` (`n`: number, `working`, `disk`) | `{ text }` |
+| `GET /api/diff` | `?path=&a=&b=` (`b` defaults to `working`) | `{ diff }` (unified) |
+| `POST /api/restore` | `{ path, n }` | Loads version `n` into the working copy (save to keep it) |
+| `GET /api/validate` | `?path=` | `{ diags: [{ level, line, col, code, msg }] }` |
+| `POST /api/generate` | `{ path, out? }` | Writes `<name>_gen.c/.h` (+ `_events.c` stubs) to `gen/` next to the project or `out` (inside the workspace): `{ dir, files, stats }` |
+| `GET /api/export` | `?path=` | `{ files: { name: text }, stubs, stats }` without writing |
+| `GET /api/preview` | `?path=&page=&lang=&ms=&set.<var>=<value>&format=json` | PNG, or `{ png (base64), w, h, page, pool, rects }` with `format=json`; `rects` map objects to XML `line:col` |
+| `GET /api/schema` | | The dialect schema (widgets, attributes, types, look properties, events) |
+| `GET /api/events` | | Server-sent events: `change` with `{ path, rev, why, version? }` after every edit, undo, save… |
+
+## 3. Edit Operations
+
+`ops` is a list applied in order, all or nothing. Nodes are referenced by:
+
+| Reference | Meaning |
+| :--- | :--- |
+| `"2/0/3"` | Index path of elements under the root (comments skipped); `""` is the root |
+| `{ "id": "vol_slider" }` | The element with that id |
+| `{ "page": "home" }` | A page by name; `{ "tag": "motion", "name": "intro" }` for any named element |
+| `{ "line": 38, "col": 5 }` | The element starting there in the current text (preview `rects` give these) |
+
+| Operation | Effect |
+| :--- | :--- |
+| `{ "op": "set", "node", "attr", "value" }` | Set an attribute (`null` removes it) |
+| `{ "op": "add", "parent", "xml", "index"? }` | Insert one element written as XML (default: last child) |
+| `{ "op": "replace", "node", "xml" }` | Replace an element |
+| `{ "op": "remove", "node" }` | Remove an element |
+| `{ "op": "move", "node", "parent", "index"? }` | Move an element (not into itself) |
+| `{ "op": "text", "xml" }` | Replace the whole document (well-formed) |
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' http://127.0.0.1:4466/api/edit \
+  -d '{"path":"watch/watch.xml","ops":[{"op":"add","parent":{"page":"settings"},"xml":"<switch link=\"dnd\" x=\"center\" y=\"300\"/>"}]}'
+```
+
+## 4. Security
+
+The server is a local tool:
+
+* It binds `127.0.0.1` only.
+* Every API call needs the per-run token. The `Host` header must name the server, which blocks DNS rebinding, and requests from another origin are refused.
+* Static files carry a strict Content-Security-Policy.
+* Request bodies are capped at 4 MB and files at 4 MB.
+* Project paths are confined to the workspace.
+* `preview` compiles generated C, never user strings: every attribute is type-checked and emitted as an escaped C literal or a validated identifier. Compilers and the preview are started without a shell.
+* `serve` writes `.oe-studio/server.json` (`0600`, the URL and token) into the workspace for `oe-studio mcp`, and removes it on exit.

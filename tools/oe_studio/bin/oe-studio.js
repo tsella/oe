@@ -14,11 +14,13 @@ import { describe } from '../lib/schema.js';
 import { schemaMarkdown } from '../lib/docs.js';
 import { generate, eventsStubs } from '../lib/gen.js';
 import { preview } from '../lib/preview.js';
+import { createStudioServer, lockFile } from '../lib/server.js';
 
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
   oe-studio generate <project.xml> [--out <dir>]   (default: <project dir>/gen)
   oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>]
+  oe-studio serve [<workspace dir>] [--port <n>]   (default: the current directory, port 4466)
   oe-studio schema [--markdown | --update-doc <docs/OE_XML.md>]`;
 
 function die(msg, code = 2) {
@@ -95,6 +97,25 @@ if (cmd === 'validate') {
     process.stderr.write(`${out}: page ${r.page}, ${r.w}×${r.h}, ${r.rects.length} objects, pool ${r.pool.used}/${r.pool.max} (${Date.now() - t0} ms)\n`);
     if (r.pool.full) process.stderr.write(`warning: the object pool is full; some widgets were not created (raise CONFIG_OE_UI_MAX_OBJECTS)\n`);
   }).catch((e) => die(e.message, 3));
+} else if (cmd === 'serve') {
+  let port = 4466;
+  const pos = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--port') { port = Number(rest[++i]); if (!Number.isInteger(port) || port < 0 || port > 65535) die('--port takes 0..65535'); } else if (rest[i].startsWith('--')) die(USAGE);
+    else pos.push(rest[i]);
+  }
+  if (pos.length > 1) die(USAGE);
+  let studio;
+  try { studio = createStudioServer({ dir: path.resolve(pos[0] || '.'), port }); } catch (e) { die(e.message); }
+  studio.listen().then(({ port: p, url }) => {
+    const lock = lockFile(studio.ws.root);
+    fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(lock, `${JSON.stringify({ url: `http://127.0.0.1:${p}`, token: studio.token, pid: process.pid })}\n`, { mode: 0o600 });
+    const cleanup = () => { try { if (JSON.parse(fs.readFileSync(lock, 'utf8')).pid === process.pid) fs.unlinkSync(lock); } catch { /* gone */ } };
+    process.on('exit', cleanup);
+    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(0); });
+    process.stderr.write(`oe-studio: workspace ${studio.ws.root}\n  open ${url}\n  (agents: oe-studio mcp ${studio.ws.root})\n`);
+  }).catch((e) => die(e.code === 'EADDRINUSE' ? `port ${port} is in use (try --port 0)` : e.message));
 } else if (cmd === 'schema') {
   if (flags.has('--update-doc')) {
     // Rewrite the generated section of docs/OE_XML.md (between the schema markers)

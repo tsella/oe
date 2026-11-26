@@ -1,0 +1,152 @@
+// oe-studio HTTP server: the JSON API over a Workspace, server-sent change events, and the web
+// studio's static files.
+//
+// Security: binds 127.0.0.1 only; every /api request needs the per-run token (Authorization:
+// Bearer <token>, or ?token= for EventSource / <img>); the Host header must name this server
+// (DNS-rebinding guard) and a cross-origin Origin is refused; bodies are capped at 4 MB; paths
+// are confined to the workspace by Workspace.file(); nothing runs through a shell.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { Workspace, StudioError } from './workspace.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const WEB = path.join(here, '..', 'web');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const MAX_BODY = 4 * 1024 * 1024;
+
+export function createStudioServer({ dir, port = 4466, token = crypto.randomBytes(18).toString('base64url'), quiet = false } = {}) {
+  const ws = dir instanceof Workspace ? dir : new Workspace(dir);
+  const clients = new Set();
+  ws.on('change', (ev) => {
+    const msg = `event: change\ndata: ${JSON.stringify(ev)}\n\n`;
+    for (const c of clients) c.write(msg);
+  });
+
+  const send = (res, status, body, type = 'application/json') => {
+    const data = type === 'application/json' ? `${JSON.stringify(body)}\n` : body;
+    res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    res.end(data);
+  };
+  const readBody = (req) => new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { reject(new StudioError('request body is larger than 4 MB', 413)); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) { resolve({}); return; }
+      try { const v = JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve(v && typeof v === 'object' ? v : {}); } catch { reject(new StudioError('body is not JSON')); }
+    });
+    req.on('error', reject);
+  });
+  const safeEq = (a, b) => {
+    const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+    return x.length === y.length && crypto.timingSafeEqual(x, y);
+  };
+
+  let actualPort = port;
+  const hostOk = (h) => {
+    if (!h) return false;
+    const m = /^(127\.0\.0\.1|localhost|\[::1\]):(\d+)$/.exec(h);
+    return !!m && Number(m[2]) === actualPort;
+  };
+
+  const routes = {
+    'GET /api/schema': () => ws.schema(),
+    'GET /api/projects': () => ({ root: path.basename(ws.root), projects: ws.list() }),
+    'POST /api/projects': (q, b) => ws.create(b.path, { name: b.name }),
+    'GET /api/project': (q) => ws.get(q.get('path')),
+    'POST /api/edit': (q, b) => ws.edit(b.path, b.ops, { rev: b.rev }),
+    'POST /api/text': (q, b) => ws.setText(b.path, b.text, { rev: b.rev }),
+    'POST /api/undo': (q, b) => ws.undo(b.path),
+    'POST /api/redo': (q, b) => ws.redo(b.path),
+    'POST /api/revert': (q, b) => ws.revert(b.path),
+    'POST /api/save': (q, b) => ws.save(b.path, { message: b.message, baseVersion: b.baseVersion }),
+    'GET /api/history': (q) => ({ history: ws.history(q.get('path')) }),
+    'GET /api/version': (q) => ({ text: ws.versionText(q.get('path'), q.get('n')) }),
+    'GET /api/diff': (q) => ({ diff: ws.diff(q.get('path'), q.get('a'), q.get('b') || 'working') }),
+    'POST /api/restore': (q, b) => ws.restore(b.path, b.n),
+    'GET /api/validate': (q) => ({ diags: ws.validate(q.get('path')) }),
+    'POST /api/generate': (q, b) => ws.generate(b.path, { out: b.out }),
+    'GET /api/export': (q) => ws.exportFiles(q.get('path')),
+  };
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (!hostOk(req.headers.host)) { send(res, 421, { error: 'unexpected Host header' }); return; }
+      const origin = req.headers.origin;
+      if (origin && origin !== `http://${req.headers.host}`) { send(res, 403, { error: 'cross-origin requests are refused' }); return; }
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      if (url.pathname.startsWith('/api/')) {
+        const auth = req.headers.authorization || '';
+        const given = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token') || '';
+        if (!safeEq(given, token)) { send(res, 401, { error: 'missing or wrong token' }); return; }
+        if (req.method === 'GET' && url.pathname === '/api/events') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+          res.write(': oe-studio\n\n');
+          clients.add(res);
+          const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+          req.on('close', () => { clearInterval(ping); clients.delete(res); });
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/api/preview') {
+          const q = url.searchParams;
+          const set = {};
+          for (const [k, v] of q) if (k.startsWith('set.')) set[k.slice(4)] = v;
+          const r = await ws.preview(q.get('path'), { page: q.get('page') || undefined, lang: q.get('lang') || undefined, ms: q.has('ms') ? Number(q.get('ms')) : undefined, set });
+          if (q.get('format') === 'json') send(res, 200, { png: r.png.toString('base64'), w: r.w, h: r.h, page: r.page, pool: r.pool, rects: r.rects });
+          else send(res, 200, r.png, 'image/png');
+          return;
+        }
+        const fn = routes[`${req.method} ${url.pathname}`];
+        if (!fn) { send(res, 404, { error: `no route ${req.method} ${url.pathname}` }); return; }
+        const body = req.method === 'POST' ? await readBody(req) : {};
+        send(res, 200, await fn(url.searchParams, body));
+        return;
+      }
+      if (req.method !== 'GET') { send(res, 405, { error: 'method not allowed' }); return; }
+      const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+      const f = path.resolve(WEB, rel);
+      if (!f.startsWith(WEB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { send(res, 404, 'not found', 'text/plain; charset=utf-8'); return; }
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        'Referrer-Policy': 'no-referrer',
+      });
+      fs.createReadStream(f).pipe(res);
+    } catch (e) {
+      const status = e.status || 500;
+      if (status === 500 && !quiet) process.stderr.write(`oe-studio: ${e.stack || e}\n`);
+      const body = { error: status === 500 ? `internal error: ${e.message}` : e.message };
+      for (const k of ['rev', 'version', 'diags']) if (e[k] !== undefined) body[k] = e[k];
+      if (!res.headersSent) send(res, status, body);
+      else res.end();
+    }
+  });
+
+  return {
+    ws, token, server,
+    listen() {
+      return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => {
+          actualPort = server.address().port;
+          resolve({ port: actualPort, url: `http://127.0.0.1:${actualPort}/?token=${token}` });
+        });
+      });
+    },
+    close() {
+      for (const c of clients) c.end();
+      return new Promise((r) => server.close(() => r()));
+    },
+  };
+}
+
+/** Where a running server announces itself for `oe-studio mcp` (mode 0600). */
+export function lockFile(root) { return path.join(root, '.oe-studio', 'server.json'); }
