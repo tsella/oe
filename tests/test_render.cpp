@@ -45,6 +45,22 @@ uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *l) {
     for (int y = 0; y < OE_DISP_H; y++) oe_co5300_compose_row(&g_stub_panel[y * OE_DISP_W], 0, OE_DISP_W - 1, y, l);
     return (uint32_t)(OE_DISP_W * OE_DISP_H);
 }
+uint32_t g_stub_stream_calls = 0;
+uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1, oe_co5300_stream_cb_t cb, void *user) {
+    g_stub_stream_calls++;
+    if (!g_stub_panel_accepts || !cb) return 0;
+    static uint16_t chunk[OE_DISP_W * 16];
+    const int w = x1 - x0 + 1;
+    for (int y = y0; y <= y1; y += 16) { // Chunks of up to 16 rows, like the DMA bands
+        int h = (y1 - y + 1) < 16 ? (y1 - y + 1) : 16;
+        cb(chunk, x0, y, w, h, user);
+        for (int j = 0; j < h; j++) memcpy(&g_stub_panel[(y + j) * OE_DISP_W + x0], &chunk[j * w], (size_t)w * 2);
+    }
+    return (uint32_t)(w * (y1 - y0 + 1));
+}
+uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user) {
+    return oe_co5300_push_rect_stream(0, 0, OE_DISP_W - 1, OE_DISP_H - 1, cb, user);
+}
 uint32_t g_stub_fade_last_mask = 0;
 uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a, const uint16_t *b, uint32_t alpha, uint32_t mask) {
     g_stub_fade_calls++;
@@ -2975,11 +2991,32 @@ struct UiDriver { // Frames + taps through the real step path
     oe_ui_ctx_t *ui;
     HostSurface  s;
     int64_t      t = 1000000;
+    bool         flush = false; // Push the front's dirty rects to the stub panel each frame
     explicit UiDriver(oe_ui_ctx_t *u) : ui(u) {}
     void frame(const oe_touch_sample_t *tp = nullptr) {
         oe_touch_sample_t none = {};
         oe_ui_step_and_render(ui, &s.s, tp ? tp : &none, t, 0.016f);
+        if (flush && oe_gfx_is_dirty(&s.s)) { int n = 0; oe_gfx_flush(&s.s, &n); }
         t += 16000;
+    }
+    // Press at (x0, y0), move to (x1, y1) in `steps` frames, optionally hold, release with (vx, vy)
+    void swipe(int x0, int y0, int x1, int y1, int steps, float vx, float vy, bool release = true) {
+        oe_touch_sample_t dn = touch_at(x0, y0, true, true);
+        frame(&dn);
+        int px = x0, py = y0;
+        for (int k = 1; k <= steps; k++) {
+            int x = x0 + (x1 - x0) * k / steps, y = y0 + (y1 - y0) * k / steps;
+            oe_touch_sample_t mv = touch_at(x, y, true, false);
+            mv.dx = (int16_t)(x - px);
+            mv.dy = (int16_t)(y - py);
+            px = x; py = y;
+            frame(&mv);
+        }
+        if (!release) return;
+        oe_touch_sample_t up = touch_at(x1, y1, false, true);
+        up.vx = vx;
+        up.vy = vy;
+        frame(&up);
     }
     void settle() { for (int i = 0; i < 120; i++) frame(); }
     void tap(int x, int y) {
@@ -3180,6 +3217,226 @@ static bool test_T95_menu() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M6: tileview (SM-17) and tabview
+// ---------------------------------------------------------------------------
+static oe_ui_obj_t *m6_tile(lv_obj_t *tv, int c, int r, lv_dir_t dir, oe_ui_color_t col) {
+    lv_obj_t *t = lv_tileview_add_tile(tv, (uint8_t)c, (uint8_t)r, dir);
+    if (t) { t->style.has_bg = true; t->style.bg_color = col; }
+    return t;
+}
+static uint16_t be_of(oe_ui_color_t c) { return oe_rgb565_be(c.r, c.g, c.b); }
+static uint16_t px_at(const uint16_t *buf, int x, int y) { return buf[y * OE_DISP_W + x]; }
+
+// T96: tileview. Plain mode: drags follow the finger along allowed directions only, snap by
+// distance or flick, rubber band where no tile is, one VALUE_CHANGED per user change, silent
+// programmatic moves, a press catches a moving tileview, taps and swipes on a child button.
+// Composite mode (back surface): the layout stays put while one composite per frame shows the
+// current tile shifted and the incoming one rendered into the back surface; dirt outside the
+// tileview still paints, dirt inside waits; the end state equals a full render.
+static bool test_T96_tileview() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    const oe_ui_color_t RED = oe_ui_rgb(200, 0, 0), GREEN = oe_ui_rgb(0, 200, 0), BLUE = oe_ui_rgb(0, 0, 200);
+    lv_obj_t *tv = lv_tileview_create(scr);
+    lv_obj_t *t00 = m6_tile(tv, 0, 0, LV_DIR_RIGHT | LV_DIR_BOTTOM, RED);
+    lv_obj_t *t10 = m6_tile(tv, 1, 0, LV_DIR_HOR, GREEN);
+    lv_obj_t *t01 = m6_tile(tv, 0, 1, LV_DIR_TOP, BLUE);
+    lv_obj_t *btn = lv_button_create(t00);
+    lv_obj_set_pos(btn, 180, 300);
+    lv_obj_set_size(btn, 100, 50);
+    g_m5_values = g_m5_clicks = 0;
+    lv_obj_add_event_cb(tv, m5_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(btn, m5_cb, LV_EVENT_CLICKED, NULL);
+    d.settle();
+    ASSERT_TRUE(tv->w == OE_DISP_W && lv_tileview_get_tile_active(tv) == t00, "fills the screen, first tile active");
+    // 1. Drag left: follows the finger, the next tile slides in
+    d.swipe(400, 233, 300, 233, 5, 0, 0, false);
+    ASSERT_TRUE(t00->abs_x == -100 && t10->abs_x == OE_DISP_W - 100, "plain mode: tiles follow the finger");
+    d.settle();
+    ASSERT_TRUE(px_at(d.s.s.px, 420, 100) == be_of(GREEN) && px_at(d.s.s.px, 100, 100) == be_of(RED), "both tiles drawn");
+    d.swipe(300, 233, 150, 233, 4, 0, 0); // Past half: commits
+    d.settle();
+    ASSERT_TRUE(lv_tileview_get_tile_active(tv) == t10 && g_m5_values == 1 && t10->abs_x == 0, "commit past half, one event");
+    // 2. No tile in a direction: a drag that way is not taken
+    d.swipe(100, 233, 100, 100, 5, 0, 0); // Up: (1,0) has no BOTTOM
+    d.settle();
+    ASSERT_TRUE(lv_tileview_get_tile_active(tv) == t10 && tv->data.anim_val == 0.0f, "disallowed direction: nothing moves");
+    // 3. Rubber band where no tile is (HOR allows right, but there is no (2,0))
+    d.swipe(400, 233, 200, 233, 5, 0, 0, false);
+    ASSERT_TRUE(tv->data.anim_val > 60.0f && tv->data.anim_val < 80.0f, "rubber band: 0.35 of the drag");
+    oe_touch_sample_t up = touch_at(200, 233, false, true);
+    d.frame(&up);
+    d.settle();
+    ASSERT_TRUE(lv_tileview_get_tile_active(tv) == t10 && tv->data.anim_val == 0.0f && g_m5_values == 1, "springs back, no event");
+    // 4. Short flick back to the left tile
+    d.swipe(100, 233, 160, 233, 3, 900.0f, 0.0f);
+    d.settle();
+    ASSERT_TRUE(lv_tileview_get_tile_active(tv) == t00 && g_m5_values == 2, "a flick changes tile");
+    // 5. Vertical
+    d.swipe(233, 400, 233, 150, 5, 0, 0);
+    d.settle();
+    ASSERT_TRUE(lv_tileview_get_tile_active(tv) == t01 && g_m5_values == 3, "vertical move");
+    // 6. Programmatic: animated and instant, silent
+    lv_tileview_set_tile(tv, t00, LV_ANIM_ON);
+    d.frame();
+    ASSERT_TRUE(tv->data.tv_state == OE_UI_TILE_SETTLE, "animated set moves");
+    // Catch it mid-way: held still, it stays; released, it settles on a tile
+    oe_touch_sample_t dn = touch_at(233, 233, true, true);
+    d.frame(&dn);
+    float held = tv->data.anim_val;
+    for (int k = 0; k < 4; k++) { oe_touch_sample_t h = touch_at(233, 233, true, false); d.frame(&h); }
+    ASSERT_TRUE(tv->data.anim_val == held && held != 0.0f, "a press catches the moving tileview");
+    up = touch_at(233, 233, false, true);
+    d.frame(&up);
+    d.settle();
+    ASSERT_TRUE(tv->data.tv_state == OE_UI_TILE_IDLE && tv->data.anim_val == 0.0f && g_m5_clicks == 0, "released: settles, no click");
+    lv_obj_set_tile_id(tv, 0, 0, LV_ANIM_OFF);
+    d.settle();
+    int ev_before = g_m5_values;
+    ASSERT_TRUE(lv_tileview_get_tile_act(tv) == t00, "instant set (LVGL 8 name)");
+    // 7. Child button: a tap clicks it, a horizontal drag from it swipes instead
+    d.tap(230, 325);
+    ASSERT_TRUE(g_m5_clicks == 1, "tap on a tile's button");
+    d.swipe(230, 325, 60, 325, 6, -900.0f, 0);
+    d.settle();
+    ASSERT_TRUE(g_m5_clicks == 1 && !(btn->state & OE_UI_STATE_PRESSED) && lv_tileview_get_tile_active(tv) == t10,
+                "a drag from the button swipes, no click");
+    ASSERT_TRUE(g_m5_values == ev_before + 1, "programmatic sets were silent");
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "plain: partial == full");
+    }
+    lv_obj_delete(tv);
+
+    // --- Composite mode: a 300x300 tileview with a label above it ---
+    HostSurface back;
+    oe_ui_set_back_surface(&ui, &back.s);
+    d.flush = true;
+    lv_obj_t *lbl = lv_label_create(scr);
+    lv_obj_set_pos(lbl, 143, 20);
+    lv_label_set_text(lbl, "AAAA");
+    lv_obj_t *tv2 = oe_ui_tileview_create(&ui, scr, 300, 300);
+    oe_ui_set_pos(&ui, tv2, 83, 83);
+    lv_obj_t *a = m6_tile(tv2, 0, 0, LV_DIR_RIGHT, RED);
+    lv_obj_t *b = m6_tile(tv2, 1, 0, LV_DIR_LEFT, GREEN);
+    lv_obj_t *inner = lv_label_create(a);
+    lv_obj_set_pos(inner, 40, 40);
+    lv_label_set_text(inner, "x");
+    d.settle();
+    ASSERT_TRUE(std::memcmp(g_stub_panel, d.s.s.px, sizeof(g_stub_panel)) == 0, "panel shows the front");
+    uint32_t streams0 = g_stub_stream_calls;
+    d.swipe(300, 233, 200, 233, 10, 0, 0, false); // 100 px left, held
+    for (int k = 0; k < 5; k++) { oe_touch_sample_t h = touch_at(200, 233, true, false); d.frame(&h); }
+    ASSERT_TRUE(ui.swipe.obj == tv2 && ui.swipe.phase == OE_UI_SWIPE_RUN, "composite running");
+    ASSERT_TRUE(g_stub_stream_calls > streams0, "frames are composite pushes");
+    ASSERT_TRUE(a->abs_x == 83, "the layout does not move");
+    // Panel: the red tile shifted 100 px left, green entering at the right; the front unchanged
+    ASSERT_TRUE(px_at(g_stub_panel, 83 + 300 - 50, 233) == be_of(GREEN) && px_at(g_stub_panel, 83 + 150, 233) == be_of(RED),
+                "panel shows the composite");
+    ASSERT_TRUE(px_at(d.s.s.px, 83 + 300 - 50, 233) == be_of(RED), "front still holds the current screen");
+    ASSERT_TRUE(px_at(g_stub_panel, 20, 233) == px_at(d.s.s.px, 20, 233), "outside the tileview: untouched");
+    // Dirt outside paints now, dirt inside waits
+    lv_label_set_text(lbl, "BBBB");
+    lv_label_set_text(inner, "y");
+    oe_touch_sample_t h2 = touch_at(200, 233, true, false);
+    d.frame(&h2);
+    HostSurface ref;
+    render_full(&ui, scr, &ref.s);
+    bool label_now = true;
+    for (int y = 20; y < 44; y++) for (int x = 143; x < 323; x++)
+        if (px_at(g_stub_panel, x, y) != px_at(ref.s.px, x, y)) label_now = false;
+    ASSERT_TRUE(label_now, "dirt outside the tileview reaches the panel during the swipe");
+    ASSERT_TRUE(ui.swipe.has_deferred, "dirt inside waits");
+    up = touch_at(200, 233, false, true);
+    up.vx = -600.0f;
+    d.frame(&up);
+    d.settle();
+    ASSERT_TRUE(ui.swipe.obj == nullptr && oe_ui_tileview_get_active(tv2) == b, "committed by the flick");
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(d.s, ref), "composite: front == full render after");
+    ASSERT_TRUE(std::memcmp(g_stub_panel, ref.s.px, sizeof(g_stub_panel)) == 0, "panel == full render after");
+    // A cancelled composite swipe returns cleanly too
+    d.swipe(150, 233, 230, 233, 6, 0, 0); // Right 80 px, slow: back to b
+    d.settle();
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(oe_ui_tileview_get_active(tv2) == b && std::memcmp(g_stub_panel, ref.s.px, sizeof(g_stub_panel)) == 0,
+                "cancelled: panel == full render");
+    oe_ui_set_back_surface(&ui, nullptr);
+    return true;
+}
+
+// T97: lv_tabview. Bar buttons and page swipes change tab (one VALUE_CHANGED each, the bar
+// follows), programmatic set_active is silent, a page's vertical drag scrolls the page while a
+// horizontal one changes tab, bottom bar and rename, the LVGL 8 three-argument form.
+static bool test_T97_tabview() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *tv = lv_tabview_create(scr);
+    lv_obj_t *p0 = lv_tabview_add_tab(tv, "One");
+    lv_obj_t *p1 = lv_tabview_add_tab(tv, "Two");
+    lv_obj_t *p2 = lv_tabview_add_tab(tv, "Three");
+    for (int i = 0; i < 12; i++) { // A tall first page: it scrolls
+        lv_obj_t *l = lv_label_create(p0);
+        lv_obj_set_pos(l, 100, 20 + i * 50);
+        lv_label_set_text_fmt(l, "Row %d", i);
+    }
+    g_m5_values = 0;
+    lv_obj_add_event_cb(tv, m5_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    d.settle();
+    lv_obj_t *bar = lv_tabview_get_tab_bar(tv), *content = lv_tabview_get_content(tv);
+    ASSERT_TRUE(lv_tabview_get_tab_count(tv) == 3 && bar->child_count == 3 && p0 && p1 && p2, "three tabs");
+    ASSERT_TRUE(bar->abs_y == 0 && content->abs_y == bar->h && content->h == OE_DISP_H - bar->h, "bar on top, content below");
+    ASSERT_TRUE((bar->children[0]->state & OE_UI_STATE_CHECKED) && !(bar->children[1]->state & OE_UI_STATE_CHECKED), "first tab marked");
+    d.tap(bar->children[2]);
+    d.settle();
+    ASSERT_TRUE(lv_tabview_get_tab_active(tv) == 2 && g_m5_values == 1 && (bar->children[2]->state & OE_UI_STATE_CHECKED),
+                "bar button: tab 3, one event, marked");
+    d.swipe(80, 250, 400, 250, 6, 0, 0); // Swipe right past half: back to tab 2
+    d.settle();
+    ASSERT_TRUE(lv_tabview_get_tab_active(tv) == 1 && g_m5_values == 2 && (bar->children[1]->state & OE_UI_STATE_CHECKED) &&
+                !(bar->children[2]->state & OE_UI_STATE_CHECKED), "swipe: tab 2, one event, the bar follows");
+    lv_tabview_set_active(tv, 0, LV_ANIM_OFF);
+    d.settle();
+    ASSERT_TRUE(lv_tabview_get_tab_act(tv) == 0 && g_m5_values == 2, "set_active is silent (LVGL 8 getter)");
+    // Vertical drag on a page scrolls it, the tab stays
+    d.swipe(233, 400, 233, 200, 8, 0, 0);
+    d.settle();
+    ASSERT_TRUE(lv_tabview_get_tab_active(tv) == 0 && p0->data.scroll_y > 50.0f, "vertical drag scrolls the page");
+    d.swipe(400, 300, 80, 300, 6, 0, 0); // Horizontal drag on the scrolled page: next tab
+    d.settle();
+    ASSERT_TRUE(lv_tabview_get_tab_active(tv) == 1, "horizontal drag on a scroll page changes tab");
+    {
+        HostSurface ref;
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "tabview partial == full");
+    }
+    lv_tabview_set_tab_bar_position(tv, LV_DIR_BOTTOM);
+    lv_tabview_rename_tab(tv, 1, "2nd");
+    d.settle();
+    ASSERT_TRUE(bar->abs_y == OE_DISP_H - bar->h && content->abs_y == 0 && strcmp(bar->children[1]->data.text, "2nd") == 0,
+                "bottom bar, rename");
+    lv_obj_delete(tv);
+    lv_obj_t *tv8 = lv_tabview_create(scr, LV_DIR_TOP, 60);
+    lv_tabview_add_tab(tv8, "A");
+    lv_tabview_add_tab(tv8, "B");
+    d.settle();
+    ASSERT_TRUE(lv_tabview_get_tab_btns(tv8)->h == 60 && lv_tabview_get_tab_act(tv8) == 0, "LVGL 8 create(parent, pos, size)");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -3229,6 +3486,8 @@ int main() {
     RUN_TEST("T93 lvgl      lv_roller_bind_value two-way", test_T93_roller_binding);
     RUN_TEST("T94 lvgl      lv_list rows + lv_msgbox v9 builders / v8 form: wrap, modal trap, close, async, active button", test_T94_list_msgbox);
     RUN_TEST("T95 lvgl      lv_menu: load-page events, history + back, header, VALUE_CHANGED, root back bubbling", test_T95_menu);
+    RUN_TEST("T96 oe_ui     tileview SM-17: drag/snap/flick/rubber/catch, dirs, silent sets, swipe composite + deferred dirt", test_T96_tileview);
+    RUN_TEST("T97 lvgl      lv_tabview: bar + swipe change tab (one event), page scroll vs swipe, bottom bar, v8 form", test_T97_tabview);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

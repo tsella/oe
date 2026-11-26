@@ -8,7 +8,7 @@ idf_component_register(
         "src/oe_ui_image.cpp"
         "src/oe_ui_scale.cpp"
         "src/oe_ui_scale_pool.cpp"
-        "src/oe_ui_picker.cpp"
+        "src/oe_ui_picker.cpp" "src/oe_ui_tile.cpp"
     INCLUDE_DIRS "include"
     REQUIRES oe_gfx oe_co5300 oe_cst9217
 )

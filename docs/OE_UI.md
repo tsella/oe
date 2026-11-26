@@ -46,6 +46,7 @@
 | **Image Button** | `oe_ui_imgbtn_create()` | `lv_imagebutton` | Left + tiled middle + right images per state (released / pressed / disabled, each checked or not) with LVGL's fallback; checkable via `OE_UI_FLAG_CHECKABLE`. |
 | **Scale** | `oe_ui_scale_create()` | `lv_scale` / `lv_meter` | Round (inner / outer) and linear (top / bottom / left / right) scales: main line or arc, major / minor ticks, labels (values or a text array), up to 4 value sections with their own colours, and LVGL 8 meter indicators (arc bands, tick colour ranges, line needles). Needle moves repaint only the swept slice. ≈ 7.9 KB Flash, linked only if used. |
 | **Roller** | `oe_ui_picker_create()` | `lv_roller` | Option list with a selection band: drag, fling and tap, snapping with a damped spring and one `VALUE_CHANGED` when it rests; visible row count, normal or infinite (wrap-around), RTL options; `LV_PART_SELECTED` band and text colours. ≈ 3.6 KB Flash, linked only if used. |
+| **Tileview** | `oe_ui_tileview_create()` | `lv_tileview` / `lv_tabview` content | Full-size tiles on a grid; swipe along allowed directions with snap, flick and rubber band, a press catches it. With a back surface (`oe_ui_set_back_surface()`) each swipe frame is one composite push of the current screen and the incoming tile (`~10.3 ms` full screen). ≈ 4.6 KB Flash, linked only if used. |
 | **Toast & Modal** | `oe_ui_toast_create()` / `oe_ui_modal_create()` | toast / `lv_msgbox` | Auto-dismissing timed toast pill + dimmed-backdrop modal dialog that traps background pointer hits (`INV-U5`). |
 
 ---
@@ -65,7 +66,7 @@ oe_ui_set_default_font(ui, &oe_font_pixel_14); // Crisp 1-bit Pixel 14
 oe_ui_set_default_font(ui, &oe_font_ui_20);    // Large SF Rounded 20
 ```
 
-See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 22 primitives, Bayer dithering, and live font switching together.
+See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 23 primitives, Bayer dithering, and live font switching together.
 
 ### Gradient backgrounds (`CONFIG_OE_UI_GRADIENTS`)
 

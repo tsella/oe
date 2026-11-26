@@ -557,6 +557,8 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
     }
     if (ctx->scroll_obj == obj) ctx->scroll_obj = NULL;
     if (ctx->last_click_obj == obj) ctx->last_click_obj = NULL;
+    if (ctx->moving_tile == obj) ctx->moving_tile = NULL;
+    if (ctx->swipe.obj == obj && oe_ui_tile_ops) oe_ui_tile_ops->cancel(ctx); // SM-17
 
     // Code Review P0-7: never leave dangling overlay / keyboard-target pointers behind
     if (ctx->active_dropdown == obj) ctx->active_dropdown = NULL;
@@ -600,6 +602,7 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
 
 void oe_ui_screen_load_raw(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
     if (!ctx || !screen) return;
+    if (ctx->swipe.obj && oe_ui_tile_ops) oe_ui_tile_ops->cancel(ctx); // SM-17: the screen changes under it
     // Code Review P0-7: close overlays owned by the outgoing screen so they cannot trap input
     if (ctx->active_dropdown) {
         ctx->active_dropdown->data.dd_open = false;
@@ -715,6 +718,13 @@ void oe_ui_set_event_cb(oe_ui_obj_t *obj, oe_ui_event_cb_t cb, void *user_data) 
 // Recursive Flex Layout & Absolute Coordinate Solver
 // ============================================================================
 int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str) = NULL;
+const oe_ui_tile_ops_t *oe_ui_tile_ops = NULL;
+
+void oe_ui_set_back_surface(oe_ui_ctx_t *ctx, oe_gfx_surface_t *back) {
+    if (!ctx || ctx->back_surface == back) return;
+    if (ctx->swipe.obj && oe_ui_tile_ops) oe_ui_tile_ops->cancel(ctx); // Its back pixels are gone
+    ctx->back_surface = back;
+}
 
 static void layout_node(oe_ui_ctx_t *ctx, oe_ui_obj_t *node, int16_t origin_x, int16_t origin_y) {
     if (!node || !node->in_use) return;
@@ -756,6 +766,13 @@ static void layout_node(oe_ui_ctx_t *ctx, oe_ui_obj_t *node, int16_t origin_x, i
     if (vis_count > 1) total_main += (vis_count - 1) * gap;
 
     int16_t scroll_off = (node->type == OE_UI_TYPE_SCROLL) ? (int16_t)roundf(node->data.scroll_y) : 0;
+    int16_t tile_ox = 0;
+    if (node->type == OE_UI_TYPE_TILEVIEW) { // Active tile at the origin; while it moves (plain
+        // mode) the offset slides the tiles; a swipe composite moves pixels, not the layout
+        int16_t d = (ctx->swipe.obj == node) ? 0 : (int16_t)lroundf(node->data.anim_val);
+        tile_ox      = (int16_t)(node->data.tv_col * node->w + (node->data.tv_axis == 1 ? d : 0));
+        scroll_off   = (int16_t)(node->data.tv_row * node->h + (node->data.tv_axis == 2 ? d : 0));
+    }
 
     if (node->layout == OE_UI_LAYOUT_FLEX_COL) {
         int16_t cursor_y = pad_y;
@@ -820,8 +837,10 @@ static void layout_node(oe_ui_ctx_t *ctx, oe_ui_obj_t *node, int16_t origin_x, i
         for (uint8_t i = 0; i < node->child_count; i++) {
             oe_ui_obj_t *ch = node->children[i];
             if (!is_obj_visible(ch)) continue;
-            int16_t off = (ch->type == OE_UI_TYPE_TOAST || ch->type == OE_UI_TYPE_MODAL) ? 0 : scroll_off;
-            layout_node(ctx, ch, node->abs_x, (int16_t)(node->abs_y - off));
+            bool overlay = (ch->type == OE_UI_TYPE_TOAST || ch->type == OE_UI_TYPE_MODAL);
+            int16_t off  = overlay ? 0 : scroll_off;
+            int16_t offx = overlay ? 0 : tile_ox;
+            layout_node(ctx, ch, (int16_t)(node->abs_x - offx), (int16_t)(node->abs_y - off));
             int16_t bot = (int16_t)(ch->y + ch->h + pad_y);
             if (bot > max_bot) max_bot = bot;
         }
@@ -1030,6 +1049,18 @@ void oe_ui_send_event(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t cod
     if (obj && obj->in_use) dispatch_ev(ctx, obj, code, 0, 0, 0);
 }
 
+static oe_ui_obj_t *find_enclosing_tileview(oe_ui_obj_t *obj) {
+    for (oe_ui_obj_t *p = obj; p; p = p->parent)
+        if (p->type == OE_UI_TYPE_TILEVIEW && is_obj_visible(p)) return p;
+    return NULL;
+}
+
+static bool is_descendant(const oe_ui_obj_t *o, const oe_ui_obj_t *ancestor) {
+    for (const oe_ui_obj_t *p = o; p; p = p->parent)
+        if (p == ancestor) return true;
+    return false;
+}
+
 static oe_ui_obj_t *find_enclosing_scroll(oe_ui_obj_t *obj) {
     oe_ui_obj_t *p = obj;
     while (p) {
@@ -1097,6 +1128,19 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
     oe_ui_update_layout(ctx);
 
     if (tp->just_pressed) {
+        // SM-17: a press on a moving tileview catches it (its pixels are not where layout says)
+        oe_ui_obj_t *mt = ctx->moving_tile;
+        if (mt && oe_ui_tile_ops && mt->in_use && pt_in_rect(tp->x, tp->y, mt->abs_x, mt->abs_y, mt->w, mt->h)) {
+            ctx->press_x = tp->x;
+            ctx->press_y = tp->y;
+            ctx->press_t_us = now_us;
+            ctx->long_press_fired = true; // No click or long press from a catch
+            ctx->captured_obj = mt;
+            ctx->scroll_obj   = NULL;
+            ctx->ptr_state    = OE_UI_PTR_DRAGGING;
+            oe_ui_tile_ops->press(ctx, mt);
+            return oe_dirty_is_dirty(&ctx->dirty);
+        }
         oe_ui_obj_t *hit = oe_ui_hit_test(ctx, tp->x, tp->y);
         ctx->press_x          = tp->x;
         ctx->press_y          = tp->y;
@@ -1129,6 +1173,10 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             } else if (hit->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
                 oe_ui_picker_ops->press(ctx, hit); // Catches a moving list; drag or tap decides next
                 ctx->ptr_state = OE_UI_PTR_PRESSED;
+            } else if (hit->type == OE_UI_TYPE_SCROLL && find_enclosing_tileview(hit)) {
+                ctx->ptr_state = OE_UI_PTR_PRESSED; // The drag's axis decides: scroll or swipe
+                ctx->scroll_obj = hit;
+                hit->data.scroll_vy = 0.0f;
             } else if (hit->type == OE_UI_TYPE_SCROLL) {
                 ctx->ptr_state = OE_UI_PTR_SCROLLING;
                 ctx->scroll_obj = hit;
@@ -1149,8 +1197,30 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             int16_t ddx = (int16_t)abs(tp->x - ctx->press_x);
             int16_t ddy = (int16_t)abs(tp->y - ctx->press_y);
 
+            oe_ui_obj_t *tv = (ddx > DRAG_THRESH_PX || ddy > DRAG_THRESH_PX) ? find_enclosing_tileview(ctx->captured_obj) : NULL;
+            // SM-17: a tileview takes a drag along an axis it can move on; a scroll container inside
+            // it keeps vertical drags, a picker its own
+            bool tv_takes = false;
+            if (tv && oe_ui_tile_ops && ctx->captured_obj->type != OE_UI_TYPE_PICKER) {
+                int16_t sdx = (int16_t)(tp->x - ctx->press_x), sdy = (int16_t)(tp->y - ctx->press_y);
+                bool horiz = ddx >= ddy;
+                bool inner_scroll = ctx->scroll_obj && is_descendant(ctx->scroll_obj, tv);
+                tv_takes = horiz ? oe_ui_tile_ops->can_leave(tv, sdx, 0)
+                                 : (!inner_scroll && oe_ui_tile_ops->can_leave(tv, 0, sdy));
+            }
+            if (tv_takes) {
+                if (ctx->captured_obj->state & OE_UI_STATE_PRESSED) {
+                    ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+                    oe_ui_notify_state(ctx, ctx->captured_obj);
+                    oe_ui_invalidate(ctx, ctx->captured_obj);
+                }
+                ctx->captured_obj = tv;
+                ctx->scroll_obj   = NULL;
+                ctx->ptr_state    = OE_UI_PTR_DRAGGING;
+                oe_ui_tile_ops->press(ctx, tv);
+                oe_ui_tile_ops->drag(ctx, tv, (int16_t)(tp->x - ctx->press_x), (int16_t)(tp->y - ctx->press_y));
             // A picker keeps its own vertical drags (it scrolls rows, not the page)
-            if (ddy > DRAG_THRESH_PX && ctx->captured_obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
+            } else if (ddy > DRAG_THRESH_PX && ctx->captured_obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
                 ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
                 oe_ui_notify_state(ctx, ctx->captured_obj);
                 ctx->ptr_state = OE_UI_PTR_DRAGGING;
@@ -1188,6 +1258,8 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 update_arc_from_pt(ctx, ctx->captured_obj, tp->x, tp->y);
             } else if (ctx->captured_obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
                 oe_ui_picker_ops->drag(ctx, ctx->captured_obj, (int16_t)(tp->y - ctx->press_y));
+            } else if (ctx->captured_obj->type == OE_UI_TYPE_TILEVIEW && oe_ui_tile_ops) {
+                oe_ui_tile_ops->drag(ctx, ctx->captured_obj, (int16_t)(tp->x - ctx->press_x), (int16_t)(tp->y - ctx->press_y));
             }
         } else if (ctx->ptr_state == OE_UI_PTR_SCROLLING && ctx->scroll_obj) {
             oe_ui_obj_t *sc = ctx->scroll_obj;
@@ -1223,6 +1295,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             if (!obj->in_use) goto release_done; // Code Review P1-8: deleted inside callback
             if (obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops && ctx->ptr_state == OE_UI_PTR_DRAGGING) {
                 oe_ui_picker_ops->release(ctx, obj, tp->vy); // Fling or snap (SM-16)
+            }
+            if (obj->type == OE_UI_TYPE_TILEVIEW && oe_ui_tile_ops && ctx->ptr_state == OE_UI_PTR_DRAGGING) {
+                oe_ui_tile_ops->release(ctx, obj, tp->vx, tp->vy); // Snap to a tile (SM-17)
             }
 
             bool inside = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);
@@ -1602,6 +1677,8 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
             }
         } else if (o->type == OE_UI_TYPE_PICKER) {
             if (oe_ui_picker_ops && oe_ui_picker_ops->tick(ctx, o, dt_s)) any_active = true;
+        } else if (o->type == OE_UI_TYPE_TILEVIEW) {
+            if (oe_ui_tile_ops && oe_ui_tile_ops->tick(ctx, o, dt_s)) any_active = true;
         } else if (o->type == OE_UI_TYPE_SPINNER) {
             // Runs only while some of it is on screen: hidden, off the active screen, or scrolled
             // out of every clipping ancestor (a scroll viewport) costs 0 frames

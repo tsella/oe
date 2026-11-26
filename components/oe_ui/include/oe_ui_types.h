@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "oe_gfx_dirty.h"
+#include "oe_gfx.h" // oe_gfx_surface_t (tileview back surface, SM-17)
 #include "oe_cst9217_fsm.h"
 #include "oe_fonts.h"
 #include "oe_text_bidi.h"
@@ -133,9 +134,51 @@ typedef enum {
     OE_UI_TYPE_IMGBTN,      // Button drawn from left/mid/right images per state (lv_imagebutton)
     OE_UI_TYPE_SCALE,       // Round / linear scale: ticks, labels, sections, indicators (lv_scale, lv_meter)
     OE_UI_TYPE_PICKER,      // Option picker: drag / fling / snap rows (lv_roller; ROLLER is the odometer)
+    OE_UI_TYPE_TILEVIEW,    // Pager of full-size tiles: swipe / snap between them (lv_tileview, lv_tabview)
 } oe_ui_type_t;
 
 // Picker motion (SM-16)
+// Directions a tile can be left in (same bits as LVGL lv_dir_t)
+#define OE_UI_DIR_NONE   0x00
+#define OE_UI_DIR_LEFT   0x01
+#define OE_UI_DIR_RIGHT  0x02
+#define OE_UI_DIR_TOP    0x04
+#define OE_UI_DIR_BOTTOM 0x08
+#define OE_UI_DIR_HOR    (OE_UI_DIR_LEFT | OE_UI_DIR_RIGHT)
+#define OE_UI_DIR_VER    (OE_UI_DIR_TOP | OE_UI_DIR_BOTTOM)
+#define OE_UI_DIR_ALL    (OE_UI_DIR_HOR | OE_UI_DIR_VER)
+
+// Tileview motion (SM-17)
+typedef enum {
+    OE_UI_TILE_IDLE = 0,
+    OE_UI_TILE_DRAG,    // Following the finger
+    OE_UI_TILE_SETTLE,  // Spring onto the target tile (or back)
+} oe_ui_tile_state_t;
+
+// Swipe composite (SM-17): while a tileview moves, the panel shows a two-surface composite of the
+// current screen (front) and the incoming tile rendered once into the back surface.
+typedef enum {
+    OE_UI_SWIPE_NONE = 0,
+    OE_UI_SWIPE_SYNC,   // Waiting for the front surface to be complete (no pending bands)
+    OE_UI_SWIPE_PREP,   // Rendering the incoming tile into the back surface, one band per frame
+    OE_UI_SWIPE_RUN,    // One composite push per frame at the current offset
+    OE_UI_SWIPE_DONE,   // Motion ended: push the final composite, then repaint the front
+} oe_ui_swipe_phase_t;
+
+typedef struct {
+    struct oe_ui_obj_s *obj;    // Tileview being swiped (NULL = none)
+    uint8_t       phase;        // oe_ui_swipe_phase_t
+    int8_t        dir;          // +1 / -1 along the axis toward the incoming tile, 0 = none yet
+    bool          has_in;       // An incoming tile exists in that direction (else black beyond)
+    bool          committed;    // DONE: the motion ended on the incoming tile
+    bool          has_deferred;
+    int16_t       prep_y;       // PREP: next row of r to render
+    int16_t       in_col, in_row; // Incoming tile (back surface content)
+    float         final_d;      // DONE: offset of the last composite
+    oe_gfx_rect_t r;            // Visible rect of the tileview (composited area)
+    oe_gfx_rect_t deferred;     // Dirt inside r while swiping: repainted when it ends
+} oe_ui_swipe_t;
+
 typedef enum {
     OE_UI_PICKER_IDLE = 0, // At rest on the selected row
     OE_UI_PICKER_DRAG,     // Following the finger
@@ -590,6 +633,16 @@ typedef struct {
             bool          pk_user;          // The motion came from touch: report VALUE_CHANGED
             oe_ui_color_t pk_sel_text;      // Text colour inside the selection band
         };
+        struct {                       // OE_UI_TYPE_TILEVIEW (offset along the axis = anim_val px,
+                                       // speed = anim_vel px/s; + = toward the next column / row)
+            int16_t tv_col, tv_row;       // Active tile
+            int16_t tv_to_col, tv_to_row; // Target tile while moving
+            float   tv_base;              // Offset when the finger went down
+            float   tv_target;            // SETTLE: offset to settle on
+            uint8_t tv_state;             // oe_ui_tile_state_t
+            uint8_t tv_axis;              // 0 none, 1 horizontal, 2 vertical
+            bool    tv_user;              // The motion came from touch: report VALUE_CHANGED
+        };
         struct {                       // OE_UI_TYPE_IMGBTN: [state][left, mid, right]
             const oe_ui_img_dsc_t *ib_src[OE_UI_IMGBTN_NUM][3];
         };
@@ -766,6 +819,12 @@ struct oe_ui_ctx_s {
 
     // Animated screen load in progress (SM-14)
     oe_ui_scr_trans_t   scr_trans;
+
+    // Tileview swipes (SM-17): the spare full-screen surface they composite from (also the
+    // screen-load back surface; NULL = plain repaints) and the swipe in progress
+    oe_gfx_surface_t   *back_surface;
+    oe_ui_swipe_t       swipe;
+    struct oe_ui_obj_s *moving_tile; // Tileview in DRAG / SETTLE (a press catches it)
 
     // Banded repaint in progress (oe_ui_step_and_render path): a full invalidation, or partial
     // updates larger than one band, are painted one band of rows per frame. The current cycle

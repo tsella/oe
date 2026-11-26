@@ -225,6 +225,33 @@ extern int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str);
 // Send a user-driven OE_UI_EV_VALUE_CHANGED (fires ctx->on_value_change first, like the built-ins)
 void oe_ui_emit_value_changed(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t value);
 
+// LVGL Pro parity Phase 2, M6: tileview (lv_tileview; lv_tabview's content). Tiles are the
+// tileview's size, placed on a col x row grid; `dirs` (OE_UI_DIR_*) are the directions a tile can
+// be left in. Swipes follow the finger and snap; with a back surface (oe_ui_set_back_surface)
+// and the drivers' composite pushes, a frame costs one composite push however busy the tiles are.
+oe_ui_obj_t *oe_ui_tileview_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w, int16_t h);
+// scrollable: the tile is a scroll container (vertical content scrolling, as LVGL tab pages)
+oe_ui_obj_t *oe_ui_tileview_add_tile(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, uint8_t col, uint8_t row,
+                                     uint8_t dirs, bool scrollable);
+// Show tile (col, row); animated: slides there (adjacent tiles; others jump). Reports nothing.
+bool         oe_ui_tileview_set_tile(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, uint8_t col, uint8_t row, bool animate);
+oe_ui_obj_t *oe_ui_tileview_get_tile(const oe_ui_obj_t *tv, uint8_t col, uint8_t row);
+oe_ui_obj_t *oe_ui_tileview_get_active(const oe_ui_obj_t *tv);
+void         oe_ui_set_back_surface(oe_ui_ctx_t *ctx, oe_gfx_surface_t *back);
+typedef struct {
+    bool (*tick)(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, float dt_s);   // true while moving
+    void (*press)(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv);              // Catch / start a drag
+    void (*drag)(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, int16_t dx, int16_t dy); // From the press point
+    void (*release)(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, float vx, float vy);
+    bool (*can_leave)(const oe_ui_obj_t *tv, int16_t dx, int16_t dy); // A drag this way may move it
+    // Runs in oe_ui_step_and_render before the normal render; true = the swipe owned the frame
+    bool (*frame)(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front);
+    void (*cancel)(oe_ui_ctx_t *ctx); // Drop a swipe in progress (screen load, delete)
+} oe_ui_tile_ops_t;
+extern const oe_ui_tile_ops_t *oe_ui_tile_ops; // Set by oe_ui_tileview_create()
+// Paint `r` of the active screen into `s` (no dirty bookkeeping; marks `s` dirty over r)
+void oe_ui_paint_rect(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r);
+
 oe_ui_obj_t *oe_ui_imgbtn_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 // Any of left/mid/right may be NULL; mid is tiled between left and right. A state without
 // images falls back to CHECKED_RELEASED (checked states) and then RELEASED, as in LVGL.

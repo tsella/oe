@@ -257,6 +257,14 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-R2`: One `VALUE_CHANGED` per user gesture that changes the selection, sent when the list settles; programmatic sets and gestures ending on the same row send none.
   * `INV-R3`: While held, `tick` never moves the list (a pressed list stays caught); a vertical drag over a roller inside a scroll container is owned by the roller, not the scroll.
 
+## SM-17: `oe_ui` — Tileview Motion & Swipe Composite (`oe_ui_tile.cpp`, LVGL Pro parity Phase 2 M6)
+* **Motion** (`data.tv_state`; offset `data.anim_val` px along `tv_axis`, + toward the next column / row): `IDLE` → (pointer hand-off: a drag past 10 px along an axis the active tile can be left in; a scroll page inside keeps vertical drags) → `DRAG` (offset follows the finger; 0.35 rubber band where no tile is) → release → `SETTLE` (commit past half or on a > 350 px/s flick toward an existing tile; critically damped spring, k = 320) → (within 0.5 px and 30 px/s) → `IDLE` on the incoming or the same tile. A press inside a moving tileview catches it (`DRAG` from where it is, no click). Programmatic animated sets run `SETTLE` toward a neighbour tile; others jump.
+* **Swipe composite** (`ctx->swipe.phase`, only with a back surface and the tileview on the active screen): `NONE` → (drag hand-off or animated set) → `SYNC` (normal frames until the front has no pending bands or dirt) → `PREP` (the incoming tile is laid out at rest and painted into the back surface over the visible rect, one band per frame; a direction change restarts it for the other neighbour) → `RUN` (one composite stream per frame from front and back at the current offset) → (motion ends) → `DONE` (last composite at the final offset; the front is invalidated over the rect if the tile changed, plus any deferred dirt) → `NONE`. A screen load, a deleted tileview or a changed back surface cancels it (snap to the current tile, repaint the rect).
+* **Invariants**:
+  * `INV-T1`: While a swipe composite is active, nothing inside its rect is painted into the front surface or flushed (dirt there is deferred), so the panel only ever shows the composite or the final front; dirt outside the rect is painted and flushed normally.
+  * `INV-T2`: The front surface is complete (no pending bands, no dirt) before the composite first reads it, and the PREP layout round trip leaves the layout and the dirt tracker exactly as before.
+  * `INV-T3`: One `VALUE_CHANGED` per user gesture that changes the tile, sent when it settles; programmatic sets and gestures that end on the same tile send none. At rest the offset is exactly 0 and the tileview costs 0 frames.
+
 ---
 
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
@@ -357,6 +365,8 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T93` | `lvgl` subjects | `lv_roller_bind_value`: subject → roller at bind and on change, user pick → subject |
 | `T94` | `lvgl` render | `lv_list`: full-width rows, left-aligned button text, scrolling, clicks, get / set text. `lv_msgbox` (LVGL 9): modal over the screen, text wrapped to the box, header first and footer last, sized and centred, background taps trapped, footer buttons belong to the app, close button deletes it, `close_async` deletes on the next frame; LVGL 8 one-call form: VALUE_CHANGED on the msgbox with the active button. A visible modal makes a full repaint take more, smaller bands (`INV-U9`); partial == full render |
 | `T95` | `lvgl` render | `lv_menu`: sections fit their rows; load-page events push pages and the back button pops them; one page visible; the header title follows; one VALUE_CHANGED per page change; the back click reaches the menu with the button as target; root back button mode; a deleted page in the history is skipped; partial == full render |
+| `T96` | `oe_ui` render | SM-17 tileview. Plain mode: tiles follow the finger, commit past half, disallowed directions are not taken, 0.35 rubber band where no tile is, a flick commits, vertical moves, silent programmatic sets (animated and instant), a press catches a moving tileview (no click), a tap on a tile's button clicks it while a drag from it swipes; partial == full. Composite mode (back surface, 300 px tileview): the layout stays put, each frame is a composite stream, the panel shows the current tile shifted and the incoming one while the front is unchanged, a label outside updates on the panel mid-swipe while dirt inside is deferred, the flick commits, and the panel and front equal a full render afterwards (also after a cancelled swipe) (`INV-T1`–`INV-T3`) |
+| `T97` | `lvgl` render | `lv_tabview`: bar on top over the content, the first tab marked; a bar button and a page swipe each change tab with one VALUE_CHANGED and the bar follows; `set_active` is silent; a vertical drag scrolls the page while a horizontal one changes tab; partial == full; bottom bar and rename; the LVGL 8 `create(parent, pos, size)` form |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -379,7 +389,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 [PASS] T87 (SM-15 button debounce)
 === Summary: 48 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T86, T88..T95) ===
+=== ws-optimi Host Render Suite (T48..T86, T88..T97) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -399,7 +409,8 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T88..T90 (Phase 2 M3 lv_scale, needles, lv_meter)
 [PASS] T91..T93 (Phase 2 M4 lv_roller, SM-16 motion, binding)
 [PASS] T94..T95 (Phase 2 M5 lv_list, lv_msgbox, lv_menu)
-=== Summary: 47 PASSED, 0 FAILED ===
+[PASS] T96..T97 (Phase 2 M6 tileview SM-17 + swipe composite, lv_tabview)
+=== Summary: 49 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

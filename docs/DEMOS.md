@@ -143,6 +143,11 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * An `lv_list` of settings rows (it scrolls inside the kit's scroll view) and an `lv_menu` with a root page and a sub page. Tapping a list row opens a modal `lv_msgbox` over the whole screen; its **OK** closes it with `lv_msgbox_close_async`. Serial `u` steps through: open the menu's sub page, open a msgbox, close it, go back.
 * **Silicon**: two `u` cycles: 9.03 ms avg, max **12.52 ms**, 0 slow; idle afterwards 0 frames. Before the modal band cost (BLACKMAGIC #32) the msgbox opened in three bands of up to 29.4 ms. Object pool 159 / 192.
 
+### Card 14: tabview + tileview (LVGL Pro Parity Phase 2 M6)
+
+* An `lv_tabview` with three pages (the first scrolls vertically): swipe the pages or tap the bar. **TILES** opens a full-screen `lv_tileview` of three tiles with radial gradient backgrounds, arcs and a **BACK** button. Both swipe through the kit's back surface: one composite push per frame. Serial `z` steps through: next tab (animated), open TILES, next tile, next tile, back to the kit; each swipe logs `[TILE] swipe: prep … | composite …`.
+* **Silicon**: full-screen tile swipe **10.26 ms** avg / 10.65 ms max per composite frame (29 frames), prep 2 frames ≤ 13.82 ms; tabview page swipe **3.34 ms** avg / 3.84 ms max; screen repaints max 13.87 ms; 0 slow; idle afterwards 0 frames. Composite frames do not flush the front surface, so the kit's `Perf` line does not count them; the `[TILE]` line does. Before the gradient band cost (BLACKMAGIC #33) the TILES repaints took up to 17.6 ms.
+
 ### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
 
 * Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.

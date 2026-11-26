@@ -91,6 +91,7 @@ done
   "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_scale.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_picker.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_tile.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
@@ -98,6 +99,7 @@ done
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_list.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_msgbox.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_menu.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_tabview.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_styles.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_grad.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_subjects.cpp" \

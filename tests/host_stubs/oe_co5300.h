@@ -15,6 +15,12 @@ uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int 
 uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be);
 // M6: composed with the real row compositors over full rows (no circle clip) into g_stub_panel
 uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers);
+// M6 tileview swipes: streamed in chunks of rows into g_stub_panel (the circle variant streams
+// full rows; the device skips the corners)
+typedef void (*oe_co5300_stream_cb_t)(uint16_t *dst_be, int x0, int y0, int w, int h, void *user_ctx);
+extern uint32_t g_stub_stream_calls;
+uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx);
+uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1, oe_co5300_stream_cb_t cb, void *user_ctx);
 #define OE_CO5300_BANDS_ALL  0xFFFFu
 #define OE_CO5300_BANDS_EVEN 0x5555u
 #define OE_CO5300_BANDS_ODD  0xAAAAu

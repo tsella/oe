@@ -752,6 +752,137 @@ static void build_composites_card(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Card 14: TABVIEW + TILEVIEW — LVGL Pro parity Phase 2 M6 (SM-17 swipe composite)
+// ---------------------------------------------------------------------------
+// An lv_tabview in the card (swipe the pages or tap the bar; the first page scrolls) and a
+// full-screen lv_tileview on its own screen (TILES): three tiles in a row with gradient
+// backgrounds. With the kit's back surface, every swipe frame is one composite push of the
+// current screen and the incoming tile, however busy the tiles are. Serial 'z' steps: next tab,
+// open TILES, next tile, next tile, back to the kit.
+static oe_ui_obj_t *s_t_card  = NULL;
+static lv_obj_t    *s_t_tabs  = NULL;
+static oe_ui_obj_t *s_tiles   = NULL;  // Screen
+static lv_obj_t    *s_t_tv    = NULL;
+static int          s_t_step  = 0;
+static lv_grad_dsc_t s_t_grad[3];
+static oe_ui_obj_t *s_t_status = NULL;
+
+static void t_back(lv_event_t *e) {
+    (void)e;
+    play_ui_click(900);
+    oe_ui_screen_load(s_ui, s_scr);
+}
+static void t_on_tabs(lv_event_t *e) {
+    (void)e;
+    if (s_t_status) oe_ui_label_set_text_fmt(s_ui, s_t_status, "TAB %u", (unsigned)lv_tabview_get_tab_active(s_t_tabs) + 1);
+}
+static void t_open(lv_event_t *e) {
+    (void)e;
+    play_ui_click(1300);
+    if (s_tiles) oe_ui_screen_load(s_ui, s_tiles);
+}
+void demo_ui_kit_tiles_step(void) {
+    if (!s_ui || !s_scroll || !s_t_card || !s_t_tv) return;
+    switch (s_t_step++ % 5) {
+        case 0: {
+            if (s_ui->active_screen != s_scr) oe_ui_screen_load(s_ui, s_scr);
+            float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+            float want  = (float)(s_t_card->y - 8);
+            s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+            s_scroll->data.scroll_vy = 0.0f;
+            s_ui->layout_dirty = true;
+            oe_ui_invalidate_all(s_ui);
+            lv_tabview_set_active(s_t_tabs, (lv_tabview_get_tab_active(s_t_tabs) + 1) % 3, LV_ANIM_ON);
+            break;
+        }
+        case 1: oe_ui_screen_load(s_ui, s_tiles); lv_obj_set_tile_id(s_t_tv, 0, 0, LV_ANIM_OFF); break;
+        case 2: lv_obj_set_tile_id(s_t_tv, 1, 0, LV_ANIM_ON); break;
+        case 3: lv_obj_set_tile_id(s_t_tv, 2, 0, LV_ANIM_ON); break;
+        case 4: oe_ui_screen_load(s_ui, s_scr); break;
+    }
+}
+
+static void build_tiles_screen(void) {
+    s_tiles = oe_ui_screen_create(s_ui);
+    if (!s_tiles) return;
+    s_t_tv = lv_tileview_create(s_tiles);
+    if (!s_t_tv) return;
+    static const uint32_t cols[3][2] = { {0x7C3AED, 0x020617}, {0x059669, 0x020617}, {0xDB2777, 0x020617} };
+    static const char *names[3] = { "TILE 1  >", "<  TILE 2  >", "<  TILE 3" };
+    for (int i = 0; i < 3; i++) {
+        lv_dir_t dir = (i == 0) ? LV_DIR_RIGHT : (i == 2 ? LV_DIR_LEFT : LV_DIR_HOR);
+        lv_obj_t *t = lv_tileview_add_tile(s_t_tv, (uint8_t)i, 0, dir);
+        if (!t) return;
+        const lv_color_t c[2] = { lv_color_hex(cols[i][0]), lv_color_hex(cols[i][1]) };
+        lv_grad_init_stops(&s_t_grad[i], c, NULL, NULL, 2);
+        lv_grad_radial_init(&s_t_grad[i], LV_GRAD_CENTER, LV_GRAD_CENTER, LV_GRAD_RIGHT, LV_GRAD_BOTTOM, LV_GRAD_EXTEND_PAD);
+        lv_obj_set_style_bg_grad(t, &s_t_grad[i], 0);
+        t->style.has_bg = true;
+        oe_ui_set_layout(s_ui, t, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 14);
+        oe_ui_obj_t *l = oe_ui_label_create(s_ui, t, names[i]);
+        if (l) { oe_ui_set_size(s_ui, l, 300, 32); l->style.font = &oe_font_ui_26; }
+        lv_obj_t *arc = lv_arc_create(t);
+        if (arc) { lv_obj_set_size(arc, 150, 150); lv_arc_set_value(arc, 30 + 30 * i); }
+        lv_obj_t *b = lv_button_create(t);
+        if (b) {
+            lv_obj_set_size(b, 140, 46);
+            lv_label_set_text(lv_label_create(b), "BACK");
+            lv_obj_add_event_cb(b, t_back, LV_EVENT_CLICKED, NULL);
+        }
+    }
+}
+
+static void build_tabs_card(void) {
+    s_t_card = oe_ui_card_create(s_ui, s_scroll, 320, 340);
+    if (!s_t_card) return;
+    oe_ui_set_layout(s_ui, s_t_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_t_card, "TABVIEW + TILEVIEW");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    lv_obj_t *holder = lv_obj_create(s_t_card);
+    if (holder) {
+        lv_obj_set_size(holder, 292, 220);
+        holder->style.pad_x = holder->style.pad_y = 0;
+        holder->flags |= OE_UI_FLAG_CLIP_CHILD;
+        s_t_tabs = lv_tabview_create(holder);
+    }
+    if (s_t_tabs) {
+        const char *names[3] = { "Feed", "Stats", "About" };
+        for (int i = 0; i < 3; i++) {
+            lv_obj_t *pg = lv_tabview_add_tab(s_t_tabs, names[i]);
+            if (!pg) break;
+            int rows = (i == 0) ? 6 : 2; // The first page is taller than the view: it scrolls
+            for (int r = 0; r < rows; r++) {
+                lv_obj_t *l = lv_label_create(pg);
+                lv_obj_set_pos(l, 56, 12 + r * 34);
+                lv_label_set_text_fmt(l, "%s item %d", names[i], r + 1);
+            }
+        }
+        lv_obj_add_event_cb(s_t_tabs, t_on_tabs, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+    oe_ui_obj_t *row = oe_ui_card_create(s_ui, s_t_card, 292, 46);
+    if (row) {
+        row->style.has_bg = false;
+        row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, row, 0, 0);
+        oe_ui_set_layout(s_ui, row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 6);
+        s_t_status = oe_ui_label_create(s_ui, row, "TAB 1");
+        if (s_t_status) { oe_ui_set_size(s_ui, s_t_status, 150, 20); s_t_status->style.text_color = s_ui->theme.text_muted; }
+        lv_obj_t *open = lv_button_create(row);
+        if (open) {
+            lv_obj_set_size(open, 110, 40);
+            lv_label_set_text(lv_label_create(open), "TILES");
+            lv_obj_add_event_cb(open, t_open, LV_EVENT_CLICKED, NULL);
+        }
+    }
+    build_tiles_screen();
+    // Swipes composite from the kit's spare full-screen surface (shared with screen loads)
+    if (!s_scr_back.px && !oe_gfx_surface_alloc(&s_scr_back)) {
+        ESP_LOGW("ui_kit", "[TILE] no PSRAM for the back surface: swipes repaint");
+    }
+    oe_ui_set_back_surface(s_ui, s_scr_back.px ? &s_scr_back : NULL);
+}
+
 static void build_detail_screen(void) {
     s_detail = oe_ui_screen_create(s_ui);
     if (!s_detail) return;
@@ -1454,6 +1585,9 @@ static void ui_kit_build(void) {
     // --- Card 13: List, menu, msgbox (Phase 2 M5) ---
     build_composites_card();
 
+    // --- Card 14: Tabview, tileview (Phase 2 M6) ---
+    build_tabs_card();
+
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();
 
@@ -1493,7 +1627,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
-    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "22 PRIMITIVES + DITHER");
+    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "23 PRIMITIVES + DITHER");
     oe_gfx_mark_full(s);
 }
 
@@ -1561,7 +1695,30 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     }
 
     const oe_touch_sample_t *eff_tp = touch_for_demo ? tp : NULL;
+    // M6: time the tileview swipe composite frames (SM-17) and log each swipe
+    static int s_sw_n = 0, s_sw_prep = 0;
+    static int64_t s_sw_sum = 0, s_sw_max = 0, s_sw_prep_max = 0;
+    const uint8_t sw0 = s_ui->swipe.phase;
+    const int64_t t_sw = esp_timer_get_time();
     bool drew = oe_ui_step_and_render(s_ui, s, eff_tp, sys->now_us, sys->dt_s);
+    if (sw0 != OE_UI_SWIPE_NONE) {
+        const int64_t dt = esp_timer_get_time() - t_sw;
+        if (sw0 == OE_UI_SWIPE_RUN || sw0 == OE_UI_SWIPE_DONE) {
+            s_sw_n++;
+            s_sw_sum += dt;
+            if (dt > s_sw_max) s_sw_max = dt;
+        } else if (sw0 == OE_UI_SWIPE_PREP) {
+            s_sw_prep++;
+            if (dt > s_sw_prep_max) s_sw_prep_max = dt;
+        }
+        if (s_ui->swipe.phase == OE_UI_SWIPE_NONE) {
+            ESP_LOGI("ui_kit", "[TILE] swipe: prep %d frames max %.2f ms | composite %d frames avg %.2f max %.2f ms",
+                     s_sw_prep, s_sw_prep_max / 1000.0f, s_sw_n, s_sw_n ? (s_sw_sum / s_sw_n) / 1000.0f : 0.0f,
+                     s_sw_max / 1000.0f);
+            s_sw_n = s_sw_prep = 0;
+            s_sw_sum = s_sw_max = s_sw_prep_max = 0;
+        }
+    }
     // A swipe / wake capture needs the whole frame now, not the next band (prep is unbudgeted)
     if (oe_co5300_stream_capture_armed() && oe_ui_render_pending(s_ui)) {
         oe_ui_render_complete(s_ui, s);
@@ -1571,14 +1728,14 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     // Restore header/footer chrome inside every freshly repainted region that overlaps it.
     // Full repaints arrive as horizontal bands over several frames (oe_ui_render_budgeted),
     // so this runs per region, clipped, instead of once per full frame.
-    if (drew && s_ui->active_keyboard == NULL) {
+    if (drew && s_ui->active_keyboard == NULL && s_ui->active_screen != s_tiles) { // TILES is full screen
         for (int i = 0; i < s->dirty.count || (s->dirty.full && i == 0); i++) {
             oe_gfx_rect_t r = s->dirty.full
                 ? oe_gfx_rect_t{ 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(OE_DISP_H - 1) }
                 : s->dirty.rects[i];
             if (r.y0 < 64 || r.y1 > 416) {
                 demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
-                                         "22 PRIMITIVES + DITHER", &r);
+                                         "23 PRIMITIVES + DITHER", &r);
             }
         }
     }

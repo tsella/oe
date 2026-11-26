@@ -39,6 +39,7 @@ void demo_ui_kit_images_bench(void);    // Phase 2 M2 image painter timings (ser
 void demo_ui_kit_scale_sweep(void);     // Phase 2 M3 scale card (serial 'y')
 void demo_ui_kit_roller_fling(void);    // Phase 2 M4 roller card (serial 'o')
 void demo_ui_kit_composites_step(void); // Phase 2 M5 list / menu / msgbox card (serial 'u')
+void demo_ui_kit_tiles_step(void);      // Phase 2 M6 tabview / tileview card + TILES screen (serial 'z')
 // Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
 void demo_ui_kit_set_battery_async(int percent);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];

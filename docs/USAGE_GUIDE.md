@@ -28,6 +28,7 @@
 | [17](#17-switch-the-ui-language-at-runtime-incl-rtl) | Switch every label between English, Hebrew, Arabic or Russian in one call (`~125 µs`) | `oe_lvgl_compat` (`TRANSLATION`) |
 | [18](#18-gradient-backgrounds--animated-style-transitions) | Dithered vertical/linear/radial/conical gradients and state-change style transitions | `oe_ui` (`GRADIENTS`), `oe_lvgl_compat` (`STYLES` + `ANIM`) |
 | [19](#19-animated-screen-loads-move--over--out--fade) | `lv_screen_load_anim` slides (`~10.4 ms`) and fades (`~14.3 ms`) between screens | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
+| [20](#20-swipeable-pages-tileview--tabview) | Swipe between full-screen pages or tabs at `~10.3 ms` per frame, however busy they are | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
 
 ---
 
@@ -863,6 +864,33 @@ void open_detail(oe_ui_ctx_t *ui, oe_ui_obj_t *detail) {
 ```
 
 The new screen is rendered into `back` in budgeted bands (nothing is pushed), then each frame sends one composite from both surfaces straight to the panel's DMA bands. Fades refresh half the circle bands per frame (each band at 30 Hz), because blending two PSRAM surfaces for the whole frame takes `27.3 ms`. Both screens are snapshots while the transition runs and input is ignored. A load requested mid-transition finishes the current one at the next frame and then starts, as in LVGL. Event order: `UNLOAD_START` (old) → `LOAD_START` (new, after the delay) → `LOADED` → `UNLOADED`, then `auto_del`. See SM-14 in [`STATE_MACHINES.md`](STATE_MACHINES.md).
+
+---
+
+## 20. Swipeable Pages (Tileview / Tabview)
+
+**Goal**: Pages the user swipes between: a full-screen `lv_tileview` costs `~10.3 ms` per swipe frame and a tabview's page area `~3.3 ms`, whatever is on the pages.
+
+**`REQUIRES`**: `oe_lvgl_compat` (LVGL API) or `oe_ui oe_co5300 oe_gfx` (native)
+
+```cpp
+#include "lvgl.h"
+
+void build(lv_obj_t *scr) {
+    lv_obj_t *tv = lv_tileview_create(scr);                       // Fills its parent
+    lv_obj_t *home = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);  // Can be left to the right
+    lv_obj_t *more = lv_tileview_add_tile(tv, 1, 0, LV_DIR_LEFT);
+    lv_label_set_text(lv_label_create(home), "Home");
+    lv_label_set_text(lv_label_create(more), "More");
+    lv_obj_add_event_cb(tv, on_tile, LV_EVENT_VALUE_CHANGED, NULL); // A swipe changed the tile
+
+    lv_obj_t *tabs = lv_tabview_create(lv_obj_create(scr));     // Tab bar + swipeable pages
+    lv_obj_t *feed = lv_tabview_add_tab(tabs, "Feed");          // Pages scroll vertically
+    lv_tabview_add_tab(tabs, "Stats");
+}
+```
+
+Bind a back surface (`oe_lvgl_bind_display(front, back)`, or natively `oe_ui_set_back_surface(ui, &back)`; the screen-load transitions share it). A swipe then renders the incoming page into it once (about two budgeted frames) and every frame pushes one composite of the two surfaces straight to the panel, so a frame costs a composite push and not a repaint. Changes outside the tileview still render during the swipe; changes inside it wait until it ends. Without a back surface the pages slide by plain repaints, fine for small tileviews. A horizontal drag on a page goes to the tileview, a vertical one to a scrollable page inside it, and a press catches a moving tileview. `VALUE_CHANGED` is sent for user swipes and tab taps, not for `lv_tileview_set_tile` / `lv_tabview_set_active`. See SM-17 in [`STATE_MACHINES.md`](STATE_MACHINES.md).
 
 ---
 

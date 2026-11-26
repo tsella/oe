@@ -180,6 +180,18 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Where**: `components/oe_ui/src/oe_ui_render.cpp` (`band_extra_cost`).
 * **Bought**: msgbox open / close on card 13: max **29.40 → 12.52 ms**, 0 slow frames (open takes ~2× the frames, each under budget).
 
+### 33. Gradient-filled children cost like a gradient screen: count them in the bands
+* **Symptom**: the TILES screen (three full-screen tiles with radial gradient backgrounds) repainted in bands of 72,696 px that took **16.44-17.60 ms** (12.1-13.2 ms until the push). Band budgeting added extra bands for the screen's own gradient but not for a gradient on a card or tile.
+* **Trick**: `band_extra_cost()` charges every visible object with a radial (+1 per pixel) or conical (+2) gradient over its overlap with the band, the same weights `oe_ui_grad_extra_bands()` uses for the screen.
+* **Where**: `components/oe_ui/src/oe_ui_render.cpp` (`band_extra_cost`).
+* **Bought**: TILES repaints max **17.60 → 13.87 ms**, 0 slow frames.
+
+### 34. Swipe pages by compositing two snapshots, not by repainting them
+* **Symptom**: a full-screen page swipe by repainting would redraw two busy pages every frame (gradients, arcs, labels): several bands per frame, far over budget.
+* **Trick**: the front surface already holds the current page; render the incoming page once into the spare back surface (2 budgeted frames), then every frame stream one composite of the two at the finger's offset straight into the DMA bands (`oe_co5300_push_circle_stream` for a full-screen tileview, `push_rect_stream` for a smaller one). The layout does not move; dirt inside the swiped rect is deferred to the end, dirt outside is painted as usual.
+* **Where**: `components/oe_ui/src/oe_ui_tile.cpp` (SM-17).
+* **Bought**: full-screen tile swipe **10.26 ms** avg / 10.65 ms max per frame whatever is on the tiles; a 292×172 tabview page area **3.34 ms**.
+
 ---
 
 ## How to measure

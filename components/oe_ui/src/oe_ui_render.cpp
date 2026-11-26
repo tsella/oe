@@ -956,6 +956,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             if (oe_ui_scale_paint_hook) oe_ui_scale_paint_hook(s, o, &eff_clip);
             break;
 
+        case OE_UI_TYPE_TILEVIEW: // A container: optional background, tiles paint themselves
+            if (o->style.has_bg)
+                draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius, o->style.bg_color,
+                                  o->style.border_color, o->style.border_width > 0, dither, &eff_clip);
+            break;
+
         case OE_UI_TYPE_IMAGE:
         case OE_UI_TYPE_IMGBTN:
             if (oe_ui_img_ops) oe_ui_img_ops->paint(s, o, &eff_clip);
@@ -1049,6 +1055,17 @@ static void paint_region(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rec
     oe_gfx_mark_dirty(s, r->x0, r->y0, r->x1, r->y1);
 }
 
+void oe_ui_paint_rect(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r) {
+    if (!ctx || !s || !s->px || !r || !ctx->active_screen) return;
+    oe_ui_update_layout(ctx);
+    bool kb_open = (ctx->active_keyboard && ctx->active_keyboard->in_use &&
+                    (ctx->active_keyboard->flags & OE_UI_FLAG_VISIBLE) &&
+                    !(ctx->active_keyboard->flags & OE_UI_FLAG_HIDDEN));
+    bool dd_open = (ctx->active_dropdown && ctx->active_dropdown->data.dd_open);
+    uint16_t bg_be = oe_rgb_to_be(to_rgb(ctx->active_screen->style.bg_color));
+    paint_region(ctx, s, r, kb_open, dd_open, bg_be);
+}
+
 static void rect_union(oe_gfx_rect_t *a, const oe_gfx_rect_t &b) {
     if (b.x0 < a->x0) a->x0 = b.x0;
     if (b.y0 < a->y0) a->y0 = b.y0;
@@ -1101,9 +1118,18 @@ static long band_extra_cost(const oe_ui_ctx_t *ctx, int x0, int y0, int x1, int 
             dimmed = true;
             extra += (long)(x1 - x0 + 1) * (y1 - y0 + 1) * OE_UI_MODAL_DIM_COST;
         }
-        if (o->type != OE_UI_TYPE_IMAGE) continue;
-        int wgt = oe_ui_img_ops ? oe_ui_img_ops->weight(o) : 0;
-        if (wgt <= 1) continue;
+        int wgt = 0;
+        if (o->type == OE_UI_TYPE_IMAGE) {
+            wgt = oe_ui_img_ops ? oe_ui_img_ops->weight(o) - 1 : 0; // Surcharge over a band pixel
+        }
+#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
+        else if (o->style.grad && o->type != OE_UI_TYPE_SCREEN) {
+            // A radial / conical gradient fill costs like the screen's (oe_ui_grad_extra_bands):
+            // tiles and cards with one would otherwise blow the band (BLACKMAGIC #33)
+            wgt = oe_ui_grad_extra_bands(o->style.grad);
+        }
+#endif
+        if (wgt <= 0) continue;
         bool shown = true, on_screen = false;
         for (const oe_ui_obj_t *p = o; p; p = p->parent) {
             if (!(p->flags & OE_UI_FLAG_VISIBLE) || (p->flags & OE_UI_FLAG_HIDDEN)) { shown = false; break; }
@@ -1114,7 +1140,7 @@ static long band_extra_cost(const oe_ui_ctx_t *ctx, int x0, int y0, int x1, int 
         int ox0 = max_i(x0, o->abs_x - e), ox1 = min_i(x1, o->abs_x + o->w - 1 + e);
         int oy0 = max_i(y0, o->abs_y - e), oy1 = min_i(y1, o->abs_y + o->h - 1 + e);
         if (ox0 > ox1 || oy0 > oy1) continue;
-        extra += (long)(ox1 - ox0 + 1) * (oy1 - oy0 + 1) * (wgt - 1);
+        extra += (long)(ox1 - ox0 + 1) * (oy1 - oy0 + 1) * wgt;
     }
     return extra;
 }
@@ -1248,6 +1274,8 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
     // input and anims, so a slider drag or an anim that sets a subject is delivered to every bound
     // widget and rendered in this same frame.
     bool hook_busy = ctx->on_frame ? ctx->on_frame(ctx, now_us, ctx->on_frame_ctx) : false;
+    // SM-17: a tileview swipe composites from the front and back surfaces instead of rendering
+    if (oe_ui_tile_ops && ctx->swipe.obj && oe_ui_tile_ops->frame(ctx, s)) return true;
     bool drew = oe_ui_render_budgeted(ctx, s);
     // Keep the caller's frame loop awake while anything is pending (e.g. an animation still in
     // its delay draws nothing yet). With nothing pending this returns false: 0-frame idle.

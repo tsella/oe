@@ -17,6 +17,8 @@ static bool              s_touch_new = false;
 void oe_lvgl_bind_display(oe_gfx_surface_t *front, oe_gfx_surface_t *back) {
     s_front = front;
     s_back  = back;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_set_back_surface(ctx, back); // Tileview swipes composite from it (SM-17)
 }
 
 oe_gfx_surface_t *oe_lvgl_get_back_surface(void) { return s_back; }
@@ -53,6 +55,7 @@ uint32_t lv_timer_handler(void) {
             oe_gfx_surface_t *t = s_front;
             s_front = s_back;
             s_back  = t;
+            oe_ui_set_back_surface(ctx, s_back);
         }
         return OE_LVGL_FRAME_PERIOD_MS;
     }

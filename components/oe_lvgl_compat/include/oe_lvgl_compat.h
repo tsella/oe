@@ -1479,6 +1479,65 @@ static inline void lv_obj_set_style_text_line_space(lv_obj_t *o, int32_t space, 
     oe_ui_invalidate(ctx, o);
 }
 
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M6: tileview and tabview (SM-17). With a back surface
+// (oe_lvgl_bind_display(front, back)) swipes composite the two surfaces straight to the panel.
+// ----------------------------------------------------------------------------
+typedef uint8_t lv_dir_t;
+#define LV_DIR_NONE   OE_UI_DIR_NONE
+#define LV_DIR_LEFT   OE_UI_DIR_LEFT
+#define LV_DIR_RIGHT  OE_UI_DIR_RIGHT
+#define LV_DIR_TOP    OE_UI_DIR_TOP
+#define LV_DIR_BOTTOM OE_UI_DIR_BOTTOM
+#define LV_DIR_HOR    OE_UI_DIR_HOR
+#define LV_DIR_VER    OE_UI_DIR_VER
+#define LV_DIR_ALL    OE_UI_DIR_ALL
+static inline lv_obj_t *lv_tileview_create(lv_obj_t *parent) { // LVGL: fills its parent
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx) return NULL;
+    int16_t w = parent ? parent->w : ctx->dirty.width, h = parent ? parent->h : ctx->dirty.height;
+    return oe_ui_tileview_create(ctx, parent, w, h);
+}
+static inline lv_obj_t *lv_tileview_add_tile(lv_obj_t *tv, uint8_t col_id, uint8_t row_id, lv_dir_t dir) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_tileview_add_tile(ctx, tv, col_id, row_id, dir, false) : NULL;
+}
+static inline void lv_tileview_set_tile_by_index(lv_obj_t *tv, uint32_t col_id, uint32_t row_id, lv_anim_enable_t anim) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_tileview_set_tile(ctx, tv, (uint8_t)col_id, (uint8_t)row_id, anim == LV_ANIM_ON);
+}
+static inline void lv_tileview_set_tile(lv_obj_t *tv, lv_obj_t *tile, lv_anim_enable_t anim) {
+    if (tile) lv_tileview_set_tile_by_index(tv, (uint32_t)tile->data.min_val, (uint32_t)tile->data.max_val, anim);
+}
+static inline lv_obj_t *lv_tileview_get_tile_active(lv_obj_t *tv) { return oe_ui_tileview_get_active(tv); }
+// LVGL 8 names
+static inline void lv_obj_set_tile(lv_obj_t *tv, lv_obj_t *tile, lv_anim_enable_t anim) { lv_tileview_set_tile(tv, tile, anim); }
+static inline void lv_obj_set_tile_id(lv_obj_t *tv, uint32_t col_id, uint32_t row_id, lv_anim_enable_t anim) {
+    lv_tileview_set_tile_by_index(tv, col_id, row_id, anim);
+}
+static inline lv_obj_t *lv_tileview_get_tile_act(lv_obj_t *tv) { return oe_ui_tileview_get_active(tv); }
+
+// tabview (oe_lvgl_tabview.cpp): LVGL 9 lv_tabview_create(parent), LVGL 8
+// lv_tabview_create(parent, tab_pos, tab_size). A tab bar of buttons over a tileview of
+// scrollable pages; swiping the pages or tapping a button changes tab (VALUE_CHANGED).
+lv_obj_t *oe_lv_tabview_create1(lv_obj_t *parent);
+lv_obj_t *oe_lv_tabview_create3(lv_obj_t *parent, lv_dir_t tab_pos, int32_t tab_size);
+#define OE_LV_TABVIEW_PICK(_1, _2, _3, NAME, ...) NAME
+#define lv_tabview_create(...) \
+    OE_LV_TABVIEW_PICK(__VA_ARGS__, oe_lv_tabview_create3, oe_lv_tabview_create2_invalid, oe_lv_tabview_create1, 0)(__VA_ARGS__)
+lv_obj_t *lv_tabview_add_tab(lv_obj_t *tv, const char *name);
+void      lv_tabview_rename_tab(lv_obj_t *tv, uint32_t idx, const char *new_name);
+void      lv_tabview_set_active(lv_obj_t *tv, uint32_t idx, lv_anim_enable_t anim);
+uint32_t  lv_tabview_get_tab_active(lv_obj_t *tv);
+uint32_t  lv_tabview_get_tab_count(lv_obj_t *tv);
+lv_obj_t *lv_tabview_get_content(lv_obj_t *tv);
+lv_obj_t *lv_tabview_get_tab_bar(lv_obj_t *tv);
+void      lv_tabview_set_tab_bar_position(lv_obj_t *tv, lv_dir_t dir);
+void      lv_tabview_set_tab_bar_size(lv_obj_t *tv, int32_t size);
+static inline void      lv_tabview_set_act(lv_obj_t *tv, uint32_t idx, lv_anim_enable_t anim) { lv_tabview_set_active(tv, idx, anim); } // LVGL 8
+static inline uint16_t  lv_tabview_get_tab_act(lv_obj_t *tv) { return (uint16_t)lv_tabview_get_tab_active(tv); }       // LVGL 8
+static inline lv_obj_t *lv_tabview_get_tab_btns(lv_obj_t *tv) { return lv_tabview_get_tab_bar(tv); }                   // LVGL 8
+
 // Bonus OE-native superpower accessible right from ported LVGL apps:
 static inline void lv_oe_set_dither(oe_ui_dither_t mode) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
