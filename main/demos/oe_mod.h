@@ -40,6 +40,7 @@ typedef struct {
     const uint8_t  *mod_data;
     size_t          mod_size;
     uint32_t        sample_rate;
+    uint32_t        paula_div; // precomputed (3546895ULL << 16) / sample_rate -> fast 32-bit div!
     uint8_t         song_len;
     uint8_t         num_patterns;
     const uint8_t  *order;     // [128]

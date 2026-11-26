@@ -134,6 +134,9 @@ static constexpr uint32_t AUD_SR = 16000;
 static EXT_RAM_BSS_ATTR oe_mod_player_t s_mod;
 static std::atomic<bool>     s_audio_on{false};
 static std::atomic<int>      s_mod_load_req{-1}; // >= 0: track index to load on audio worker
+static std::atomic<uint8_t>  s_mod_bpm{134};     // lock-free Core 0 -> Core 1 telemetry
+static std::atomic<uint8_t>  s_mod_energy{96};
+static std::atomic<uint32_t> s_mod_row{0};
 static int                   s_track_idx = 0;    // 0..SOTA_MOD_TRACK_COUNT-1
 
 static size_t spaceballs_audio_cb(int16_t *out_mono, size_t max_samples, void *user) {
@@ -147,6 +150,9 @@ static size_t spaceballs_audio_cb(int16_t *out_mono, size_t max_samples, void *u
         return max_samples;
     }
     oe_mod_render_i16(&s_mod, out_mono, max_samples);
+    s_mod_bpm.store(s_mod.bpm ? s_mod.bpm : 134, std::memory_order_relaxed);
+    s_mod_energy.store(s_mod.energy, std::memory_order_relaxed);
+    s_mod_row.store(s_mod.total_rows, std::memory_order_relaxed);
     return max_samples;
 }
 
@@ -178,7 +184,8 @@ static void stop_music(void) {
 // ============================================================================
 // Native 466x466 Scanline Even-Odd Rotoscope Polygon Rasterizer (0 B Internal DRAM!)
 // ============================================================================
-static constexpr int MAX_LAYER_EDGES = 128;
+static constexpr int MAX_LAYER_EDGES = 224; // Covers worst-case frame (202 verts) with headroom
+static constexpr int MAX_BAND_EDGES  = 64;  // Max active edges crossing any 32-row band
 
 typedef struct {
     int16_t y_min;
@@ -303,45 +310,6 @@ static inline void IRAM_ATTR fill_span_be(uint16_t *__restrict row, int xa, int 
     }
 }
 
-static inline void IRAM_ATTR roto_fill_layer_row(uint16_t *__restrict row,
-                                                 int x0, int x1, int y,
-                                                 const roto_layer_t *L) {
-    if (L->n_edges <= 0 || y < L->y_lo || y >= L->y_hi) return;
-
-    int16_t xs[64];
-    int nx = 0;
-    const roto_edge_t *edges = L->edges;
-    const int ne = L->n_edges;
-
-    for (int i = 0; i < ne; i++) {
-        const int16_t y0 = edges[i].y_min;
-        if (y >= y0 && y < edges[i].y_max) {
-            int16_t x = (int16_t)((edges[i].x_q16 + (int32_t)(y - y0) * edges[i].dx_dy_q16) >> 16);
-            // Insertion sort on the fly (nx is typically 2..6!)
-            int k = nx;
-            if (nx < 64) nx++;
-            else k = 63;
-            while (k > 0 && xs[k - 1] > x) {
-                xs[k] = xs[k - 1];
-                k--;
-            }
-            xs[k] = x;
-        }
-    }
-
-    const uint16_t col = L->col_be;
-    for (int i = 0; i + 1 < nx; i += 2) {
-        int xa = xs[i];
-        int xb = xs[i + 1];
-        if (xb < x0 || xa > x1) continue;
-        if (xa < x0) xa = x0;
-        if (xb > x1) xb = x1;
-        if (xa <= xb) {
-            fill_span_be(row, xa - x0, xb - x0, col);
-        }
-    }
-}
-
 static void IRAM_ATTR sota_fill_band(uint16_t *__restrict dst, int x0, int y0, int w, int h, void *user) {
     const sota_stream_ctx_t *ctx = (const sota_stream_ctx_t *)user;
     const sota_palette_t *pal = ctx->pal;
@@ -349,8 +317,9 @@ static void IRAM_ATTR sota_fill_band(uint16_t *__restrict dst, int x0, int y0, i
     const int x1 = x0 + w - 1;
     const int y_end = y0 + h;
 
-    // Pre-filter active edges ONCE per 32-row band -> inner row loop checks only ~4..14 edges!
-    const roto_edge_t *band_edges[5][MAX_LAYER_EDGES];
+    // Pre-filter active edge indices ONCE per 32-row band (only 320 B on stack vs 2.5 KB!)
+    uint8_t band_edges[5][MAX_BAND_EDGES];
+    const roto_edge_t *band_base[5];
     int band_ne[5];
     uint16_t band_col[5];
     int active_layers = 0;
@@ -360,14 +329,15 @@ static void IRAM_ATTR sota_fill_band(uint16_t *__restrict dst, int x0, int y0, i
         int cnt = 0;
         const roto_edge_t *edges = L->edges;
         const int ne = L->n_edges;
-        for (int i = 0; i < ne; i++) {
+        for (int i = 0; i < ne && cnt < MAX_BAND_EDGES; i++) {
             if (edges[i].y_min < y_end && edges[i].y_max > y0) {
-                band_edges[active_layers][cnt++] = &edges[i];
+                band_edges[active_layers][cnt++] = (uint8_t)i;
             }
         }
         if (cnt > 0) {
-            band_ne[active_layers]  = cnt;
-            band_col[active_layers] = L->col_be;
+            band_base[active_layers] = edges;
+            band_ne[active_layers]   = cnt;
+            band_col[active_layers]  = L->col_be;
             active_layers++;
         }
     }
@@ -397,10 +367,11 @@ static void IRAM_ATTR sota_fill_band(uint16_t *__restrict dst, int x0, int y0, i
         for (int li = 0; li < active_layers; li++) {
             int16_t xs[64];
             int nx = 0;
-            const roto_edge_t *const *be = band_edges[li];
+            const roto_edge_t *base = band_base[li];
+            const uint8_t *be = band_edges[li];
             const int ne = band_ne[li];
             for (int i = 0; i < ne; i++) {
-                const roto_edge_t *e = be[i];
+                const roto_edge_t *e = &base[be[i]];
                 const int16_t ey0 = e->y_min;
                 if (y >= ey0 && y < e->y_max) {
                     int16_t x = (int16_t)((e->x_q16 + (int32_t)(y - ey0) * e->dx_dy_q16) >> 16);
@@ -475,9 +446,9 @@ static void build_frame_ctx(sota_stream_ctx_t *ctx, int cur_fi, const uint16_t *
     if (cur_fi < 0) cur_fi = 0;
     cur_fi %= SOTA_ROTO_FRAMES;
 
-    const bool audio_live = s_audio_on.load(std::memory_order_relaxed) && s_mod.loaded;
-    const uint8_t  energy = audio_live ? s_mod.energy : 96u;
-    const uint32_t mrow   = audio_live ? s_mod.total_rows : (uint32_t)(cur_fi >> 1);
+    const bool audio_live = s_audio_on.load(std::memory_order_relaxed);
+    const uint8_t  energy = audio_live ? s_mod_energy.load(std::memory_order_relaxed) : 96u;
+    const uint32_t mrow   = audio_live ? s_mod_row.load(std::memory_order_relaxed) : (uint32_t)(cur_fi >> 1);
     const int      src_pal = k_sota_roto_frames[cur_fi].pal;
 
     // Signature per-MOD-track visual identity (when palette is AUTO)
@@ -521,17 +492,15 @@ static void build_frame_ctx(sota_stream_ctx_t *ctx, int cur_fi, const uint16_t *
     if (bg_mode != 0) {
         build_copper_rows(bg_mode, energy, phase);
     } else if (s_pals[pal_idx].is_blocky_grad) {
-        // Acid Lime macroblock grid pulses on every MOD beat!
-        refresh_acid_blocks(audio_live ? (mrow >> 1) : (uint32_t)(cur_fi >> 2));
+        // Keep Acid Lime macroblock texture steady (refresh once per 16-row bar, zero strobe jitter!)
+        refresh_acid_blocks(audio_live ? (mrow >> 4) : (uint32_t)(cur_fi >> 4));
     }
 
-    // Audio-reactive 5-layer Amiga bitplane trail spread:
-    // High MOD beat energy widens echo lag (1..3 frames/step) so silhouettes bloom on kicks!
-    const int step = (energy > 175) ? 3 : ((energy > 95) ? 2 : 1);
-    const int lags[5] = { step * 4, step * 3, step * 2, step, 0 };
+    // Smooth, steady 5-layer Amiga bitplane trail stack (zero trail-lag jumpiness!)
+    static const int k_lags[5] = { 6, 4, 2, 1, 0 };
     int nl = 0;
     for (int t = 0; t < 5; t++) {
-        int fi = cur_fi - lags[t];
+        int fi = cur_fi - k_lags[t];
         if (fi < 0) continue;
         // Stop trails cleanly across authentic jump-cut boundaries
         bool crossed_cut = false;
@@ -629,8 +598,9 @@ static bool sota_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     }
 
     // Scale rotoscope dance tempo directly with the active MOD track's BPM (134 BPM = 1.0x)
-    float bpm_scale = (s_audio_on.load(std::memory_order_relaxed) && s_mod.loaded && s_mod.bpm > 60)
-                    ? ((float)s_mod.bpm / 134.0f) : 1.0f;
+    uint8_t live_bpm = s_mod_bpm.load(std::memory_order_relaxed);
+    float bpm_scale = (s_audio_on.load(std::memory_order_relaxed) && live_bpm > 60)
+                    ? ((float)live_bpm / 134.0f) : 1.0f;
     s_time += sys->dt_s * bpm_scale;
     int cur_fi = (int)(s_time * (float)SOTA_ROTO_FPS) % SOTA_ROTO_FRAMES;
 

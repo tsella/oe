@@ -21,12 +21,10 @@ static inline uint16_t rd_be16(const uint8_t *p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
-static inline uint32_t period_to_inc_q16(uint16_t period, uint32_t out_sr) {
+static inline uint32_t period_to_inc_q16(const oe_mod_player_t *p, uint16_t period) {
     if (period < 54) period = 54;
-    // Amiga PAL Paula clock = 3,546,895 Hz; inc_q16 = (3546895 << 16) / (period * out_sr)
-    uint64_t num = 3546895ULL << 16;
-    uint64_t den = (uint64_t)period * (uint64_t)out_sr;
-    return (uint32_t)(num / den);
+    // Fast 32-bit divide using precomputed paula_div = (3546895ULL << 16) / out_sr
+    return p->paula_div / (uint32_t)period;
 }
 
 static uint16_t arpeggio_period(uint16_t base_period, uint8_t semitones) {
@@ -65,6 +63,7 @@ bool oe_mod_load(oe_mod_player_t *p, const uint8_t *data, size_t size, uint32_t 
     p->mod_data    = data;
     p->mod_size    = size;
     p->sample_rate = sample_rate;
+    p->paula_div   = (uint32_t)((3546895ULL << 16) / (uint64_t)sample_rate);
     p->song_len    = data[950];
     if (p->song_len == 0 || p->song_len > 128) p->song_len = 1;
     p->order       = data + 952;
@@ -160,7 +159,7 @@ static void mod_process_row(oe_mod_player_t *p) {
                 ch->vib_pos = 0;
                 if (ch->sample_idx >= 1 && p->samples[ch->sample_idx - 1].data) {
                     ch->active  = true;
-                    ch->inc_q16 = period_to_inc_q16(ch->period, p->sample_rate);
+                    ch->inc_q16 = period_to_inc_q16(p, ch->period);
                 }
             }
         }
@@ -280,7 +279,7 @@ static void mod_process_tick_effects(oe_mod_player_t *p) {
             default:
                 break;
         }
-        ch->inc_q16 = period_to_inc_q16(eff_per, p->sample_rate);
+        ch->inc_q16 = period_to_inc_q16(p, eff_per);
     }
 }
 

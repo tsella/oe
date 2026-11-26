@@ -164,6 +164,12 @@ def deconvolve_silhouettes(raw_frames):
                         # Keep large limb entering independently from screen border (e.g., closeup arm)
                         main_mask |= comp
                 mask = ndimage.binary_closing(main_mask, iterations=1)
+            # Smooth out noisy 1px micro-jags for clean, iconic 1992 Amiga vector-art curves
+            mask = ndimage.gaussian_filter(mask.astype(np.float32), sigma=1.15) >= 0.5
+            mask[0, :]  = mask[2, :]
+            mask[1, :]  = mask[2, :]
+            mask[-1, :] = mask[-3, :]
+            mask[-2, :] = mask[-3, :]
         out_masks.append((pal, mask))
     return out_masks
 
