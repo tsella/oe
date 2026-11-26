@@ -296,6 +296,8 @@ extern "C" void app_main(void) {
             demo_ui_kit_widgets_load();     // Phase 2 M1 spinner / LED / line card
         } else if ((cmd == 'x' || cmd == 'X') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_images_spin();      // Phase 2 M2 image card
+        } else if ((cmd == 'y' || cmd == 'Y') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_scale_sweep();      // Phase 2 M3 scale card
         } else if ((cmd == 'q' || cmd == 'Q') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_images_bench();     // Phase 2 M2 image painter timings
             continue;                       // Not a UI frame: don't time this iteration

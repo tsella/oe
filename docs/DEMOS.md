@@ -128,6 +128,11 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * **Silicon**: two `x` runs (scroll-in repaint + 1.4 s spin each): 7.7 ms avg, max **12.59 ms**, 0 slow; idle afterwards 0 frames. Before cost-aware bands the scroll-in band holding the spinning planet took 16.9 ms.
 * The kit now starts with dithering **off** (as `oe_ui` does); the BAYER DITHERED switch, the style dropdown and BOOT turn it on.
 
+### Card 11: scale + needle (LVGL Pro Parity Phase 2 M3)
+
+* A 160 px LVGL 9 `lv_scale` (`ROUND_INNER`, 21 ticks, labels) with green / amber / red sections styled through `lv_scale_section_set_style`, a line needle set by `lv_scale_set_line_needle_value`, and a horizontal linear scale. **SWEEP** (or serial `y`) animates the needle 0 → 100 → 0 with `lv_anim`.
+* **Silicon**: needle frames 4.3 ms avg (each repaints only the needle's slice), max 14.3 ms (the scroll-in band), 0 slow; idle afterwards 0 frames.
+
 ### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
 
 * Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.

@@ -942,6 +942,10 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             break;
         }
 
+        case OE_UI_TYPE_SCALE:
+            if (oe_ui_scale_paint_hook) oe_ui_scale_paint_hook(s, o, &eff_clip);
+            break;
+
         case OE_UI_TYPE_IMAGE:
         case OE_UI_TYPE_IMGBTN:
             if (oe_ui_img_ops) oe_ui_img_ops->paint(s, o, &eff_clip);

@@ -215,6 +215,44 @@ void lv_style_set_bg_grad_stop(lv_style_t *s, int32_t f)       { if (!s) return;
 void lv_style_set_bg_grad(lv_style_t *s, const lv_grad_dsc_t *g) { if (!s) return; s->bg_grad = g; s->mask |= OE_STY_BG_GRAD; }
 #endif
 
+void lv_style_set_line_color(lv_style_t *s, lv_color_t c)  { if (!s) return; s->line_color = c; s->mask |= OE_STY_LINE_COLOR; }
+void lv_style_set_line_width(lv_style_t *s, int32_t w)     { if (!s) return; s->line_width = (uint8_t)(w < 0 ? 0 : (w > 255 ? 255 : w)); s->mask |= OE_STY_LINE_WIDTH; }
+void lv_style_set_line_rounded(lv_style_t *s, bool en)     { if (!s) return; s->line_rounded = en; s->mask |= OE_STY_LINE_ROUNDED; }
+void lv_style_set_arc_color(lv_style_t *s, lv_color_t c)   { if (!s) return; s->arc_color = c; s->mask |= OE_STY_ARC_COLOR; }
+void lv_style_set_arc_width(lv_style_t *s, int32_t w)      { if (!s) return; s->arc_width = (uint8_t)(w < 0 ? 0 : (w > 255 ? 255 : w)); s->mask |= OE_STY_ARC_WIDTH; }
+void lv_style_set_arc_rounded(lv_style_t *s, bool en)      { if (!s) return; s->arc_rounded = en; s->mask |= OE_STY_ARC_ROUNDED; }
+void lv_style_set_length(lv_style_t *s, int32_t len)       { if (!s) return; s->length = (uint8_t)(len < 0 ? 0 : (len > 255 ? 255 : len)); s->mask |= OE_STY_LENGTH; }
+
+void lv_scale_section_set_style(lv_scale_section_t *sec, lv_part_t part, const lv_style_t *st) {
+    if (!sec || !st) return;
+    const uint32_t p = (uint32_t)part & 0xFF0000u;
+    if (p == LV_PART_INDICATOR) {
+        if (st->mask & OE_STY_LINE_COLOR) { sec->major_color = st->line_color; sec->has_major_color = true; }
+        if (st->mask & OE_STY_LINE_WIDTH) sec->major_width = st->line_width;
+        if (st->mask & OE_STY_TEXT_COLOR) { sec->label_color = st->text_color; sec->has_label_color = true; }
+    } else if (p == LV_PART_ITEMS) {
+        if (st->mask & OE_STY_LINE_COLOR) { sec->minor_color = st->line_color; sec->has_minor_color = true; }
+        if (st->mask & OE_STY_LINE_WIDTH) sec->minor_width = st->line_width;
+    } else { // LV_PART_MAIN: the arc props (round scales) or the line props (linear)
+        if (st->mask & OE_STY_ARC_COLOR)       { sec->main_color = st->arc_color;  sec->has_main_color = true; }
+        else if (st->mask & OE_STY_LINE_COLOR) { sec->main_color = st->line_color; sec->has_main_color = true; }
+        if (st->mask & OE_STY_ARC_WIDTH)       sec->main_width = st->arc_width;
+        else if (st->mask & OE_STY_LINE_WIDTH) sec->main_width = st->line_width;
+    }
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    lv_obj_t *owner = oe_ui_scale_owner_of(sec);
+    if (ctx && owner) oe_ui_scale_refresh(ctx, owner);
+}
+void lv_scale_set_section_style_main(lv_obj_t *sc, lv_scale_section_t *sec, const lv_style_t *st) {
+    (void)sc; lv_scale_section_set_style(sec, LV_PART_MAIN, st);
+}
+void lv_scale_set_section_style_indicator(lv_obj_t *sc, lv_scale_section_t *sec, const lv_style_t *st) {
+    (void)sc; lv_scale_section_set_style(sec, LV_PART_INDICATOR, st);
+}
+void lv_scale_set_section_style_items(lv_obj_t *sc, lv_scale_section_t *sec, const lv_style_t *st) {
+    (void)sc; lv_scale_section_set_style(sec, LV_PART_ITEMS, st);
+}
+
 static void apply_style_entry(lv_obj_t *o, const lv_style_t *s, lv_style_selector_t sel) {
     if (!o || !s) return;
     // Check state selector match (0 = LV_STATE_DEFAULT always applies; otherwise require state bit)
@@ -231,6 +269,13 @@ static void apply_style_entry(lv_obj_t *o, const lv_style_t *s, lv_style_selecto
     if (s->mask & OE_STY_TEXT_ALIGN)   lv_obj_set_style_text_align(o, s->text_align, sel);
     if (s->mask & OE_STY_PAD_ALL)      lv_obj_set_style_pad_all(o, s->pad_all, sel);
     if (s->mask & OE_STY_PAD_GAP)      lv_obj_set_style_pad_row(o, s->pad_gap, sel);
+    if (s->mask & OE_STY_LINE_COLOR)   lv_obj_set_style_line_color(o, s->line_color, sel);
+    if (s->mask & OE_STY_LINE_WIDTH)   lv_obj_set_style_line_width(o, s->line_width, sel);
+    if (s->mask & OE_STY_LINE_ROUNDED) lv_obj_set_style_line_rounded(o, s->line_rounded, sel);
+    if (s->mask & OE_STY_ARC_COLOR)    lv_obj_set_style_arc_color(o, s->arc_color, sel);
+    if (s->mask & OE_STY_ARC_WIDTH)    lv_obj_set_style_arc_width(o, s->arc_width, sel);
+    if (s->mask & OE_STY_ARC_ROUNDED)  lv_obj_set_style_arc_rounded(o, s->arc_rounded, sel);
+    if (s->mask & OE_STY_LENGTH)       lv_obj_set_style_length(o, s->length, sel);
 #if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
     if (s->mask & OE_STY_BG_GRAD_COLOR) lv_obj_set_style_bg_grad_color(o, s->bg_grad_color, sel);
     if (s->mask & OE_STY_BG_GRAD_DIR)   lv_obj_set_style_bg_grad_dir(o, (lv_grad_dir_t)s->bg_grad_dir, sel);

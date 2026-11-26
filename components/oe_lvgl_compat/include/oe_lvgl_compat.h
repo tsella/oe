@@ -105,6 +105,7 @@ typedef enum {
 #define LV_STATE_DISABLED ((uint32_t)OE_UI_STATE_DISABLED)
 #define LV_STATE_FOCUSED  ((uint32_t)OE_UI_STATE_FOCUSED)
 
+typedef uint32_t lv_part_t;
 #define LV_PART_MAIN      0x000000u
 #define LV_PART_INDICATOR 0x020000u
 #define LV_PART_KNOB      0x030000u
@@ -778,11 +779,29 @@ static inline void lv_line_set_y_invert(lv_obj_t *o, bool en) {
 static inline bool lv_line_get_y_invert(const lv_obj_t *o) {
     return (o && o->type == OE_UI_TYPE_LINE) ? o->data.line_y_invert : false;
 }
+// Scales: LV_PART_MAIN = main line, LV_PART_INDICATOR = major ticks, LV_PART_ITEMS = minor ticks
 static inline void lv_obj_set_style_line_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
-    (void)sel;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o && o->type == OE_UI_TYPE_LINE)
-        oe_ui_line_set_width(ctx, o, (uint8_t)(w < 1 ? 1 : (w > 255 ? 255 : w)), o->data.line_round);
+    if (!ctx || !o) return;
+    uint8_t v = (uint8_t)(w < 0 ? 0 : (w > 255 ? 255 : w));
+    if (o->type == OE_UI_TYPE_LINE) {
+        oe_ui_line_set_width(ctx, o, v ? v : 1, o->data.line_round);
+    } else if (o->type == OE_UI_TYPE_SCALE) {
+        uint32_t part = sel & 0xFF0000u;
+        if (part == LV_PART_INDICATOR)  o->data.sc_major_w = v;
+        else if (part == LV_PART_ITEMS) o->data.sc_minor_w = v;
+        else                            o->data.sc_main_w  = v;
+        oe_ui_invalidate(ctx, o);
+    }
+}
+// Tick length (LVGL `length` style property) of a scale's major (INDICATOR) / minor (ITEMS) ticks
+static inline void lv_obj_set_style_length(lv_obj_t *o, int32_t len, lv_style_selector_t sel) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || o->type != OE_UI_TYPE_SCALE) return;
+    uint8_t v = (uint8_t)(len < 0 ? 0 : (len > 255 ? 255 : len));
+    if ((sel & 0xFF0000u) == LV_PART_ITEMS) o->data.sc_minor_len = v;
+    else                                    o->data.sc_major_len = v;
+    oe_ui_invalidate(ctx, o);
 }
 static inline void lv_obj_set_style_line_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) {
     (void)sel;
@@ -790,10 +809,16 @@ static inline void lv_obj_set_style_line_rounded(lv_obj_t *o, bool en, lv_style_
     if (ctx && o && o->type == OE_UI_TYPE_LINE) oe_ui_line_set_width(ctx, o, o->data.line_width, en);
 }
 static inline void lv_obj_set_style_line_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    (void)sel;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !o) return;
-    o->style.accent_color = c;
+    if (o->type == OE_UI_TYPE_SCALE) {
+        uint32_t part = sel & 0xFF0000u;
+        if (part == LV_PART_INDICATOR)  o->style.accent_color = c;
+        else if (part == LV_PART_ITEMS) o->data.sc_minor_col  = c;
+        else                            o->style.track_color  = c;
+    } else {
+        o->style.accent_color = c;
+    }
     oe_ui_invalidate(ctx, o);
 }
 
@@ -806,6 +831,7 @@ static inline void lv_obj_set_style_arc_width(lv_obj_t *o, lv_coord_t w, lv_styl
     uint8_t t = (uint8_t)(w < 1 ? 1 : (w > 255 ? 255 : w));
     if (o->type == OE_UI_TYPE_ARC)          o->data.arc_thickness  = t;
     else if (o->type == OE_UI_TYPE_SPINNER) o->data.spin_thickness = t;
+    else if (o->type == OE_UI_TYPE_SCALE)   o->data.sc_main_w      = t; // Round scale: main arc
     else return;
     oe_ui_invalidate(ctx, o);
 }
@@ -1084,6 +1110,231 @@ static inline void lv_imgbtn_set_state(lv_obj_t *o, lv_imgbtn_state_t st) { lv_i
 static inline const void *lv_imgbtn_get_src_left(lv_obj_t *o, lv_imgbtn_state_t st)   { return lv_imagebutton_get_src_left(o, st); }
 static inline const void *lv_imgbtn_get_src_middle(lv_obj_t *o, lv_imgbtn_state_t st) { return lv_imagebutton_get_src_middle(o, st); }
 static inline const void *lv_imgbtn_get_src_right(lv_obj_t *o, lv_imgbtn_state_t st)  { return lv_imagebutton_get_src_right(o, st); }
+
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M3: lv_scale (LVGL 9) and lv_meter (LVGL 8)
+// ----------------------------------------------------------------------------
+typedef oe_ui_scale_mode_t    lv_scale_mode_t;
+typedef oe_ui_scale_section_t lv_scale_section_t;
+#define LV_SCALE_MODE_HORIZONTAL_TOP    OE_UI_SCALE_HORIZONTAL_TOP
+#define LV_SCALE_MODE_HORIZONTAL_BOTTOM OE_UI_SCALE_HORIZONTAL_BOTTOM
+#define LV_SCALE_MODE_VERTICAL_LEFT     OE_UI_SCALE_VERTICAL_LEFT
+#define LV_SCALE_MODE_VERTICAL_RIGHT    OE_UI_SCALE_VERTICAL_RIGHT
+#define LV_SCALE_MODE_ROUND_INNER       OE_UI_SCALE_ROUND_INNER
+#define LV_SCALE_MODE_ROUND_OUTER       OE_UI_SCALE_ROUND_OUTER
+#define LV_SCALE_TOTAL_TICK_COUNT_DEFAULT 11
+#define LV_SCALE_MAJOR_TICK_EVERY_DEFAULT 5
+
+static inline lv_obj_t *lv_scale_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_scale_create(ctx, parent) : NULL;
+}
+static inline void lv_scale_set_mode(lv_obj_t *o, lv_scale_mode_t mode) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_scale_set_mode(ctx, o, mode);
+}
+static inline void lv_scale_set_total_tick_count(lv_obj_t *o, uint32_t total) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_SCALE)
+        oe_ui_scale_set_ticks(ctx, o, (uint16_t)(total > 0xFFFF ? 0xFFFF : total), o->data.sc_major_every);
+}
+static inline void lv_scale_set_major_tick_every(lv_obj_t *o, uint32_t nth) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_SCALE)
+        oe_ui_scale_set_ticks(ctx, o, o->data.sc_ticks, (uint16_t)(nth > 0xFFFF ? 0xFFFF : nth));
+}
+static inline void lv_scale_set_label_show(lv_obj_t *o, bool show) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_SCALE) oe_ui_scale_set_labels(ctx, o, show, o->data.sc_text);
+}
+static inline void lv_scale_set_text_src(lv_obj_t *o, const char *txt_src[]) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_SCALE) oe_ui_scale_set_labels(ctx, o, o->data.sc_labels, txt_src);
+}
+static inline void lv_scale_set_range(lv_obj_t *o, int32_t min, int32_t max) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_scale_set_range(ctx, o, min, max);
+}
+static inline void lv_scale_set_angle_range(lv_obj_t *o, uint32_t angle) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_SCALE) oe_ui_scale_set_angles(ctx, o, (uint16_t)angle, o->data.sc_rot);
+}
+static inline void lv_scale_set_rotation(lv_obj_t *o, int32_t rotation) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_SCALE)
+        oe_ui_scale_set_angles(ctx, o, o->data.sc_angle, (int16_t)(((rotation % 360) + 360) % 360));
+}
+// Drawing order options: the oe scale always draws main line, sections, ticks, labels, needles
+static inline void lv_scale_set_post_draw(lv_obj_t *o, bool en) { (void)o; (void)en; }
+static inline void lv_scale_set_draw_ticks_on_top(lv_obj_t *o, bool en) { (void)o; (void)en; }
+static inline lv_scale_mode_t lv_scale_get_mode(const lv_obj_t *o) { return o ? (lv_scale_mode_t)o->data.sc_mode : LV_SCALE_MODE_HORIZONTAL_BOTTOM; }
+static inline int32_t lv_scale_get_total_tick_count(const lv_obj_t *o) { return o ? o->data.sc_ticks : 0; }
+static inline int32_t lv_scale_get_major_tick_every(const lv_obj_t *o) { return o ? o->data.sc_major_every : 0; }
+static inline bool    lv_scale_get_label_show(const lv_obj_t *o) { return o ? o->data.sc_labels : false; }
+static inline uint32_t lv_scale_get_angle_range(const lv_obj_t *o) { return o ? o->data.sc_angle : 0; }
+static inline int32_t lv_scale_get_rotation(const lv_obj_t *o) { return o ? o->data.sc_rot : 0; }
+static inline int32_t lv_scale_get_range_min_value(const lv_obj_t *o) { return o ? o->data.min_val : 0; }
+static inline int32_t lv_scale_get_range_max_value(const lv_obj_t *o) { return o ? o->data.max_val : 0; }
+
+// Sections (up to OE_UI_SCALE_MAX_SECTIONS per scale; NULL when full)
+static inline lv_scale_section_t *lv_scale_add_section(lv_obj_t *o) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_scale_add_section(ctx, o) : NULL;
+}
+static inline void lv_scale_set_section_range(lv_obj_t *o, lv_scale_section_t *sec, int32_t min, int32_t max) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || !sec) return;
+    sec->min = min;
+    sec->max = max;
+    oe_ui_scale_refresh(ctx, o);
+}
+static inline void lv_scale_section_set_range(lv_scale_section_t *sec, int32_t min, int32_t max) { // LVGL 9.0-9.2
+    lv_scale_set_section_range(oe_ui_scale_owner_of(sec), sec, min, max);
+}
+
+// Needles. A line needle is an lv_line child of the scale; its points are set here (from the
+// centre, `needle_length` px long; for linear scales, across the ticks at the value).
+static inline void lv_scale_set_line_needle_value(lv_obj_t *o, lv_obj_t *line, int32_t needle_length, int32_t value) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || !line || o->type != OE_UI_TYPE_SCALE || line->type != OE_UI_TYPE_LINE) return;
+    int cx, cy, r, x0, y0, x1, y1;
+    oe_ui_scale_center(o, &cx, &cy, &r);
+    if (o->data.sc_mode == OE_UI_SCALE_ROUND_INNER || o->data.sc_mode == OE_UI_SCALE_ROUND_OUTER) {
+        int len = needle_length > 0 && needle_length < r ? (int)needle_length : r;
+        x0 = cx; y0 = cy;
+        oe_ui_scale_value_point(o, value, len, &x1, &y1, NULL);
+    } else {
+        oe_ui_scale_value_point(o, value, 0, &x0, &y0, NULL);
+        oe_ui_scale_value_point(o, value, (int)needle_length, &x1, &y1, NULL);
+    }
+    oe_ui_set_pos(ctx, line, 0, 0);
+    line->data.line_own[0].x = x0 - o->abs_x; line->data.line_own[0].y = y0 - o->abs_y;
+    line->data.line_own[1].x = x1 - o->abs_x; line->data.line_own[1].y = y1 - o->abs_y;
+    oe_ui_line_set_points(ctx, line, line->data.line_own, 2);
+}
+// An image needle points right at 0 degrees; it is placed with its pivot on the scale's centre
+static inline void lv_scale_set_image_needle_value(lv_obj_t *o, lv_obj_t *img, int32_t value) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || !img || o->type != OE_UI_TYPE_SCALE || img->type != OE_UI_TYPE_IMAGE || !img->data.img_src) return;
+    int cx, cy, angle;
+    oe_ui_scale_center(o, &cx, &cy, NULL);
+    oe_ui_scale_value_point(o, value, 0, NULL, NULL, &angle);
+    int px = img->data.img_pivot_x == OE_UI_IMG_PIVOT_CENTER ? img->data.img_src->header.w / 2 : img->data.img_pivot_x;
+    int py = img->data.img_pivot_y == OE_UI_IMG_PIVOT_CENTER ? img->data.img_src->header.h / 2 : img->data.img_pivot_y;
+    oe_ui_image_set_align(ctx, img, OE_UI_IMG_ALIGN_TOP_LEFT);
+    oe_ui_set_pos(ctx, img, (int16_t)(cx - o->abs_x - px), (int16_t)(cy - o->abs_y - py));
+    oe_ui_image_set_pivot(ctx, img, (int16_t)px, (int16_t)py);
+    oe_ui_image_set_rotation(ctx, img, (int16_t)(angle * 10));
+}
+
+// LVGL 8 lv_meter: one scale per meter (lv_meter_add_scale returns it), drawn by the same widget
+typedef struct oe_lv_meter_scale_s lv_meter_scale_t; // Opaque: it is the meter object itself
+typedef oe_ui_scale_ind_t lv_meter_indicator_t;
+static inline lv_obj_t *lv_meter_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    lv_obj_t *o = ctx ? oe_ui_scale_create(ctx, parent) : NULL;
+    if (!o) return NULL;
+    oe_ui_set_size(ctx, o, 200, 200);
+    o->data.sc_mode   = OE_UI_SCALE_ROUND_INNER;
+    o->data.sc_labels = true;
+    o->data.sc_cap    = true;
+    o->data.sc_main_w = 0; // LVGL 8 meters have no main arc, only ticks
+    o->style.has_bg   = true;
+    o->style.border_width = 2;
+    return o;
+}
+static inline lv_meter_scale_t *lv_meter_add_scale(lv_obj_t *o) { return (lv_meter_scale_t *)o; }
+static inline void lv_meter_set_scale_ticks(lv_obj_t *o, lv_meter_scale_t *sc, uint16_t cnt, uint16_t width,
+                                            uint16_t len, lv_color_t color) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    if (!ctx || !o || o->type != OE_UI_TYPE_SCALE) return;
+    o->data.sc_ticks = cnt;
+    o->data.sc_minor_w = (uint8_t)width;
+    o->data.sc_minor_len = (uint8_t)len;
+    o->data.sc_minor_col = color;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_meter_set_scale_major_ticks(lv_obj_t *o, lv_meter_scale_t *sc, uint16_t nth, uint16_t width,
+                                                  uint16_t len, lv_color_t color, int16_t label_gap) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    if (!ctx || !o || o->type != OE_UI_TYPE_SCALE) return;
+    o->data.sc_major_every = nth;
+    o->data.sc_major_w = (uint8_t)width;
+    o->data.sc_major_len = (uint8_t)len;
+    o->style.accent_color = color;
+    o->data.sc_label_gap = (int8_t)label_gap;
+    oe_ui_invalidate(ctx, o);
+}
+static inline void lv_meter_set_scale_range(lv_obj_t *o, lv_meter_scale_t *sc, int32_t min, int32_t max,
+                                            uint32_t angle_range, uint32_t rotation) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    if (!ctx || !o) return;
+    oe_ui_scale_set_range(ctx, o, min, max);
+    oe_ui_scale_set_angles(ctx, o, (uint16_t)angle_range, (int16_t)(rotation % 360));
+}
+static inline lv_meter_indicator_t *lv_meter_add_arc(lv_obj_t *o, lv_meter_scale_t *sc, uint16_t width,
+                                                     lv_color_t color, int16_t r_mod) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    lv_meter_indicator_t *in = ctx ? oe_ui_scale_add_indicator(ctx, o, OE_UI_SCALE_IND_ARC) : NULL;
+    if (in) { in->width = (uint8_t)width; in->color = color; in->r_mod = r_mod; }
+    return in;
+}
+static inline lv_meter_indicator_t *lv_meter_add_scale_lines(lv_obj_t *o, lv_meter_scale_t *sc, lv_color_t color_start,
+                                                             lv_color_t color_end, bool local, int16_t width_mod) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    lv_meter_indicator_t *in = ctx ? oe_ui_scale_add_indicator(ctx, o, OE_UI_SCALE_IND_TICK_COLOR) : NULL;
+    if (in) {
+        in->color = color_start; in->color_end = color_end; in->local = local;
+        in->width = (uint8_t)(width_mod < 0 ? 0 : width_mod);
+    }
+    return in;
+}
+static inline lv_meter_indicator_t *lv_meter_add_needle_line(lv_obj_t *o, lv_meter_scale_t *sc, uint16_t width,
+                                                             lv_color_t color, int16_t r_mod) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    lv_meter_indicator_t *in = ctx ? oe_ui_scale_add_indicator(ctx, o, OE_UI_SCALE_IND_NEEDLE_LINE) : NULL;
+    if (in) { in->width = (uint8_t)width; in->color = color; in->r_mod = r_mod; }
+    return in;
+}
+static inline void oe_lv_meter_update_img(lv_obj_t *o, lv_meter_indicator_t *in) {
+    if (in && in->type == OE_UI_SCALE_IND_NEEDLE_IMG && in->img) lv_scale_set_image_needle_value(o, in->img, in->end);
+}
+static inline lv_meter_indicator_t *lv_meter_add_needle_img(lv_obj_t *o, lv_meter_scale_t *sc, const void *src,
+                                                            lv_coord_t pivot_x, lv_coord_t pivot_y) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    (void)sc;
+    lv_meter_indicator_t *in = ctx ? oe_ui_scale_add_indicator(ctx, o, OE_UI_SCALE_IND_NEEDLE_IMG) : NULL;
+    if (!in) return NULL;
+    in->img = oe_ui_image_create(ctx, o); // The needle is an image child rotated about its pivot
+    if (in->img) {
+        oe_ui_image_set_src(ctx, in->img, oe_lv_img_src_dsc(src));
+        oe_ui_image_set_pivot(ctx, in->img, (int16_t)pivot_x, (int16_t)pivot_y);
+        oe_lv_meter_update_img(o, in);
+    }
+    return in;
+}
+static inline void lv_meter_set_indicator_value(lv_obj_t *o, lv_meter_indicator_t *in, int32_t value) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || !in) return;
+    oe_ui_scale_set_indicator_value(ctx, o, in, value, value);
+    oe_lv_meter_update_img(o, in);
+}
+static inline void lv_meter_set_indicator_start_value(lv_obj_t *o, lv_meter_indicator_t *in, int32_t value) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && in) oe_ui_scale_set_indicator_value(ctx, o, in, value, in->end);
+}
+static inline void lv_meter_set_indicator_end_value(lv_obj_t *o, lv_meter_indicator_t *in, int32_t value) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || !in) return;
+    oe_ui_scale_set_indicator_value(ctx, o, in, in->start, value);
+    oe_lv_meter_update_img(o, in);
+}
 
 // Bonus OE-native superpower accessible right from ported LVGL apps:
 static inline void lv_oe_set_dither(oe_ui_dither_t mode) {

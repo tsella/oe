@@ -5,6 +5,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+* **LVGL Pro parity Phase 2, M3 (scale)**: `oe_ui` scale widget (round inner / outer and four linear modes; ticks, labels, sections, meter indicators) with LVGL 9 `lv_scale_*` (incl. sections, `lv_scale_section_set_style`, line and image needles) and LVGL 8 `lv_meter_*` (arcs, scale lines, line / image needles, indicator values) on top. Needle and arc value changes repaint only the swept slice. New style properties `line_*`, `arc_*` and `length` (`lv_style_set_*`, `lv_obj_set_style_*`, per scale part). ≈ 7.9 KB Flash, linked only when a scale is created. `oe-ui-kit` card 11 (serial `y`); host tests `T88`–`T90`. The showcase raises `CONFIG_OE_UI_MAX_OBJECTS` to 144.
+
 ### Fixed
 * **BOOT / PWR buttons missed presses** (regression from the Round 2 review, `R2-P1-7`): the button ISR read the pin level at its first edge, mid-bounce, so a press could be dropped or the state left "down", swallowing the next press. Replaced by the debounce FSM SM-15 (`oe_btn_fsm.h`): the press edge latches at once, the release is confirmed after 30 ms of quiet with the pin up, and the idle loop polls every 10 ms while a release is pending (`oe_btn_settling()`). Host test `T87`.
 

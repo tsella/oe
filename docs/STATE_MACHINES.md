@@ -341,6 +341,9 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T84` | `oe_ui` render | Round 2: image safety (`0×0` header, `""` empty src, extreme scale `1` / `65535`, premultiplied `img_opa` RGB attenuation) (`R2-P0-3`, `R2-P0-4`, `R2-P1-13`, `R2-P2-16`) |
 | `T85` | `oe_ui` screen | Round 2: direct `oe_ui_screen_load()` cancels active `scr_trans` and clears `OE_UI_STATE_PRESSED` on outgoing widget (`R2-P1-11`, `R2-P2-18`) |
 | `T86` | `fluid_sim` | Round 2: `fluid_sim.h` step + narrow right-edge `render_band()` (`x0=464`) under ASan/UBSan (`R2-P2-20`) |
+| `T88` | `lvgl` render | `lv_scale`: round inner major ticks at rotation + k * range / n (incl. 12 o'clock for the mid value), labels, a section recolouring its tick; linear bottom min-left / max-right with ticks below; vertical left min at the bottom; partial == full render |
+| `T89` | `lvgl` render | `lv_scale` needles: line needle from the centre at the value's angle, length clamped to the radius; image needle rotated in 0.1-degree units with its pivot on the centre |
+| `T90` | `lvgl` render | `lv_meter` (LVGL 8): arc band and needle value changes repaint only part of the meter and match a full render; tick colour range; section owner lookup and the LVGL 9.0 `lv_scale_section_set_range` |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -363,7 +366,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 [PASS] T87 (SM-15 button debounce)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T86) ===
+=== ws-optimi Host Render Suite (T48..T86, T88..T90) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)

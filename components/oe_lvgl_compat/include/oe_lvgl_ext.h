@@ -73,6 +73,13 @@ enum {
     OE_STY_BG_GRAD_STOP = (1u << 13),
     OE_STY_BG_GRAD      = (1u << 14),
     OE_STY_TRANSITION   = (1u << 15), // Needs OE_LVGL_EXT_ANIM
+    OE_STY_LINE_COLOR   = (1u << 16), // Lines, scale ticks / main line (per part)
+    OE_STY_LINE_WIDTH   = (1u << 17),
+    OE_STY_LINE_ROUNDED = (1u << 18),
+    OE_STY_ARC_COLOR    = (1u << 19), // Arcs, spinners, round scales
+    OE_STY_ARC_WIDTH    = (1u << 20),
+    OE_STY_ARC_ROUNDED  = (1u << 21),
+    OE_STY_LENGTH       = (1u << 22), // Scale tick length
 };
 
 // LVGL 9.4 style property ids (lv_style_prop_t values) that oe_lvgl_compat understands. Style
@@ -117,6 +124,13 @@ typedef struct {
     uint8_t             bg_grad_stop;
     const void         *bg_grad;      // const lv_grad_dsc_t *
     const lv_style_transition_dsc_t *transition;
+    lv_color_t          line_color;
+    lv_color_t          arc_color;
+    uint8_t             line_width;
+    uint8_t             arc_width;
+    uint8_t             length;
+    bool                line_rounded;
+    bool                arc_rounded;
 } lv_style_t;
 
 void lv_style_init(lv_style_t *style);
@@ -140,6 +154,20 @@ void lv_style_set_bg_main_stop(lv_style_t *s, int32_t frac);
 void lv_style_set_bg_grad_stop(lv_style_t *s, int32_t frac);
 void lv_style_set_bg_grad(lv_style_t *s, const lv_grad_dsc_t *g);
 #endif
+
+void lv_style_set_line_color(lv_style_t *s, lv_color_t c);
+void lv_style_set_line_width(lv_style_t *s, int32_t w);
+void lv_style_set_line_rounded(lv_style_t *s, bool en);
+void lv_style_set_arc_color(lv_style_t *s, lv_color_t c);
+void lv_style_set_arc_width(lv_style_t *s, int32_t w);
+void lv_style_set_arc_rounded(lv_style_t *s, bool en);
+void lv_style_set_length(lv_style_t *s, int32_t len);
+// Scale sections (Phase 2 M3): LV_PART_MAIN = main line / arc (line_* or arc_*), LV_PART_INDICATOR
+// = major ticks (line_*) + labels (text_color), LV_PART_ITEMS = minor ticks (line_*)
+void lv_scale_section_set_style(lv_scale_section_t *section, lv_part_t part, const lv_style_t *style);
+void lv_scale_set_section_style_main(lv_obj_t *scale, lv_scale_section_t *section, const lv_style_t *style);
+void lv_scale_set_section_style_indicator(lv_obj_t *scale, lv_scale_section_t *section, const lv_style_t *style);
+void lv_scale_set_section_style_items(lv_obj_t *scale, lv_scale_section_t *section, const lv_style_t *style);
 
 void lv_obj_add_style(lv_obj_t *obj, const lv_style_t *style, lv_style_selector_t sel);
 void lv_obj_remove_style(lv_obj_t *obj, const lv_style_t *style, lv_style_selector_t sel);

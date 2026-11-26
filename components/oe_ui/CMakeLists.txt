@@ -6,6 +6,8 @@ idf_component_register(
         "src/oe_ui_grad.cpp"
         "src/oe_ui_screen.cpp"
         "src/oe_ui_image.cpp"
+        "src/oe_ui_scale.cpp"
+        "src/oe_ui_scale_pool.cpp"
     INCLUDE_DIRS "include"
     REQUIRES oe_gfx oe_co5300 oe_cst9217
 )

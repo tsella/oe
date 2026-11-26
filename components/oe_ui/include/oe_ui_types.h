@@ -131,7 +131,57 @@ typedef enum {
     OE_UI_TYPE_LINE,        // AA polyline through caller-owned points (lv_line)
     OE_UI_TYPE_IMAGE,       // Image from an LVGL v8/v9 image descriptor, with scale/rotation (lv_image)
     OE_UI_TYPE_IMGBTN,      // Button drawn from left/mid/right images per state (lv_imagebutton)
+    OE_UI_TYPE_SCALE,       // Round / linear scale: ticks, labels, sections, indicators (lv_scale, lv_meter)
 } oe_ui_type_t;
+
+// Scale modes (values match LVGL 9 lv_scale_mode_t)
+typedef enum {
+    OE_UI_SCALE_HORIZONTAL_TOP    = 0x00, // Ticks and labels above the main line
+    OE_UI_SCALE_HORIZONTAL_BOTTOM = 0x01, // ... below it (LVGL default)
+    OE_UI_SCALE_VERTICAL_LEFT     = 0x02, // ... left of it
+    OE_UI_SCALE_VERTICAL_RIGHT    = 0x04, // ... right of it
+    OE_UI_SCALE_ROUND_INNER       = 0x08, // Ticks and labels inside the arc
+    OE_UI_SCALE_ROUND_OUTER       = 0x10, // ... outside it
+} oe_ui_scale_mode_t;
+
+#define OE_UI_SCALE_MAX_SECTIONS 4
+#define OE_UI_SCALE_MAX_INDICATORS 6
+
+// A value range drawn with its own main-line / tick / label look (lv_scale_section_t).
+// Width 0 / has_* false = use the scale's own.
+typedef struct {
+    int32_t       min, max;
+    oe_ui_color_t main_color, major_color, minor_color, label_color;
+    uint8_t       main_width, major_width, minor_width;
+    bool          has_main_color, has_major_color, has_minor_color, has_label_color;
+} oe_ui_scale_section_t;
+
+// LVGL 8 lv_meter indicators, drawn by the scale itself
+typedef enum {
+    OE_UI_SCALE_IND_ARC = 0,     // Arc band from start to end value (width, r_mod)
+    OE_UI_SCALE_IND_TICK_COLOR,  // Recolour ticks from start to end value (color -> color_end)
+    OE_UI_SCALE_IND_NEEDLE_LINE, // Line from the centre to the value (width, r_mod)
+    OE_UI_SCALE_IND_NEEDLE_IMG,  // Rotated image (an IMAGE child, pivot at the centre)
+} oe_ui_scale_ind_type_t;
+
+typedef struct {
+    uint8_t       type;           // oe_ui_scale_ind_type_t
+    int32_t       start, end;     // Values (a needle uses `end`)
+    oe_ui_color_t color, color_end;
+    uint8_t       width;
+    int16_t       r_mod;          // Radius change (arcs, needles)
+    bool          local;          // Tick colours: gradient over start..end only
+    struct oe_ui_obj_s *img;      // NEEDLE_IMG: the rotated image child
+} oe_ui_scale_ind_t;
+
+// Per-scale extras from a small pool (sections, meter indicators); owner = the scale
+typedef struct oe_ui_scale_ext_s {
+    const struct oe_ui_obj_s *owner;
+    oe_ui_scale_section_t     sec[OE_UI_SCALE_MAX_SECTIONS];
+    uint8_t                   n_sec;
+    oe_ui_scale_ind_t         ind[OE_UI_SCALE_MAX_INDICATORS];
+    uint8_t                   n_ind;
+} oe_ui_scale_ext_t;
 
 // ---------------------------------------------------------------------------
 // Image descriptor: one superset of LVGL 8 lv_img_dsc_t and LVGL 9 lv_image_dsc_t, so the C
@@ -484,6 +534,7 @@ typedef struct {
             uint8_t  line_width;
             bool     line_round;
             bool     line_y_invert;
+            oe_ui_point_t line_own[2];      // Storage for scale-driven needles
         };
         struct {                       // OE_UI_TYPE_IMAGE
             const oe_ui_img_dsc_t *img_src;
@@ -500,6 +551,20 @@ typedef struct {
             uint8_t       img_recolor_opa;
             oe_ui_color_t img_recolor;      // Also the colour of alpha-only (A1..A8) images
         };
+        struct {                       // OE_UI_TYPE_SCALE (range in min_val / max_val)
+            const char *const *sc_text;     // Major-tick labels (NULL-terminated), NULL = values
+            oe_ui_scale_ext_t *sc_ext;      // Sections / indicators (pool), NULL until needed
+            uint16_t sc_ticks;              // Total tick count (>= 2)
+            uint16_t sc_major_every;        // Every n-th tick is major (0 = none)
+            uint16_t sc_angle;              // Round: sweep in degrees
+            int16_t  sc_rot;                // Round: start angle, degrees clockwise from 3 o'clock
+            uint8_t  sc_mode;               // oe_ui_scale_mode_t
+            uint8_t  sc_major_len, sc_minor_len, sc_major_w, sc_minor_w, sc_main_w;
+            int8_t   sc_label_gap;
+            bool     sc_labels;
+            bool     sc_cap;                // Draw a centre cap under the needles (LVGL 8 meter)
+            oe_ui_color_t sc_minor_col;     // Major = style.accent_color, main = track_color,
+        };                                  // labels = text_color
         struct {                       // OE_UI_TYPE_IMGBTN: [state][left, mid, right]
             const oe_ui_img_dsc_t *ib_src[OE_UI_IMGBTN_NUM][3];
         };

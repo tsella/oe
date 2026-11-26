@@ -2625,6 +2625,182 @@ static bool test_T86_r2_fluid_sim_edge_band() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M3: scales (lv_scale, lv_meter)
+// ---------------------------------------------------------------------------
+// True if any pixel within `r` px of (x, y) has colour `be`
+static bool color_near(const oe_gfx_surface_t *s, int x, int y, int r, uint16_t be) {
+    for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++) {
+            int xx = x + dx, yy = y + dy;
+            if (xx >= 0 && yy >= 0 && xx < OE_DISP_W && yy < OE_DISP_H && s->px[yy * OE_DISP_W + xx] == be) return true;
+        }
+    return false;
+}
+static int count_color_in(const oe_gfx_surface_t *s, int x0, int y0, int x1, int y1, uint16_t be) {
+    int n = 0;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) n += s->px[y * OE_DISP_W + x] == be;
+    return n;
+}
+
+// T88: lv_scale geometry. Round inner: major ticks at rotation + k * range / n (LVGL angles,
+// 0 = 3 o'clock, clockwise), labels drawn, a section recolours its ticks and arc span. Linear
+// bottom: ticks run left to right from the min; vertical left: the min is at the bottom.
+static bool test_T88_scale_geometry() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    scr->style.bg_color = oe_ui_rgb(0, 0, 0);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface s;
+    const uint16_t white = oe_rgb565_be(255, 255, 255), red = oe_rgb565_be(255, 0, 0);
+
+    lv_obj_t *g = lv_scale_create(scr);
+    lv_obj_set_size(g, 200, 200);
+    lv_obj_set_pos(g, 100, 100);
+    lv_scale_set_mode(g, LV_SCALE_MODE_ROUND_INNER);
+    lv_scale_set_range(g, 0, 100);
+    lv_scale_set_total_tick_count(g, 11);
+    lv_scale_set_major_tick_every(g, 5);
+    lv_scale_set_label_show(g, true);
+    lv_obj_set_style_line_color(g, lv_color_hex(0xFFFFFF), LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(g, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_length(g, 14, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(g, lv_color_hex(0x00FF00), 0);
+    static lv_style_t sred;
+    lv_style_init(&sred);
+    lv_style_set_line_color(&sred, lv_color_hex(0xFF0000));
+    lv_scale_section_t *sec = lv_scale_add_section(g);
+    lv_scale_set_section_range(g, sec, 90, 100);
+    lv_scale_section_set_style(sec, LV_PART_INDICATOR, &sred);
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &s.s);
+    // Major ticks at 0 (135 deg), 50 (270 deg = 12 o'clock), 100 (405 = 45 deg, red: in the section)
+    auto tick_mid = [&](float deg, int *x, int *y) {
+        float a = deg * 0.0174532925f, r = 99.0f - 7.0f;
+        *x = (int)lroundf(200.0f + cosf(a) * r);
+        *y = (int)lroundf(200.0f + sinf(a) * r);
+    };
+    int x, y;
+    tick_mid(135.0f, &x, &y);
+    ASSERT_TRUE(color_near(&s.s, x, y, 1, white), "major tick at the start angle");
+    tick_mid(270.0f, &x, &y);
+    ASSERT_TRUE(color_near(&s.s, x, y, 1, white), "major tick at 12 o'clock for the mid value");
+    tick_mid(45.0f, &x, &y);
+    ASSERT_TRUE(color_near(&s.s, x, y, 1, red) && !color_near(&s.s, x, y, 1, white), "section recolours its tick");
+    ASSERT_TRUE(count_color_in(&s.s, 180, 110, 220, 160, oe_rgb565_be(0, 255, 0)) > 10, "the mid label is drawn");
+
+    // Linear bottom: the min tick at the left, the max at the right
+    lv_obj_t *h = lv_scale_create(scr);
+    lv_obj_set_size(h, 200, 40);
+    lv_obj_set_pos(h, 100, 330);
+    lv_obj_set_style_line_color(h, lv_color_hex(0xFFFFFF), LV_PART_INDICATOR);
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &s.s);
+    int ax, ay, bx, by_;
+    oe_ui_scale_value_point(h, 0, 6, &ax, &ay, NULL);
+    oe_ui_scale_value_point(h, 100, 6, &bx, &by_, NULL);
+    ASSERT_TRUE(ax < 110 && bx > 290 && ay == by_ && ay > 330, "horizontal: min left, max right, ticks below the line");
+    ASSERT_TRUE(color_near(&s.s, ax, ay, 1, white) && color_near(&s.s, bx, by_, 1, white), "end ticks drawn");
+    lv_obj_t *v = lv_scale_create(scr);
+    lv_obj_set_size(v, 40, 100);
+    lv_obj_set_pos(v, 20, 200);
+    lv_scale_set_mode(v, LV_SCALE_MODE_VERTICAL_LEFT);
+    oe_ui_update_layout(&ui);
+    oe_ui_scale_value_point(v, 0, 0, &ax, &ay, NULL);
+    oe_ui_scale_value_point(v, 100, 0, &bx, &by_, NULL);
+    ASSERT_TRUE(ay > by_ && ax == bx && ax > 40, "vertical left: min at the bottom, line on the right edge");
+    oe_ui_render(&ui, &s.s);
+    HostSurface ref;
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(s, ref), "partial == full render");
+    return true;
+}
+
+// T89: needle helpers. A line needle runs from the centre to `length` px at the value's angle;
+// an image needle is rotated to the angle (0.1 degree units) with its pivot on the centre.
+static bool test_T89_scale_needles() {
+    make_img8();
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    lv_obj_t *g = lv_scale_create(scr);
+    lv_obj_set_size(g, 200, 200);
+    lv_obj_set_pos(g, 100, 100);
+    lv_scale_set_mode(g, LV_SCALE_MODE_ROUND_INNER);
+    lv_scale_set_rotation(g, 90); // 0 at 6 o'clock
+    lv_scale_set_angle_range(g, 360);
+    oe_ui_update_layout(&ui);
+    lv_obj_t *nd = lv_line_create(g);
+    lv_scale_set_line_needle_value(g, nd, 60, 25); // 90 + 90 = 180 deg: pointing left
+    ASSERT_TRUE(nd->data.line_count == 2 && nd->data.line_pts == nd->data.line_own, "two points it owns");
+    ASSERT_TRUE(nd->data.line_own[0].x == 100 && nd->data.line_own[0].y == 100, "starts at the centre");
+    ASSERT_TRUE(nd->data.line_own[1].x == 40 && nd->data.line_own[1].y == 100, "60 px toward 9 o'clock");
+    lv_scale_set_line_needle_value(g, nd, 1000, 50); // Longer than the radius: clamped; 270 = up
+    int cx, cy, r;
+    oe_ui_scale_center(g, &cx, &cy, &r);
+    ASSERT_TRUE(nd->data.line_own[1].x == 100 && nd->data.line_own[1].y == 100 - r, "clamped to the radius, pointing up");
+
+    lv_obj_t *im = lv_image_create(g);
+    lv_image_set_src(im, &g_img8);
+    lv_image_set_pivot(im, 0, 4); // Left-middle: the needle points right at 0 degrees
+    lv_scale_set_image_needle_value(g, im, 75); // 90 + 270 = 360 -> 0 degrees
+    oe_ui_update_layout(&ui);
+    ASSERT_TRUE(im->data.img_rot == 0 && im->abs_x == 200 && im->abs_y == 196, "pivot on the centre, rotation 0");
+    lv_scale_set_image_needle_value(g, im, 25);
+    ASSERT_TRUE(im->data.img_rot == 1800, "180 degrees in 0.1-degree units");
+    return true;
+}
+
+// T90: LVGL 8 lv_meter. An arc band and a needle line move with partial repaints only (well
+// under the meter's box) and every frame matches a full render; tick colour ranges recolour;
+// the LVGL 9.0 section setter without a scale finds its owner.
+static bool test_T90_meter_indicators() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    lv_obj_t *m = lv_meter_create(scr);
+    lv_obj_set_pos(m, 130, 130);
+    lv_meter_scale_t *ms = lv_meter_add_scale(m);
+    lv_meter_set_scale_ticks(m, ms, 21, 2, 8, lv_color_hex(0x808080));
+    lv_meter_set_scale_major_ticks(m, ms, 5, 4, 14, lv_color_hex(0xFFFFFF), 8);
+    lv_meter_set_scale_range(m, ms, 0, 100, 270, 135);
+    lv_meter_indicator_t *arc = lv_meter_add_arc(m, ms, 6, lv_color_hex(0x0000FF), 0);
+    lv_meter_indicator_t *nd = lv_meter_add_needle_line(m, ms, 4, lv_color_hex(0xFF00FF), -10);
+    lv_meter_indicator_t *tc = lv_meter_add_scale_lines(m, ms, lv_color_hex(0xFF0000), lv_color_hex(0xFF0000), false, 0);
+    lv_meter_set_indicator_start_value(m, tc, 80);
+    lv_meter_set_indicator_end_value(m, tc, 100);
+    HostSurface live, ref;
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &live.s);
+    const long box = 204L * 204;
+    for (int v = 0; v <= 100; v += 7) {
+        lv_meter_set_indicator_end_value(m, arc, v);
+        lv_meter_set_indicator_value(m, nd, 100 - v);
+        ASSERT_TRUE(!ui.dirty.full && dirty_area(&ui) < box, "indicator moves repaint part of the meter");
+        oe_ui_render(&ui, &live.s);
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(live, ref), "partial == full render");
+    }
+    int x, y;
+    oe_ui_scale_value_point(m, 90, 89, &x, &y, NULL); // Minor tick at 90: red (scale lines 80..100)
+    ASSERT_TRUE(color_near(&live.s, x, y, 2, oe_rgb565_be(255, 0, 0)), "tick colour range");
+    lv_obj_t *g = lv_scale_create(scr);
+    lv_scale_section_t *sec = lv_scale_add_section(g);
+    ASSERT_TRUE(oe_ui_scale_owner_of(sec) == g, "section owner lookup");
+    lv_scale_section_set_range(sec, 10, 20);
+    ASSERT_TRUE(sec->min == 10 && sec->max == 20, "LVGL 9.0 section_set_range");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -2666,6 +2842,9 @@ int main() {
     RUN_TEST("T84 oe_ui     R2 image safety: 0x0, empty str, extreme scale, premul opa", test_T84_r2_image_safety_and_premul);
     RUN_TEST("T85 oe_ui     R2 screen_load cancels scr_trans & clears outgoing PRESSED", test_T85_r2_screen_load_cancel_and_pressed);
     RUN_TEST("T86 fluid     R2 fluid_sim step + narrow right-edge render_band (ASan/UBSan)", test_T86_r2_fluid_sim_edge_band);
+    RUN_TEST("T88 lvgl      lv_scale: round tick angles, labels, sections; linear and vertical directions", test_T88_scale_geometry);
+    RUN_TEST("T89 lvgl      lv_scale line / image needles: centre, length, clamp, rotation", test_T89_scale_needles);
+    RUN_TEST("T90 lvgl      lv_meter: arc / needle partial repaints == full, tick colours, section owner", test_T90_meter_indicators);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

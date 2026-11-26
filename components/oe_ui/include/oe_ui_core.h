@@ -136,6 +136,8 @@ static inline int oe_ui_obj_ext(const oe_ui_obj_t *o) {
     if (!o) return 0;
     if (o->type == OE_UI_TYPE_LINE)  return (o->data.line_width + 1) / 2 + 1;
     if (o->type == OE_UI_TYPE_IMAGE && oe_ui_img_ops) return oe_ui_img_ops->ext(o);
+    // Linear scales: end labels are centred on the end ticks and overhang the box (3-4 digits)
+    if (o->type == OE_UI_TYPE_SCALE && o->data.sc_labels && o->data.sc_mode < OE_UI_SCALE_ROUND_INNER) return 24;
     return 0;
 }
 
@@ -164,6 +166,34 @@ int oe_ui_image_px_weight(const oe_ui_obj_t *img);
 bool oe_ui_img_dsc_valid(const oe_ui_img_dsc_t *d);
 // Draw `d` untransformed with its top-left at (x, y) into an RGB565-BE buffer (canvas helper)
 void oe_ui_img_blit_buf(uint16_t *dst_be, int dst_w, int dst_h, int x, int y, const oe_ui_img_dsc_t *d);
+
+// LVGL Pro parity Phase 2, M3: scale (lv_scale, lv_meter). Values map onto the arc (round) or the
+// main line (linear); angles are degrees clockwise from 3 o'clock, as in LVGL.
+oe_ui_obj_t *oe_ui_scale_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+void oe_ui_scale_set_mode(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, oe_ui_scale_mode_t mode);
+void oe_ui_scale_set_range(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, int32_t min, int32_t max);
+void oe_ui_scale_set_ticks(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, uint16_t total, uint16_t major_every);
+void oe_ui_scale_set_angles(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, uint16_t angle_range, int16_t rotation);
+void oe_ui_scale_set_labels(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, bool show, const char *const *text_src);
+void oe_ui_scale_set_tick_style(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, uint8_t major_len, uint8_t major_w,
+                                uint8_t minor_len, uint8_t minor_w);
+// Sections and meter indicators live in a small pool (8 scales). NULL when it is full.
+oe_ui_scale_section_t *oe_ui_scale_add_section(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc);
+oe_ui_scale_ind_t *oe_ui_scale_add_indicator(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, oe_ui_scale_ind_type_t type);
+// Call after changing a section's or indicator's fields (repaints only what it covers)
+void oe_ui_scale_refresh(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc);
+void oe_ui_scale_set_indicator_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, oe_ui_scale_ind_t *ind,
+                                     int32_t start, int32_t end);
+// Geometry for needles: centre, main radius, and the point `r` px from the centre at `value`
+// (round), or the point on the main line (linear); angle in degrees clockwise from 3 o'clock.
+void oe_ui_scale_value_point(const oe_ui_obj_t *sc, int32_t value, int r, int *x, int *y, int *angle);
+void oe_ui_scale_center(const oe_ui_obj_t *sc, int *cx, int *cy, int *radius);
+// The scale a section / indicator pointer belongs to (NULL if none): LVGL's section setters take
+// no scale argument
+oe_ui_obj_t *oe_ui_scale_owner_of(const void *section_or_indicator);
+// The scale's sections / indicators storage (pool entry); `create` takes a free entry if needed
+oe_ui_scale_ext_t *oe_ui_scale_ext(const oe_ui_obj_t *sc, bool create);
+extern void (*oe_ui_scale_paint_hook)(void *surface, const oe_ui_obj_t *sc, const oe_gfx_rect_t *clip);
 
 oe_ui_obj_t *oe_ui_imgbtn_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 // Any of left/mid/right may be NULL; mid is tiled between left and right. A state without

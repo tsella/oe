@@ -897,6 +897,120 @@ static void build_images_card(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Card 11: SCALE — LVGL Pro parity Phase 2 M3 (lv_scale + sections + needle)
+// ---------------------------------------------------------------------------
+// A round LVGL 9 gauge with green / amber / red sections and a line needle, and a linear scale.
+// SWEEP (or serial 'y', which also scrolls here) runs the needle 0 -> 100 -> 0 with lv_anim;
+// each step repaints only the slice the needle swept, then the kit idles at 0 frames.
+static oe_ui_obj_t *s_s_card  = NULL;
+static lv_obj_t    *s_s_gauge = NULL;
+static lv_obj_t    *s_s_needle = NULL;
+static oe_ui_obj_t *s_s_status = NULL;
+static lv_style_t   s_s_green, s_s_amber, s_s_red, s_s_green_m, s_s_amber_m, s_s_red_m;
+
+static void s_set_needle(void *obj, int32_t v) {
+    (void)obj;
+    lv_scale_set_line_needle_value(s_s_gauge, s_s_needle, 62, v);
+    oe_ui_label_set_text_fmt(s_ui, s_s_status, "VALUE %ld", (long)v);
+}
+static void s_sweep_done(lv_anim_t *a) {
+    (void)a;
+    oe_ui_label_set_text(s_ui, s_s_status, "SWEPT, IDLE");
+}
+static void s_sweep(void) {
+    if (!s_ui || !s_s_gauge || !s_s_needle) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_s_needle);
+    lv_anim_set_exec_cb(&a, s_set_needle);
+    lv_anim_set_values(&a, 0, 100);
+    lv_anim_set_duration(&a, 1200);
+    lv_anim_set_playback_duration(&a, 1200);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_completed_cb(&a, s_sweep_done);
+    lv_anim_start(&a);
+}
+static void on_btn_s_sweep(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1200);
+    s_sweep();
+}
+void demo_ui_kit_scale_sweep(void) {
+    if (!s_ui || !s_scroll || !s_s_card) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    float want  = (float)(s_s_card->y - 8);
+    s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    s_sweep();
+}
+
+static void s_section(lv_obj_t *g, int32_t lo, int32_t hi, lv_style_t *ticks, lv_style_t *main, uint32_t rgb) {
+    lv_style_init(ticks);
+    lv_style_set_line_color(ticks, lv_color_hex(rgb));
+    lv_style_set_text_color(ticks, lv_color_hex(rgb));
+    lv_style_init(main);
+    lv_style_set_arc_color(main, lv_color_hex(rgb));
+    lv_style_set_arc_width(main, 5);
+    lv_scale_section_t *sec = lv_scale_add_section(g);
+    if (!sec) return;
+    lv_scale_set_section_range(g, sec, lo, hi);
+    lv_scale_section_set_style(sec, LV_PART_INDICATOR, ticks);
+    lv_scale_section_set_style(sec, LV_PART_ITEMS, ticks);
+    lv_scale_section_set_style(sec, LV_PART_MAIN, main);
+}
+
+static void build_scale_card(void) {
+    s_s_card = oe_ui_card_create(s_ui, s_scroll, 320, 286);
+    if (!s_s_card) return;
+    oe_ui_set_layout(s_ui, s_s_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 6);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_s_card, "SCALE + NEEDLE");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    s_s_gauge = lv_scale_create(s_s_card);
+    if (s_s_gauge) {
+        lv_obj_set_size(s_s_gauge, 160, 160);
+        lv_scale_set_mode(s_s_gauge, LV_SCALE_MODE_ROUND_INNER);
+        lv_scale_set_total_tick_count(s_s_gauge, 21);
+        lv_scale_set_major_tick_every(s_s_gauge, 5);
+        lv_scale_set_label_show(s_s_gauge, true);
+        lv_obj_set_style_length(s_s_gauge, 10, LV_PART_INDICATOR);
+        lv_obj_set_style_length(s_s_gauge, 5, LV_PART_ITEMS);
+        lv_obj_set_style_arc_width(s_s_gauge, 3, LV_PART_MAIN);
+        s_section(s_s_gauge, 0, 60, &s_s_green, &s_s_green_m, 0x22C55E);
+        s_section(s_s_gauge, 60, 85, &s_s_amber, &s_s_amber_m, 0xF59E0B);
+        s_section(s_s_gauge, 85, 100, &s_s_red, &s_s_red_m, 0xEF4444);
+        s_s_needle = lv_line_create(s_s_gauge);
+        if (s_s_needle) {
+            lv_obj_set_style_line_width(s_s_needle, 4, 0);
+            lv_obj_set_style_line_color(s_s_needle, lv_color_hex(0x38BDF8), 0);
+            lv_scale_set_line_needle_value(s_s_gauge, s_s_needle, 62, 0); // Points are scale-relative
+        }
+    }
+    oe_ui_obj_t *row = oe_ui_card_create(s_ui, s_s_card, 292, 46);
+    if (row) {
+        row->style.has_bg = false;
+        row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, row, 0, 0);
+        oe_ui_set_layout(s_ui, row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 6);
+        lv_obj_t *lin = lv_scale_create(row);
+        if (lin) {
+            lv_obj_set_size(lin, 180, 36);
+            lv_scale_set_label_show(lin, true);
+            lv_scale_set_total_tick_count(lin, 11);
+            lv_scale_set_major_tick_every(lin, 5);
+        }
+        oe_ui_obj_t *sweep = oe_ui_button_create(s_ui, row, "SWEEP", 84, 40);
+        if (sweep) oe_ui_set_event_cb(sweep, on_btn_s_sweep, NULL);
+    }
+    s_s_status = oe_ui_label_create(s_ui, s_s_card, "TAP SWEEP");
+    if (s_s_status) {
+        oe_ui_set_size(s_ui, s_s_status, 290, 20);
+        s_s_status->style.text_color = s_ui->theme.text_muted;
+    }
+}
+
 static void ui_kit_build(void) {
     if (s_ui_built) return;
     s_ui = (oe_ui_ctx_t *)heap_caps_calloc(1, sizeof(oe_ui_ctx_t), MALLOC_CAP_SPIRAM);
@@ -1161,6 +1275,9 @@ static void ui_kit_build(void) {
     // --- Card 10: Images + image button (Phase 2 M2) ---
     build_images_card();
 
+    // --- Card 11: Scale + needle (Phase 2 M3) ---
+    build_scale_card();
+
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();
 
@@ -1200,7 +1317,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
-    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "20 PRIMITIVES + DITHER");
+    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "21 PRIMITIVES + DITHER");
     oe_gfx_mark_full(s);
 }
 
@@ -1285,7 +1402,7 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                 : s->dirty.rects[i];
             if (r.y0 < 64 || r.y1 > 416) {
                 demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
-                                         "20 PRIMITIVES + DITHER", &r);
+                                         "21 PRIMITIVES + DITHER", &r);
             }
         }
     }
