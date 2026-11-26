@@ -186,4 +186,5 @@ const oe_demo_t g_demo_lcars_hud = {
     .on_exit         = NULL,
     .on_boot_btn     = lcars_on_boot,
     .step_and_render = lcars_step,
+    .needs_imu       = false,
 };

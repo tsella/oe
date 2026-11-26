@@ -224,4 +224,5 @@ const oe_demo_t g_demo_spring_grid = {
     .on_exit         = NULL,
     .on_boot_btn     = spring_on_boot,
     .step_and_render = spring_step,
+    .needs_imu       = false,
 };

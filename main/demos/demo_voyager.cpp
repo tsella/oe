@@ -187,4 +187,5 @@ const oe_demo_t g_demo_voyager = {
     .on_exit         = NULL,
     .on_boot_btn     = voyager_on_boot,
     .step_and_render = voyager_step,
+    .needs_imu       = false,
 };

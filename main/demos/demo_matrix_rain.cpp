@@ -221,4 +221,5 @@ const oe_demo_t g_demo_matrix_rain = {
     .on_exit         = NULL,
     .on_boot_btn     = matrix_on_boot,
     .step_and_render = matrix_step,
+    .needs_imu       = false,
 };

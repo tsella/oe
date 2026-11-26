@@ -301,4 +301,5 @@ const oe_demo_t g_demo_sandspiel = {
     .on_exit         = NULL,
     .on_boot_btn     = sand_on_boot,
     .step_and_render = sand_step,
+    .needs_imu       = false,
 };
