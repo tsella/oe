@@ -49,12 +49,12 @@ typedef struct {
     int      sz;          // sprite width/height (odd, centered at half)
     int      half;        // sz / 2
     uint8_t *spr;         // sz * sz 8-bit palette indices (0 = transparent)
-    uint16_t pal[32];     // big-endian RGB565 metallic + ruby jewel palette
+    uint32_t pal_swar[32];// pre-weighted SWAR RGB565 (fg * 13) for 40% semi-visible smoked blend
 } clock_gear_asset_t;
 
 typedef struct {
     const uint8_t  *spr;
-    const uint16_t *pal;
+    const uint32_t *pal_swar;
     int32_t         cx, cy;
     int32_t         ro, ro2;
     int32_t         sz, half;
@@ -64,35 +64,40 @@ typedef struct {
 static clock_gear_asset_t s_gears[CLOCK_GEAR_COUNT] = {};
 static bool               s_gears_done = false;
 
-static inline uint16_t rgb565_be(int r, int g, int b) {
+static inline uint32_t rgb565_swar_weighted(int r, int g, int b, uint32_t weight32) {
     if (r < 0) r = 0; else if (r > 255) r = 255;
     if (g < 0) g = 0; else if (g > 255) g = 255;
     if (b < 0) b = 0; else if (b > 255) b = 255;
     uint16_t le = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-    return (uint16_t)((le >> 8) | (le << 8));
+    uint32_t fs = (le | ((uint32_t)le << 16)) & 0x07E0F81Fu;
+    return fs * weight32;
 }
 
-static void gear_build_palette(uint16_t pal[32],
+// 13/32 (~40%) foreground weight over 19/32 (~60%) sapphire dial -> darker, semi-visible skeleton look
+static constexpr uint32_t GEAR_FG_W = 13u;
+static constexpr uint32_t GEAR_BG_W = 32u - GEAR_FG_W;
+
+static void gear_build_palette(uint32_t pal[32],
                                int r0, int g0, int b0,
                                int r1, int g1, int b1) {
     pal[0] = 0;
-    // 1..24: metallic brushed ramp (dark shadow -> satin -> bevel highlight)
+    // 1..24: dark smoked metallic brushed ramp
     for (int i = 1; i <= 24; i++) {
         float t = (float)(i - 1) / 23.0f;
         int r = (int)(r0 + (r1 - r0) * t);
         int g = (int)(g0 + (g1 - g0) * t);
         int b = (int)(b0 + (b1 - b0) * t);
-        pal[i] = rgb565_be(r, g, b);
+        pal[i] = rgb565_swar_weighted(r, g, b, GEAR_FG_W);
     }
-    // 25..27: brass/gold collet ring around pivot
-    pal[25] = rgb565_be(110, 84, 38);
-    pal[26] = rgb565_be(155, 120, 56);
-    pal[27] = rgb565_be(196, 158, 82);
-    // 28..31: synthetic ruby bearing jewel
-    pal[28] = rgb565_be(112, 16, 40);
-    pal[29] = rgb565_be(168, 24, 58);
-    pal[30] = rgb565_be(216, 48, 86);
-    pal[31] = rgb565_be(250, 140, 168);
+    // 25..27: muted antique brass collet ring around pivot
+    pal[25] = rgb565_swar_weighted(62, 48, 22, GEAR_FG_W);
+    pal[26] = rgb565_swar_weighted(88, 68, 32, GEAR_FG_W);
+    pal[27] = rgb565_swar_weighted(112, 88, 44, GEAR_FG_W);
+    // 28..31: smoked synthetic ruby bearing jewel
+    pal[28] = rgb565_swar_weighted(66, 10, 24, GEAR_FG_W);
+    pal[29] = rgb565_swar_weighted(102, 16, 36, GEAR_FG_W);
+    pal[30] = rgb565_swar_weighted(136, 28, 52, GEAR_FG_W);
+    pal[31] = rgb565_swar_weighted(168, 72, 92, GEAR_FG_W);
 }
 
 static void gear_bake_sprite(clock_gear_asset_t *g, bool is_balance) {
@@ -186,41 +191,42 @@ static void gear_bake_sprite(clock_gear_asset_t *g, bool is_balance) {
 static void glsl_clock_bake_gears(void) {
     if (s_gears_done) return;
     // Module m = 4.6 px -> exact pitch radii Rp = N * m / 2
-    // Gear 0: Great Wheel (Warm Antique Brass, 24T, Rp=55.2, center 184,206)
+    // Darker, smoked-sapphire metallic palettes so gears are subtly visible beneath the hands
+    // Gear 0: Great Wheel (Smoked Antique Brass, 24T, Rp=55.2, center 184,206)
     s_gears[0] = { 184, 206, 24, 5, 55.2f, 59.4f, 50.4f, 41.5f, 15.0f, 0, 0, NULL, {} };
-    gear_build_palette(s_gears[0].pal, 36, 26, 12, 168, 130, 62);
+    gear_build_palette(s_gears[0].pal_swar, 18, 13, 6, 98, 76, 36);
     gear_bake_sprite(&s_gears[0], false);
 
-    // Gear 1: Third Wheel (Rhodium Silver-Steel, 18T, Rp=41.4, meshed with G0 at D=96.6 px, 22 deg)
+    // Gear 1: Third Wheel (Smoked Rhodium Steel, 18T, Rp=41.4, meshed with G0 at D=96.6 px, 22 deg)
     s_gears[1] = { 274, 242, 18, 5, 41.4f, 45.6f, 36.6f, 29.0f, 13.0f, 0, 0, NULL, {} };
-    gear_build_palette(s_gears[1].pal, 26, 34, 46, 136, 156, 184);
+    gear_build_palette(s_gears[1].pal_swar, 14, 18, 26, 80, 94, 114);
     gear_bake_sprite(&s_gears[1], false);
 
-    // Gear 2: Escape / Seconds Wheel (Rose Copper-Gold, 14T, Rp=32.2, meshed with G1 at D=73.6 px, 132 deg)
+    // Gear 2: Escape / Seconds Wheel (Smoked Rose Copper, 14T, Rp=32.2, meshed with G1 at D=73.6 px, 132 deg)
     s_gears[2] = { 225, 297, 14, 4, 32.2f, 36.4f, 27.4f, 21.0f, 11.0f, 0, 0, NULL, {} };
-    gear_build_palette(s_gears[2].pal, 44, 22, 18, 184, 108, 86);
+    gear_build_palette(s_gears[2].pal_swar, 22, 11, 9, 106, 62, 48);
     gear_bake_sprite(&s_gears[2], false);
 
-    // Gear 3: Balance Wheel Regulator (Blued Steel, 12 timing weights, 3 spokes, 4 Hz Swiss beat)
+    // Gear 3: Balance Wheel Regulator (Smoked Blued Steel, 12 timing weights, 3 spokes, 4 Hz Swiss beat)
     s_gears[3] = { 292, 162, 12, 3, 30.0f, 34.0f, 30.0f, 24.5f, 10.5f, 0, 0, NULL, {} };
-    gear_build_palette(s_gears[3].pal, 20, 38, 68, 96, 154, 220);
+    gear_build_palette(s_gears[3].pal_swar, 12, 22, 40, 58, 94, 138);
     gear_bake_sprite(&s_gears[3], true);
 
     s_gears_done = true;
 }
 
 static inline void gear_prep_draw(clock_gear_draw_t *d, const clock_gear_asset_t *a, float angle_rad) {
-    d->spr     = a->spr;
-    d->pal     = a->pal;
-    d->cx      = a->cx;
-    d->cy      = a->cy;
-    d->ro      = (int32_t)ceilf(a->ro);
-    d->ro2     = d->ro * d->ro;
-    d->sz      = a->sz;
-    d->half    = a->half;
+    d->spr      = a->spr;
+    d->pal_swar = a->pal_swar;
+    d->cx       = a->cx;
+    d->cy       = a->cy;
+    d->ro       = (int32_t)ceilf(a->ro);
+    d->ro2      = d->ro * d->ro;
+    d->sz       = a->sz;
+    d->half     = a->half;
     // Inverse rotation (screen -> sprite) so positive angle_rad rotates clockwise on screen
-    d->cos_q12 = (int32_t)lroundf(cosf(angle_rad) * 4096.0f);
-    d->sin_q12 = (int32_t)lroundf(sinf(angle_rad) * 4096.0f);
+    d->cos_q12  = (int32_t)lroundf(cosf(angle_rad) * 4096.0f);
+    d->sin_q12  = (int32_t)lroundf(sinf(angle_rad) * 4096.0f);
 }
 
 static inline void IRAM_ATTR clock_draw_gear_row(uint16_t *__restrict row,
@@ -251,14 +257,21 @@ static inline void IRAM_ATTR clock_draw_gear_row(uint16_t *__restrict row,
     int32_t v = half_q12 - dx0 * sn + dy * cs;
 
     const uint8_t  *__restrict spr = g->spr;
-    const uint16_t *__restrict pal = g->pal;
+    const uint32_t *__restrict pal = g->pal_swar;
 
     for (int x = gx0; x <= gx1; x++) {
         const int32_t iu = u >> 12;
         const int32_t iv = v >> 12;
         if ((uint32_t)iu < (uint32_t)sz && (uint32_t)iv < (uint32_t)sz) {
             const uint8_t idx = spr[iv * sz + iu];
-            if (idx) row[x - x0] = pal[idx];
+            if (idx) {
+                const uint16_t bg_be = row[x - x0];
+                const uint16_t bg = (uint16_t)((bg_be >> 8) | (bg_be << 8));
+                const uint32_t bs = (bg | ((uint32_t)bg << 16)) & 0x07E0F81Fu;
+                const uint32_t o  = ((bs * GEAR_BG_W + pal[idx] + 0x02008010u) >> 5) & 0x07E0F81Fu;
+                const uint16_t c  = (uint16_t)(o | (o >> 16));
+                row[x - x0] = (uint16_t)((c >> 8) | (c << 8));
+            }
         }
         u += cs;
         v -= sn;
