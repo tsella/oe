@@ -19,7 +19,8 @@ Read the relevant guide before touching hardware-facing code:
 | **State Machines & Invariants** | [`STATE_MACHINES.md`](STATE_MACHINES.md). **Mandatory read.** It covers the formal state machines (`SM-1`–`SM-14`), invariants, transition tables, audited bugs, and the regression matrix (`T01`–`T81`). |
 | **Code Review** | [`CODE_REVIEW.md`](CODE_REVIEW.md) (prioritized holistic audit and its fix status) |
 | **Benchmarks & Roadmap** | [`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md), [`OPTIMIZATION_ROADMAP.md`](OPTIMIZATION_ROADMAP.md) |
-| **Plans in Progress** | [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md), [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md) |
+| **Plans in Progress** | [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md), [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md), [`LVGL_PRO_PHASE2.md`](LVGL_PRO_PHASE2.md) |
+| **Performance Tricks Log** | [`BLACKMAGIC.md`](../BLACKMAGIC.md) (measured ESP32-S3 + CO5300 optimization tricks and pitfalls) |
 | **60 FPS Optimization Notes** | [`optimizations/README.md`](optimizations/README.md), [`display_co5300.md`](optimizations/display_co5300.md), [`touch_cst9217.md`](optimizations/touch_cst9217.md), [`graphics_and_ui.md`](optimizations/graphics_and_ui.md), [`audio_es8311.md`](optimizations/audio_es8311.md) |
 | **Hardware Lessons Log** | [`hardware/lessons.md`](hardware/lessons.md) |
 | **Demo Showcase** | [`DEMOS.md`](DEMOS.md) |

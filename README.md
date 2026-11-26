@@ -28,7 +28,7 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 **`optimi_embedded` (`oe_*`) solves every one of those bottlenecks at the silicon level — and gives you a drop-in `#include "lvgl.h"` shim so existing UI code compiles untouched:**
 
 * 🚀 **2×–12× Faster Than Stock BSP + LVGL** — `80 MHz` QSPI + 16-band circular chord clipping (`10.43 ms` full-circle push/swipe) + **zero-PSRAM ping-pong DMA streaming** (`4.47 ms` 3D engine, `6.13 ms` Bayer globe, `11.09 ms` full-screen shaders).
-* ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 17 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
+* ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 18 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
 * 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `10×`** (`~380 KB` → **`37.2 KB` Flash, `0 B` Internal DRAM**), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
 * 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
 * 🛡️ **Zero-Guesswork Hardware Reliability (`81/81` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
@@ -81,7 +81,7 @@ Every number below was measured directly on **Waveshare ESP32-S3-Touch-AMOLED-1.
 | **Total SDK Flash / Static DRAM** | `~495 KB` / `~48–75 KB` | **`100.14 KB`** / **`3.08 KB`** (`0 B` UI) | **`4.9×` smaller Flash, `>15×` less DRAM** |
 
 <p align="center">
-  <img src="docs/benchmarks/charts/02_all_demos_60fps_budget.png" alt="All 17 Live Demos 60 FPS Hardware Benchmark" width="100%"/>
+  <img src="docs/benchmarks/charts/02_all_demos_60fps_budget.png" alt="Live Demos 60 FPS Hardware Benchmark" width="100%"/>
 </p>
 
 ---
@@ -111,7 +111,7 @@ lv_obj_add_event_cb(btn, on_launch_cb, LV_EVENT_CLICKED, NULL);
 lv_scr_load(scr);
 ```
 
-Need **CSS `lv_style_t` cascades**, **`LV_LAYOUT_GRID`**, **4 simultaneous callbacks/widget**, or **Canvas / 24-bit BMP / SVG paths**? Toggle each independently via `idf.py menuconfig` (`0 B` when off, `+5.79 KB` Flash total when all 4 are on — see exact per-extension ELF byte table in [docs/LVGL_PORTING.md](docs/LVGL_PORTING.md)).
+Need **CSS `lv_style_t` cascades & transitions**, **`LV_LAYOUT_GRID`**, **4 simultaneous callbacks/widget**, **Canvas / BMP / SVG**, **`lv_subject_t` data binding**, **`lv_anim_t` timelines**, or **runtime translations**? Toggle each of the **7 opt-in extensions** independently via `idf.py menuconfig` (`0 B` when off, `11.4 KB` Flash total linked when all 7 are on — see exact per-extension ELF byte table in [docs/LVGL_PORTING.md](docs/LVGL_PORTING.md)).
 
 ---
 
@@ -183,7 +183,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 | **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` spring fields). |
 | **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
 | **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
-| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 15-widget showcase (QWERTY keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** shows the Phase 1 M1 animation engine: 7 easing curves, staggered delays, 3 cycles with playback, `done_cb` completion, then back to 0-frame idle. Serial key `l` scrolls to the card and plays it. Card 6 **Timeline** (M3): `lv_anim_timeline_t` with staggered offsets, bezier/overshoot/bounce paths, scrub slider and reverse; serial key `t`. Card 7 **Language** (M4): EN/HE/AR/RU tagged labels with RTL alignment; serial key `r`. Card 8 **Gradients + transitions** (M5): dithered vertical/horizontal/radial/conical swatches and buttons whose pressed/checked styles animate; serial key `k` times every gradient kind full-screen, then cycles the screen backdrop (radial/conical/linear/none). Serial key `w` runs animated screen loads (M6) to a second screen and back: 4 MOVE directions, OVER/OUT and fades. |
+| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 20-widget showcase (multi-language RTL keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** (M1, key `l`): 7 easing curves, delays, repeats & `done_cb`. Card 6 **Timeline** (M3, key `t`): `lv_anim_timeline_t` stagger, bezier/overshoot/bounce, scrub & reverse. Card 7 **Language** (M4, key `r`): EN/HE/AR/RU tagged labels with RTL alignment. Card 8 **Gradients + transitions** (M5, key `k`): dithered vertical/horizontal/radial/conical swatches & animated state styles. Card 9 **Spinner + LED + Line** (Phase 2 M1, key `v`). Card 10 **Image + Image Button** (Phase 2 M2, key `x` spin / `q` painter bench). Key `w` runs animated screen loads (M6) across all directions and fades. |
 | — | `zero-copy-circle-swipe` | `< >` | **`10.43 / 10.69 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
 
 ---
@@ -191,8 +191,9 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 ## 60-Second Quick Start
 
 ```bash
-# 1. Verify all 36 host state-machine, oe_ui, oe_lvgl_compat, shader, power & SIMD tests (< 1 s)
+# 1. Verify all 81 host tests: FSM (T01..T47) + host render (T48..T81), < 2 s
 ./tests/run_tests.sh
+#    (Optional: OE_SANITIZE=1 ./tests/run_tests.sh for ASan + UBSan)
 
 # 2. Build & flash the 18-demo 60 FPS showcase to your Waveshare 1.75 / 1.75C
 source ~/esp/esp-idf/export.sh
@@ -202,18 +203,19 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 
 **Live USB-Serial Commands (while `monitor` is open)**:
 * `b` — Run the automated **18-demo 60 FPS hardware benchmark** right on your board
-* `g` / `h` — Jump straight to **Spaceballs *State of the Art*** (with live rave synth) or **Dot-Cube 3D**
-* `n` / `p` / `0`–`9` / `a` / `c`–`h` — Navigate demos | `s` — Cycle Battery Saver profile | `m` — Power/battery telemetry | `i` — Live IMU axes
+* `g` / `h` / `j` — Jump straight to **Spaceballs *State of the Art*** (live rave synth), **Dot-Cube 3D**, or **RGB Cube** (all 65,536 RGB565 colors)
+* `n` / `p` / `0`–`9` / `a` / `c`–`h` / `j` — Navigate demos | `s` — Cycle Battery Saver profile | `m` — Power/battery telemetry | `i` — Live IMU axes | `l`/`t`/`r`/`k`/`w`/`v`/`x`/`q` — `oe-ui-kit` live labs & micro-benchmarks
 
 ---
 
 ## Deep-Dive Engineering Guides
 
 * 🤖 **[AGENTS.md — Building Firmware with `ws-optimi`](AGENTS.md)** — Integration rules for you or your coding agent: component picks, init order, hardware rules, and how to keep your app at 60 FPS.
-* 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — 14 copy-paste recipes covering display, 0-frame idle UI, multi-language RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
-* 📊 **[Benchmark Report & Charts](docs/benchmarks/BENCHMARK_REPORT.md)** — Full stock vs. `oe_*` breakdown, exact ELF archive sizes, and 5 dark-mode charts.
+* 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering display, 0-frame idle UI, multi-language RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
+* 🧙 **[BLACKMAGIC.md — Measured Performance Tricks & Pitfalls](BLACKMAGIC.md)** — Living log of ESP32-S3 + CO5300 optimizations (compiler codegen, packed-lane pixel maths, cost-aware banding, Core 1 offload) with exact board timings.
+* 📊 **[Three-Way UI Stack Benchmark](bench/README.md)** & **[v0.1.0 Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** — Stock BSP + LVGL 8.4 vs. LVGL on `oe_*` vs. `optimi_embedded`, plus ELF sizes and charts.
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
-* 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 4 opt-in extensions.
+* 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 7 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
 * 🛡️ **[Formal State Machines (`SM-1`–`SM-14`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 81 regression tests (`T01`–`T81`).
 * 🛠️ **[Developing `ws-optimi`](docs/DEVELOPING.md)** — Performance mandate, state-machine discipline, and verification workflow for changes to the SDK itself.

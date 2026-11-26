@@ -152,4 +152,4 @@ oe_lv_canvas_fill_bg(&cv, lv_color_hex(0x0A0F18));
 oe_svg_draw_path_buf(rgb565_be_buf, 128, 128, "M16 64 L64 16 L112 64 L64 112 Z", 0, 0, 1.0f, lv_color_hex(0x38BDF8), 2);
 ```
 
-Verified by host regression tests **`T25`–`T26`** (core shim) and **`T31`–`T34`** (all 4 opt-in extensions) in [tests/test_state_machines.cpp](../tests/test_state_machines.cpp) (`./tests/run_tests.sh`).
+Verified by host regression tests **`T25`–`T26`** (core shim), **`T31`–`T34`** (styles, grid, multi-CB, media), **`T45`–`T46`** (slot reuse & BMP safety), and **`T53`–`T81`** (Phase 1 & Phase 2 M1–M2: subjects, animations/timelines, translations, gradients, animated screen loads, spinner/LED/line, images & image buttons) across [tests/test_state_machines.cpp](../tests/test_state_machines.cpp) and [tests/test_render.cpp](../tests/test_render.cpp) (`./tests/run_tests.sh`).

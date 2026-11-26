@@ -1,6 +1,6 @@
 # `oe_ui` — Bare-Metal LVGL-Comparable UI/UX Primitive Library
 
-`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **15 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **`37.2 KB` Flash linked (`49.4 KB` with gradients; about 10× smaller than LVGL v8.4)** and **`0 B` internal DMA SRAM**.
+`oe_ui` (`components/oe_ui/`) is a retained-mode, zero-heap-churn UI/UX framework engineered specifically for **60 FPS (`< 16.00 ms`)** and **0-frame idle (`0 SPI bytes`)** on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**, providing **20 LVGL-comparable primitives** — complete with **4×4 Ordered Bayer Dithering** and **live Multi-Family Font Selection** — at **`37.2 KB` Flash linked (`49.4 KB` with gradients; about 10× smaller than LVGL v8.4)** and **`0 B` internal DMA SRAM**.
 
 ---
 
@@ -16,7 +16,7 @@
 | **Live Font Switching** | Per-style rebuild | **1-call `oe_ui_set_default_font()`** across 8 bundled 4-bit AA fonts (`SF Rounded`, `Mono`, `Serif`, `Pixel 1-bit`, `Large 20/26`, tabular numerals) |
 | **Layout engine** | Flex & Grid | **Flex Row & Column** built-in (`START`, `CENTER`, `END`, `SPACE_BETWEEN`, `pad`, `gap`) + opt-in **`LV_LAYOUT_GRID`** via [`oe_lvgl_compat`](LVGL_PORTING.md) (`1.28 KB`) |
 | **Input & Gesture FSM** | `lv_indev` | **Explicit Pointer Capture FSM (`SM-7`)**: press, click, double-click, long-press, drag-to-scroll handoff, modal/dropdown/keyboard traps (`INV-U1..U7`) |
-| **Host unit testing** | Requires SDL/simulator setup | **Zero-dependency C++20 host tests** compiling real `oe_ui_core.cpp` + `oe_ui_widgets.cpp` in `< 1 s` (`T15`–`T24`) |
+| **Host unit testing** | Requires SDL/simulator setup | **Zero-dependency C++20 host tests** compiling real `oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_ui_render.cpp` & `oe_ui_image.cpp` in `< 2 s` (`T15`–`T24`, `T37`–`T81`) |
 
 ---
 

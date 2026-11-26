@@ -1,4 +1,6 @@
-# 60 FPS Bare-Metal Architecture & Optimization Guide (`optimi_embedded` `v0.1.0`)
+# 60 FPS Bare-Metal Architecture & Optimization Guide (`optimi_embedded`)
+
+> For ongoing measured ESP32-S3 + CO5300 compiler, pixel-math, memory, and banding tricks (`v0.3.1+`), see [`BLACKMAGIC.md`](../../BLACKMAGIC.md) and [`bench/README.md`](../../bench/README.md).
 
 This documentation details every hardware driver, memory layout, and rasterization optimization built in `optimi_embedded` (`oe_*`) to drive the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** (`466 × 466` round AMOLED) at a locked **60 FPS (< 16 ms/frame)** with **zero LVGL, zero `Arduino_GFX`, and zero Waveshare BSP**.
 

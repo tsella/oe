@@ -334,8 +334,8 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 
 ## Verification Record
 
-### 1. Host State-Machine Regression Suite (`./tests/run_tests.sh`)
-Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 4 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` (and clean under `OE_SANITIZE=1 ./tests/run_tests.sh` → ASan + UBSan):
+### 1. Host State-Machine & Render Regression Suite (`./tests/run_tests.sh`)
+Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 7 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` (and clean under `OE_SANITIZE=1 ./tests/run_tests.sh` → ASan + UBSan):
 ```text
 === ws-optimi State Machine Regression Suite (T01..T47) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
@@ -367,7 +367,8 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 
-### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0`)
+### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0` baseline snapshot)
+*For `v0.3.x+` build footprints (including multi-language Unicode fonts, Phase 1/2 widgets, and the 18-demo showcase), see [`CHANGELOG.md`](../CHANGELOG.md), [`docs/LVGL_PORTING.md`](LVGL_PORTING.md), and [`bench/README.md`](../bench/README.md).*
 * **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`), `CONFIG_PM_ENABLE=y` (`240↔80 MHz` DFS)
 * **Result**: `oe_optimi.bin` = `0xfeee0` bytes (`1,044,192` bytes; `74%` free in `0x3e0000` app partition; total 10-lib `oe_*` SDK = `100.14 KB` Flash and `3.08 KB` static DRAM with `0 B` internal DRAM for `oe_ui` & `oe_gfx`). Live 17-demo silicon sweep: **`1,743 / 1,743` frames `< 16.00 ms` (`0` slow)**.
 
