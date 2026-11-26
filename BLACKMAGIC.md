@@ -120,6 +120,33 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 
 ---
 
+## USB / Host I/O & Memory Headroom
+
+### 23. Don't hoard internal SRAM for compute-bound buffers — it starves task stacks
+* **Symptom**: bumping `fluid_worker`'s stack from 3,072 → 4,096 B while `s_p`/`s_div` held 12.7 KB of internal SRAM caused `xTaskCreatePinnedToCore()` to fail silently and fall back to Core 0 (`neon-fluid`: 12.63 → 17.41 ms, 84/84 slow frames).
+* **Trick**: move compute-bound buffers (`s_p`/`s_div`, already proven neutral at 3.4 ms in #10) to PSRAM so internal SRAM stays free for DMA and Core 1 task stacks.
+* **Where**: `main/demos/demo_fluid.cpp` (`fluid_init`).
+* **Bought**: restored 12.63 ms avg / 14.96 ms max (0 slow frames) and freed 12.7 KB internal SRAM.
+
+### 24. USB-Serial/JTAG TX: `vTaskDelay(1)` per 64-byte packet caps throughput at ~60 KB/s
+* **Symptom**: calling `vTaskDelay(1)` whenever `usb_serial_jtag_ll_txfifo_writable()` is false throttles USB-FS to 1 packet per 1 ms tick (59.8 KB/s).
+* **Trick**: spin-poll with `esp_rom_delay_us(15)` for the first 2 ms (USB-FS IN tokens arrive in ~50–150 µs), fall back to `vTaskDelay(1)` on real stalls, and yield `vTaskDelay(1)` once every 32 KB to feed the TWDT.
+* **Where**: `main/video_rec.h` (`vrec_write_all`).
+* **Bought**: 59.8 → 502.5 KB/s (8.4× faster; 300-frame capture dropped from ~400 s to 43.1 s).
+
+### 25. macOS USB Bulk-IN URB deadlock on exact 64-byte multiples (`len % 64 == 0`)
+* **Symptom**: macOS `AppleUSBCDCACMData` uses 16 KB Bulk-IN URBs that only complete early on a short packet (< 64 B). Because ESP32-S3's `usb_serial_jtag_ll_txfifo_flush()` does not emit a Zero-Length Packet on an empty FIFO, payloads whose length is an exact multiple of 64 B (`61,568`, `101,952`) stall host `read()` at the last 16 KB boundary (`49,152`, `98,304`).
+* **Trick**: append a 1-byte short-packet trailer (`0xAA`) whenever `(len & 63) == 0` (skipped by the next frame's `"OEVF"` sync token).
+* **Where**: `main/video_rec.h` (`vrec_run_session`).
+* **Bought**: eliminated deterministic mid-capture hangs across 900+ consecutive frames (0 errors).
+
+### 26. Circular PackBits RGB565-BE RLE for AMOLED frame capture
+* **Trick**: encode only visible circular spans (`170.6 kpx` = 341 KB raw vs 434 KB square, −21%) with PackBits RLE (`0..127` run, `128..255` literal) instead of naive 3-byte `[run, hi, lo]` RLE (which expands smooth gradients by +50%).
+* **Where**: `main/video_rec.h` (`vrec_encode_circle_rle`).
+* **Bought**: 55.2–72.0 KB/frame on `neon-fluid` (4.7–6.2× smaller than raw, < 0.8% worst-case overhead; 900 frames / 15 s @ 60 FPS in 103 s).
+
+---
+
 ## How to measure
 
 * `[SLOW_FRAME]` lines report the pushed pixels and the time until the push: a frame with many pixels is a banding or invalidation problem, one with few pixels is a render-cost problem.
