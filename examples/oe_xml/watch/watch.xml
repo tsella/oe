@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Example oe-dialect project: a three-page watch app. Validate with
+     node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml -->
+<oe-project name="watch" version="1" start="home">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <value name="accent" type="color" v="#36D1DC"/>
+    <value name="card" type="color" v="#161B26"/>
+    <value name="muted" type="color" v="#8A93A6"/>
+    <look name="pill" radius="28" bg="$card" border="0" bg.pressed="$accent" text-color.pressed="#000000"/>
+    <look name="card" radius="24" bg="$card" border="0" pad="16"/>
+    <look name="title" text-color="$accent" font="24"/>
+    <state-var name="volume" type="int" v="40" min="0" max="100"/>
+    <state-var name="batt" type="int" v="82" min="0" max="100"/>
+    <state-var name="dnd" type="bool" v="false"/>
+    <state-var name="brightness" type="int" v="180" min="10" max="255"/>
+    <state-var name="timeout" type="int" v="1"/>
+  </theme>
+  <strings langs="en he">
+    <s id="home" en="Home" he="בית"/>
+    <s id="settings" en="Settings" he="הגדרות"/>
+    <s id="volume" en="Volume" he="עוצמה"/>
+    <s id="dnd" en="Do not disturb" he="נא לא להפריע"/>
+    <s id="back" en="Back" he="חזרה"/>
+  </strings>
+  <motion name="intro">
+    <step target="home_title" prop="y" from="20" to="70" ms="450" ease="overshoot"/>
+    <step target="vol_slider" prop="value" from="0" to="40" ms="600" delay="150" ease="ease-out"/>
+  </motion>
+
+  <part-def name="nav_button">
+    <input name="label" type="string" default="Go"/>
+    <build base="button" w="180" h="56" look="pill" text="$label"/>
+  </part-def>
+
+  <page name="home" keep="true">
+    <on load="play:intro"/>
+    <label id="home_title" x="center" y="70" text="@home" look="title"/>
+    <label x="center" y="150" text="{fmt('%d%%', batt)}" font="48"/>
+    <bar x="center" y="220" w="220" h="10" link="batt" radius="5" indicator.bg="$accent"/>
+    <slider id="vol_slider" x="center" y="280" w="260" link="volume"/>
+    <label x="center" y="310" text="{'Vol ' . volume}" text-color="$muted"/>
+    <use part="nav_button" x="center" y="360" label="Settings">
+      <on tap="go:settings move-left 300"/>
+    </use>
+  </page>
+
+  <page name="settings">
+    <label x="center" y="60" text="@settings" look="title"/>
+    <box x="center" y="110" w="340" h="230" look="card" flow="column" gap="14" cross="center">
+      <checkbox text="Do not disturb" link="dnd"/>
+      <slider w="260" min="10" max="255" link="brightness"/>
+      <roller options="15 s|30 s|1 min|5 min" rows="3" link="timeout" w="160"/>
+    </box>
+    <label x="center" y="350" text="{dnd ? 'Silent' : 'Ringing'}" text-color="$muted"/>
+    <button x="center" y="380" w="140" h="50" look="pill" text="@back">
+      <on tap="go:home move-right 300"/>
+    </button>
+  </page>
+</oe-project>

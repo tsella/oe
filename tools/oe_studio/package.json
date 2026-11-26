@@ -1,0 +1,13 @@
+{
+  "name": "oe-studio",
+  "version": "0.5.0-dev",
+  "description": "oe XML dialect toolchain for ws-optimi: validator, XML-to-C generator, host preview, web studio, HTTP API and MCP server. No dependencies.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "bin": { "oe-studio": "bin/oe-studio.js" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

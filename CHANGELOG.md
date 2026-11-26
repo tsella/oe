@@ -5,6 +5,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+* **LVGL Pro parity Phase 3, M1 (`oe` XML dialect)**: the dialect v1 reference ([`docs/OE_XML.md`](docs/OE_XML.md)) and the `oe-studio` toolchain in `tools/oe_studio/` (Node ≥ 20, no npm dependencies). `oe-studio validate` checks a project: a strict XML parser that refuses DOCTYPE and entity expansion, attribute types, `$values`, looks with `part.prop.state` selectors, state vars and links, typed `{expressions}`, event actions, motions, parts, translations, PNG assets confined to the project, and a lint for widgets that reach past the round panel's edge. Diagnostics are `file:line:col`. 21 S-tests (including fuzzing) run in a new CI job. Example project `examples/oe_xml/watch/`. Plan: [`docs/LVGL_PRO_PHASE3.md`](docs/LVGL_PRO_PHASE3.md).
+
 ---
 
 ## [0.4.0] — LVGL Pro Parity Phase 2: Widget Gap Closure (2026-11-26)

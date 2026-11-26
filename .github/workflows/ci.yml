@@ -35,6 +35,20 @@ jobs:
       - name: Host tests under ASan + UBSan
         run: OE_SANITIZE=1 ./tests/run_tests.sh
 
+  studio-tests:
+    name: oe-studio (XML toolchain)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: S-suite (node --test)
+        working-directory: tools/oe_studio
+        run: node --test test/
+      - name: Validate the example projects
+        run: node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
+
   firmware:
     name: ESP-IDF v5.5 esp32s3 build
     runs-on: ubuntu-latest
