@@ -12,6 +12,7 @@
 #include "hal/gpio_ll.h"
 #include "soc/gpio_struct.h"
 #include <atomic>
+#include "oe_btn_fsm.h"
 
 static const char *TAG = "oe_i2c_bus";
 
@@ -32,36 +33,71 @@ static i2c_master_dev_handle_t s_tca_dev   = NULL;
 static bool                    s_prev_boot = false;
 static bool                    s_prev_pwr  = false;
 
-// Wake ISR state (Code Review P2-5 / R2-P1-7)
-// Each button is a debounced press/release FSM driven by BOTH edges: inside IRAM_ATTR btn_isr()
-// we read the actual pin level via gpio_ll_get_level(&GPIO, pin), debounce with BTN_DEBOUNCE_US,
-// and latch ONLY on !was_down && now_down. Zero task-context resync -> zero TOCTOU race.
+// Button wake ISRs: debounce FSM SM-15 (oe_btn_fsm.h). RELEASED arms only the press-direction
+// edge (latches at once); PRESSED arms only the release direction and timestamps its edges; the
+// task-side poll releases after the pin reads released with no edge for 30 ms. No decision is
+// taken from a level read during contact bounce (that lost presses and stuck the FSM "down").
 typedef struct {
-    std::atomic<bool>     latched;
-    std::atomic<bool>     down;
-    std::atomic<uint32_t> last_edge_us; // Wraps every ~71 min; compared with unsigned deltas
-    int                   pin;
-    bool                  active_high;
-} btn_isr_state_t;
-static btn_isr_state_t         s_boot_isr = {};
-static btn_isr_state_t         s_pwr_isr  = {};
+    oe_btn_fsm_t fsm;
+    int          pin;
+    bool         active_high;
+} btn_hw_t;
+static btn_hw_t                s_boot_hw = {};
+static btn_hw_t                s_pwr_hw  = {};
+static portMUX_TYPE            s_btn_mux = portMUX_INITIALIZER_UNLOCKED;
 static oe_btn_isr_cb_t         s_btn_cb       = NULL;
 static void                   *s_btn_cb_ctx   = NULL;
 static bool                    s_btn_isr_on   = false;
-static constexpr uint32_t      BTN_DEBOUNCE_US = 30000;
+
+static inline gpio_int_type_t btn_press_type(const btn_hw_t *b) {
+    return b->active_high ? GPIO_INTR_POSEDGE : GPIO_INTR_NEGEDGE;
+}
+static inline gpio_int_type_t btn_release_type(const btn_hw_t *b) {
+    return b->active_high ? GPIO_INTR_NEGEDGE : GPIO_INTR_POSEDGE;
+}
+static inline bool btn_level_down(const btn_hw_t *b) {
+    int lvl = gpio_get_level((gpio_num_t)b->pin);
+    return b->active_high ? (lvl != 0) : (lvl == 0);
+}
 
 static void IRAM_ATTR btn_isr(void *arg) {
-    btn_isr_state_t *st = (arg != NULL) ? &s_pwr_isr : &s_boot_isr;
-    const uint32_t now  = (uint32_t)esp_timer_get_time();
-    const uint32_t prev = st->last_edge_us.exchange(now, std::memory_order_relaxed);
-    if (now - prev < BTN_DEBOUNCE_US) return; // Contact bounce (press or release)
-    const int  lvl      = gpio_ll_get_level(&GPIO, (gpio_num_t)st->pin);
-    const bool now_down = st->active_high ? (lvl != 0) : (lvl == 0);
-    const bool was_down = st->down.exchange(now_down, std::memory_order_relaxed);
-    if (!was_down && now_down) {
-        st->latched.store(true, std::memory_order_release);
-        if (s_btn_cb) s_btn_cb(s_btn_cb_ctx);
+    btn_hw_t *b = (arg != NULL) ? &s_pwr_hw : &s_boot_hw;
+    const uint32_t now = (uint32_t)esp_timer_get_time();
+    portENTER_CRITICAL_ISR(&s_btn_mux);
+    if (b->fsm.state == OE_BTN_RELEASED) {
+        oe_btn_fsm_press_edge(&b->fsm, now); // The edge itself proves the press: latch now
+        gpio_ll_set_intr_type(&GPIO, b->pin, btn_release_type(b));
+    } else {
+        oe_btn_fsm_release_edge(&b->fsm, now); // Bounce or release: only timestamped
     }
+    portEXIT_CRITICAL_ISR(&s_btn_mux);
+    if (s_btn_cb) s_btn_cb(s_btn_cb_ctx); // Wake the loop (press, or to poll the release)
+}
+
+// Task context: release once stable, re-arm the press edge, take a latched press
+static bool btn_poll_take(btn_hw_t *b) {
+    const bool down = btn_level_down(b);
+    const uint32_t now = (uint32_t)esp_timer_get_time();
+    portENTER_CRITICAL(&s_btn_mux);
+    if (oe_btn_fsm_poll(&b->fsm, down, now)) {
+        gpio_ll_set_intr_type(&GPIO, b->pin, btn_press_type(b));
+        // Pressed again between the level read and the re-arm: its edge came too early
+        if (btn_level_down(b)) {
+            oe_btn_fsm_press_edge(&b->fsm, now);
+            gpio_ll_set_intr_type(&GPIO, b->pin, btn_release_type(b));
+        }
+    }
+    bool pressed = oe_btn_fsm_take(&b->fsm);
+    portEXIT_CRITICAL(&s_btn_mux);
+    return pressed;
+}
+
+static void btn_resync(btn_hw_t *b) {
+    const uint32_t now = (uint32_t)esp_timer_get_time();
+    portENTER_CRITICAL(&s_btn_mux);
+    oe_btn_state_t st = oe_btn_fsm_resync(&b->fsm, btn_level_down(b), now);
+    gpio_ll_set_intr_type(&GPIO, b->pin, st == OE_BTN_PRESSED ? btn_release_type(b) : btn_press_type(b));
+    portEXIT_CRITICAL(&s_btn_mux);
 }
 
 static oe_pmic_status_t        s_last_pmic = { 0, 0, false, false, false };
@@ -260,25 +296,25 @@ void oe_rtc_save_utc(time_t now_utc) {
 }
 
 bool oe_btn_boot_edge(void) {
-    if (s_btn_isr_on) {
-        // The ISR FSM is the single source of presses (OR-ing it with a polled edge reported
-        // one press twice when the ISR and the poll saw it in different loop iterations)
-        return s_boot_isr.latched.exchange(false, std::memory_order_acq_rel);
-    }
+    if (s_btn_isr_on) return btn_poll_take(&s_boot_hw); // SM-15: the single source of presses
     bool down = (gpio_get_level(GPIO_NUM_0) == 0);
     bool edge = (down && !s_prev_boot);
     s_prev_boot = down;
     return edge;
 }
 
+bool oe_btn_settling(void) {
+    return s_btn_isr_on && (s_boot_hw.fsm.state == OE_BTN_PRESSED ||
+                            (!s_info.has_tca9554 && s_pwr_hw.fsm.state == OE_BTN_PRESSED));
+}
+
 esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx) {
     if (s_state != BUS_READY) return ESP_ERR_INVALID_STATE;
     s_btn_cb     = on_press;
     s_btn_cb_ctx = ctx;
-    s_boot_isr.pin         = GPIO_NUM_0;
-    s_boot_isr.active_high = false;
-    s_boot_isr.down.store(gpio_get_level(GPIO_NUM_0) == 0, std::memory_order_relaxed); // BOOT: active low
-    gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_ANYEDGE);
+    s_boot_hw.pin         = GPIO_NUM_0;
+    s_boot_hw.active_high = false; // BOOT: active low
+    btn_resync(&s_boot_hw);
     // Install the shared GPIO ISR service only if nobody did yet (oe_cst9217 usually has;
     // a second install succeeds but logs an error line).
     esp_err_t err = gpio_isr_handler_add(GPIO_NUM_0, btn_isr, NULL);
@@ -288,10 +324,9 @@ esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx) {
     }
     if (err != ESP_OK) return err;
     if (!s_info.has_tca9554) {
-        s_pwr_isr.pin         = GPIO_NUM_3;
-        s_pwr_isr.active_high = true;
-        s_pwr_isr.down.store(gpio_get_level(GPIO_NUM_3) == 1, std::memory_order_relaxed); // -1.75C PWR: active high
-        gpio_set_intr_type(GPIO_NUM_3, GPIO_INTR_ANYEDGE);
+        s_pwr_hw.pin         = GPIO_NUM_3;
+        s_pwr_hw.active_high = true; // -1.75C PWR: active high
+        btn_resync(&s_pwr_hw);
         err = gpio_isr_handler_add(GPIO_NUM_3, btn_isr, (void *)1);
         if (err != ESP_OK) {
             gpio_isr_handler_remove(GPIO_NUM_0);
@@ -304,17 +339,10 @@ esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx) {
 
 void oe_btn_rearm_isr(void) {
     if (!s_btn_isr_on) return;
-    // The wake edge was consumed by the GPIO wake source: resync the FSMs to the pins so a
-    // button still held from waking reports nothing when it is released.
-    const uint32_t now = (uint32_t)esp_timer_get_time();
-    s_boot_isr.down.store(gpio_get_level(GPIO_NUM_0) == 0, std::memory_order_relaxed);
-    s_boot_isr.last_edge_us.store(now, std::memory_order_relaxed);
-    gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_ANYEDGE);
-    if (!s_info.has_tca9554) {
-        s_pwr_isr.down.store(gpio_get_level(GPIO_NUM_3) == 1, std::memory_order_relaxed);
-        s_pwr_isr.last_edge_us.store(now, std::memory_order_relaxed);
-        gpio_set_intr_type(GPIO_NUM_3, GPIO_INTR_ANYEDGE);
-    }
+    // Light sleep reprogrammed the pins as level wake sources and the waking press was consumed
+    // by the wake: resync each FSM to its pin (a button still held reports nothing on release)
+    btn_resync(&s_boot_hw);
+    if (!s_info.has_tca9554) btn_resync(&s_pwr_hw);
 }
 
 bool oe_btn_pwr_edge(void) {
@@ -331,7 +359,7 @@ bool oe_btn_pwr_edge(void) {
         }
     } else {
         if (s_btn_isr_on) {
-            triggered = s_pwr_isr.latched.exchange(false, std::memory_order_acq_rel);
+            triggered = btn_poll_take(&s_pwr_hw);
         } else {
             bool down = (gpio_get_level(GPIO_NUM_3) == 1);
             triggered = (down && !s_prev_pwr);

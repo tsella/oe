@@ -43,15 +43,18 @@ void oe_pmic_read_status(oe_pmic_status_t *out);
 void oe_rtc_save_utc(time_t now_utc);
 
 // Physical button edge detectors. Each press is reported exactly once (never on release). With
-// the wake ISR enabled the ISR's debounced press/release FSM is the only source, so taps shorter
-// than the idle poll interval are never lost; otherwise the pin level is polled.
+// the wake ISR enabled, presses come from the debounce FSM SM-15 (oe_btn_fsm.h): the press edge
+// latches at once, the release is confirmed after 30 ms without edges. Call these every loop
+// iteration (they also run the release half of the FSM); otherwise the pin level is polled.
 bool oe_btn_boot_edge(void);
 bool oe_btn_pwr_edge(void);
+// True while a button is held or its release is still being confirmed: poll at least every
+// ~10 ms then (the idle loop's 100 ms sleep would delay a quick second press).
+bool oe_btn_settling(void);
 
-// Code Review P2-5: attach both-edge ISRs to BOOT (GPIO 0) and, on -1.75C, PWR (GPIO 3). Each
-// accepted press (first edge after 30 ms of quiet while released) latches the edge and then calls `on_press(ctx)` FROM ISR
-// CONTEXT (place it in IRAM; e.g. vTaskNotifyGiveFromISR to wake an idle render loop in
-// microseconds instead of on its next 100 ms poll). `on_press` may be NULL (latch only).
+// Attach the button edge ISRs to BOOT (GPIO 0) and, on -1.75C, PWR (GPIO 3). `on_press(ctx)` runs
+// FROM ISR CONTEXT on each press and on each release-direction edge (place it in IRAM; e.g.
+// vTaskNotifyGiveFromISR to wake an idle render loop at once). `on_press` may be NULL.
 // (-1.75 bare board: PWR sits behind TCA9554 EXIO4 and is still polled.)
 typedef void (*oe_btn_isr_cb_t)(void *ctx);
 esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx);

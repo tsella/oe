@@ -18,6 +18,7 @@
 #include "lvgl.h"
 #include "oe_shader_math.h"
 #include "oe_power_fsm.h"
+#include "oe_btn_fsm.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -1530,6 +1531,60 @@ static bool test_T47_bmp_overflow_rejected() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T87: button debounce FSM SM-15. Regression for the Round 2 ISR that read the pin level at the
+// first edge (mid-bounce): presses were lost and the FSM could stick "down", swallowing the next
+// press. A press edge must latch exactly once whatever the bounce does; release needs 30 ms of
+// quiet with the pin up; quick double presses and timer wraparound work; a resync never reports.
+// ---------------------------------------------------------------------------
+static bool test_T87_button_debounce_fsm() {
+    oe_btn_fsm_t b = {};
+    // 1. Press with bounce: one press edge, then release-direction bounce edges, level flickers
+    ASSERT_TRUE(oe_btn_fsm_press_edge(&b, 1000), "press edge latches");
+    oe_btn_fsm_release_edge(&b, 1400);              // Bounce up
+    ASSERT_TRUE(!oe_btn_fsm_poll(&b, false, 1500), "pin reads up mid-bounce: still pressed");
+    ASSERT_TRUE(!oe_btn_fsm_press_edge(&b, 1600), "bounce back down is not a second press");
+    oe_btn_fsm_release_edge(&b, 2100);
+    ASSERT_TRUE(oe_btn_fsm_take(&b) && !oe_btn_fsm_take(&b), "exactly one press reported");
+    ASSERT_TRUE(!oe_btn_fsm_poll(&b, true, 60000), "held: no release");
+    // 2. Release with bounce: needs 30 ms with no edge AND the pin up
+    oe_btn_fsm_release_edge(&b, 80000);
+    oe_btn_fsm_release_edge(&b, 81500);
+    oe_btn_fsm_release_edge(&b, 83000);
+    ASSERT_TRUE(!oe_btn_fsm_poll(&b, false, 100000), "17 ms after the last bounce: not yet");
+    ASSERT_TRUE(!oe_btn_fsm_poll(&b, true, 120000), "pin reads down: not released");
+    ASSERT_TRUE(oe_btn_fsm_poll(&b, false, 113000 + 1), "30 ms quiet and up: released");
+    ASSERT_TRUE(b.state == OE_BTN_RELEASED && !oe_btn_fsm_take(&b), "release reports nothing");
+    // 3. Quick double press right after the release
+    ASSERT_TRUE(oe_btn_fsm_press_edge(&b, 125000) && oe_btn_fsm_take(&b), "second press");
+    oe_btn_fsm_release_edge(&b, 150000);
+    ASSERT_TRUE(oe_btn_fsm_poll(&b, false, 181000), "second press released");
+    // 4. Many presses with bounce: one report each
+    int reported = 0;
+    uint32_t t = 200000;
+    for (int k = 0; k < 50; k++) {
+        oe_btn_fsm_press_edge(&b, t);
+        for (int j = 1; j <= 4; j++) { oe_btn_fsm_release_edge(&b, t + j * 700); oe_btn_fsm_press_edge(&b, t + j * 700 + 300); }
+        oe_btn_fsm_poll(&b, (k & 1) != 0, t + 3500); // Just after the bounce: reads either level
+        reported += oe_btn_fsm_take(&b) ? 1 : 0;
+        oe_btn_fsm_release_edge(&b, t + 70000);
+        oe_btn_fsm_release_edge(&b, t + 71000);
+        oe_btn_fsm_poll(&b, false, t + 90000);       // Too early: still settling
+        ASSERT_TRUE(oe_btn_fsm_poll(&b, false, t + 102000), "released after the bounce settles");
+        t += 120000;
+    }
+    ASSERT_TRUE(reported == 50, "50 bouncy presses -> 50 reports");
+    // 5. Timer wraparound
+    oe_btn_fsm_press_edge(&b, 0xFFFFF000u);
+    oe_btn_fsm_take(&b);
+    ASSERT_TRUE(!oe_btn_fsm_poll(&b, false, 0x00002000u), "8 ms across the wrap: not yet");
+    ASSERT_TRUE(oe_btn_fsm_poll(&b, false, 0x00008000u), "33 ms across the wrap: released");
+    // 6. Resync (boot / light-sleep wake) never reports: a held button just waits for release
+    ASSERT_TRUE(oe_btn_fsm_resync(&b, true, 5000) == OE_BTN_PRESSED && !oe_btn_fsm_take(&b), "held at wake");
+    ASSERT_TRUE(oe_btn_fsm_poll(&b, false, 40000) && !oe_btn_fsm_take(&b), "its release reports nothing");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -1579,6 +1634,7 @@ int main() {
     RUN_TEST("T45 oe_ui     full-parent alloc guard + self-delete in cb (P1-8)", test_T45_ui_alloc_guard_and_reentrant_delete);
     RUN_TEST("T46 lvgl      side tables cleared on lv_obj_del (P1-2)", test_T46_lvgl_side_tables_cleared_on_delete);
     RUN_TEST("T47 lvgl_ext  BMP INT32_MIN / overflow headers rejected (P0-6)", test_T47_bmp_overflow_rejected);
+    RUN_TEST("T87 oe_btn    debounce FSM: bouncy presses report once, no stuck-down, wraparound (SM-15)", test_T87_button_debounce_fsm);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

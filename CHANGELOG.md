@@ -5,6 +5,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+* **BOOT / PWR buttons missed presses** (regression from the Round 2 review, `R2-P1-7`): the button ISR read the pin level at its first edge, mid-bounce, so a press could be dropped or the state left "down", swallowing the next press. Replaced by the debounce FSM SM-15 (`oe_btn_fsm.h`): the press edge latches at once, the release is confirmed after 30 ms of quiet with the pin up, and the idle loop polls every 10 ms while a release is pending (`oe_btn_settling()`). Host test `T87`.
+
 ### Demos
 * **`neon-fluid` replaces `smoke-imu`** (demo 11, serial `a`): fixed-point Navier-Stokes with a 44×44 velocity grid and a 66×66 dye grid, vorticity confinement, the round screen as the container wall, per-cell bloom and specular glints, streamed into the DMA bands. Drag to paint; tilt is gravity (the heavier dyed fluid pours and pools, 1,024 particles rise as bubbles); shake to splash; BOOT for NEON / LIQUID METAL / INK. The simulation runs on core 1 while core 0 renders and streams: 12.55 ms avg, 14.81 ms max, 0 slow. The engine (`main/demos/fluid_sim.h`) is portable: `tools/fluid_video.cpp` renders it to MP4 on the host.
 * `BLACKMAGIC.md`: a measured log of performance tricks and pitfalls; `AGENTS.md` asks every change to keep it current.

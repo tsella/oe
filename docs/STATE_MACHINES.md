@@ -240,6 +240,15 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-SL2`: At most one pending request (the newest wins). A request during a transition finishes the current one at the next frame (its events and `auto_del` included), then starts.
   * `INV-SL3`: Events always arrive in LVGL order (`UNLOAD_START` old → `LOAD_START` new → `LOADED` new → `UNLOADED` old), and `auto_del` runs after `UNLOADED`; when the step returns `DONE` the panel shows exactly the back surface.
 
+## SM-15: `oe_i2c_bus` — BOOT / PWR Button Debounce (`oe_btn_fsm.h`)
+* **States** (per button, with the wake ISRs enabled): `RELEASED` (only the press-direction edge interrupt is armed) → (press edge, ISR: latch a press, wake the loop, arm the release direction) → `PRESSED` (release-direction edges, bounces included, only record their time) → (task poll: pin reads released AND no edge for 30 ms: arm the press direction; if the pin is already down again, take it as a new press) → `RELEASED`.
+* **Resync** (boot, light-sleep wake via `oe_btn_rearm_isr`): state from the pin level, nothing latched (the waking press is consumed by the wake).
+* **Invariants**:
+  * `INV-B1`: No decision is taken from a level read during contact bounce. The press is proven by its edge; the release by a quiet, stable level.
+  * `INV-B2`: Exactly one report per press (press-direction bounces arrive while `PRESSED` and are ignored), none on release.
+  * `INV-B3`: A press is never swallowed by a stale "down" state: `PRESSED` always ends once the pin has been up for 30 ms, and `oe_btn_settling()` makes the idle loop poll every 10 ms until it does.
+* **Bug fixed (`R3`, found by hand on the board)**: the Round 2 ISR (`R2-P1-7`) read the pin level at the first edge after a 30 ms quiet window, and every bounce reset that window. A read mid-bounce either missed the press (level still up) or left the FSM "down" after a release (level still low), swallowing the next press, so BOOT felt unresponsive. Regression test `T87`.
+
 ---
 
 ## Regression Test Matrix (`tests/test_state_machines.cpp`)
@@ -295,6 +304,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T45` | `oe_ui` | Full-parent allocation guard (no zombie slot) + self-delete inside `PRESSED` callback (`INV-U8`, P1-8) |
 | `T46` | `oe_lvgl` | `lv_obj_del` zeroes pool-index side tables; recycled slot inherits no callbacks (P1-2) |
 | `T47` | `oe_lvgl_ext` | BMP decoder rejects `INT32_MIN` height, 32-bit-wrapping dimensions, and truncated pixel data (P0-6) |
+| `T87` | `oe_btn` | SM-15 debounce FSM: presses with bounce report exactly once whatever the pin reads mid-bounce, release needs 30 ms of quiet with the pin up, bounces never re-press, quick double presses, `esp_timer` wraparound, resync never reports (`INV-B1`..`INV-B3`) |
 | `T48` | `oe_ui` render | Scroll viewport clips checkbox checkmark, dropdown chevron, arc and roller digits (P1-1) |
 | `T49` | `oe_ui` render | `max == min` slider / arc / bar render exactly like fraction 0, never `NaN` (P1-8) |
 | `T50` | `oe_ui` render | Card / canvas image blit is pixel-exact (P1-9) |
@@ -342,7 +352,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 ### 1. Host State-Machine & Render Regression Suite (`./tests/run_tests.sh`)
 Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 7 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` (and clean under `OE_SANITIZE=1 ./tests/run_tests.sh` → ASan + UBSan):
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T47) ===
+=== ws-optimi State Machine Regression Suite (T01..T47, T87) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
 [PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
 [PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
@@ -351,6 +361,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T35..T36 (oe_simd 128-bit fill/zero/memcpy + zero-sqrtf annular SDF accuracy)
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
+[PASS] T87 (SM-15 button debounce)
 === Summary: 47 PASSED, 0 FAILED ===
 === ws-optimi Host Render Suite (T48..T86) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)

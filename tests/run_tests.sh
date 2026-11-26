@@ -33,6 +33,7 @@ FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
   -I"$ROOT_DIR/main/demos" \
   -I"$ROOT_DIR/components/oe_shader/include" \
   -I"$ROOT_DIR/components/oe_power/include" \
+  -I"$ROOT_DIR/components/oe_i2c_bus/include" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_image.cpp" \

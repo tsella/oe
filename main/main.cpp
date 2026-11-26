@@ -478,7 +478,8 @@ extern "C" void app_main(void) {
         int64_t elapsed_us = esp_timer_get_time() - f_start;
         if (!drew) {
             oe_power_set_cpu_boost(false);
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+            // Idle: sleep until touch / a button / 100 ms; 10 ms while a button release is pending
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(oe_btn_settling() ? 10 : 100));
             oe_power_set_cpu_boost(true);
         } else if (elapsed_us < (int64_t)frame_budget_us - 500LL) {
             int ms_left = (int)(((int64_t)frame_budget_us - elapsed_us) / 1000LL);
