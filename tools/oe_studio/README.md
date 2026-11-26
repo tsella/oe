@@ -11,7 +11,7 @@ node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml                
 node tools/oe_studio/bin/oe-studio.js mcp examples/oe_xml                          # MCP server on stdio (docs/OE_STUDIO.md §4)
 node tools/oe_studio/bin/oe-studio.js schema                                      # the dialect schema as JSON
 node tools/oe_studio/bin/oe-studio.js schema --update-doc docs/OE_XML.md          # refresh the generated reference (§9)
-cd tools/oe_studio && node --test test/                                           # S-suite
+cd tools/oe_studio && node --test 'test/*.test.js'                                # S-suite (Node 22+ needs the glob)
 ```
 
 | File | What it is |

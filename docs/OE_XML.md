@@ -142,7 +142,7 @@ A part becomes `lv_obj_t *nav_button_create(lv_obj_t *parent, const char *label)
 
 ## 7b. Includes
 
-`<include file="../shared/theme.xml"/>` merges another file's `<theme>`, `<strings>`, `<motion>`, `<part-def>` and `<msgbox>` elements. That file's root is `<oe-include>`, and it may include further files, up to four levels deep, with no cycles. Paths are relative and must stay inside the workspace (in the studio) or the working folder (on the command line), or else inside the project's folder. Strings blocks merge when they list the same languages. Diagnostics name the included file, and the preview does not map its elements to screen rectangles.
+`<include file="../shared/theme.xml"/>` merges another file's `<theme>`, `<strings>`, `<motion>`, `<part-def>` and `<msgbox>` elements. That file's root is `<oe-include>`, and it may include further files, up to four levels deep, with no cycles. Paths are relative and must stay inside the workspace (in the studio), else inside the working folder when it contains the project, else inside the project's repository (the nearest folder with `.git`), else inside the project's folder. Strings blocks merge when they list the same languages. Diagnostics name the included file, and the preview does not map its elements to screen rectangles.
 
 ## 8. Translations
 

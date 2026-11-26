@@ -1582,7 +1582,7 @@ static bool test_T101_dot_burst_engine() {
             }
             const int b0 = hot.strip_beg[s], b1 = hot.strip_beg[s + 1];
             ASSERT_TRUE(b1 - b0 == (int)expect.size(), "strip holds every record touching it");
-            ASSERT_TRUE(std::memcmp(&pool[b0], expect.data(), expect.size() * 4) == 0,
+            ASSERT_TRUE(expect.empty() || std::memcmp(&pool[b0], expect.data(), expect.size() * 4) == 0, // empty: data() may be NULL
                         "strip is in stable far-to-near order");
         }
     }

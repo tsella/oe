@@ -8,6 +8,6 @@
   "bin": { "oe-studio": "bin/oe-studio.js" },
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test 'test/*.test.js'"
   }
 }

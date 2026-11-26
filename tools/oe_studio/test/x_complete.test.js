@@ -55,7 +55,7 @@ test('S65 includes: merge, nesting, cycles, confinement and diagnostics', () => 
   assert.equal(broken.diags[0].file, path.join(dir, 'shared', 'broken.xml'), 'diagnostics name the included file');
   assert.deepEqual(codes(proj('<include file="../shared/a.xml"/>', '<label/>', '<strings langs="en he"><s id="z" en="Z" he="Z"/></strings>'), opts), ['lang']);
   const noRoot = analyze(proj('<include file="../shared/a.xml"/>'), { ...opts, root: undefined });
-  assert.ok(noRoot.diags.some((d) => d.code === 'include'), "without a root, includes stay in the project's folder");
+  assert.ok(noRoot.diags.some((d) => d.code === 'include'), "without a root or repository, includes stay in the project's folder");
   fs.rmSync(dir, { recursive: true });
 });
 

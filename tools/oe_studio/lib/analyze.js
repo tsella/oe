@@ -344,10 +344,14 @@ export function analyze(src, opts = {}) {
   model.includes = [];
   if (dir) {
     // Includes resolve inside opts.root (the workspace, or the CLI's working folder) when the
-    // project is inside it, else inside the project's own folder
+    // project is inside it
     const pdir = fs.realpathSync(dir);
     const rootReal = opts.root && fs.existsSync(opts.root) ? fs.realpathSync(opts.root) : null;
-    const base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : pdir;
+    // ...otherwise inside the repository the project lives in (nearest .git), else its folder
+    let repo = pdir;
+    while (repo !== path.dirname(repo) && !fs.existsSync(path.join(repo, '.git'))) repo = path.dirname(repo);
+    if (!fs.existsSync(path.join(repo, '.git'))) repo = pdir;
+    const base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : repo;
     const expand = (parent, depth, seen) => {
       for (let i = 0; i < parent.children.length; i++) {
         const inc = parent.children[i];
@@ -360,7 +364,7 @@ export function analyze(src, opts = {}) {
         const full = path.resolve(fromDir, f);
         if (!fs.existsSync(full)) { drop(`'${f}' not found`); continue; }
         const real = fs.realpathSync(full);
-        if (real !== base && !real.startsWith(base + path.sep)) { drop(`'${f}' is outside ${base === pdir ? "the project's folder" : base}`); continue; }
+        if (real !== base && !real.startsWith(base + path.sep)) { drop(`'${f}' is outside ${base === pdir ? "the project's folder" : base === repo && base !== rootReal ? 'the repository' : base}`); continue; }
         if (seen.has(real)) { drop(`'${f}' includes itself`); continue; }
         if (depth > 4) { drop('includes nest at most 4 deep'); continue; }
         let sub;

@@ -47,7 +47,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: S-suite (node --test)
         working-directory: tools/oe_studio
-        run: node --test test/
+        run: node --test 'test/*.test.js'
       - name: Validate the example projects (S22 also checks examples/oe_xml/*/gen is current)
         run: node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
       - name: UI checks against the committed golden images
