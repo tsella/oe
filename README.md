@@ -6,7 +6,7 @@
 
 *Turn a `466×466` QSPI smartwatch display into a **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouse — with **zero LVGL**, **zero Arduino_GFX**, and **zero Waveshare BSP**.*
 
-[![Version](https://img.shields.io/badge/Release-v0.4.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v0.5.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 [![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C844%2F1%2C844%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
@@ -30,6 +30,7 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 * 🚀 **2×–12× Faster Than Stock BSP + LVGL** — `80 MHz` QSPI + 16-band circular chord clipping (`10.43 ms` full-circle push/swipe) + **zero-PSRAM ping-pong DMA streaming** (`4.47 ms` 3D engine, `6.13 ms` Bayer globe, `11.09 ms` full-screen shaders).
 * ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 18 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
 * 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `8×`** (`~380 KB` → **`47.4 KB` Flash** for the always-linked core, `136 KB` with every widget, gradients and the full shim; `0 B` internal DMA SRAM), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
+* 🎨 **Screen Studio, XML → C, MCP** — Design screens and their flows in a local web studio that shows the real render. Projects are saved as versioned [`oe` XML](docs/OE_XML.md) and export to plain LVGL 9 C (`tools/oe_studio`, Node with no packages). Agents can drive the same studio over an [HTTP API and MCP server](docs/OE_STUDIO.md). Generated screens run at the same frame times as hand-written ones (≈ 10 ms screen loads, 0-frame idle).
 * 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
 * 🛡️ **Zero-Guesswork Hardware Reliability (`102/102` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
 

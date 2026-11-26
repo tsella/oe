@@ -15,6 +15,7 @@ The components are standalone and bare-metal: **no LVGL, no `Arduino_GFX`, no Wa
 | Wire components into a project, then do a specific task (draw, touch UI, RTL input, transitions, shaders, IMU, audio, power, Wi-Fi, battery and buttons, host tests) | [`docs/USAGE_GUIDE.md`](docs/USAGE_GUIDE.md), a Goal → Minimal Implementation cookbook |
 | Build a retained-mode touch UI | [`docs/OE_UI.md`](docs/OE_UI.md) |
 | Compile existing LVGL v8/v9 screens unchanged | [`docs/LVGL_PORTING.md`](docs/LVGL_PORTING.md) |
+| Design screens and flows in a browser or over MCP, as versioned XML exported to LVGL 9 C | [`docs/OE_XML.md`](docs/OE_XML.md) (dialect), [`docs/OE_STUDIO.md`](docs/OE_STUDIO.md) (studio, API, MCP) |
 | Write a full-screen fragment shader | [`docs/OE_SHADER.md`](docs/OE_SHADER.md) |
 | Understand a board subsystem | [`docs/hardware/display.md`](docs/hardware/display.md), [`controls.md`](docs/hardware/controls.md), [`audio.md`](docs/hardware/audio.md), [`power.md`](docs/hardware/power.md), [`espressif.md`](docs/hardware/espressif.md) |
 | See what's possible, with measured frame times | [`docs/DEMOS.md`](docs/DEMOS.md), [`docs/benchmarks/BENCHMARK_REPORT.md`](docs/benchmarks/BENCHMARK_REPORT.md) |

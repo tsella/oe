@@ -1,6 +1,6 @@
 # `ws-optimi` (`optimi_embedded`) Usage Guide — Goal → Minimal Implementation
 
-> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.4.0 public headers (the §15–§21 snippets are compile-checked on host) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
+> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.5.0 public headers (the §15–§21 snippets are compile-checked on host; §22's generated C is compiled by the host suite, `T102`) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
 
 ---
 
@@ -30,6 +30,7 @@
 | [19](#19-animated-screen-loads-move--over--out--fade) | `lv_screen_load_anim` slides (`~10.4 ms`) and fades (`~14.3 ms`) between screens | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
 | [20](#20-swipeable-pages-tileview--tabview) | Swipe between full-screen pages or tabs at `~10.3 ms` per frame, however busy they are | `oe_ui`, `oe_co5300`, `oe_lvgl_compat` |
 | [21](#21-settings-screens-roller-scale-button-matrix-spinbox-table-msgbox) | Rollers, gauges, keypads, spinboxes, tables and message boxes from LVGL 8 / 9 code; a key press repaints one key | `oe_lvgl_compat` |
+| [22](#22-design-screens-in-oe-xml-studio-generator-mcp) | Design screens and flows in a browser (or let an agent do it over MCP), save versioned XML, export plain LVGL 9 C | `oe_lvgl_compat` |
 
 ---
 
@@ -966,6 +967,34 @@ void build_v8(lv_obj_t *scr) {
 ```
 
 A button matrix, spinbox or table is **one** pool object however many keys or cells it has; the key map is not copied (keep it `static`), table text is. `VALUE_CHANGED` on a button matrix carries the button id as the event param and fires on press, or on release for `CLICK_TRIG` buttons. `lv_spinbox_increment` / `decrement` send `VALUE_CHANGED`, `lv_spinbox_set_value` does not. A msgbox created on `NULL` is modal: it dims the screen and traps taps until closed (`lv_msgbox_close` or `close_async`). What is accepted but not drawn (button repeat, RECOLOR, table cell wrapping) is listed in [`LVGL_PRO_PHASE2.md` §4](LVGL_PRO_PHASE2.md#4-deferred-items).
+
+---
+
+## 22. Design Screens in oe XML (Studio, Generator, MCP)
+
+**Goal**: Lay out screens and the flows between them in a browser, against the real renderer, keep them as versioned XML, and build them as plain LVGL 9 C. Generated screen loads run at `~10 ms` per frame on the board, the same as hand-written ones.
+
+**`REQUIRES`**: `oe_lvgl_compat` with subjects, styles, animations and translations as the project uses them. Node ≥ 20 and `clang` on the development machine.
+
+```bash
+node tools/oe_studio/bin/oe-studio.js serve my_ui          # web studio + API; open the printed link
+node tools/oe_studio/bin/oe-studio.js validate my_ui/app/app.xml
+node tools/oe_studio/bin/oe-studio.js generate my_ui/app/app.xml   # → my_ui/app/gen/app_gen.c/.h
+node tools/oe_studio/bin/oe-studio.js mcp my_ui            # for agents (MCP over stdio)
+```
+
+```c
+// main/CMakeLists.txt: SRCS "../my_ui/app/gen/app_gen.c"  INCLUDE_DIRS "../my_ui/app/gen"
+#include "app_gen.h"
+
+void ui_start(oe_gfx_surface_t *front, oe_gfx_surface_t *back) {
+    oe_lvgl_bind_display(front, back);  // back surface: go: actions animate as composite pushes
+    app_init();                         // state vars, styles, kept pages; loads the start page
+}
+void on_battery(int pct) { lv_subject_set_int_async(&app_vars.batt, pct); }  // any task: bound widgets follow
+```
+
+The XML is the source of truth: regenerate after every change and commit both. `app_gen.c` is overwritten each time; `app_events.c` keeps your `call:` callbacks. Pages without `keep` are created on each visit and deleted afterwards, so `app_ui.<id>` is `NULL` while its page is gone. The shim binds one `oe_ui` context, so put generated pages in the same context as any hand-written LVGL screens (the showcase's **XML APP** does that inside the ui-kit). Reference: [`OE_XML.md`](OE_XML.md), [`OE_STUDIO.md`](OE_STUDIO.md).
 
 ---
 

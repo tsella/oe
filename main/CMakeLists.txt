@@ -21,6 +21,8 @@ idf_component_register(
         "demos/demo_spaceballs.cpp"
         "demos/demo_dot_cube.cpp"
         "demos/demo_rgb_cube.cpp"
-    INCLUDE_DIRS "." "demos"
+        # Phase 3: a screen designed in oe XML (oe-studio generate examples/oe_xml/watch/watch.xml)
+        "../examples/oe_xml/watch/gen/watch_gen.c"
+    INCLUDE_DIRS "." "demos" "../examples/oe_xml/watch/gen"
     REQUIRES nvs_flash esp_timer oe_i2c_bus oe_co5300 oe_cst9217 oe_qmi8658 oe_power oe_gfx oe_shader oe_es8311 oe_wifi oe_ui oe_lvgl_compat
 )

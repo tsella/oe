@@ -306,6 +306,8 @@ extern "C" void app_main(void) {
             demo_ui_kit_tiles_step();       // Phase 2 M6 tabview / tileview + swipe composite
         } else if (cmd == ';' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_grid_step();        // Phase 2 M7 button matrix / spinbox / table
+        } else if (cmd == '[' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_xml_step();         // Phase 3 screens generated from oe XML
         } else if ((cmd == 'q' || cmd == 'Q') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_images_bench();     // Phase 2 M2 image painter timings
             continue;                       // Not a UI frame: don't time this iteration

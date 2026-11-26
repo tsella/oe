@@ -41,6 +41,7 @@ void demo_ui_kit_roller_fling(void);    // Phase 2 M4 roller card (serial 'o')
 void demo_ui_kit_composites_step(void); // Phase 2 M5 list / menu / msgbox card (serial 'u')
 void demo_ui_kit_tiles_step(void);      // Phase 2 M6 tabview / tileview card + TILES screen (serial 'z')
 void demo_ui_kit_grid_step(void);       // Phase 2 M7 button matrix / spinbox / table card (serial ';')
+void demo_ui_kit_xml_step(void);        // Phase 3 oe XML watch app (serial '['): open, settings, back, exit
 void demo_dot_cube_print_stats(void);    // Serial '@': dot-cube per-mode project / stream timings
 // Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
 void demo_ui_kit_set_battery_async(int percent);

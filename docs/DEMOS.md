@@ -153,6 +153,11 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * An `lv_spinbox` (5 digits with a decimal point after 3, range −9999…99999, rollover; tap a digit to move the cursor), an `lv_buttonmatrix` keypad (`-` `<` `>` `+` on the first row, a double-width **SAVE** with `LV_BUTTONMATRIX_CTRL_CLICK_TRIG` on the second) and a four-row `lv_table` that **SAVE** appends the value to. Serial `;` scrolls to the card and presses `+`, `>`, `+`, **SAVE** in turn.
 * **Silicon**: a key press repaints only the pressed key, the spinbox and the new table cell, ≈ **1.6 ms** per frame; the scroll-to-card full repaint is **12.26 ms** max; 0 slow; idle afterwards 0 frames. Object pool 207 / 256: the card pushed the kit past the old 192-object pool, so the showcase now sets `CONFIG_OE_UI_MAX_OBJECTS=256`.
 
+### XML APP: a watch app designed in oe XML (LVGL Pro Parity Phase 3)
+
+* [`examples/oe_xml/watch/watch.xml`](../examples/oe_xml/watch/watch.xml) is turned into C by `oe-studio generate` and built into the kit's context. It has two pages (the home page is kept, settings is created on each visit), state vars bound to a slider, bar, checkbox and roller, `fmt()` and ternary labels, a reusable `nav_button` part, an intro timeline, and English / Hebrew strings. **XML APP** on card 14 slides it in using the kit's back surface; inside, its own buttons navigate; BOOT slides back to the kit. Serial `[` steps through: open, settings, back, close (each load logs `[SCR] xml …`).
+* **Silicon**: the generated screen loads match the hand-written ones. Composite frames are **9.99 ms** avg / 10.55 ms max (the kit's hand-written slides: 10.43 ms), prep 3 frames ≤ 8.44 ms, worst frame 12.60 ms, 0 slow; idle afterwards 0 frames; the `b` sweep stays at 0 slow. Object pool 217 / 256 with the app's home page kept. Firmware +4.4 KB.
+
 ### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
 
 * Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.
