@@ -66,6 +66,38 @@ static void live_vm_handle_upload(void) {
     vrec_write_all((const uint8_t *)ok, strlen(ok));
 }
 
+static bool live_vm_step_render(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
+                                bool touch_for_demo, const demo_sys_ctx_t *sys) {
+    (void)s; (void)touch_for_demo;
+    oe_shader_t vm_sh = oe_shader_vm_make_shader("glsl-vm", &s_live_vm_prog);
+    oe_shader_uniforms_t u = {};
+    u.u_time       = (float)sys->now_us * 1e-6f;
+    u.u_time_i     = (int16_t)(u.u_time * 64.0f);
+    u.u_touch_gx   = tp ? (int16_t)(tp->x >> 1) : 0;
+    u.u_touch_gy   = tp ? (int16_t)(tp->y >> 1) : 0;
+    u.u_touch_down = tp ? tp->pressed : false;
+    u.u_imu_x      = sys->imu.tilt_x;
+    u.u_imu_y      = sys->imu.tilt_y;
+    u.u_imu_shake  = sys->imu.shake;
+    u.u_pal32      = s_live_vm_pal32;
+    u.u_user       = &s_live_vm_prog;
+    oe_shader_render_stream(&vm_sh, &u, NULL);
+    return true;
+}
+
+static const oe_demo_t s_live_vm_demo = {
+    .id              = "glsl-vm",
+    .title           = "GLSL VM",
+    .family          = "vm",
+    .hint            = "live",
+    .init            = NULL,
+    .on_enter        = NULL,
+    .on_exit         = NULL,
+    .on_boot_btn     = NULL,
+    .step_and_render = live_vm_step_render,
+    .needs_imu       = false,
+};
+
 static const char *TAG = "oe_optimi";
 
 // Dual PSRAM framebuffers enable zero-copy 10.35 ms horizontal carousel swipe transitions
@@ -377,7 +409,8 @@ extern "C" void app_main(void) {
             if (s_cur_idx != 0) start_transition(0, +1, &sys);
             ESP_LOGI(TAG, "[BENCH] Starting automated %d-demo 60 FPS sweep...", OE_DEMO_COUNT);
         } else if (cmd == 'Z' && !s_sliding) {
-            vrec_run_session(g_demos[s_cur_idx], &s_fb_cur, &s_fb_next, &sys);
+            const oe_demo_t *rec_demo = s_live_vm_active ? &s_live_vm_demo : g_demos[s_cur_idx];
+            vrec_run_session(rec_demo, &s_fb_cur, &s_fb_next, &sys);
             prev_us = esp_timer_get_time();
             continue;
         } else if (cmd == 'U' && !s_sliding) {
@@ -503,19 +536,7 @@ extern "C" void app_main(void) {
             sys.last_frame_ms = ms;
             perf_record(&s_swipe_perf, ms);
         } else if (s_live_vm_active) {
-            oe_shader_t vm_sh = oe_shader_vm_make_shader("glsl-vm", &s_live_vm_prog);
-            oe_shader_uniforms_t u = {};
-            u.u_time       = (float)sys.now_us * 1e-6f;
-            u.u_time_i     = (int16_t)(u.u_time * 64.0f);
-            u.u_touch_gx   = (int16_t)(tp.x >> 1);
-            u.u_touch_gy   = (int16_t)(tp.y >> 1);
-            u.u_touch_down = tp.pressed;
-            u.u_imu_x      = sys.imu.tilt_x;
-            u.u_imu_y      = sys.imu.tilt_y;
-            u.u_imu_shake  = sys.imu.shake;
-            u.u_pal32      = s_live_vm_pal32;
-            u.u_user       = &s_live_vm_prog;
-            oe_shader_render_stream(&vm_sh, &u, NULL);
+            live_vm_step_render(&s_fb_cur, &tp, true, &sys);
             drew = true;
             float ms = (float)(esp_timer_get_time() - f_start) / 1000.0f;
             sys.last_frame_ms = ms;
