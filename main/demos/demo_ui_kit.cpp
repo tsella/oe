@@ -883,6 +883,91 @@ static void build_tabs_card(void) {
     oe_ui_set_back_surface(s_ui, s_scr_back.px ? &s_scr_back : NULL);
 }
 
+// ---------------------------------------------------------------------------
+// Card 15: BUTTON MATRIX + SPINBOX + TABLE — LVGL Pro parity Phase 2 M7 (grid widgets)
+// ---------------------------------------------------------------------------
+// One object each: a spinbox driven by a button matrix (- < > + on press, SAVE on release), and
+// a table that logs every saved value. Each press repaints only the touched button or cell.
+// Serial ';' scrolls here and presses through the matrix: +, >, +, SAVE.
+static oe_ui_obj_t *s_m_card  = NULL;
+static lv_obj_t    *s_m_spin  = NULL;
+static lv_obj_t    *s_m_keys  = NULL;
+static lv_obj_t    *s_m_table = NULL;
+static int          s_m_saved = 0;
+static int          s_m_step  = 0;
+static const char  *s_m_map[] = { "-", "<", ">", "+", "\n", "SAVE", "" };
+
+static void m_key(uint32_t id) {
+    switch (id) {
+        case 0: lv_spinbox_decrement(s_m_spin); break;
+        case 1: lv_spinbox_step_prev(s_m_spin); break;
+        case 2: lv_spinbox_step_next(s_m_spin); break;
+        case 3: lv_spinbox_increment(s_m_spin); break;
+        case 4: { // SAVE: newest first, 4 rows of history
+            for (int r = 3; r > 1; r--) {
+                lv_table_set_cell_value(s_m_table, r, 0, lv_table_get_cell_value(s_m_table, r - 1, 0));
+                lv_table_set_cell_value(s_m_table, r, 1, lv_table_get_cell_value(s_m_table, r - 1, 1));
+            }
+            char buf[16];
+            oe_ui_spinbox_text(s_m_spin, buf, sizeof(buf));
+            lv_table_set_cell_value_fmt(s_m_table, 1, 0, "#%d", ++s_m_saved);
+            lv_table_set_cell_value(s_m_table, 1, 1, buf);
+            break;
+        }
+        default: break;
+    }
+}
+static void m_on_keys(lv_event_t *e) {
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    play_ui_click(1000);
+    m_key(*(uint32_t *)lv_event_get_param(e));
+}
+void demo_ui_kit_grid_step(void) {
+    if (!s_ui || !s_scroll || !s_m_card || !s_m_keys) return;
+    if (s_m_step % 4 == 0) {
+        float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+        float want  = (float)(s_m_card->y - 8);
+        s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+        s_scroll->data.scroll_vy = 0.0f;
+        s_ui->layout_dirty = true;
+        oe_ui_invalidate_all(s_ui);
+    }
+    static const uint32_t seq[4] = { 3, 2, 3, 4 };
+    const uint32_t id = seq[s_m_step++ % 4];
+    lv_buttonmatrix_set_selected_button(s_m_keys, id);
+    m_key(id);
+}
+
+static void build_grid_card(void) {
+    s_m_card = oe_ui_card_create(s_ui, s_scroll, 320, 380);
+    if (!s_m_card) return;
+    oe_ui_set_layout(s_ui, s_m_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_m_card, "BUTTON MATRIX + SPINBOX + TABLE");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    s_m_spin = lv_spinbox_create(s_m_card);
+    if (s_m_spin) {
+        lv_spinbox_set_range(s_m_spin, -9999, 99999);
+        lv_spinbox_set_digit_format(s_m_spin, 5, 3);
+        lv_spinbox_set_value(s_m_spin, 12345);
+        lv_spinbox_set_rollover(s_m_spin, true);
+    }
+    s_m_keys = lv_buttonmatrix_create(s_m_card);
+    if (s_m_keys) {
+        lv_obj_set_size(s_m_keys, 292, 112);
+        lv_buttonmatrix_set_map(s_m_keys, s_m_map);
+        lv_buttonmatrix_set_button_ctrl(s_m_keys, 4, LV_BUTTONMATRIX_CTRL_CLICK_TRIG); // SAVE on release
+        lv_obj_add_event_cb(s_m_keys, m_on_keys, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+    s_m_table = lv_table_create(s_m_card);
+    if (s_m_table) {
+        lv_table_set_column_width(s_m_table, 0, 110);
+        lv_table_set_column_width(s_m_table, 1, 180);
+        lv_table_set_cell_value(s_m_table, 0, 0, "Saved");
+        lv_table_set_cell_value(s_m_table, 0, 1, "Value");
+        lv_table_set_row_count(s_m_table, 4);
+    }
+}
+
 static void build_detail_screen(void) {
     s_detail = oe_ui_screen_create(s_ui);
     if (!s_detail) return;
@@ -1588,6 +1673,9 @@ static void ui_kit_build(void) {
     // --- Card 14: Tabview, tileview (Phase 2 M6) ---
     build_tabs_card();
 
+    // --- Card 15: Button matrix, spinbox, table (Phase 2 M7) ---
+    build_grid_card();
+
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();
 
@@ -1627,7 +1715,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
-    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "23 PRIMITIVES + DITHER");
+    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "26 PRIMITIVES + DITHER");
     oe_gfx_mark_full(s);
 }
 
@@ -1735,7 +1823,7 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                 : s->dirty.rects[i];
             if (r.y0 < 64 || r.y1 > 416) {
                 demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
-                                         "23 PRIMITIVES + DITHER", &r);
+                                         "26 PRIMITIVES + DITHER", &r);
             }
         }
     }

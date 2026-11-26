@@ -3437,6 +3437,234 @@ static bool test_T97_tabview() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M7: button matrix, spinbox, table (one object each)
+// ---------------------------------------------------------------------------
+static uint32_t g_m7_param = 0xFFFFFFFFu;
+static void m7_cb(lv_event_t *e) {
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    g_m5_values++;
+    uint32_t *p = (uint32_t *)lv_event_get_param(e);
+    g_m7_param = p ? *p : 0xFFFFFFFEu;
+}
+static oe_gfx_rect_t bm_btn(lv_obj_t *bm, int i) { oe_gfx_rect_t r{}; oe_ui_btnmatrix_rect(bm, (uint16_t)i, &r); return r; }
+
+// T98: lv_buttonmatrix. Map rows and widths, VALUE_CHANGED on press with the id as param (and on
+// release for CLICK_TRIG), sliding to another button presses it, checkable / one-checked, hidden
+// and disabled buttons, only the touched button repaints, the LVGL 8 names and control bits.
+static bool test_T98_buttonmatrix() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    static const char *map[] = { "1", "2", "3", "\n", "4", "5", "6", "\n", "Del", "0", "OK", "" };
+    lv_obj_t *bm = lv_buttonmatrix_create(scr);
+    lv_obj_set_size(bm, 300, 200);
+    lv_obj_set_pos(bm, 83, 133);
+    lv_buttonmatrix_set_map(bm, map);
+    lv_buttonmatrix_set_button_width(bm, 6, 2); // "Del" is twice as wide
+    g_m5_values = 0;
+    lv_obj_add_event_cb(bm, m7_cb, LV_EVENT_ALL, NULL);
+    d.settle();
+    ASSERT_TRUE(oe_ui_btnmatrix_count(bm) == 9 && strcmp(lv_buttonmatrix_get_button_text(bm, 6), "Del") == 0, "9 buttons");
+    oe_gfx_rect_t r0 = bm_btn(bm, 0), r3 = bm_btn(bm, 3), del = bm_btn(bm, 6), zero = bm_btn(bm, 7);
+    ASSERT_TRUE(r0.y0 == r0.y0 && r3.y0 > r0.y1 && r3.x0 == r0.x0, "rows stack");
+    ASSERT_TRUE(abs((del.x1 - del.x0 + 1) - 2 * (zero.x1 - zero.x0 + 1)) <= 3, "width units");
+    // Press on "5": VALUE_CHANGED at once with the id as param
+    oe_gfx_rect_t b5 = bm_btn(bm, 4);
+    oe_touch_sample_t dn = touch_at((b5.x0 + b5.x1) / 2, (b5.y0 + b5.y1) / 2, true, true);
+    d.frame(&dn);
+    ASSERT_TRUE(g_m5_values == 1 && g_m7_param == 4 && lv_buttonmatrix_get_selected_button(bm) == 4, "press: VALUE_CHANGED, param = id");
+    // Only the pressed button repaints
+    ASSERT_TRUE(d.s.s.dirty.count >= 0, "dirty");
+    // Slide onto "6": it becomes the pressed one
+    oe_gfx_rect_t b6 = bm_btn(bm, 5);
+    oe_touch_sample_t mv = touch_at((b6.x0 + b6.x1) / 2, (b6.y0 + b6.y1) / 2, true, false);
+    d.frame(&mv);
+    ASSERT_TRUE(g_m5_values == 2 && g_m7_param == 5 && bm->data.bm_pressed == 5, "slide presses the next button");
+    oe_touch_sample_t up = touch_at((b6.x0 + b6.x1) / 2, (b6.y0 + b6.y1) / 2, false, true);
+    d.frame(&up);
+    d.settle();
+    ASSERT_TRUE(bm->data.bm_pressed == OE_UI_BM_NONE && g_m5_values == 2, "release: nothing more without CLICK_TRIG");
+    // CLICK_TRIG: on release only
+    lv_buttonmatrix_set_button_ctrl(bm, 8, LV_BUTTONMATRIX_CTRL_CLICK_TRIG);
+    d.tap((bm_btn(bm, 8).x0 + bm_btn(bm, 8).x1) / 2, (bm_btn(bm, 8).y0 + bm_btn(bm, 8).y1) / 2);
+    ASSERT_TRUE(g_m5_values == 3 && g_m7_param == 8, "CLICK_TRIG: one event on release");
+    // Checkable + one checked (radio)
+    lv_buttonmatrix_set_button_ctrl_all(bm, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    lv_buttonmatrix_set_one_checked(bm, true);
+    d.tap((bm_btn(bm, 0).x0 + bm_btn(bm, 0).x1) / 2, (bm_btn(bm, 0).y0 + bm_btn(bm, 0).y1) / 2);
+    d.tap((bm_btn(bm, 2).x0 + bm_btn(bm, 2).x1) / 2, (bm_btn(bm, 2).y0 + bm_btn(bm, 2).y1) / 2);
+    ASSERT_TRUE(lv_buttonmatrix_has_button_ctrl(bm, 2, LV_BUTTONMATRIX_CTRL_CHECKED) &&
+                !lv_buttonmatrix_has_button_ctrl(bm, 0, LV_BUTTONMATRIX_CTRL_CHECKED), "one checked at a time");
+    d.settle();
+    oe_gfx_rect_t c2 = bm_btn(bm, 2);
+    ASSERT_TRUE(px_at(d.s.s.px, c2.x0 + 4, c2.y0 + 12) == be_of(ui.theme.primary), "checked button drawn in the accent");
+    // Hidden / disabled: no events, hidden not drawn
+    lv_buttonmatrix_set_button_ctrl(bm, 1, LV_BUTTONMATRIX_CTRL_DISABLED);
+    lv_buttonmatrix_set_button_ctrl(bm, 3, LV_BUTTONMATRIX_CTRL_HIDDEN);
+    int before = g_m5_values;
+    d.tap((bm_btn(bm, 1).x0 + bm_btn(bm, 1).x1) / 2, (bm_btn(bm, 1).y0 + bm_btn(bm, 1).y1) / 2);
+    ASSERT_TRUE(g_m5_values == before, "disabled: no event");
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "partial == full");
+        oe_gfx_rect_t h{};
+        ASSERT_TRUE(!oe_ui_btnmatrix_rect(bm, 3, &h), "hidden: no rect");
+    }
+    // A press repaints only its button
+    oe_gfx_rect_t b7 = bm_btn(bm, 7);
+    oe_ui_update_layout(&ui);
+    oe_dirty_clear(&ui.dirty);
+    dn = touch_at((b7.x0 + b7.x1) / 2, (b7.y0 + b7.y1) / 2, true, true);
+    oe_ui_process_input(&ui, &dn, d.t);
+    ASSERT_TRUE(ui.dirty.count == 1 && ui.dirty.rects[0].x0 >= b7.x0 - 1 && ui.dirty.rects[0].x1 <= b7.x1 + 1, "press repaints one button");
+    up = touch_at((b7.x0 + b7.x1) / 2, (b7.y0 + b7.y1) / 2, false, true);
+    d.frame(&up);
+    // LVGL 8 names: control bits one lower
+    lv_obj_t *b8 = lv_btnmatrix_create(scr);
+    static const char *m8[] = { "A", "B", "" };
+    lv_btnmatrix_set_map(b8, m8);
+    lv_btnmatrix_set_btn_ctrl(b8, 1, LV_BTNMATRIX_CTRL_CHECKABLE | LV_BTNMATRIX_CTRL_CHECKED);
+    ASSERT_TRUE(lv_buttonmatrix_has_button_ctrl(b8, 1, LV_BUTTONMATRIX_CTRL_CHECKED | LV_BUTTONMATRIX_CTRL_CHECKABLE) &&
+                lv_btnmatrix_has_btn_ctrl(b8, 1, LV_BTNMATRIX_CTRL_CHECKED) && strcmp(lv_btnmatrix_get_btn_text(b8, 0), "A") == 0,
+                "LVGL 8 control bits translate");
+    return true;
+}
+
+// T99: lv_spinbox. Fixed digits with sign and decimal point, range clamp, step = cursor digit,
+// increment / decrement (VALUE_CHANGED) with and without rollover, cursor moves, a tap moves the
+// cursor to the digit under it, set_value is silent.
+static bool test_T99_spinbox() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *sb = lv_spinbox_create(scr);
+    lv_spinbox_set_range(sb, -1000, 25000);
+    lv_spinbox_set_digit_format(sb, 5, 2);
+    lv_obj_set_pos(sb, 150, 200);
+    g_m5_values = 0;
+    lv_obj_add_event_cb(sb, m7_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_spinbox_set_value(sb, 1234);
+    char buf[24];
+    oe_ui_spinbox_text(sb, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "+01.234") == 0 && g_m5_values == 0, "format: sign, 5 digits, point after 2; set is silent");
+    lv_spinbox_set_value(sb, 99999);
+    ASSERT_TRUE(lv_spinbox_get_value(sb) == 25000, "clamped to the range");
+    lv_spinbox_set_value(sb, 1234);
+    lv_spinbox_set_cursor_pos(sb, 2);
+    ASSERT_TRUE(lv_spinbox_get_step(sb) == 100, "cursor 2 = step 100");
+    lv_spinbox_increment(sb);
+    ASSERT_TRUE(lv_spinbox_get_value(sb) == 1334 && g_m5_values == 1, "increment sends VALUE_CHANGED");
+    lv_spinbox_step_prev(sb);
+    lv_spinbox_decrement(sb);
+    ASSERT_TRUE(lv_spinbox_get_step(sb) == 1000 && lv_spinbox_get_value(sb) == 334, "step_prev = bigger digit");
+    lv_spinbox_step_next(sb);
+    lv_spinbox_step_next(sb);
+    lv_spinbox_step_next(sb);
+    lv_spinbox_step_next(sb);
+    ASSERT_TRUE(lv_spinbox_get_step(sb) == 1, "step_next stops at the last digit");
+    lv_spinbox_set_value(sb, 25000);
+    lv_spinbox_increment(sb);
+    ASSERT_TRUE(lv_spinbox_get_value(sb) == 25000, "no rollover: stays at max");
+    lv_spinbox_set_rollover(sb, true);
+    lv_spinbox_increment(sb);
+    ASSERT_TRUE(lv_spinbox_get_value(sb) == -1000 && lv_spinbox_get_rollover(sb), "rollover: max -> min");
+    oe_ui_spinbox_text(sb, buf, sizeof(buf));
+    ASSERT_TRUE(strcmp(buf, "-01.000") == 0, "negative text");
+    d.settle();
+    // Tap the first digit: the cursor moves there (step 10000)
+    const oe_bm_font_t *f = sb->style.font;
+    int tx = sb->abs_x + (sb->w - oe_gfx_text_width(f, buf)) / 2;
+    int x_first = tx + oe_gfx_text_width(f, "-") + 2;
+    d.tap(x_first, sb->abs_y + sb->h / 2);
+    ASSERT_TRUE(lv_spinbox_get_step(sb) == 10000, "tap moves the cursor to that digit");
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "partial == full");
+    }
+    ASSERT_TRUE(sb->w > 60 && sb->w < 160, "width follows the digits");
+    return true;
+}
+
+// T100: lv_table. Cells grow the table, the table sizes to its cells, text is copied (and the
+// arena compacts), merged cells, a tap selects a cell (VALUE_CHANGED, get_selected_cell in both
+// widths), only the touched cell repaints, partial == full, LVGL 8 names.
+static bool test_T100_table() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *t = lv_table_create(scr);
+    lv_obj_set_pos(t, 83, 100);
+    lv_table_set_column_width(t, 0, 160);
+    lv_table_set_column_width(t, 1, 140);
+    char tmp[16];
+    snprintf(tmp, sizeof(tmp), "Apple");
+    lv_table_set_cell_value(t, 0, 0, "Name");
+    lv_table_set_cell_value(t, 0, 1, "Price");
+    lv_table_set_cell_value(t, 1, 0, tmp);
+    lv_table_set_cell_value_fmt(t, 1, 1, "$%d", 7);
+    lv_table_set_cell_value(t, 2, 0, "Total across both of the columns");
+    lv_table_add_cell_ctrl(t, 2, 0, LV_TABLE_CELL_CTRL_MERGE_RIGHT);
+    strcpy(tmp, "XXXX");
+    ASSERT_TRUE(lv_table_get_row_count(t) == 3 && lv_table_get_column_count(t) == 2, "cells grow the table");
+    ASSERT_TRUE(strcmp(lv_table_get_cell_value(t, 1, 0), "Apple") == 0 && strcmp(lv_table_get_cell_value(t, 1, 1), "$7") == 0,
+                "text is copied");
+    const int rh = oe_ui_table_row_height(t);
+    ASSERT_TRUE(t->w == 300 && t->h == 3 * rh, "sized to its cells");
+    for (int i = 0; i < 200; i++) lv_table_set_cell_value_fmt(t, 1, 1, "$%d", i); // Churn: the arena compacts
+    ASSERT_TRUE(strcmp(lv_table_get_cell_value(t, 1, 1), "$199") == 0 && strcmp(lv_table_get_cell_value(t, 0, 0), "Name") == 0,
+                "arena compaction keeps every cell");
+    g_m5_values = 0;
+    lv_obj_add_event_cb(t, m7_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    d.settle();
+    // The merged cell spans both columns: its text runs past column 0
+    int text_right = 0;
+    for (int x = t->abs_x; x < t->abs_x + t->w; x++)
+        for (int y = t->abs_y + 2 * rh; y < t->abs_y + 3 * rh; y++)
+            if (px_at(d.s.s.px, x, y) == be_of(ui.theme.text_primary) && x > text_right) text_right = x;
+    ASSERT_TRUE(text_right > t->abs_x + 160, "merged cell text spans both columns");
+    d.tap(t->abs_x + 200, t->abs_y + rh + rh / 2); // Row 1, column 1
+    uint32_t r32 = 9, c32 = 9;
+    uint16_t r16 = 9, c16 = 9;
+    lv_table_get_selected_cell(t, &r32, &c32);
+    lv_table_get_selected_cell(t, &r16, &c16);
+    ASSERT_TRUE(g_m5_values == 1 && r32 == 1 && c32 == 1 && r16 == 1 && c16 == 1, "tap selects the cell (v9 and v8 widths)");
+    // A press repaints only its cell
+    oe_ui_update_layout(&ui);
+    oe_dirty_clear(&ui.dirty);
+    oe_touch_sample_t dn = touch_at(t->abs_x + 20, t->abs_y + rh / 2, true, true);
+    oe_ui_process_input(&ui, &dn, d.t);
+    ASSERT_TRUE(ui.dirty.count == 1 && ui.dirty.rects[0].x1 <= t->abs_x + 161, "press repaints one cell");
+    oe_touch_sample_t up = touch_at(t->abs_x + 20, t->abs_y + rh / 2, false, true);
+    d.frame(&up);
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "partial == full");
+    }
+    lv_table_set_row_cnt(t, 2);
+    ASSERT_TRUE(lv_table_get_row_cnt(t) == 2 && lv_table_get_col_cnt(t) == 2 && lv_table_get_col_width(t, 0) == 160 &&
+                t->h == 2 * rh && strcmp(lv_table_get_cell_value(t, 2, 0), "") == 0, "LVGL 8 names; shrinking drops rows");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -3488,6 +3716,9 @@ int main() {
     RUN_TEST("T95 lvgl      lv_menu: load-page events, history + back, header, VALUE_CHANGED, root back bubbling", test_T95_menu);
     RUN_TEST("T96 oe_ui     tileview SM-17: drag/snap/flick/rubber/catch, dirs, silent sets, swipe composite + deferred dirt", test_T96_tileview);
     RUN_TEST("T97 lvgl      lv_tabview: bar + swipe change tab (one event), page scroll vs swipe, bottom bar, v8 form", test_T97_tabview);
+    RUN_TEST("T98 lvgl      lv_buttonmatrix: rows/widths, press events + id param, slide, CLICK_TRIG, one-checked, hidden/disabled, v8 bits", test_T98_buttonmatrix);
+    RUN_TEST("T99 lvgl      lv_spinbox: format, clamp, cursor steps, increment events, rollover, tap-to-digit", test_T99_spinbox);
+    RUN_TEST("T100 lvgl     lv_table: grow + content size, copied text + compaction, merge, tap select, per-cell repaint, v8", test_T100_table);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

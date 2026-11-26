@@ -252,6 +252,52 @@ extern const oe_ui_tile_ops_t *oe_ui_tile_ops; // Set by oe_ui_tileview_create()
 // Paint `r` of the active screen into `s` (no dirty bookkeeping; marks `s` dirty over r)
 void oe_ui_paint_rect(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r);
 
+// LVGL Pro parity Phase 2, M7: grid widgets (oe_ui_grid.cpp, linked only when one is created).
+// Button matrix: `map` is a "" or NULL terminated array of labels, "\n" starts a new row; it is
+// not copied (LVGL semantics). VALUE_CHANGED (value = button index) on press, or on release for
+// OE_UI_BM_CTRL_CLICK_TRIG buttons.
+oe_ui_obj_t *oe_ui_btnmatrix_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+bool        oe_ui_btnmatrix_set_map(oe_ui_ctx_t *ctx, oe_ui_obj_t *bm, const char *const *map);
+void        oe_ui_btnmatrix_set_ctrl(oe_ui_ctx_t *ctx, oe_ui_obj_t *bm, uint16_t idx, uint16_t ctrl, bool on);
+void        oe_ui_btnmatrix_set_ctrl_all(oe_ui_ctx_t *ctx, oe_ui_obj_t *bm, uint16_t ctrl, bool on);
+uint16_t    oe_ui_btnmatrix_get_ctrl(const oe_ui_obj_t *bm, uint16_t idx);
+void        oe_ui_btnmatrix_set_width(oe_ui_ctx_t *ctx, oe_ui_obj_t *bm, uint16_t idx, uint8_t width);
+uint16_t    oe_ui_btnmatrix_count(const oe_ui_obj_t *bm);
+const char *oe_ui_btnmatrix_text(const oe_ui_obj_t *bm, uint16_t idx);
+// Button rect (screen coordinates) or false if out of range / hidden
+bool        oe_ui_btnmatrix_rect(const oe_ui_obj_t *bm, uint16_t idx, oe_gfx_rect_t *r);
+// Spinbox: digits, optional decimal point after `sep` digits; the cursor is a digit weight (step)
+oe_ui_obj_t *oe_ui_spinbox_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+void    oe_ui_spinbox_set_format(oe_ui_ctx_t *ctx, oe_ui_obj_t *sb, uint8_t digits, uint8_t sep);
+void    oe_ui_spinbox_set_range(oe_ui_ctx_t *ctx, oe_ui_obj_t *sb, int32_t min, int32_t max);
+void    oe_ui_spinbox_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *sb, int32_t v);
+void    oe_ui_spinbox_set_step(oe_ui_ctx_t *ctx, oe_ui_obj_t *sb, int32_t step);
+// +1 / -1 step (rollover aware); `user` sends VALUE_CHANGED when the value changed
+void    oe_ui_spinbox_step_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *sb, int dir, bool user);
+void    oe_ui_spinbox_move_cursor(oe_ui_ctx_t *ctx, oe_ui_obj_t *sb, int dir); // -1 = left (bigger digit)
+// Text as shown ("-0123.45"); returns its length
+int     oe_ui_spinbox_text(const oe_ui_obj_t *sb, char *buf, int size);
+// Table: fixed-row-height text cells; the table sizes itself to its cells (LVGL content size)
+oe_ui_obj_t *oe_ui_table_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+bool        oe_ui_table_set_size(oe_ui_ctx_t *ctx, oe_ui_obj_t *t, uint16_t rows, uint16_t cols);
+void        oe_ui_table_set_col_width(oe_ui_ctx_t *ctx, oe_ui_obj_t *t, uint16_t col, int16_t w);
+bool        oe_ui_table_set_cell(oe_ui_ctx_t *ctx, oe_ui_obj_t *t, uint16_t row, uint16_t col, const char *txt);
+const char *oe_ui_table_get_cell(const oe_ui_obj_t *t, uint16_t row, uint16_t col);
+void        oe_ui_table_set_cell_ctrl(oe_ui_ctx_t *ctx, oe_ui_obj_t *t, uint16_t row, uint16_t col, uint8_t ctrl, bool on);
+uint8_t     oe_ui_table_get_cell_ctrl(const oe_ui_obj_t *t, uint16_t row, uint16_t col);
+uint16_t    oe_ui_table_rows(const oe_ui_obj_t *t);
+uint16_t    oe_ui_table_cols(const oe_ui_obj_t *t);
+int16_t     oe_ui_table_col_width(const oe_ui_obj_t *t, uint16_t col);
+void        oe_ui_table_selected(const oe_ui_obj_t *t, uint16_t *row, uint16_t *col);
+int         oe_ui_table_row_height(const oe_ui_obj_t *t);
+typedef struct {
+    void (*paint)(void *surface, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip);
+    void (*press)(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y);
+    void (*move)(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y);
+    void (*release)(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y, bool click);
+} oe_ui_grid_ops_t;
+extern const oe_ui_grid_ops_t *oe_ui_grid_ops; // Set by the first grid widget's create
+
 oe_ui_obj_t *oe_ui_imgbtn_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 // Any of left/mid/right may be NULL; mid is tiled between left and right. A state without
 // images falls back to CHECKED_RELEASED (checked states) and then RELEASED, as in LVGL.

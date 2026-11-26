@@ -43,6 +43,8 @@ void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev) {
         lve.target    = ev->target;
         lve.user_data = s->user_data;
         lve.value     = ev->value;
+        uint32_t btn_id = (uint32_t)ev->value; // LVGL: a button matrix's param is the button id
+        if (ev->target->type == OE_UI_TYPE_BTNMATRIX && code == LV_EVENT_VALUE_CHANGED) lve.param = &btn_id;
         s->cb(&lve);
     }
     oe_lvgl_run_internal_cb(ev->target, code); // Shim-built widgets (skipped if deleted)

@@ -161,6 +161,8 @@ static void lv_event_trampoline(const oe_ui_event_t *ev) {
         lve.target    = target;
         lve.user_data = slot->user_data;
         lve.value     = ev->value;
+        uint32_t btn_id = (uint32_t)ev->value; // LVGL: a button matrix's param is the button id
+        if (target->type == OE_UI_TYPE_BTNMATRIX && code == LV_EVENT_VALUE_CHANGED) lve.param = &btn_id;
         slot->cb(&lve);
     }
     oe_lvgl_run_internal_cb(target, code); // Skipped if the app's callback deleted the object

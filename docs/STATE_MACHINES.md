@@ -367,6 +367,10 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T95` | `lvgl` render | `lv_menu`: sections fit their rows; load-page events push pages and the back button pops them; one page visible; the header title follows; one VALUE_CHANGED per page change; the back click reaches the menu with the button as target; root back button mode; a deleted page in the history is skipped; partial == full render |
 | `T96` | `oe_ui` render | SM-17 tileview. Plain mode: tiles follow the finger, commit past half, disallowed directions are not taken, 0.35 rubber band where no tile is, a flick commits, vertical moves, silent programmatic sets (animated and instant), a press catches a moving tileview (no click), a tap on a tile's button clicks it while a drag from it swipes; partial == full. Composite mode (back surface, 300 px tileview): the layout stays put, each frame is a composite stream, the panel shows the current tile shifted and the incoming one while the front is unchanged, a label outside updates on the panel mid-swipe while dirt inside is deferred, the flick commits, and the panel and front equal a full render afterwards (also after a cancelled swipe) (`INV-T1`–`INV-T3`) |
 | `T97` | `lvgl` render | `lv_tabview`: bar on top over the content, the first tab marked; a bar button and a page swipe each change tab with one VALUE_CHANGED and the bar follows; `set_active` is silent; a vertical drag scrolls the page while a horizontal one changes tab; partial == full; bottom bar and rename; the LVGL 8 `create(parent, pos, size)` form |
+| `T98` | `lvgl` render | `lv_buttonmatrix`: rows and width units, VALUE_CHANGED on press with the id as event param, sliding presses the next button, CLICK_TRIG fires once on release, one-checked radio behaviour, checked buttons in the accent, disabled buttons send nothing, hidden ones have no rect, a press repaints only its button, partial == full, LVGL 8 names and control bits |
+| `T99` | `lvgl` render | `lv_spinbox`: sign, digits and decimal point, range clamp, cursor position = step, increment / decrement send VALUE_CHANGED and `set_value` does not, `step_prev` / `step_next` stop at the ends, rollover on and off, a tap moves the cursor to that digit, width follows the digits, partial == full |
+| `T100` | `lvgl` render | `lv_table`: setting cells grows the table, the table sizes to its columns and rows, text is copied and survives 200 updates (arena compaction), a merged cell's text spans both columns, a tap selects a cell (VALUE_CHANGED; `get_selected_cell` with 32- and 16-bit pointers), a press repaints only its cell, partial == full, LVGL 8 names, shrinking drops rows |
+| `T101` | demo engine | dot-cube BURST SPHERE (`main/demos/dot_burst.h`): over the whole 12 s loop with the board's pool size no record is dropped, each strip holds exactly the stable (depth bucket, record order) sequence of its records, frames staged for the core-1 pipeline equal one-shot frames, and the CO5300's x-clipped circle bands give the same pixels as full-width bands |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -378,7 +382,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 ### 1. Host State-Machine & Render Regression Suite (`./tests/run_tests.sh`)
 Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 7 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` (and clean under `OE_SANITIZE=1 ./tests/run_tests.sh` → ASan + UBSan):
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T47, T87) ===
+=== ws-optimi State Machine Regression Suite (T01..T47, T87, T101) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
 [PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
 [PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
@@ -388,8 +392,9 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 [PASS] T87 (SM-15 button debounce)
-=== Summary: 48 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T86, T88..T97) ===
+[PASS] T101 (dot-cube BURST SPHERE engine: strip sort, pipeline, band clipping)
+=== Summary: 49 PASSED, 0 FAILED ===
+=== ws-optimi Host Render Suite (T48..T86, T88..T100) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -410,7 +415,8 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T91..T93 (Phase 2 M4 lv_roller, SM-16 motion, binding)
 [PASS] T94..T95 (Phase 2 M5 lv_list, lv_msgbox, lv_menu)
 [PASS] T96..T97 (Phase 2 M6 tileview SM-17 + swipe composite, lv_tabview)
-=== Summary: 49 PASSED, 0 FAILED ===
+[PASS] T98..T100 (Phase 2 M7 lv_buttonmatrix, lv_spinbox, lv_table)
+=== Summary: 52 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

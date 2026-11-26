@@ -13,7 +13,7 @@
 [![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
-[![Regression Tests](https://img.shields.io/badge/Host%20Tests-97%2F97%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Regression Tests](https://img.shields.io/badge/Host%20Tests-100%2F100%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
 [![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
@@ -31,7 +31,7 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 * ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 18 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
 * 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `10×`** (`~380 KB` → **`37.2 KB` Flash, `0 B` Internal DRAM**), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
 * 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
-* 🛡️ **Zero-Guesswork Hardware Reliability (`97/97` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
+* 🛡️ **Zero-Guesswork Hardware Reliability (`101/101` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
 
 <p align="center">
   <img src="docs/benchmarks/charts/01_frame_latency_stock_vs_optimi.png" alt="Stock BSP + LVGL vs optimi_embedded Frame Latency" width="100%"/>
@@ -128,7 +128,7 @@ Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency 
 ### 🎛️ Retained-Mode UI & Drop-In LVGL Porting
 | Component | Exact Flash / DRAM | What You Get |
 | :--- | :---: | :--- |
-| **`oe_ui`** | `37.2 KB` / `0 B` *(+`12.2 KB` / `1.8 KB` w/ gradients)* | **23 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label, Spinner, LED, Line, Image, Image Button, Scale, Roller, Tileview), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, animated screen loads (all LVGL 9 directions + fades), opt-in dithered linear/radial/conical gradients, 0-frame idle. |
+| **`oe_ui`** | `37.2 KB` / `0 B` *(+`12.2 KB` / `1.8 KB` w/ gradients)* | **26 widgets** (Button, Switch, Checkbox, Slider, Arc, Bar, Dropdown, Text Input, QWERTY/123 Keyboard, Chart, Card, Scroll, Modal, Toast, Label, Spinner, LED, Line, Image, Image Button, Scale, Roller, Tileview, Button Matrix, Spinbox, Table), Flex layout (`0.22 µs`), 4×4 Bayer dithering, live font switcher, animated screen loads (all LVGL 9 directions + fades), opt-in dithered linear/radial/conical gradients, 0-frame idle. |
 | **`oe_lvgl_compat`** | `11.4 KB` / `410 B` *(all extensions, linked)* | Zero-indirection `#include "lvgl.h"` (`lv_obj_t == oe_ui_obj_t`) + 7 Kconfig opt-in extensions: `lv_style_t` cascades with style transitions, `LV_LAYOUT_GRID`, 4× multi-event callbacks, Canvas / BMP / SVG paths, `lv_subject_t` data binding, `lv_anim_t` + timelines, `lv_translation_*`; plus `lv_grad_*` and `lv_screen_load_anim`. |
 
 ### 🌈 Procedural Shaders & Real-Time Audio
@@ -191,7 +191,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 ## 60-Second Quick Start
 
 ```bash
-# 1. Verify all 97 host tests: FSM (T01..T47, T87) + host render (T48..T86, T88..T97), < 2 s
+# 1. Verify all 101 host tests: FSM (T01..T47, T87, T101) + host render (T48..T86, T88..T100), < 2 s
 ./tests/run_tests.sh
 #    (Optional: OE_SANITIZE=1 ./tests/run_tests.sh for ASan + UBSan)
 
@@ -217,7 +217,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 * 🗺️ **[Optimization Roadmap & Silicon Results](docs/OPTIMIZATION_ROADMAP.md)** — What worked (`-48%` to `-75%` wins) and honest negative results (dual-core IPI measurement).
 * 🧩 **[LVGL Porting & Extension Footprints](docs/LVGL_PORTING.md)** — Drop-in `#include "lvgl.h"` guide + exact Xtensa ELF byte cost of all 7 opt-in extensions.
 * 🎨 **[`oe_ui` Architecture](docs/OE_UI.md)** & **[`oe_shader` Engine](docs/OE_SHADER.md)** — Widget API, Bayer dithering, font switching, and zero-PSRAM fragment shaders.
-* 🛡️ **[Formal State Machines (`SM-1`–`SM-17`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 97 regression tests (`T01`–`T97`).
+* 🛡️ **[Formal State Machines (`SM-1`–`SM-17`)](docs/STATE_MACHINES.md)** — Invariants, audited races, and all 101 regression tests (`T01`–`T101`).
 * 🛠️ **[Developing `ws-optimi`](docs/DEVELOPING.md)** — Performance mandate, state-machine discipline, and verification workflow for changes to the SDK itself.
 * 🔧 **[Hardware Pinouts & Lessons Log](docs/hardware/)** — Complete Waveshare `1.75` vs `1.75C` schematics, AXP2101 rails, CO5300 quirks, and engineering lessons.
 

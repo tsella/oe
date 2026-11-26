@@ -389,7 +389,11 @@ static inline bool lv_obj_has_state(const lv_obj_t *o, uint16_t state) {
 static inline void lv_obj_set_style_bg_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !o) return;
-    if ((sel & 0xFF0000) == LV_PART_INDICATOR || (sel & 0xFF0000) == LV_PART_KNOB ||
+    if ((sel & 0xFF0000) == LV_PART_ITEMS &&
+        (o->type == OE_UI_TYPE_BTNMATRIX || o->type == OE_UI_TYPE_TABLE)) { // Buttons / cells
+        if (sel & LV_STATE_CHECKED) o->style.accent_color = c;
+        else o->style.track_color = c;
+    } else if ((sel & 0xFF0000) == LV_PART_INDICATOR || (sel & 0xFF0000) == LV_PART_KNOB ||
         (sel & 0xFF0000) == LV_PART_SELECTED) { // Roller / dropdown selection
         o->style.accent_color = c;
     } else if (o->type == OE_UI_TYPE_SLIDER || o->type == OE_UI_TYPE_BAR ||
@@ -1537,6 +1541,235 @@ void      lv_tabview_set_tab_bar_size(lv_obj_t *tv, int32_t size);
 static inline void      lv_tabview_set_act(lv_obj_t *tv, uint32_t idx, lv_anim_enable_t anim) { lv_tabview_set_active(tv, idx, anim); } // LVGL 8
 static inline uint16_t  lv_tabview_get_tab_act(lv_obj_t *tv) { return (uint16_t)lv_tabview_get_tab_active(tv); }       // LVGL 8
 static inline lv_obj_t *lv_tabview_get_tab_btns(lv_obj_t *tv) { return lv_tabview_get_tab_bar(tv); }                   // LVGL 8
+
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M7: button matrix, spinbox, table (one object each; oe_ui_grid.cpp)
+// ----------------------------------------------------------------------------
+typedef uint32_t lv_buttonmatrix_ctrl_t; // LVGL 9 values (bits 0-3 = width units)
+#define LV_BUTTONMATRIX_CTRL_HIDDEN     OE_UI_BM_CTRL_HIDDEN
+#define LV_BUTTONMATRIX_CTRL_NO_REPEAT  OE_UI_BM_CTRL_NO_REPEAT
+#define LV_BUTTONMATRIX_CTRL_DISABLED   OE_UI_BM_CTRL_DISABLED
+#define LV_BUTTONMATRIX_CTRL_CHECKABLE  OE_UI_BM_CTRL_CHECKABLE
+#define LV_BUTTONMATRIX_CTRL_CHECKED    OE_UI_BM_CTRL_CHECKED
+#define LV_BUTTONMATRIX_CTRL_CLICK_TRIG OE_UI_BM_CTRL_CLICK_TRIG
+#define LV_BUTTONMATRIX_CTRL_POPOVER    OE_UI_BM_CTRL_POPOVER
+#define LV_BUTTONMATRIX_CTRL_RECOLOR    OE_UI_BM_CTRL_RECOLOR
+#define LV_BUTTONMATRIX_BUTTON_NONE     OE_UI_BM_NONE
+static inline lv_obj_t *lv_buttonmatrix_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_btnmatrix_create(ctx, parent) : NULL;
+}
+static inline void lv_buttonmatrix_set_map(lv_obj_t *o, const char *const map[]) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_btnmatrix_set_map(ctx, o, map);
+}
+static inline const char *const *lv_buttonmatrix_get_map(const lv_obj_t *o) {
+    return (o && o->type == OE_UI_TYPE_BTNMATRIX) ? o->data.bm_map : NULL;
+}
+static inline void lv_buttonmatrix_set_button_ctrl(lv_obj_t *o, uint32_t id, lv_buttonmatrix_ctrl_t ctrl) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_btnmatrix_set_ctrl(ctx, o, (uint16_t)id, (uint16_t)ctrl, true);
+}
+static inline void lv_buttonmatrix_clear_button_ctrl(lv_obj_t *o, uint32_t id, lv_buttonmatrix_ctrl_t ctrl) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_btnmatrix_set_ctrl(ctx, o, (uint16_t)id, (uint16_t)ctrl, false);
+}
+static inline void lv_buttonmatrix_set_button_ctrl_all(lv_obj_t *o, lv_buttonmatrix_ctrl_t ctrl) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_btnmatrix_set_ctrl_all(ctx, o, (uint16_t)ctrl, true);
+}
+static inline void lv_buttonmatrix_clear_button_ctrl_all(lv_obj_t *o, lv_buttonmatrix_ctrl_t ctrl) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_btnmatrix_set_ctrl_all(ctx, o, (uint16_t)ctrl, false);
+}
+static inline void lv_buttonmatrix_set_ctrl_map(lv_obj_t *o, const lv_buttonmatrix_ctrl_t ctrl_map[]) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !ctrl_map) return;
+    uint16_t n = oe_ui_btnmatrix_count(o);
+    for (uint16_t i = 0; i < n; i++) {
+        oe_ui_btnmatrix_set_ctrl(ctx, o, i, 0xFFFF, false);
+        oe_ui_btnmatrix_set_ctrl(ctx, o, i, (uint16_t)ctrl_map[i], true);
+    }
+}
+static inline void lv_buttonmatrix_set_button_width(lv_obj_t *o, uint32_t id, uint32_t width) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_btnmatrix_set_width(ctx, o, (uint16_t)id, (uint8_t)width);
+}
+static inline void lv_buttonmatrix_set_one_checked(lv_obj_t *o, bool en) {
+    if (o && o->type == OE_UI_TYPE_BTNMATRIX) o->data.bm_one_check = en;
+}
+static inline bool lv_buttonmatrix_get_one_checked(const lv_obj_t *o) {
+    return o && o->type == OE_UI_TYPE_BTNMATRIX && o->data.bm_one_check;
+}
+static inline void lv_buttonmatrix_set_selected_button(lv_obj_t *o, uint32_t id) {
+    if (o && o->type == OE_UI_TYPE_BTNMATRIX) o->data.bm_selected = (uint16_t)id;
+}
+static inline uint32_t lv_buttonmatrix_get_selected_button(const lv_obj_t *o) {
+    return (o && o->type == OE_UI_TYPE_BTNMATRIX) ? o->data.bm_selected : LV_BUTTONMATRIX_BUTTON_NONE;
+}
+static inline const char *lv_buttonmatrix_get_button_text(const lv_obj_t *o, uint32_t id) {
+    return oe_ui_btnmatrix_text(o, (uint16_t)id);
+}
+static inline bool lv_buttonmatrix_has_button_ctrl(lv_obj_t *o, uint32_t id, lv_buttonmatrix_ctrl_t ctrl) {
+    return (oe_ui_btnmatrix_get_ctrl(o, (uint16_t)id) & ctrl) == ctrl;
+}
+// LVGL 8: lv_btnmatrix_*, whose control flags sit one bit lower (width in bits 0-2)
+typedef uint16_t lv_btnmatrix_ctrl_t;
+#define LV_BTNMATRIX_CTRL_HIDDEN     0x0008
+#define LV_BTNMATRIX_CTRL_NO_REPEAT  0x0010
+#define LV_BTNMATRIX_CTRL_DISABLED   0x0020
+#define LV_BTNMATRIX_CTRL_CHECKABLE  0x0040
+#define LV_BTNMATRIX_CTRL_CHECKED    0x0080
+#define LV_BTNMATRIX_CTRL_CLICK_TRIG 0x0100
+#define LV_BTNMATRIX_CTRL_POPOVER    0x0200
+#define LV_BTNMATRIX_CTRL_RECOLOR    0x0400
+static inline uint16_t oe_lv_btnm_ctrl8(uint32_t c) { return (uint16_t)((c & 0x7u) | ((c & 0x7F8u) << 1)); }
+static inline lv_obj_t *lv_btnmatrix_create(lv_obj_t *parent) { return lv_buttonmatrix_create(parent); }
+static inline void lv_btnmatrix_set_map(lv_obj_t *o, const char *map[]) { lv_buttonmatrix_set_map(o, (const char *const *)map); }
+static inline const char **lv_btnmatrix_get_map(const lv_obj_t *o) { return (const char **)lv_buttonmatrix_get_map(o); }
+static inline void lv_btnmatrix_set_btn_ctrl(lv_obj_t *o, uint16_t id, lv_btnmatrix_ctrl_t c) { lv_buttonmatrix_set_button_ctrl(o, id, oe_lv_btnm_ctrl8(c)); }
+static inline void lv_btnmatrix_clear_btn_ctrl(lv_obj_t *o, uint16_t id, lv_btnmatrix_ctrl_t c) { lv_buttonmatrix_clear_button_ctrl(o, id, oe_lv_btnm_ctrl8(c)); }
+static inline void lv_btnmatrix_set_btn_ctrl_all(lv_obj_t *o, lv_btnmatrix_ctrl_t c) { lv_buttonmatrix_set_button_ctrl_all(o, oe_lv_btnm_ctrl8(c)); }
+static inline void lv_btnmatrix_clear_btn_ctrl_all(lv_obj_t *o, lv_btnmatrix_ctrl_t c) { lv_buttonmatrix_clear_button_ctrl_all(o, oe_lv_btnm_ctrl8(c)); }
+static inline void lv_btnmatrix_set_ctrl_map(lv_obj_t *o, const lv_btnmatrix_ctrl_t ctrl_map[]) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !ctrl_map) return;
+    uint16_t n = oe_ui_btnmatrix_count(o);
+    for (uint16_t i = 0; i < n; i++) {
+        oe_ui_btnmatrix_set_ctrl(ctx, o, i, 0xFFFF, false);
+        oe_ui_btnmatrix_set_ctrl(ctx, o, i, oe_lv_btnm_ctrl8(ctrl_map[i]), true);
+    }
+}
+static inline void lv_btnmatrix_set_btn_width(lv_obj_t *o, uint16_t id, uint8_t width) { lv_buttonmatrix_set_button_width(o, id, width); }
+static inline void lv_btnmatrix_set_one_checked(lv_obj_t *o, bool en) { lv_buttonmatrix_set_one_checked(o, en); }
+static inline bool lv_btnmatrix_get_one_checked(const lv_obj_t *o) { return lv_buttonmatrix_get_one_checked(o); }
+static inline void lv_btnmatrix_set_selected_btn(lv_obj_t *o, uint16_t id) { lv_buttonmatrix_set_selected_button(o, id); }
+static inline uint16_t lv_btnmatrix_get_selected_btn(const lv_obj_t *o) { return (uint16_t)lv_buttonmatrix_get_selected_button(o); }
+static inline const char *lv_btnmatrix_get_btn_text(const lv_obj_t *o, uint16_t id) { return lv_buttonmatrix_get_button_text(o, id); }
+static inline bool lv_btnmatrix_has_btn_ctrl(lv_obj_t *o, uint16_t id, lv_btnmatrix_ctrl_t c) { return lv_buttonmatrix_has_button_ctrl(o, id, oe_lv_btnm_ctrl8(c)); }
+
+// Spinbox (LVGL 8 and 9). increment / decrement send LV_EVENT_VALUE_CHANGED; set_value does not.
+static inline lv_obj_t *lv_spinbox_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_spinbox_create(ctx, parent) : NULL;
+}
+static inline void lv_spinbox_set_value(lv_obj_t *o, int32_t v) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_set_value(ctx, o, v);
+}
+static inline void lv_spinbox_set_rollover(lv_obj_t *o, bool b) { if (o && o->type == OE_UI_TYPE_SPINBOX) o->data.sb_rollover = b; }
+static inline void lv_spinbox_set_digit_format(lv_obj_t *o, uint32_t digit_count, uint32_t sep_pos) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_set_format(ctx, o, (uint8_t)digit_count, (uint8_t)sep_pos);
+}
+static inline void lv_spinbox_set_step(lv_obj_t *o, uint32_t step) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_set_step(ctx, o, (int32_t)step);
+}
+static inline void lv_spinbox_set_range(lv_obj_t *o, int32_t min, int32_t max) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_set_range(ctx, o, min, max);
+}
+static inline void lv_spinbox_set_cursor_pos(lv_obj_t *o, uint32_t pos) { // Digit from the right
+    int32_t s = 1;
+    while (pos-- > 0) s *= 10;
+    lv_spinbox_set_step(o, (uint32_t)s);
+}
+static inline void lv_spinbox_set_pos(lv_obj_t *o, uint8_t pos) { lv_spinbox_set_cursor_pos(o, pos); } // LVGL 8.0
+static inline void lv_spinbox_set_digit_step_direction(lv_obj_t *o, lv_dir_t dir) {
+    if (o && o->type == OE_UI_TYPE_SPINBOX) o->data.sb_dir_left = dir == LV_DIR_LEFT;
+}
+static inline bool    lv_spinbox_get_rollover(lv_obj_t *o) { return o && o->type == OE_UI_TYPE_SPINBOX && o->data.sb_rollover; }
+static inline int32_t lv_spinbox_get_value(lv_obj_t *o) { return o ? o->data.value : 0; }
+static inline int32_t lv_spinbox_get_step(lv_obj_t *o) { return (o && o->type == OE_UI_TYPE_SPINBOX) ? o->data.sb_step : 0; }
+static inline void lv_spinbox_step_next(lv_obj_t *o) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_move_cursor(ctx, o, 1);
+}
+static inline void lv_spinbox_step_prev(lv_obj_t *o) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_move_cursor(ctx, o, -1);
+}
+static inline void lv_spinbox_increment(lv_obj_t *o) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_step_value(ctx, o, 1, true);
+}
+static inline void lv_spinbox_decrement(lv_obj_t *o) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_spinbox_step_value(ctx, o, -1, true);
+}
+
+// Table (LVGL 8 and 9). Cells are copied; the table sizes itself to its cells.
+typedef uint8_t lv_table_cell_ctrl_t;
+#define LV_TABLE_CELL_CTRL_MERGE_RIGHT OE_UI_TABLE_CTRL_MERGE_RIGHT
+#define LV_TABLE_CELL_CTRL_TEXT_CROP   OE_UI_TABLE_CTRL_TEXT_CROP
+#define LV_TABLE_CELL_CTRL_CUSTOM_1    0x10u
+#define LV_TABLE_CELL_CTRL_CUSTOM_2    0x20u
+#define LV_TABLE_CELL_CTRL_CUSTOM_3    0x40u
+#define LV_TABLE_CELL_CTRL_CUSTOM_4    0x80u
+#define LV_TABLE_CELL_NONE             OE_UI_TABLE_NONE
+static inline lv_obj_t *lv_table_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_table_create(ctx, parent) : NULL;
+}
+static inline void lv_table_set_cell_value(lv_obj_t *o, uint32_t row, uint32_t col, const char *txt) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_table_set_cell(ctx, o, (uint16_t)row, (uint16_t)col, txt);
+}
+static inline void lv_table_set_cell_value_fmt(lv_obj_t *o, uint32_t row, uint32_t col, const char *fmt, ...) {
+    char buf[128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    lv_table_set_cell_value(o, row, col, buf);
+}
+static inline void lv_table_set_row_count(lv_obj_t *o, uint32_t n) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_table_set_size(ctx, o, (uint16_t)n, oe_ui_table_cols(o));
+}
+static inline void lv_table_set_column_count(lv_obj_t *o, uint32_t n) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_table_set_size(ctx, o, oe_ui_table_rows(o), (uint16_t)n);
+}
+static inline void lv_table_set_column_width(lv_obj_t *o, uint32_t col, int32_t w) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_table_set_col_width(ctx, o, (uint16_t)col, (int16_t)w);
+}
+static inline void lv_table_add_cell_ctrl(lv_obj_t *o, uint32_t row, uint32_t col, lv_table_cell_ctrl_t ctrl) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_table_set_cell_ctrl(ctx, o, (uint16_t)row, (uint16_t)col, ctrl, true);
+}
+static inline void lv_table_clear_cell_ctrl(lv_obj_t *o, uint32_t row, uint32_t col, lv_table_cell_ctrl_t ctrl) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx) oe_ui_table_set_cell_ctrl(ctx, o, (uint16_t)row, (uint16_t)col, ctrl, false);
+}
+static inline bool lv_table_has_cell_ctrl(lv_obj_t *o, uint32_t row, uint32_t col, lv_table_cell_ctrl_t ctrl) {
+    return (oe_ui_table_get_cell_ctrl(o, (uint16_t)row, (uint16_t)col) & ctrl) == ctrl;
+}
+static inline const char *lv_table_get_cell_value(lv_obj_t *o, uint32_t row, uint32_t col) {
+    return oe_ui_table_get_cell(o, (uint16_t)row, (uint16_t)col);
+}
+static inline uint32_t lv_table_get_row_count(lv_obj_t *o)    { return oe_ui_table_rows(o); }
+static inline uint32_t lv_table_get_column_count(lv_obj_t *o) { return oe_ui_table_cols(o); }
+static inline int32_t  lv_table_get_column_width(lv_obj_t *o, uint32_t col) { return oe_ui_table_col_width(o, (uint16_t)col); }
+// LVGL 9 takes uint32_t *, LVGL 8 uint16_t *: the macro writes whichever width it is given
+static inline void oe_lv_table_selected(lv_obj_t *o, void *row, size_t row_sz, void *col, size_t col_sz) {
+    uint16_t r, c;
+    oe_ui_table_selected(o, &r, &c);
+    uint32_t r32 = r == OE_UI_TABLE_NONE ? 0xFFFFFFFFu : r, c32 = c == OE_UI_TABLE_NONE ? 0xFFFFFFFFu : c;
+    if (row) { if (row_sz == 2) *(uint16_t *)row = r; else *(uint32_t *)row = r32; }
+    if (col) { if (col_sz == 2) *(uint16_t *)col = c; else *(uint32_t *)col = c32; }
+}
+#define lv_table_get_selected_cell(obj, row, col) \
+    oe_lv_table_selected((obj), (void *)(row), sizeof(*(row)), (void *)(col), sizeof(*(col)))
+// LVGL 8 names
+static inline void lv_table_set_row_cnt(lv_obj_t *o, uint16_t n) { lv_table_set_row_count(o, n); }
+static inline void lv_table_set_col_cnt(lv_obj_t *o, uint16_t n) { lv_table_set_column_count(o, n); }
+static inline void lv_table_set_col_width(lv_obj_t *o, uint16_t col, lv_coord_t w) { lv_table_set_column_width(o, col, w); }
+static inline uint16_t lv_table_get_row_cnt(lv_obj_t *o) { return (uint16_t)lv_table_get_row_count(o); }
+static inline uint16_t lv_table_get_col_cnt(lv_obj_t *o) { return (uint16_t)lv_table_get_column_count(o); }
+static inline lv_coord_t lv_table_get_col_width(lv_obj_t *o, uint16_t col) { return (lv_coord_t)lv_table_get_column_width(o, col); }
 
 // Bonus OE-native superpower accessible right from ported LVGL apps:
 static inline void lv_oe_set_dither(oe_ui_dither_t mode) {

@@ -719,6 +719,11 @@ void oe_ui_set_event_cb(oe_ui_obj_t *obj, oe_ui_event_cb_t cb, void *user_data) 
 // ============================================================================
 int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str) = NULL;
 const oe_ui_tile_ops_t *oe_ui_tile_ops = NULL;
+const oe_ui_grid_ops_t *oe_ui_grid_ops = NULL; // Set by oe_ui_grid.cpp (pay only if used)
+
+static inline bool is_grid(const oe_ui_obj_t *o) {
+    return o->type == OE_UI_TYPE_BTNMATRIX || o->type == OE_UI_TYPE_SPINBOX || o->type == OE_UI_TYPE_TABLE;
+}
 
 void oe_ui_set_back_surface(oe_ui_ctx_t *ctx, oe_gfx_surface_t *back) {
     if (!ctx || ctx->back_surface == back) return;
@@ -1154,7 +1159,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
         if (hit) {
             hit->state |= OE_UI_STATE_PRESSED;
             oe_ui_notify_state(ctx, hit);
-            if (!is_overlay_trap) {
+            if (!is_overlay_trap && !is_grid(hit)) { // Grid widgets repaint just the touched button / cell
                 oe_ui_invalidate(ctx, hit);
             }
             dispatch_ev(ctx, hit, OE_UI_EV_PRESSED, hit->data.value, tp->x, tp->y);
@@ -1172,6 +1177,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 update_arc_from_pt(ctx, hit, tp->x, tp->y);
             } else if (hit->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
                 oe_ui_picker_ops->press(ctx, hit); // Catches a moving list; drag or tap decides next
+                ctx->ptr_state = OE_UI_PTR_PRESSED;
+            } else if (is_grid(hit) && oe_ui_grid_ops) {
+                oe_ui_grid_ops->press(ctx, hit, tp->x, tp->y); // Button / cell under the finger
                 ctx->ptr_state = OE_UI_PTR_PRESSED;
             } else if (hit->type == OE_UI_TYPE_SCROLL && find_enclosing_tileview(hit)) {
                 ctx->ptr_state = OE_UI_PTR_PRESSED; // The drag's axis decides: scroll or swipe
@@ -1196,6 +1204,10 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             }
             int16_t ddx = (int16_t)abs(tp->x - ctx->press_x);
             int16_t ddy = (int16_t)abs(tp->y - ctx->press_y);
+            if (is_grid(ctx->captured_obj) && oe_ui_grid_ops) {
+                oe_ui_grid_ops->move(ctx, ctx->captured_obj, tp->x, tp->y); // Slide between buttons
+                if (!ctx->captured_obj || !ctx->captured_obj->in_use) return oe_dirty_is_dirty(&ctx->dirty);
+            }
 
             oe_ui_obj_t *tv = (ddx > DRAG_THRESH_PX || ddy > DRAG_THRESH_PX) ? find_enclosing_tileview(ctx->captured_obj) : NULL;
             // SM-17: a tileview takes a drag along an axis it can move on; a scroll container inside
@@ -1243,7 +1255,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                     if (inside) ctx->captured_obj->state |= OE_UI_STATE_PRESSED;
                     else ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
                     oe_ui_notify_state(ctx, ctx->captured_obj);
-                    oe_ui_invalidate(ctx, ctx->captured_obj);
+                    if (!is_grid(ctx->captured_obj)) oe_ui_invalidate(ctx, ctx->captured_obj);
                 }
             } else if (!ctx->long_press_fired && (now_us - ctx->press_t_us >= LONG_PRESS_US)) {
                 // INV-U3: Fire LONG_PRESSED once and suppress CLICKED on lift
@@ -1289,7 +1301,7 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             if (obj->state & OE_UI_STATE_PRESSED) {
                 obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
                 oe_ui_notify_state(ctx, obj);
-                if (!is_overlay_trap) oe_ui_invalidate(ctx, obj);
+                if (!is_overlay_trap && !is_grid(obj)) oe_ui_invalidate(ctx, obj);
             }
             dispatch_ev(ctx, obj, OE_UI_EV_RELEASED, obj->data.value, tp->x, tp->y);
             if (!obj->in_use) goto release_done; // Code Review P1-8: deleted inside callback
@@ -1298,6 +1310,12 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
             }
             if (obj->type == OE_UI_TYPE_TILEVIEW && oe_ui_tile_ops && ctx->ptr_state == OE_UI_PTR_DRAGGING) {
                 oe_ui_tile_ops->release(ctx, obj, tp->vx, tp->vy); // Snap to a tile (SM-17)
+            }
+            if (is_grid(obj) && oe_ui_grid_ops) {
+                bool in = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);
+                oe_ui_grid_ops->release(ctx, obj, tp->x, tp->y,
+                                        ctx->ptr_state == OE_UI_PTR_PRESSED && in && !ctx->long_press_fired);
+                if (!obj->in_use) goto release_done;
             }
 
             bool inside = pt_in_rect(tp->x, tp->y, obj->abs_x, obj->abs_y, obj->w, obj->h);

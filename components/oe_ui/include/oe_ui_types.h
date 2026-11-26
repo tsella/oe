@@ -135,9 +135,32 @@ typedef enum {
     OE_UI_TYPE_SCALE,       // Round / linear scale: ticks, labels, sections, indicators (lv_scale, lv_meter)
     OE_UI_TYPE_PICKER,      // Option picker: drag / fling / snap rows (lv_roller; ROLLER is the odometer)
     OE_UI_TYPE_TILEVIEW,    // Pager of full-size tiles: swipe / snap between them (lv_tileview, lv_tabview)
+    OE_UI_TYPE_BTNMATRIX,   // Grid of text buttons from a map, one object (lv_buttonmatrix)
+    OE_UI_TYPE_SPINBOX,     // Fixed-format number with a digit cursor (lv_spinbox)
+    OE_UI_TYPE_TABLE,       // Rows x columns of text cells (lv_table)
 } oe_ui_type_t;
 
 // Picker motion (SM-16)
+// Button matrix per-button controls (LVGL 9 lv_buttonmatrix_ctrl_t values; bits 0-3 = width units)
+#define OE_UI_BM_CTRL_WIDTH_MASK   0x000Fu
+#define OE_UI_BM_CTRL_HIDDEN       0x0010u
+#define OE_UI_BM_CTRL_NO_REPEAT    0x0020u
+#define OE_UI_BM_CTRL_DISABLED     0x0040u
+#define OE_UI_BM_CTRL_CHECKABLE    0x0080u
+#define OE_UI_BM_CTRL_CHECKED      0x0100u
+#define OE_UI_BM_CTRL_CLICK_TRIG   0x0200u
+#define OE_UI_BM_CTRL_POPOVER      0x0400u
+#define OE_UI_BM_CTRL_RECOLOR      0x0800u
+#define OE_UI_BM_MAX_BUTTONS       48
+#define OE_UI_BM_NONE              0xFFFF
+// Table limits (cell text is copied into a per-table PSRAM arena)
+#define OE_UI_TABLE_MAX_ROWS       32
+#define OE_UI_TABLE_MAX_COLS       8
+#define OE_UI_TABLE_TEXT_BYTES     2048
+#define OE_UI_TABLE_CTRL_MERGE_RIGHT 0x01u
+#define OE_UI_TABLE_CTRL_TEXT_CROP   0x02u
+#define OE_UI_TABLE_NONE           0xFFFF
+
 // Directions a tile can be left in (same bits as LVGL lv_dir_t)
 #define OE_UI_DIR_NONE   0x00
 #define OE_UI_DIR_LEFT   0x01
@@ -642,6 +665,23 @@ typedef struct {
             uint8_t tv_state;             // oe_ui_tile_state_t
             uint8_t tv_axis;              // 0 none, 1 horizontal, 2 vertical
             bool    tv_user;              // The motion came from touch: report VALUE_CHANGED
+        };
+        struct {                       // OE_UI_TYPE_BTNMATRIX (map is the app's, as in LVGL)
+            const char *const *bm_map;
+            struct oe_ui_bm_ext_s *bm_ext;  // Per-button controls (pool)
+            uint16_t bm_pressed;            // Button under the finger (OE_UI_BM_NONE)
+            uint16_t bm_selected;           // Last pressed / clicked (LVGL "selected")
+            bool     bm_one_check;
+        };
+        struct {                       // OE_UI_TYPE_SPINBOX (value = data.value, range = min/max_val)
+            int32_t sb_step;                // Cursor digit's weight (1, 10, 100, ...)
+            uint8_t sb_digits;              // Digit count (1..10)
+            uint8_t sb_sep;                 // Digits before the decimal point (0 = none)
+            bool    sb_rollover;
+            bool    sb_dir_left;            // LVGL 9 digit step direction
+        };
+        struct {                       // OE_UI_TYPE_TABLE
+            struct oe_ui_table_ext_s *tb;   // Cells (pool)
         };
         struct {                       // OE_UI_TYPE_IMGBTN: [state][left, mid, right]
             const oe_ui_img_dsc_t *ib_src[OE_UI_IMGBTN_NUM][3];

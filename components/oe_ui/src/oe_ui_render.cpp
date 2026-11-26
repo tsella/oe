@@ -956,6 +956,15 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             if (oe_ui_scale_paint_hook) oe_ui_scale_paint_hook(s, o, &eff_clip);
             break;
 
+        case OE_UI_TYPE_BTNMATRIX:
+        case OE_UI_TYPE_SPINBOX:
+        case OE_UI_TYPE_TABLE:
+            if (o->style.has_bg || o->style.border_width > 0)
+                draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius, o->style.bg_color,
+                                  o->style.border_color, o->style.border_width > 0, dither, &eff_clip);
+            if (oe_ui_grid_ops) oe_ui_grid_ops->paint(s, o, &eff_clip);
+            break;
+
         case OE_UI_TYPE_TILEVIEW: // A container: optional background, tiles paint themselves
             if (o->style.has_bg)
                 draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius, o->style.bg_color,
