@@ -12,9 +12,11 @@ import path from 'node:path';
 import { analyze, formatDiags, hasErrors } from '../lib/analyze.js';
 import { describe } from '../lib/schema.js';
 import { schemaMarkdown } from '../lib/docs.js';
+import { generate, eventsStubs } from '../lib/gen.js';
 
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
+  oe-studio generate <project.xml> [--out <dir>]   (default: <project dir>/gen)
   oe-studio schema [--markdown | --update-doc <docs/OE_XML.md>]`;
 
 function die(msg, code = 2) {
@@ -38,6 +40,29 @@ if (cmd === 'validate') {
   const warns = diags.length - errs;
   if (!flags.has('--json')) process.stderr.write(`${args[0]}: ${errs} error(s), ${warns} warning(s)\n`);
   process.exit(hasErrors(diags) ? 1 : 0);
+} else if (cmd === 'generate') {
+  const outIdx = rest.indexOf('--out');
+  const pos = rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--out');
+  if (pos.length !== 1 || (outIdx >= 0 && !rest[outIdx + 1])) die(USAGE);
+  const file = path.resolve(pos[0]);
+  let src;
+  try { src = fs.readFileSync(file, 'utf8'); } catch (e) { die(`cannot read ${pos[0]}: ${e.message}`); }
+  const { model, diags } = analyze(src, { file: pos[0], dir: path.dirname(file) });
+  if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
+  if (hasErrors(diags)) process.exit(1);
+  const out = path.resolve(outIdx >= 0 ? rest[outIdx + 1] : path.join(path.dirname(file), 'gen'));
+  fs.mkdirSync(out, { recursive: true });
+  const r = generate(model);
+  for (const [name, text] of Object.entries(r.files)) fs.writeFileSync(path.join(out, name), text);
+  const ev = path.join(out, `${model.name}_events.c`);
+  const existing = fs.existsSync(ev) ? fs.readFileSync(ev, 'utf8') : null;
+  if (r.stubs.length || existing !== null) {
+    const next = eventsStubs(model.name, r.stubs, existing);
+    if (next !== existing) fs.writeFileSync(ev, next);
+  }
+  const s = r.stats;
+  process.stderr.write(`${pos[0]} -> ${path.relative(process.cwd(), out) || '.'}: ${Object.keys(r.files).join(', ')}${r.stubs.length ? `, ${model.name}_events.c` : ''} (${s.objects} objects, ${s.styles} styles, ${s.observers} observers, ${s.handlers} handlers)\n`);
+  if (s.observers > 48) process.stderr.write(`note: ${s.observers} observers; raise CONFIG_OE_LVGL_MAX_OBSERVERS (default 48)\n`);
 } else if (cmd === 'schema') {
   if (flags.has('--update-doc')) {
     // Rewrite the generated section of docs/OE_XML.md (between the schema markers)

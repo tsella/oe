@@ -56,6 +56,8 @@ typedef uint32_t (*lv_tick_get_cb_t)(void);
 
 void     oe_lvgl_bind_display(oe_gfx_surface_t *front, oe_gfx_surface_t *back);
 oe_gfx_surface_t *oe_lvgl_get_back_surface(void);
+// The surface lv_timer_handler renders into now (front and back swap after an animated screen load)
+oe_gfx_surface_t *oe_lvgl_get_front_surface(void);
 void     oe_lvgl_feed_touch(const oe_touch_sample_t *tp);
 void     lv_tick_inc(uint32_t tick_period_ms);
 void     lv_tick_set_cb(lv_tick_get_cb_t cb);

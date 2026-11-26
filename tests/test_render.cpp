@@ -3665,6 +3665,163 @@ static bool test_T100_table() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// T102 (Phase 3 M2): the C that oe-studio generates from examples/oe_xml/watch/watch.xml,
+// compiled as C and driven through the real input and frame path. The generated files are
+// committed; tools/oe_studio's S-suite fails if they are stale.
+// ---------------------------------------------------------------------------
+#include <string>
+#include "../examples/oe_xml/watch/gen/watch_gen.h"
+
+static lv_obj_t *find_label(lv_obj_t *o, const char *text) {
+    if (!o) return nullptr;
+    if (o->type == OE_UI_TYPE_LABEL && strcmp(o->data.text, text) == 0) return o;
+    for (uint8_t i = 0; i < o->child_count; i++)
+        if (lv_obj_t *r = find_label(o->children[i], text)) return r;
+    return nullptr;
+}
+static lv_obj_t *find_type(lv_obj_t *o, oe_ui_type_t t) { // First of that type, depth first
+    if (!o) return nullptr;
+    for (uint8_t i = 0; i < o->child_count; i++) {
+        lv_obj_t *c = o->children[i];
+        if (c->type == t) return c;
+        if (lv_obj_t *r = find_type(c, t)) return r;
+    }
+    return nullptr;
+}
+static int pool_in_use(const oe_ui_ctx_t *ui) {
+    int n = 0;
+    for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) n += ui->pool[i].in_use ? 1 : 0;
+    return n;
+}
+
+// Drives generated LVGL code the way an LVGL app runs: lv_tick_inc + lv_timer_handler, touch fed
+// through oe_lvgl_feed_touch.
+struct LvDriver {
+    uint32_t frame(const oe_touch_sample_t *tp = nullptr) {
+        if (tp) oe_lvgl_feed_touch(tp);
+        lv_tick_inc(16);
+        return lv_timer_handler();
+    }
+    void settle() { for (int i = 0; i < 150; i++) frame(); }
+    void tap(const lv_obj_t *o) {
+        int x = o->abs_x + o->w / 2, y = o->abs_y + o->h / 2;
+        oe_touch_sample_t dn = touch_at(x, y, true, true), up = touch_at(x, y, false, true);
+        frame(&dn);
+        frame(&up);
+    }
+    void swipe(int x0, int y0, int x1, int y1, int steps, float vx, float vy) {
+        oe_touch_sample_t dn = touch_at(x0, y0, true, true);
+        frame(&dn);
+        int px = x0, py = y0;
+        for (int k = 1; k <= steps; k++) {
+            int x = x0 + (x1 - x0) * k / steps, y = y0 + (y1 - y0) * k / steps;
+            oe_touch_sample_t mv = touch_at(x, y, true, false);
+            mv.dx = (int16_t)(x - px);
+            mv.dy = (int16_t)(y - py);
+            px = x; py = y;
+            frame(&mv);
+        }
+        oe_touch_sample_t up = touch_at(x1, y1, false, true);
+        up.vx = vx;
+        up.vy = vy;
+        frame(&up);
+    }
+};
+
+static bool test_T102_oe_xml_watch() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    static HostSurface front_s, back_s; // Bound like an LVGL app: go: actions run real screen-load animations
+    oe_lvgl_bind_display(&front_s.s, &back_s.s);
+    LvDriver d;
+    watch_init();
+    lv_obj_t *home = watch_page(WATCH_PAGE_HOME);
+    ASSERT_TRUE(home && lv_screen_active() == home && watch_current() == WATCH_PAGE_HOME, "start page loaded");
+    d.settle();
+    ASSERT_TRUE(watch_ui.home_title && strcmp(watch_ui.home_title->data.text, "Home") == 0, "@home translated (en)");
+    ASSERT_TRUE(watch_ui.home_title->y == 70, "intro motion ends at y = 70");
+    ASSERT_TRUE(lv_slider_get_value(watch_ui.vol_slider) == 40, "intro motion ends at value 40");
+    ASSERT_TRUE(find_label(home, "82%") && find_label(home, "Vol 40"), "fmt() and . bindings at their initial values");
+
+    // Bindings follow the state vars (coalesced: one frame later)
+    lv_subject_set_int(&watch_vars.batt, 55);
+    lv_subject_set_int(&watch_vars.volume, 7);
+    d.frame();
+    ASSERT_TRUE(find_label(home, "55%") && find_label(home, "Vol 7") && !find_label(home, "82%"), "bound labels update");
+    ASSERT_TRUE(lv_slider_get_value(watch_ui.vol_slider) == 7, "linked slider follows its var");
+    lv_obj_t *bar = find_type(home, OE_UI_TYPE_BAR);
+    ASSERT_TRUE(bar && lv_bar_get_value(bar) == 55, "linked bar follows its var");
+    // Two-way: dragging the slider writes the var
+    d.swipe(watch_ui.vol_slider->abs_x + 20, watch_ui.vol_slider->abs_y + 8, watch_ui.vol_slider->abs_x + watch_ui.vol_slider->w - 2, watch_ui.vol_slider->abs_y + 8, 8, 0, 0);
+    d.frame();
+    ASSERT_TRUE(lv_subject_get_int(&watch_vars.volume) > 90 && find_label(home, (std::string("Vol ") + std::to_string(lv_subject_get_int(&watch_vars.volume))).c_str()),
+                "dragging the slider sets volume and its label");
+
+    // Idle draws nothing
+    d.settle();
+    int busy = 0;
+    for (int i = 0; i < 10; i++) busy += d.frame() == OE_LVGL_FRAME_PERIOD_MS ? 1 : 0;
+    ASSERT_TRUE(busy == 0, "idle: lv_timer_handler reports nothing to do");
+
+    // Navigation: the part's button goes to settings (created on demand)
+    const int pool_home = pool_in_use(&ui);
+    lv_obj_t *nav = find_label(home, "Settings");
+    ASSERT_TRUE(nav, "nav_button part instance with its input text");
+    d.tap(nav);
+    d.settle();
+    lv_obj_t *settings = lv_screen_active();
+    ASSERT_TRUE(watch_current() == WATCH_PAGE_SETTINGS && settings != home && settings == watch_page(WATCH_PAGE_SETTINGS), "go:settings");
+    lv_obj_t *cb = find_type(settings, OE_UI_TYPE_CHECKBOX);
+    lv_obj_t *mood = find_label(settings, "Ringing");
+    ASSERT_TRUE(cb && mood, "settings page widgets and the ternary label");
+    d.tap(cb);
+    d.frame();
+    ASSERT_TRUE(lv_subject_get_int(&watch_vars.dnd) == 1 && strcmp(mood->data.text, "Silent") == 0, "checkbox link + ternary binding");
+    lv_obj_t *roller = find_type(settings, OE_UI_TYPE_PICKER);
+    ASSERT_TRUE(roller && lv_roller_get_selected(roller) == 1, "linked roller starts at timeout = 1");
+    lv_subject_set_int(&watch_vars.timeout, 3);
+    d.frame();
+    ASSERT_TRUE(lv_roller_get_selected(roller) == 3, "roller follows its var");
+
+    // Back to home: the settings page (not keep) is deleted and its handles are gone
+    lv_obj_t *back = find_label(settings, "Back");
+    ASSERT_TRUE(back, "@back button label");
+    d.tap(back);
+    d.settle();
+    ASSERT_TRUE(watch_current() == WATCH_PAGE_HOME && lv_screen_active() == home, "go:home");
+    ASSERT_TRUE(pool_in_use(&ui) == pool_home, "the settings page was deleted (pool back to the home-only count)");
+    ASSERT_TRUE(watch_ui.home_title && watch_ui.home_title->y == 70, "home handles survive (keep)");
+    // History: back() returns to settings with the reverse animation, recreated fresh
+    watch_back();
+    d.settle();
+    ASSERT_TRUE(watch_current() == WATCH_PAGE_SETTINGS, "back() follows the history");
+    lv_obj_t *mood2 = find_label(lv_screen_active(), "Silent");
+    ASSERT_TRUE(mood2, "a recreated page binds to the current state (dnd = 1)");
+    watch_back();
+    d.settle();
+    ASSERT_TRUE(watch_current() == WATCH_PAGE_HOME, "back() again");
+    watch_back();
+    d.settle();
+
+    // Translations switch tagged labels
+    lv_translation_set_language("he");
+    d.settle();
+    ASSERT_TRUE(strcmp(watch_ui.home_title->data.text, "בית") == 0, "lang he");
+    lv_translation_set_language("en");
+    d.settle();
+
+    // Partial updates equal a full render
+    HostSurface ref;
+    render_full(&ui, lv_screen_active(), &ref.s);
+    oe_gfx_surface_t *fs = oe_lvgl_get_front_surface();
+    ASSERT_TRUE(fs && memcmp(fs->px, ref.s.px, (size_t)OE_DISP_W * OE_DISP_H * 2) == 0, "front surface == full render");
+    oe_lvgl_bind_display(NULL, NULL);
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -3719,6 +3876,7 @@ int main() {
     RUN_TEST("T98 lvgl      lv_buttonmatrix: rows/widths, press events + id param, slide, CLICK_TRIG, one-checked, hidden/disabled, v8 bits", test_T98_buttonmatrix);
     RUN_TEST("T99 lvgl      lv_spinbox: format, clamp, cursor steps, increment events, rollover, tap-to-digit", test_T99_spinbox);
     RUN_TEST("T100 lvgl     lv_table: grow + content size, copied text + compaction, merge, tap select, per-cell repaint, v8", test_T100_table);
+    RUN_TEST("T102 oe-xml   generated watch app: bindings, motion, navigation + history, page lifetime, translations", test_T102_oe_xml_watch);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

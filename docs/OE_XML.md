@@ -6,7 +6,11 @@
 node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
 ```
 
-Diagnostics look like compiler messages (`file:line:col: error: … [code]`), and the exit status is 1 when there are errors. Section 9 is generated from the schema the validator uses, so it is always exact.
+Diagnostics look like compiler messages (`file:line:col: error: … [code]`), and the exit status is 1 when there are errors. Section 10 is generated from the schema the validator uses, so it is always exact.
+
+```bash
+node tools/oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # → examples/oe_xml/watch/gen/
+```
 
 ---
 
@@ -57,7 +61,7 @@ Named `<look>`s become shared `lv_style_t`s, applied with `look="a b"` in order.
 <label show-if="{volume > 0}" text="{volume > 80 ? 'Loud' : 'OK'}"/>
 ```
 
-* Types: `int` (with optional `min` / `max`), `float`, `bool`, `string` (≤ 63 bytes), `color`. They compile to LVGL 9 subjects (`lv_subject_t`), so other code can read and set them, from any task with the `_async` setters.
+* Types: `int` (with optional `min` / `max`), `float`, `bool` and `string` (≤ 63 bytes). They compile to LVGL 9 subjects (`lv_subject_t`), so other code can read and set them, from any task with the `_async` setters.
 * `link="var"` binds a widget's value both ways: `slider`, `arc`, `bar` (one way), `dropdown`, `roller` and `spinbox` take int vars; `switch` and `checkbox` take bool or int.
 * Attributes typed `num`, `cond` or `text` accept `{expressions}`. The generator turns each into an observer that re-applies the attribute when a variable it reads changes. Nothing is polled, so idle stays at 0 frames.
 
@@ -90,7 +94,7 @@ Expressions are type-checked. `'x' + 1` is an error (join text with `.`). So is 
 | `tap` | `CLICKED` | `call:fn` | calls `void fn(lv_event_t *e)`, a stub generated once in `<project>_events.c` |
 | `press` / `release` | `PRESSED` / `RELEASED` | `go:page [anim] [ms]` | `lv_screen_load_anim` to the page (anim default `none`; 300 ms when an anim is given) |
 | `long` | `LONG_PRESSED` | `back` | returns to the previous page with the reverse animation |
-| `change` | `VALUE_CHANGED` | `set:var=expr` | sets a state var (`#RRGGBB` for colour vars) |
+| `change` | `VALUE_CHANGED` | `set:var=expr` | sets a state var to an expression of its type |
 | `load` / `unload` | `SCREEN_LOADED` / `UNLOADED` (pages) | `inc:var[=n]` / `dec:var[=n]` / `toggle:var` | steps or flips a var |
 | | | `play:motion` / `stop:motion` | starts or stops a motion |
 | | | `lang:code` | switches the UI language |
@@ -131,7 +135,31 @@ A part becomes `lv_obj_t *nav_button_create(lv_obj_t *parent, const char *label)
 
 Strings compile to an LVGL translation pack, and `@id` labels are tagged so that `lang:he` (or `lv_translation_set_language`) switches them, right-to-left included. A missing translation is a warning, and the label shows the id.
 
-## 9. Schema Reference (generated)
+## 9. Generated C
+
+`oe-studio generate <project.xml> [--out dir]` writes three files (default `gen/` next to the project):
+
+| File | Contents |
+| :--- | :--- |
+| `<name>_gen.h` | Page enum `<NAME>_PAGE_*`, `<name>_vars` (one `lv_subject_t` per state var), `<name>_ui` (one `lv_obj_t *` per id), and `<name>_init()`, `<name>_page()`, `<name>_go()`, `<name>_back()`, `<name>_current()`, `<name>_play_<motion>()` / `_stop_<motion>()`, `<name>_part_<part>_create()` |
+| `<name>_gen.c` | Styles, translations, images, observers, event dispatchers, page builders and navigation. Always regenerated: do not edit |
+| `<name>_events.c` | One stub per `call:` callback. Written once; later runs only append stubs for new callbacks |
+
+```c
+#include "watch_gen.h"
+oe_lvgl_bind_display(&front, &back);        // back surface: animated go: loads
+watch_init();                               // vars, styles, kept pages, start page
+lv_subject_set_int_async(&watch_vars.batt, 64);  // from another task: bound widgets follow
+for (;;) { lv_tick_inc(16); lv_timer_handler(); }
+```
+
+* The C is plain LVGL 9 (`lv_*` calls only) and builds as C99. The header can be included from C++. Output is deterministic: the same XML gives the same bytes.
+* `<name>_ui.<id>` is `NULL` while its page does not exist. Pages without `keep` are created when visited and deleted after the screen load that leaves them; their handles, observers and motions go with them.
+* Every object gets one event dispatcher (`LV_EVENT_ALL`), so the base shim's single callback slot is enough. Every `{expression}` gets one observer per variable it reads; each `link` uses one more. The generator prints the total. The shim's pool holds `CONFIG_OE_LVGL_MAX_OBSERVERS` (48).
+* Images: opaque PNGs become `LV_COLOR_FORMAT_RGB565_SWAPPED` (the panel's byte order, drawn without a swap); PNGs with alpha become `LV_COLOR_FORMAT_RGB565A8`.
+* Integer `/` and `%` by zero give 0, and `+ - *` are computed in 64 bits and truncated to 32, so no expression has undefined behaviour in C.
+
+## 10. Schema Reference (generated)
 
 Generated by `oe-studio schema --markdown`; a test fails when this section and the schema disagree. `*` marks required attributes.
 
@@ -295,15 +323,6 @@ LVGL: `lv_keyboard_create`
 | :--- | :--- | :--- | :--- |
 | `target` | `ref:textarea` |  | Text input it types into |
 
-#### `<chart>`: Line chart
-
-LVGL: `lv_chart_create` · children: `<series>`
-
-| Attribute | Type | Default | Meaning |
-| :--- | :--- | :--- | :--- |
-| `min` | `int` | `0` |  |
-| `max` | `int` | `100` |  |
-
 #### `<spinner>`: Busy indicator
 
 LVGL: `lv_spinner_create`
@@ -365,7 +384,7 @@ LVGL: `lv_scale_create` · children: `<section>`, `<needle>`
 | `major-every` | `uint` |  |  |
 | `labels` | `bool` |  |  |
 | `angle-range` | `uint` |  |  |
-| `rotation` | `int` |  |  |
+| `rotation` | `num` |  | Rotation (degrees) |
 
 #### `<roller>`: Option roller
 
@@ -439,13 +458,6 @@ LVGL: `lv_table_create` · children: `<cell>`
 | `load` | `actions` |  |  |
 | `unload` | `actions` |  |  |
 
-#### `<series>` (in `<chart>`)
-
-| Attribute | Type | Default | Meaning |
-| :--- | :--- | :--- | :--- |
-| `color` | `color` |  |  |
-| `values` | `list` |  |  |
-
 #### `<section>` (in `<scale>`)
 
 | Attribute | Type | Default | Meaning |
@@ -516,7 +528,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | :--- | :--- | :--- | :--- |
 | `r` * | `uint` |  |  |
 | `c` * | `uint` |  |  |
-| `text` * | `text` |  |  |
+| `text` * | `text` |  | Text or {expr} (no @string: cells are not translated) |
 | `merge` | `bool` |  | Merge with the cell to the right |
 
 ### Project elements
@@ -559,7 +571,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `name` * | `ident` |  |  |
-| `type` * | `int` \| `float` \| `string` \| `color` \| `bool` |  |  |
+| `type` * | `int` \| `float` \| `string` \| `bool` |  |  |
 | `v` | `string` |  |  |
 | `min` | `int` |  |  |
 | `max` | `int` |  |  |

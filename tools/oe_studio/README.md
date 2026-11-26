@@ -4,6 +4,7 @@ Validator, XML → C generator, host preview, web studio, HTTP API and MCP serve
 
 ```bash
 node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml   # file:line:col diagnostics; exit 1 on errors
+node tools/oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # LVGL 9 C → examples/oe_xml/watch/gen/
 node tools/oe_studio/bin/oe-studio.js schema                                      # the dialect schema as JSON
 node tools/oe_studio/bin/oe-studio.js schema --update-doc docs/OE_XML.md          # refresh the generated reference (§9)
 cd tools/oe_studio && node --test test/                                           # S-suite
@@ -16,3 +17,5 @@ cd tools/oe_studio && node --test test/                                         
 | `lib/schema.js` | The dialect as data: widgets, attributes and types, look properties, events, animations |
 | `lib/analyze.js` | Validator and model builder (types, references, expressions, round-panel safe-area lint) |
 | `lib/docs.js` | Markdown reference generated from the schema |
+| `lib/gen.js` | XML → LVGL 9 C generator (pages, navigation, subjects, observers, styles, motions, parts, translations, images) |
+| `lib/png.js` | PNG decoder (assets) and encoder (previews) on Node's zlib |

@@ -61,9 +61,10 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   -I"$ROOT_DIR/components/oe_gfx/include" \
   "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FONTS_OBJ"
 IMG_OBJS=()
-for img_c in "$ROOT_DIR/tests/assets/lvgl_v8_images.c" "$ROOT_DIR/tests/assets/lvgl_v9_images.c"; do
+for img_c in "$ROOT_DIR/tests/assets/lvgl_v8_images.c" "$ROOT_DIR/tests/assets/lvgl_v9_images.c" "$ROOT_DIR/examples/oe_xml/watch/gen/watch_gen.c"; do
   img_o="${OUT_BIN}_$(basename "$img_c" .c).o"
-  # Converter-shaped C files, compiled as C exactly as an LVGL project would (Phase 2 M2, T78)
+  # Converter-shaped C files (Phase 2 M2, T78) and oe-studio output (Phase 3 M2, T102),
+  # compiled as C exactly as an LVGL project would
   "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c \
     -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
     -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 \

@@ -43,10 +43,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install clang (S23 / S24 compile the generated C)
+        run: sudo apt-get update && sudo apt-get install -y clang
       - name: S-suite (node --test)
         working-directory: tools/oe_studio
         run: node --test test/
-      - name: Validate the example projects
+      - name: Validate the example projects (S22 also checks examples/oe_xml/*/gen is current)
         run: node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
 
   firmware:

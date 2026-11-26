@@ -22,6 +22,7 @@ void oe_lvgl_bind_display(oe_gfx_surface_t *front, oe_gfx_surface_t *back) {
 }
 
 oe_gfx_surface_t *oe_lvgl_get_back_surface(void) { return s_back; }
+oe_gfx_surface_t *oe_lvgl_get_front_surface(void) { return s_front; }
 
 void oe_lvgl_feed_touch(const oe_touch_sample_t *tp) {
     if (!tp) return;

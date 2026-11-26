@@ -129,10 +129,10 @@ test('S09 analyze: state vars, links and bindings', () => {
 });
 
 test('S10 analyze: event actions', () => {
-  const theme = '<state-var name="v" type="int"/><state-var name="f" type="float"/><state-var name="c" type="color"/><state-var name="s" type="string"/>';
-  const ok = page('<button><on tap="set:v=v+1; inc:f=0.5; set:c=#ff0000; set:s=\'a\' . v; call:do_it; go:p fade-in 200; back"/></button>', theme);
+  const theme = '<state-var name="v" type="int"/><state-var name="f" type="float"/><state-var name="s" type="string"/><state-var name="b" type="bool"/>';
+  const ok = page('<button><on tap="set:v=v+1; inc:f=0.5; set:b=v > 2; toggle:b; set:s=\'a\' . v; call:do_it; go:p fade-in 200; back"/></button>', theme);
   assert.deepEqual(codes(ok), []);
-  const bad = ['go:nowhere', 'go:p spin', 'set:zz=1', 'set:v=1.5', 'inc:s', 'toggle:s', 'play:nope', 'lang:fr', 'jump', 'set:c=red', 'go:p move-left 99999'];
+  const bad = ['go:nowhere', 'go:p spin', 'set:zz=1', 'set:v=1.5', 'inc:s', 'toggle:s', 'play:nope', 'lang:fr', 'jump', 'set:s=v', 'go:p move-left 99999'];
   for (const b of bad) assert.ok(codes(page(`<button><on tap="${b}"/></button>`, theme)).length >= 1, b);
   assert.deepEqual(codes(page('<button><on/></button>')), ['empty']);
 });
@@ -206,12 +206,13 @@ test('S17 analyze: sub-elements of structured widgets', () => {
     <tabview bar="bottom"><tab title="One" flow="column"><label text="x"/></tab></tabview>
     <tileview><tile col="0" row="0" dir="hor"><label text="t"/></tile></tileview>
     <scale ticks="21" major-every="5"><section from="0" to="30" color="#f00"/><needle value="40"/></scale>
-    <chart><series color="#0f0" values="1,2,3"/></chart>
     <list><list-text text="Head"/><list-button text="Row"><on tap="back"/></list-button></list>`);
   assert.deepEqual(codes(ok), []);
   assert.deepEqual(codes(page('<buttonmatrix><row><key text="1" ctrl="sticky"/></row></buttonmatrix>')), ['type']);
   assert.deepEqual(codes(page('<buttonmatrix><row><key text="1" w="20"/></row></buttonmatrix>')), ['type']);
   assert.deepEqual(codes(page('<table><cell r="0" text="A"/></table>')), ['missing-attr']);
+  assert.deepEqual(codes(page('<table><cell r="0" c="0" text="@x"/></table>')), ['type']);
+  assert.deepEqual(codes(page('<label/>', '<state-var name="c" type="color"/>')), ['type']);
   assert.deepEqual(codes(page('<scale><tile col="0" row="0"/></scale>')), ['misplaced']);
 });
 

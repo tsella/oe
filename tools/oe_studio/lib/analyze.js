@@ -165,6 +165,7 @@ export function analyze(src, opts = {}) {
         }
         if (v.startsWith('@@')) return { lit: v.slice(1) };
         if (v.startsWith('@')) {
+          if (spec.notag) return bad('@strings are not translated here; write the text or an {expression}');
           const id = v.slice(1);
           refs.push({ node, a, kind: 'string', id });
           return { tag: id };
@@ -282,12 +283,6 @@ export function analyze(src, opts = {}) {
         const v = model.vars[m[2]];
         if (!v) { bad(`no <state-var name="${m[2]}">`); continue; }
         let rhs = m[3].trim();
-        if (v.type === 'color') {
-          const c = /^#([0-9a-fA-F]{6})$/.exec(rhs);
-          if (!c) { bad('a colour var takes #RRGGBB'); continue; }
-          out.push({ k: 'set', var: m[2], value: { k: 'const', v: parseInt(c[1], 16), type: 'color' } });
-          continue;
-        }
         if (rhs.startsWith('{') && rhs.endsWith('}')) rhs = rhs.slice(1, -1);
         const r = checkExpr(node, { ...a, name: a.name }, rhs, v.type === 'string' ? 'string' : v.type === 'bool' ? 'bool' : 'num');
         if (!r) continue;
@@ -388,7 +383,6 @@ export function analyze(src, opts = {}) {
       if (a.type === 'int') init = raw === undefined ? 0 : checkValue(n, rec, { type: 'int' });
       else if (a.type === 'float') { init = raw === undefined ? 0 : Number(raw); if (raw !== undefined && !/^-?\d+(\.\d+)?$/.test(raw)) { error(rec, 'type', 'expected a number'); init = 0; } }
       else if (a.type === 'bool') init = raw === undefined ? false : checkValue(n, rec, { type: 'bool' });
-      else if (a.type === 'color') init = raw === undefined ? 0 : checkValue(n, rec, { type: 'color' });
       else { init = raw ?? ''; if (Buffer.byteLength(init) > 63) error(rec, 'string-length', 'string vars hold at most 63 bytes'); }
       if ((a.min !== undefined || a.max !== undefined) && a.type !== 'int') error(n, 'range', 'min / max apply to int vars');
       if (a.min !== undefined && a.max !== undefined && a.min > a.max) error(n, 'range', 'min is greater than max');

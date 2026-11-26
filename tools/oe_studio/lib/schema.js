@@ -111,13 +111,12 @@ export const WIDGETS = {
   dropdown: { c: 'lv_dropdown_create', interactive: true, link: 'int', desc: 'Drop-down list', attrs: { options: { type: 'options', desc: 'Options, A|B|C' }, selected: { type: 'num', desc: 'Selected index' } }, w: 200, h: 48 },
   textarea: { c: 'lv_textarea_create', interactive: true, desc: 'Text input', attrs: { text: { type: 'string' }, placeholder: { type: 'string' }, 'one-line': { type: 'bool' }, password: { type: 'bool' } }, w: 300, h: 56 },
   keyboard: { c: 'lv_keyboard_create', interactive: true, desc: 'On-screen keyboard', attrs: { target: { type: 'ref:textarea', desc: 'Text input it types into' } }, w: 466, h: 200 },
-  chart: { c: 'lv_chart_create', desc: 'Line chart', attrs: { min: { type: 'int', default: 0 }, max: { type: 'int', default: 100 } }, children: ['series'], w: 300, h: 140 },
   spinner: { c: 'lv_spinner_create', desc: 'Busy indicator', attrs: { ms: { type: 'uint', default: 1000, desc: 'Turn time' }, sweep: { type: 'uint', default: 60, desc: 'Arc length (degrees)' } }, w: 64, h: 64 },
   led: { c: 'lv_led_create', desc: 'Indicator light', attrs: { color: { type: 'color' }, brightness: { type: 'num', desc: '0–255' }, on: { type: 'cond' } }, w: 24, h: 24 },
   line: { c: 'lv_line_create', desc: 'Polyline', attrs: { points: { type: 'points', desc: "'x,y x,y …'" } }, w: 'content', h: 'content' },
   image: { c: 'lv_image_create', desc: 'Image', attrs: { src: { type: 'asset' }, scale: { type: 'num', desc: '256 = 1×' }, rotation: { type: 'num', desc: '0.1° units' }, 'pivot-x': { type: 'int' }, 'pivot-y': { type: 'int' } }, w: 'content', h: 'content' },
   imagebutton: { c: 'lv_imagebutton_create', interactive: true, desc: 'Image button', attrs: { src: { type: 'asset', desc: 'Released image' }, 'src-pressed': { type: 'asset', desc: 'Pressed image' } }, w: 'content', h: 'content' },
-  scale: { c: 'lv_scale_create', desc: 'Round or linear scale with needles', attrs: { mode: { ...e('round-inner', 'round-outer', 'horizontal-top', 'horizontal-bottom', 'vertical-left', 'vertical-right'), default: 'round-inner' }, min: { type: 'int', default: 0 }, max: { type: 'int', default: 100 }, ticks: { type: 'uint', desc: 'Total tick count' }, 'major-every': { type: 'uint' }, labels: { type: 'bool' }, 'angle-range': { type: 'uint' }, rotation: { type: 'int' } }, children: ['section', 'needle'], w: 240, h: 240 },
+  scale: { c: 'lv_scale_create', desc: 'Round or linear scale with needles', attrs: { mode: { ...e('round-inner', 'round-outer', 'horizontal-top', 'horizontal-bottom', 'vertical-left', 'vertical-right'), default: 'round-inner' }, min: { type: 'int', default: 0 }, max: { type: 'int', default: 100 }, ticks: { type: 'uint', desc: 'Total tick count' }, 'major-every': { type: 'uint' }, labels: { type: 'bool' }, 'angle-range': { type: 'uint' }, rotation: { type: 'num', desc: 'Rotation (degrees)' } }, children: ['section', 'needle'], w: 240, h: 240 },
   roller: { c: 'lv_roller_create', interactive: true, link: 'int', desc: 'Option roller', attrs: { options: { type: 'options' }, selected: { type: 'num' }, rows: { type: 'uint', desc: 'Visible rows' }, infinite: { type: 'bool' } }, w: 160, h: 'content' },
   list: { c: 'lv_list_create', desc: 'List of text and button rows', attrs: {}, children: ['list-text', 'list-button'], w: 320, h: 300 },
   tileview: { c: 'lv_tileview_create', interactive: true, desc: 'Swipeable full-size tiles', attrs: {}, children: ['tile'], w: '100%', h: '100%' },
@@ -130,7 +129,6 @@ export const WIDGETS = {
 /** Elements that only exist inside one parent. */
 export const SUB = {
   on: { parents: '*', attrs: { tap: { type: 'actions' }, press: { type: 'actions' }, release: { type: 'actions' }, long: { type: 'actions' }, change: { type: 'actions' }, load: { type: 'actions' }, unload: { type: 'actions' } } },
-  series: { parents: ['chart'], attrs: { color: { type: 'color' }, values: { type: 'list' } } },
   section: { parents: ['scale'], attrs: { from: { type: 'int', required: true }, to: { type: 'int', required: true }, color: { type: 'color' }, width: { type: 'px' } } },
   needle: { parents: ['scale'], attrs: { id: { type: 'ident' }, value: { type: 'num', required: true }, length: { type: 'int', default: 80 }, color: { type: 'color' }, width: { type: 'px' } } },
   'list-text': { parents: ['list'], attrs: { text: { type: 'string', required: true } } },
@@ -139,7 +137,7 @@ export const SUB = {
   tab: { parents: ['tabview'], container: true, attrs: { title: { type: 'string', required: true }, ...FLEX } },
   row: { parents: ['buttonmatrix'], attrs: {}, children: ['key'] },
   key: { parents: ['row'], attrs: { text: { type: 'string', required: true }, w: { type: 'uint', max: 15, desc: 'Width units (1–15)' }, ctrl: { type: 'flags', values: ['hidden', 'disabled', 'checkable', 'checked', 'click-trig', 'no-repeat'] } } },
-  cell: { parents: ['table'], attrs: { r: { type: 'uint', required: true }, c: { type: 'uint', required: true }, text: { type: 'text', required: true }, merge: { type: 'bool', desc: 'Merge with the cell to the right' } } },
+  cell: { parents: ['table'], attrs: { r: { type: 'uint', required: true }, c: { type: 'uint', required: true }, text: { type: 'text', required: true, notag: true, desc: 'Text or {expr} (no @string: cells are not translated)' }, merge: { type: 'bool', desc: 'Merge with the cell to the right' } } },
 };
 
 export const EVENTS = {
@@ -162,7 +160,7 @@ export const EASES = { linear: 'lv_anim_path_linear', 'ease-in': 'lv_anim_path_e
 
 export const MOTION_PROPS = ['x', 'y', 'w', 'h', 'value'];
 
-export const VAR_TYPES = ['int', 'float', 'string', 'color', 'bool'];
+export const VAR_TYPES = ['int', 'float', 'string', 'bool'];
 
 /** Top-level structure. */
 export const PROJECT = {
