@@ -11,6 +11,7 @@ idf_component_register(
         "demos/demo_lcars_hud.cpp"
         "demos/demo_bytebeat.cpp"
         "demos/demo_ui_kit.cpp"
+        "demos/kit_images.c"
         "demos/demo_plasma.cpp"
         "demos/demo_smoke.cpp"
         "demos/demo_3d_imu.cpp"

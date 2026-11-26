@@ -167,7 +167,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-U5`: Any visible `OE_UI_FLAG_MODAL_TRAP` dialog intercepts all pointer hit-tests so background widgets can never be triggered through a modal.
   * `INV-U6`: An open `OE_UI_TYPE_DROPDOWN` popup (`ctx->active_dropdown`) intercepts all pointer hits, suppresses enclosing scroll handoff, emits `OE_UI_EV_VALUE_CHANGED` on selection, and always closes cleanly on tap outside.
   * `INV-U8`: `oe_ui_obj_delete()` clears every reference to the deleted node (`active_dropdown`, `active_keyboard`, any `kb_target`, capture/scroll/last-click) and fires `ctx->on_delete` so side tables are zeroed before slot reuse; `oe_ui_screen_load()` closes open dropdown/keyboard overlays; a full parent (`16` children) rejects allocation without leaking a slot; a widget deleted inside its own event callback ends input processing safely.
-  * `INV-U9`: Frame-budgeted full repaint. Through `oe_ui_step_and_render()`, a full-screen invalidation paints `OE_UI_FULL_REPAINT_BANDS` (default 3) horizontal bands on consecutive frames. Each band repaints the background and every intersecting widget, never more than one band per frame, and the result is pixel-identical to a one-shot `oe_ui_render()`. Partial updates larger than one band's pixels (for example a moved list) are banded the same way over their bounding region, with band height scaled to its width. New dirt in rows the current cycle has not reached joins it; dirt in rows it has already painted waits in one pending region for the next cycle, so continuous invalidation never restarts from the top and every row is repainted within two cycles (fixed in v0.3.1: a full invalidation used to restart the bands every frame, starving the bottom rows). While a cycle runs, small updates (a spinner) join it the same way instead of being painted beside the band, which the flush would merge into one rect taller than a band (`T76`). `oe_ui_render()` and `oe_ui_render_complete()` stay one-shot for unbudgeted work such as transition prep and capture.
+  * `INV-U9`: Frame-budgeted full repaint. Through `oe_ui_step_and_render()`, a full-screen invalidation paints `OE_UI_FULL_REPAINT_BANDS` (default 3) horizontal bands on consecutive frames. Each band repaints the background and every intersecting widget, never more than one band per frame, and the result is pixel-identical to a one-shot `oe_ui_render()`. Partial updates larger than one band's pixels (for example a moved list) are banded the same way over their bounding region, with band height scaled to its width. New dirt in rows the current cycle has not reached joins it; dirt in rows it has already painted waits in one pending region for the next cycle, so continuous invalidation never restarts from the top and every row is repainted within two cycles (fixed in v0.3.1: a full invalidation used to restart the bands every frame, starving the bottom rows). While a cycle runs, small updates (a spinner) join it the same way instead of being painted beside the band, which the flush would merge into one rect taller than a band (`T76`). Bands are cost-aware: a band shrinks (to at least 8 rows) until its pixels plus a surcharge for transformed images inside it fit one band's budget, so costly content is spread over more frames (`T81`). `oe_ui_render()` and `oe_ui_render_complete()` stay one-shot for unbudgeted work such as transition prep and capture.
   * `INV-U7`: An open `OE_UI_TYPE_KEYBOARD` overlay (`ctx->active_keyboard`) traps all pointer hits, renders opaquely on top (skipping occluded background widget repaints), clears `OE_UI_STATE_FOCUSED` on `OK`, and emits `OE_UI_EV_VALUE_CHANGED`.
 
 ---
@@ -322,6 +322,10 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T75` | `lvgl` render | Line: LVGL 8 `lv_point_t` and 9 `lv_point_precise_t` arrays; content-sized box; thick strokes drawn past the box and erased when the line moves; `y_invert` |
 | `T76` | `oe_ui` render | Small updates (a spinner) during a banded repaint join the band cycle: no frame exceeds one band's pixels, and the result settles pixel-identical to a one-shot render (`INV-U9`) |
 | `T77` | `lvgl` render | M1 LVGL fidelity: `line_rounded = false` ends flat at the end points; `arc_rounded` per part (track, indicator) on the arc start; LED glow blends a gradient backdrop toward the LED colour; a spinner scrolled out of its scroll viewport costs 0 frames |
+| `T78` | `lvgl` render | Image converter formats: LVGL 8 and 9 C arrays (compiled as C) decode to the right pixels for TRUE_COLOR_ALPHA, chroma key, I1, A8, RGB565, ARGB8888, RGB565A8, L8 vs v8 chroma (format 6, by magic); truncated and compressed data rejected; path sources ignored |
+| `T79` | `lvgl` render | `lv_image` / `lv_img`: content size, v9 centring vs v8 tiling + wrapping offset, exact 90° rotation, 2× zoom overflow erased on shrink, STRETCH, recolour, opacity, A8 in the recolour colour; any widget resized in place repaints its new area |
+| `T80` | `lvgl` render | `lv_imagebutton`: left / tiled mid / right fill the width, per-state sources with LVGL fallback, `LV_OBJ_FLAG_CHECKABLE` click toggles CHECKED with VALUE_CHANGED |
+| `T81` | `oe_ui` render | Cost-aware bands: a full repaint over a bilinear-rotated image takes more frames than a plain one and converges pixel-identical (`INV-U9`) |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -343,7 +347,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T77) ===
+=== ws-optimi Host Render Suite (T48..T81) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -357,7 +361,9 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T73..T75 (Phase 2 M1 spinner, LED, line)
 [PASS] T76 (small updates during a banded repaint)
 [PASS] T77 (M1 LVGL fidelity: caps, glow, off-view spinner)
-=== Summary: 30 PASSED, 0 FAILED ===
+[PASS] T78..T80 (Phase 2 M2 image formats, lv_image / lv_img, lv_imagebutton)
+[PASS] T81 (cost-aware bands)
+=== Summary: 34 PASSED, 0 FAILED ===
 ```
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 

@@ -293,6 +293,11 @@ extern "C" void app_main(void) {
             demo_ui_kit_next_screen_anim(); // Phase 1 M6 lv_screen_load_anim showcase
         } else if ((cmd == 'v' || cmd == 'V') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_widgets_load();     // Phase 2 M1 spinner / LED / line card
+        } else if ((cmd == 'x' || cmd == 'X') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_images_spin();      // Phase 2 M2 image card
+        } else if ((cmd == 'q' || cmd == 'Q') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+            demo_ui_kit_images_bench();     // Phase 2 M2 image painter timings
+            continue;                       // Not a UI frame: don't time this iteration
         } else if (cmd == 'i' || cmd == 'I') {
             ESP_LOGI(TAG, "[IMU] present=%d screen_a=(%.2f, %.2f, %.2f)g tilt=(%.2f, %.2f) g=(%.2f, %.2f, %.2f)rad/s",
                      (int)sys.imu.present, sys.imu.ax, sys.imu.ay, sys.imu.az,
@@ -426,6 +431,13 @@ extern "C" void app_main(void) {
         } else {
             bool for_demo = !s_touch_is_nav;
             if (g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &tp, for_demo, &sys)) {
+                int64_t render_end = esp_timer_get_time();
+                long push_px = 0; // Pixels this frame pushes (for [SLOW_FRAME] diagnosis)
+                if (s_fb_cur.dirty.full) push_px = (long)OE_DISP_W * OE_DISP_H;
+                else for (int i = 0; i < s_fb_cur.dirty.count; i++) {
+                    const oe_gfx_rect_t &r = s_fb_cur.dirty.rects[i];
+                    push_px += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+                }
                 int r_cnt = 0;
                 oe_gfx_flush(&s_fb_cur, &r_cnt);
                 drew = true;
@@ -438,8 +450,9 @@ extern "C" void app_main(void) {
                     perf_record(&s_bench_perf[s_cur_idx], ms);
                 }
                 if (ms > 16.0f) {
-                    ESP_LOGW(TAG, "[SLOW_FRAME] demo=%s %.2fms (rects=%d)",
-                             g_demos[s_cur_idx]->id, ms, r_cnt);
+                    ESP_LOGW(TAG, "[SLOW_FRAME] demo=%s %.2fms (rects=%d, %ld px; until push %.2fms)",
+                             g_demos[s_cur_idx]->id, ms, r_cnt, push_px,
+                             (float)(render_end - f_start) / 1000.0f);
                 }
             }
         }

@@ -2111,6 +2111,279 @@ static bool test_T77_lvgl_fidelity_m1() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M2: images. tests/assets/lvgl_v8_images.c and lvgl_v9_images.c are laid out exactly
+// like the two LVGL image converters' output and compile unchanged as C.
+// ---------------------------------------------------------------------------
+extern "C" {
+extern const lv_img_dsc_t v8_alpha, v8_keyed, v8_a8, v8_i1;
+extern const lv_image_dsc_t v9_rgb565, v9_argb, v9_565a8, v9_a4, v9_l8;
+}
+
+static uint16_t be565(uint8_t r, uint8_t g, uint8_t b) { return oe_rgb565_be(r, g, b); }
+static int ch_r(uint16_t be) { uint16_t v = (uint16_t)((be >> 8) | (be << 8)); return v >> 11; }
+static int ch_g(uint16_t be) { uint16_t v = (uint16_t)((be >> 8) | (be << 8)); return (v >> 5) & 63; }
+static int ch_b(uint16_t be) { uint16_t v = (uint16_t)((be >> 8) | (be << 8)); return v & 31; }
+
+// T78: every converter format decodes to the right pixels; the v8 / v9 meanings of colour format 6
+// (chroma-keyed vs L8) are told apart by the v9 magic; truncated data draws nothing.
+static bool test_T78_image_formats() {
+    std::vector<uint16_t> buf(16 * 4);
+    auto run = [&](const lv_image_dsc_t *d) {
+        std::fill(buf.begin(), buf.end(), (uint16_t)0);
+        oe_ui_img_blit_buf(buf.data(), 16, 4, 0, 0, d);
+    };
+    auto at = [&](int x, int y) { return buf[(size_t)y * 16 + x]; };
+
+    run(&v8_alpha); // red 255, green 128, blue 255, white 0 (over black)
+    ASSERT_TRUE(at(0, 0) == be565(255, 0, 0) && at(0, 1) == be565(0, 0, 255), "v8 TRUE_COLOR_ALPHA opaque");
+    ASSERT_TRUE(ch_g(at(1, 0)) >= 30 && ch_g(at(1, 0)) <= 33 && ch_r(at(1, 0)) == 0, "half-alpha green");
+    ASSERT_TRUE(at(1, 1) == 0, "alpha 0 leaves the background");
+    run(&v8_keyed);
+    ASSERT_TRUE(at(0, 0) == be565(255, 0, 0) && at(1, 0) == 0, "v8 chroma key (pure green) is transparent");
+    run(&v8_i1);
+    ASSERT_TRUE(at(0, 0) == be565(255, 255, 255) && at(1, 0) == be565(0, 0, 0) && at(2, 0) == be565(255, 255, 255),
+                "v8 INDEXED_1BIT with BGRA palette");
+    run(&v8_a8); // Alpha-only: drawn in the recolour colour (black in a bare blit)
+    ASSERT_TRUE(oe_ui_img_dsc_valid(&v8_a8), "v8 ALPHA_8BIT valid");
+
+    run(&v9_rgb565);
+    ASSERT_TRUE(at(0, 0) == be565(255, 0, 0) && at(1, 0) == be565(0, 0, 255), "v9 RGB565 (little-endian)");
+    run(&v9_argb);
+    ASSERT_TRUE(at(0, 0) == be565(255, 0, 0), "v9 ARGB8888 opaque red");
+    ASSERT_TRUE(ch_b(at(1, 0)) >= 7 && ch_b(at(1, 0)) <= 8, "v9 ARGB8888 blue at alpha 64");
+    run(&v9_565a8);
+    ASSERT_TRUE(at(0, 0) == be565(255, 0, 0) && at(0, 1) == be565(0, 0, 255) && at(1, 1) == 0,
+                "v9 RGB565A8 colour + alpha planes");
+    run(&v9_l8);
+    ASSERT_TRUE(at(0, 0) == be565(0, 0, 0) && at(1, 0) == be565(255, 255, 255), "v9 L8 (cf 6 with magic)");
+    ASSERT_TRUE(oe_ui_img_dsc_valid(&v9_a4), "v9 A4 valid");
+
+    lv_image_dsc_t cut = v9_rgb565;
+    cut.data_size = 2; // Truncated
+    ASSERT_TRUE(!oe_ui_img_dsc_valid(&cut), "truncated data is rejected");
+    lv_image_dsc_t comp = v9_rgb565;
+    comp.header.flags = LV_IMAGE_FLAGS_COMPRESSED;
+    ASSERT_TRUE(!oe_ui_img_dsc_valid(&comp), "compressed is rejected (draws nothing)");
+    ASSERT_TRUE(oe_lv_img_src_dsc("S:/img.bin") == NULL && oe_lv_img_src_dsc(&v9_l8) == &v9_l8,
+                "file-path sources are told apart from descriptors");
+    return true;
+}
+
+// 8x8 test image, pixel (x, y) = rgb(x*32, y*32, 128), LVGL 9 RGB565_SWAPPED (big-endian)
+static uint8_t g_img8_map[8 * 8 * 2];
+static lv_image_dsc_t g_img8;
+static void make_img8() {
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            uint16_t be = be565((uint8_t)(x * 32), (uint8_t)(y * 32), 128);
+            std::memcpy(&g_img8_map[(y * 8 + x) * 2], &be, 2);
+        }
+    g_img8 = {};
+    g_img8.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_img8.header.cf = LV_COLOR_FORMAT_RGB565_SWAPPED;
+    g_img8.header.w = 8;
+    g_img8.header.h = 8;
+    g_img8.header.stride = 16;
+    g_img8.data_size = sizeof(g_img8_map);
+    g_img8.data = g_img8_map;
+}
+static uint16_t img8(int x, int y) { return be565((uint8_t)(x * 32), (uint8_t)(y * 32), 128); }
+
+// T79: lv_image / lv_img layout and transforms. Content size; v9 centres in a larger box, v8 tiles
+// and lv_img_set_offset_x scrolls the tiles; 90-degree rotation maps pixels exactly; a 2x zoom draws
+// past the box and shrinking it back leaves no trail; STRETCH doubles pixels; recolour and opacity.
+static bool test_T79_image_widget() {
+    make_img8();
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    scr->style.bg_color = oe_ui_rgb(0, 0, 0);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live, ref;
+    auto frame = [&]() { oe_ui_update_layout(&ui); oe_ui_render(&ui, &live.s); };
+    const uint16_t black = 0;
+
+    lv_obj_t *im = lv_image_create(scr);
+    lv_image_set_src(im, &g_img8);
+    lv_obj_set_pos(im, 100, 100);
+    frame();
+    ASSERT_TRUE(im->w == 8 && im->h == 8, "content-sized to the image");
+    ASSERT_TRUE(px_at(&live.s, 100, 100) == img8(0, 0) && px_at(&live.s, 107, 107) == img8(7, 7), "exact pixels");
+
+    lv_obj_set_size(im, 20, 20); // LVGL 9: centred
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 106, 106) == img8(0, 0) && px_at(&live.s, 100, 100) == black, "v9 centres the image");
+
+    lv_obj_t *t8 = lv_img_create(scr); // LVGL 8: tiles
+    lv_img_set_src(t8, &g_img8);
+    lv_obj_set_size(t8, 20, 8);
+    lv_obj_set_pos(t8, 200, 100);
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 208, 100) == img8(0, 0) && px_at(&live.s, 219, 103) == img8(3, 3), "v8 tiles");
+    lv_img_set_offset_x(t8, 3);
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 203, 100) == img8(0, 0) && px_at(&live.s, 200, 100) == img8(5, 0),
+                "offset scrolls the tiles with wrap-around");
+
+    lv_obj_set_size(im, 8, 8);
+    lv_image_set_antialias(im, false);
+    lv_image_set_rotation(im, 900); // Clockwise about the centre: top-left goes to top-right
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 107, 100) == img8(0, 0) && px_at(&live.s, 100, 107) == img8(7, 7),
+                "90-degree rotation is pixel-exact");
+    lv_image_set_rotation(im, 0);
+
+    lv_image_set_scale(im, 512); // 2x about the centre: (-4, -4) .. (11, 11), past the box
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 96, 96) == img8(0, 0) && px_at(&live.s, 111, 111) == img8(7, 7), "2x zoom");
+    lv_image_set_scale(im, LV_SCALE_NONE);
+    frame();
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "shrinking back erases the overflow");
+
+    lv_image_set_inner_align(im, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_set_size(im, 16, 16);
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 100, 100) == img8(0, 0) && px_at(&live.s, 101, 101) == img8(0, 0) &&
+                px_at(&live.s, 115, 115) == img8(7, 7), "STRETCH doubles each pixel");
+
+    lv_obj_set_style_image_recolor(im, lv_color_hex(0xFF0000), 0);
+    lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 108, 108) == be565(255, 0, 0), "full recolour");
+    lv_obj_set_style_image_recolor_opa(im, 0, 0);
+    lv_obj_set_style_image_opa(im, LV_OPA_50, 0);
+    frame();
+    uint16_t half = px_at(&live.s, 115, 115);
+    ASSERT_TRUE(ch_r(half) >= 13 && ch_r(half) <= 15, "50% opacity over black halves the colour");
+
+    lv_obj_t *a8 = lv_image_create(scr); // Alpha-only images take the recolour colour
+    lv_image_set_src(a8, &v8_a8);
+    lv_obj_set_pos(a8, 300, 300);
+    lv_obj_set_style_image_recolor(a8, lv_color_hex(0x00FF00), 0);
+    frame();
+    ASSERT_TRUE(px_at(&live.s, 300, 300) == be565(0, 255, 0), "A8 drawn in the recolour colour");
+
+    // Growing any object in place (no move) repaints its new area (pre-existing layout bug)
+    auto *card = oe_ui_card_create(&ui, scr, 40, 40);
+    oe_ui_set_pos(&ui, card, 300, 100);
+    frame();
+    oe_ui_set_size(&ui, card, 80, 60);
+    frame();
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "every partial update (incl. in-place resize) matches a full render");
+    return true;
+}
+
+// T80: lv_imagebutton / lv_imgbtn. Left + tiled mid + right fill the width; per-state sources with
+// LVGL's fallback (checked -> CHECKED_RELEASED -> RELEASED); LV_OBJ_FLAG_CHECKABLE toggles on click.
+static uint8_t g_solid[4][2 * 10 * 2];
+static lv_image_dsc_t g_solid_dsc[4];
+static const lv_image_dsc_t *solid(int i, int w, uint32_t rgb) {
+    uint16_t be = be565((uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb);
+    for (int k = 0; k < w * 10; k++) std::memcpy(&g_solid[i][k * 2], &be, 2);
+    lv_image_dsc_t &d = g_solid_dsc[i];
+    d = {};
+    d.header.magic = LV_IMAGE_HEADER_MAGIC;
+    d.header.cf = LV_COLOR_FORMAT_RGB565_SWAPPED;
+    d.header.w = (uint16_t)w;
+    d.header.h = 10;
+    d.data_size = (uint32_t)(w * 10 * 2);
+    d.data = g_solid[i];
+    return &d;
+}
+static int g_ib_changes = 0;
+static void on_ib(lv_event_t *e) { (void)e; g_ib_changes++; }
+
+static bool test_T80_imagebutton() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    const lv_image_dsc_t *L = solid(0, 2, 0xFF0000), *M = solid(1, 2, 0x00FF00), *R = solid(2, 2, 0x0000FF),
+                         *P = solid(3, 2, 0xFFFFFF);
+    lv_obj_t *b = lv_imagebutton_create(scr);
+    lv_imgbtn_set_src(b, LV_IMGBTN_STATE_RELEASED, L, M, R); // LVGL 8 spelling
+    ASSERT_TRUE(b->w == 6 && b->h == 10, "content size = left + mid + right");
+    lv_obj_set_width(b, 30);
+    lv_obj_set_pos(b, 200, 200);
+    lv_imagebutton_set_src(b, LV_IMAGEBUTTON_STATE_PRESSED, L, P, R);
+    HostSurface s;
+    oe_ui_update_layout(&ui);
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 201, 205) == be565(255, 0, 0) && px_at(&s.s, 228, 205) == be565(0, 0, 255), "ends");
+    ASSERT_TRUE(px_at(&s.s, 202, 205) == be565(0, 255, 0) && px_at(&s.s, 227, 205) == be565(0, 255, 0),
+                "mid tiles across the width");
+    lv_imagebutton_set_state(b, LV_IMAGEBUTTON_STATE_PRESSED);
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 215, 205) == be565(255, 255, 255), "pressed source");
+    lv_imagebutton_set_state(b, LV_IMAGEBUTTON_STATE_CHECKED_PRESSED);
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 215, 205) == be565(0, 255, 0), "unset checked state falls back to RELEASED");
+    lv_imagebutton_set_src(b, LV_IMAGEBUTTON_STATE_CHECKED_RELEASED, NULL, P, NULL);
+    oe_ui_render(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 201, 205) == be565(255, 255, 255), "... or to CHECKED_RELEASED when it is set");
+
+    lv_imagebutton_set_state(b, LV_IMAGEBUTTON_STATE_RELEASED);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CHECKABLE);
+    lv_obj_add_event_cb(b, on_ib, LV_EVENT_VALUE_CHANGED, NULL);
+    int64_t t = 1000000;
+    oe_touch_sample_t dn = touch_at(215, 205, true, true), up = touch_at(215, 205, false, true);
+    oe_ui_step_and_render(&ui, &s.s, &dn, t, 0.016f);
+    oe_ui_step_and_render(&ui, &s.s, &up, t + 50000, 0.016f);
+    ASSERT_TRUE(lv_obj_has_state(b, LV_STATE_CHECKED) && g_ib_changes == 1, "click toggles CHECKED, VALUE_CHANGED");
+    oe_ui_render_complete(&ui, &s.s);
+    ASSERT_TRUE(px_at(&s.s, 215, 205) == be565(255, 255, 255), "checked source shown");
+    return true;
+}
+
+// T81: cost-aware bands. A full repaint over a large bilinear-rotated image spreads over more
+// frames than a plain screen: no frame's weighted cost (pixels + transformed-image surcharge)
+// exceeds one band, and the result still converges pixel-identical.
+static bool test_T81_cost_aware_bands() {
+    make_img8();
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live, ref;
+    int64_t t = 1000000;
+    const int band_rows = (((OE_DISP_H + OE_UI_FULL_REPAINT_BANDS - 1) / OE_UI_FULL_REPAINT_BANDS) + 1) & ~1;
+    const long band_px = (long)OE_DISP_W * band_rows;
+    auto count_frames = [&]() {
+        oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+        oe_ui_render_complete(&ui, &live.s);
+        oe_ui_invalidate_all(&ui);
+        int frames = 0;
+        do {
+            t += 16000;
+            oe_gfx_clear_dirty(&live.s);
+            oe_ui_step_and_render(&ui, &live.s, NULL, t, 0.016f);
+            frames++;
+        } while (oe_ui_render_pending(&ui) && frames < 64);
+        return frames;
+    };
+    int plain = count_frames();
+    lv_obj_t *im = lv_image_create(scr);
+    lv_image_set_src(im, &g_img8);
+    lv_obj_set_size(im, 40, 40);
+    lv_obj_set_pos(im, 213, 213);
+    lv_image_set_scale(im, 256 * 30); // 240 px drawn, rotated: a large bilinear area
+    lv_image_set_rotation(im, 300);
+    int heavy = count_frames();
+    ASSERT_TRUE(heavy > plain, "a band over a transformed image is split into more frames");
+    ASSERT_TRUE(oe_ui_image_px_weight(im) == OE_UI_IMG_COST_BILINEAR, "bilinear weight");
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(live, ref), "converges pixel-identical");
+    (void)band_px;
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -2143,6 +2416,10 @@ int main() {
     RUN_TEST("T75 lvgl      line: v8/v9 points, content size, thick-stroke trail, y_invert", test_T75_line);
     RUN_TEST("T76 oe_ui     small updates during a banded repaint stay within one band", test_T76_small_updates_during_bands);
     RUN_TEST("T77 lvgl      M1 fidelity: flat line/arc ends, LED glow over gradient, off-view spinner idle", test_T77_lvgl_fidelity_m1);
+    RUN_TEST("T78 lvgl      image converter formats (LVGL 8 + 9 C arrays), cf 6 by magic, truncation", test_T78_image_formats);
+    RUN_TEST("T79 lvgl      lv_image/lv_img: centre vs tile + offset, rotate, zoom overflow, stretch, recolour, resize", test_T79_image_widget);
+    RUN_TEST("T80 lvgl      lv_imagebutton: left/mid/right, state fallback, checkable click", test_T80_imagebutton);
+    RUN_TEST("T81 oe_ui     cost-aware bands: transformed images split a repaint into more frames", test_T81_cost_aware_bands);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

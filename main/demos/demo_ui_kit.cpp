@@ -753,6 +753,151 @@ static void build_widgets_card(void) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Card 10: IMAGES — LVGL Pro parity Phase 2 M2 (lv_image, lv_imagebutton)
+// ---------------------------------------------------------------------------
+// The assets (kit_images.c, tools/gen_demo_images.py) are LVGL 9 image-converter C arrays used
+// unchanged. SPIN animates lv_image_set_rotation + scale with lv_anim (bilinear), the A8 bolt
+// takes its colour from image_recolor, and the pill is a checkable lv_imagebutton whose state
+// recolours the bolt. Serial 'x' scrolls here and presses SPIN.
+extern "C" {
+LV_IMAGE_DECLARE(kit_orb);
+LV_IMAGE_DECLARE(kit_bolt);
+LV_IMAGE_DECLARE(kit_pill_l);  LV_IMAGE_DECLARE(kit_pill_m);  LV_IMAGE_DECLARE(kit_pill_r);
+LV_IMAGE_DECLARE(kit_pill_pl); LV_IMAGE_DECLARE(kit_pill_pm); LV_IMAGE_DECLARE(kit_pill_pr);
+LV_IMAGE_DECLARE(kit_pill_cl); LV_IMAGE_DECLARE(kit_pill_cm); LV_IMAGE_DECLARE(kit_pill_cr);
+}
+static oe_ui_obj_t *s_i_card   = NULL;
+static lv_obj_t    *s_i_spin   = NULL;
+static lv_obj_t    *s_i_bolt   = NULL;
+static oe_ui_obj_t *s_i_status = NULL;
+
+static void i_set_rot(void *o, int32_t v) { lv_image_set_rotation((lv_obj_t *)o, v); }
+static void i_set_scale(void *o, int32_t v) { lv_image_set_scale((lv_obj_t *)o, (uint32_t)v); }
+static void i_spin_done(lv_anim_t *a) {
+    (void)a;
+    oe_ui_label_set_text(s_ui, s_i_status, "SPUN, IDLE");
+}
+
+static void i_spin(void) {
+    if (!s_ui || !s_i_spin) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_i_spin);
+    lv_anim_set_exec_cb(&a, i_set_rot);
+    lv_anim_set_values(&a, 0, 3600);
+    lv_anim_set_duration(&a, 1400);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_completed_cb(&a, i_spin_done);
+    lv_anim_start(&a);
+    lv_anim_t z;
+    lv_anim_init(&z);
+    lv_anim_set_var(&z, s_i_spin);
+    lv_anim_set_exec_cb(&z, i_set_scale);
+    lv_anim_set_values(&z, 256, 352);
+    lv_anim_set_duration(&z, 700);
+    lv_anim_set_playback_duration(&z, 700);
+    lv_anim_set_path_cb(&z, lv_anim_path_ease_out);
+    lv_anim_start(&z);
+    oe_ui_label_set_text(s_ui, s_i_status, "SPINNING...");
+}
+
+static void on_btn_i_spin(const oe_ui_event_t *ev) {
+    if (ev->code != OE_UI_EV_CLICKED) return;
+    play_ui_click(1350);
+    i_spin();
+}
+
+static void on_i_pill(lv_event_t *e) {
+    bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    lv_obj_set_style_image_recolor(s_i_bolt, on ? lv_color_hex(0xFACC15) : lv_color_hex(0x64748B), 0);
+    oe_ui_label_set_text(s_ui, s_i_status, on ? "BOLT ON" : "BOLT OFF");
+    play_ui_click(on ? 1500 : 900);
+}
+
+// Serial 'q' (main.cpp): time the image painter into a scratch PSRAM surface (not a UI frame)
+void demo_ui_kit_images_bench(void) {
+    if (!s_ui || !s_i_spin) return;
+    oe_gfx_surface_t t = {};
+    if (!oe_gfx_surface_alloc(&t)) return;
+    struct { const char *name; int16_t rot; uint16_t scale; bool aa; } k[] = {
+        { "plain 1x", 0, 256, true }, { "nearest 45deg 1.375x", 450, 352, false },
+        { "bilinear 45deg 1.375x", 450, 352, true }, { "bilinear 0deg 1.375x", 0, 352, true },
+    };
+    oe_ui_obj_t saved = *s_i_spin;
+    s_i_spin->abs_x = s_i_spin->abs_y = 187; // On-screen wherever the card is scrolled
+    const oe_gfx_rect_t all = { 0, 0, (int16_t)(OE_DISP_W - 1), (int16_t)(OE_DISP_H - 1) };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        s_i_spin->data.img_rot = k[i].rot;
+        s_i_spin->data.img_scale_x = s_i_spin->data.img_scale_y = k[i].scale;
+        s_i_spin->data.img_antialias = k[i].aa;
+        int64_t best = INT64_MAX;
+        for (int rep = 0; rep < 5; rep++) {
+            int64_t t0 = esp_timer_get_time();
+            oe_ui_image_paint(&t, s_i_spin, &all);
+            int64_t dt = esp_timer_get_time() - t0;
+            if (dt < best) best = dt;
+        }
+        int side = (int)(64 * k[i].scale / 256);
+        ESP_LOGI("ui_kit", "[IMG] %-22s %5d us  (%d px drawn, %d ns/px)", k[i].name, (int)best, side * side,
+                 (int)(best * 1000 / (side * side)));
+    }
+    *s_i_spin = saved;
+    oe_gfx_surface_free(&t);
+}
+
+void demo_ui_kit_images_spin(void) {
+    if (!s_ui || !s_scroll || !s_i_card) return;
+    float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+    float want  = (float)(s_i_card->y - 8);
+    s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+    s_scroll->data.scroll_vy = 0.0f;
+    s_ui->layout_dirty = true;
+    oe_ui_invalidate_all(s_ui);
+    i_spin();
+}
+
+static void build_images_card(void) {
+    s_i_card = oe_ui_card_create(s_ui, s_scroll, 320, 232);
+    if (!s_i_card) return;
+    oe_ui_set_layout(s_ui, s_i_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_i_card, "IMAGE + IMAGEBUTTON");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    oe_ui_obj_t *row = oe_ui_card_create(s_ui, s_i_card, 292, 92);
+    if (row) {
+        row->style.has_bg = false;
+        row->style.border_width = 0;
+        oe_ui_set_padding(s_ui, row, 0, 0);
+        oe_ui_set_layout(s_ui, row, OE_UI_LAYOUT_FLEX_ROW, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER, 6);
+        lv_obj_t *still = lv_image_create(row);
+        if (still) lv_image_set_src(still, &kit_orb);
+        s_i_spin = lv_image_create(row);
+        if (s_i_spin) {
+            lv_image_set_src(s_i_spin, &kit_orb);
+            lv_obj_set_size(s_i_spin, 92, 92); // Room for the 1.375x zoom while it turns
+        }
+        s_i_bolt = lv_image_create(row);
+        if (s_i_bolt) lv_obj_set_style_image_recolor(s_i_bolt, lv_color_hex(0x64748B), 0);
+        if (s_i_bolt) lv_image_set_src(s_i_bolt, &kit_bolt);
+        oe_ui_obj_t *spin = oe_ui_button_create(s_ui, row, "SPIN", 70, 40);
+        if (spin) oe_ui_set_event_cb(spin, on_btn_i_spin, NULL);
+    }
+    lv_obj_t *pill = lv_imagebutton_create(s_i_card);
+    if (pill) {
+        lv_imagebutton_set_src(pill, LV_IMAGEBUTTON_STATE_RELEASED, &kit_pill_l, &kit_pill_m, &kit_pill_r);
+        lv_imagebutton_set_src(pill, LV_IMAGEBUTTON_STATE_PRESSED, &kit_pill_pl, &kit_pill_pm, &kit_pill_pr);
+        lv_imagebutton_set_src(pill, LV_IMAGEBUTTON_STATE_CHECKED_RELEASED, &kit_pill_cl, &kit_pill_cm, &kit_pill_cr);
+        lv_obj_set_width(pill, 200);
+        lv_obj_add_flag(pill, LV_OBJ_FLAG_CHECKABLE);
+        lv_obj_add_event_cb(pill, on_i_pill, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+    s_i_status = oe_ui_label_create(s_ui, s_i_card, "TAP SPIN OR THE PILL");
+    if (s_i_status) {
+        oe_ui_set_size(s_ui, s_i_status, 290, 20);
+        s_i_status->style.text_color = s_ui->theme.text_muted;
+    }
+}
+
 static void ui_kit_build(void) {
     if (s_ui_built) return;
     s_ui = (oe_ui_ctx_t *)heap_caps_calloc(1, sizeof(oe_ui_ctx_t), MALLOC_CAP_SPIRAM);
@@ -761,8 +906,8 @@ static void ui_kit_build(void) {
 
     oe_ui_ctx_init(s_ui, OE_DISP_W, OE_DISP_H);
     oe_lvgl_bind_ctx(s_ui); // Subjects/binders ride the ctx frame, delete and value hooks
-    // Start in 4x4 Ordered Bayer Gradient Dithered mode so the aesthetic is immediately visible!
-    oe_ui_set_global_dither(s_ui, OE_UI_DITHER_BAYER4_GRAD);
+    // Dither is off by default (as in oe_ui); the switch, style dropdown and BOOT button turn it on
+    oe_ui_set_global_dither(s_ui, OE_UI_DITHER_NONE);
     oe_ui_set_default_font(s_ui, &oe_font_mono_15);
 
     s_scr = oe_ui_screen_create(s_ui);
@@ -786,11 +931,12 @@ static void ui_kit_build(void) {
     oe_ui_set_size(s_ui, l_dith, 210, 28);
     l_dith->style.text_align = OE_UI_TEXT_LEFT;
 
-    s_sw_dither = oe_ui_switch_create(s_ui, row_dith, true);
+    s_sw_dither = oe_ui_switch_create(s_ui, row_dith, false);
     oe_ui_set_event_cb(s_sw_dither, on_switch_dither, NULL);
 
     s_dd_style = oe_ui_dropdown_create(s_ui, s_card1, 292, 38,
                                        "BAYER GRADIENT\nBAYER HALFTONE\nSOLID SMOOTH\nHIGH CONTRAST");
+    oe_ui_dropdown_set_selected(s_ui, s_dd_style, 2); // SOLID SMOOTH: matches the dither-off default
     oe_ui_set_event_cb(s_dd_style, on_dd_style, NULL);
 
     s_dd_font = oe_ui_dropdown_create(s_ui, s_card1, 292, 38,
@@ -1013,6 +1159,9 @@ static void ui_kit_build(void) {
     // --- Card 9: Spinner, LED, line (Phase 2 M1) ---
     build_widgets_card();
 
+    // --- Card 10: Images + image button (Phase 2 M2) ---
+    build_images_card();
+
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();
 
@@ -1021,11 +1170,15 @@ static void ui_kit_build(void) {
 
     s_modal = oe_ui_modal_create(s_ui, s_scr, "OE_UI MODAL", 276, 168);
     oe_ui_obj_t *m_msg = oe_ui_label_create(s_ui, s_modal, "TRAPS BACKGROUND HITS");
-    oe_ui_set_size(s_ui, m_msg, 240, 24);
-    m_msg->style.text_color = s_ui->theme.text_muted;
+    if (m_msg) { // Pool exhausted (CONFIG_OE_UI_MAX_OBJECTS): skip, never crash
+        oe_ui_set_size(s_ui, m_msg, 240, 24);
+        m_msg->style.text_color = s_ui->theme.text_muted;
+    }
     oe_ui_obj_t *m_ok = oe_ui_button_create(s_ui, s_modal, "DISMISS", 136, 42);
-    m_ok->style.bg_color = s_ui->theme.success;
-    oe_ui_set_event_cb(m_ok, on_btn_close_modal, NULL);
+    if (m_ok) {
+        m_ok->style.bg_color = s_ui->theme.success;
+        oe_ui_set_event_cb(m_ok, on_btn_close_modal, NULL);
+    }
 
     s_kb = oe_ui_keyboard_create(s_ui, s_scr);
     tr_set(0); // After the keyboard exists, so it follows the language too
@@ -1048,7 +1201,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
-    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "18 PRIMITIVES + DITHER");
+    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "20 PRIMITIVES + DITHER");
     oe_gfx_mark_full(s);
 }
 
@@ -1133,7 +1286,7 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                 : s->dirty.rects[i];
             if (r.y0 < 64 || r.y1 > 416) {
                 demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
-                                         "18 PRIMITIVES + DITHER", &r);
+                                         "20 PRIMITIVES + DITHER", &r);
             }
         }
     }

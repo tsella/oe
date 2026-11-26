@@ -37,6 +37,10 @@ bool oe_ui_step_and_render(oe_ui_ctx_t *ctx,
                            int64_t now_us,
                            float dt_s);
 
+// Image / image-button painters (Phase 2 M2; called by the renderer, write only inside `clip`)
+void oe_ui_image_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *img, const oe_gfx_rect_t *clip);
+void oe_ui_imgbtn_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *btn, const oe_gfx_rect_t *clip);
+
 // Render a full screen into an offscreen PSRAM surface (for zero-copy slide transitions)
 void oe_ui_render_screen_full(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen, oe_gfx_surface_t *s);
 

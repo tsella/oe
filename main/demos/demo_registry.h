@@ -34,6 +34,8 @@ void demo_ui_kit_next_language(void);  // Phase 1 M4 language card (serial 'r')
 void demo_ui_kit_cycle_backdrop(void); // Phase 1 M5 gradient bench + screen backdrop (serial 'k')
 void demo_ui_kit_next_screen_anim(void); // Phase 1 M6 animated screen loads (serial 'w')
 void demo_ui_kit_widgets_load(void);    // Phase 2 M1 spinner / LED / line card (serial 'v')
+void demo_ui_kit_images_spin(void);     // Phase 2 M2 image card (serial 'x')
+void demo_ui_kit_images_bench(void);    // Phase 2 M2 image painter timings (serial 'q')
 // Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
 void demo_ui_kit_set_battery_async(int percent);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];

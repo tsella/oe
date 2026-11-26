@@ -121,9 +121,55 @@ void oe_ui_line_set_points(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, const oe_ui_poin
 void oe_ui_line_set_width(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, uint8_t width, bool round_caps);
 void oe_ui_line_set_y_invert(oe_ui_ctx_t *ctx, oe_ui_obj_t *line, bool invert);
 // Pixels an object may draw outside its box (thick lines); invalidation and culling include it
+// Image hooks: installed by the first oe_ui_image_create() / oe_ui_imgbtn_create(), so an app
+// that never creates an image links none of the image code (pay only for what you use)
+typedef struct {
+    int  (*ext)(const oe_ui_obj_t *img);           // Transformed overflow past the box
+    int  (*weight)(const oe_ui_obj_t *img);        // Paint cost weight (frame budgeting)
+    void (*paint)(void *surface, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip); // IMAGE and IMGBTN
+} oe_ui_img_ops_t;
+extern const oe_ui_img_ops_t *oe_ui_img_ops;
+int oe_ui_image_ext(const oe_ui_obj_t *img);
 static inline int oe_ui_obj_ext(const oe_ui_obj_t *o) {
-    return (o && o->type == OE_UI_TYPE_LINE) ? (o->data.line_width + 1) / 2 + 1 : 0;
+    if (!o) return 0;
+    if (o->type == OE_UI_TYPE_LINE)  return (o->data.line_width + 1) / 2 + 1;
+    if (o->type == OE_UI_TYPE_IMAGE && oe_ui_img_ops) return oe_ui_img_ops->ext(o);
+    return 0;
 }
+
+// LVGL Pro parity Phase 2, M2: images (oe_ui_image.cpp). Descriptors are LVGL 8 / 9 image
+// converter output; supported formats: RGB565 (LE, swapped/BE, v8 TRUE_COLOR), v8 TRUE_COLOR_ALPHA
+// and CHROMA_KEYED, RGB565A8, ARGB8565, RGB888, ARGB8888, XRGB8888, L8, AL88, A1/A2/A4/A8,
+// I1/I2/I4/I8. Others (compressed, RAW, files) draw nothing.
+oe_ui_obj_t *oe_ui_image_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+void oe_ui_image_set_src(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, const oe_ui_img_dsc_t *src);
+void oe_ui_image_set_scale(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, uint16_t scale_x, uint16_t scale_y);
+void oe_ui_image_set_rotation(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, int16_t angle_0p1deg);
+void oe_ui_image_set_pivot(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, int16_t x, int16_t y);
+void oe_ui_image_set_offset(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, int16_t x, int16_t y);
+void oe_ui_image_set_align(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, oe_ui_img_align_t align);
+void oe_ui_image_set_antialias(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, bool en);
+void oe_ui_image_set_opa(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, uint8_t opa);
+void oe_ui_image_set_recolor(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, oe_ui_color_t c, uint8_t opa);
+// Paint cost of one pixel of `img`'s drawn box relative to a plain band pixel, for frame budgeting:
+// 0 when it blits untransformed (no extra cost), OE_UI_IMG_COST_NEAREST / _BILINEAR when scaled or
+// rotated. Measured on the ESP32-S3 over the transformed bounding box: bilinear ~460 ns/px,
+// nearest ~195 ns/px, against ~100 ns/px for a typical band.
+#define OE_UI_IMG_COST_NEAREST  2
+#define OE_UI_IMG_COST_BILINEAR 5
+int oe_ui_image_px_weight(const oe_ui_obj_t *img);
+// True if the descriptor's format and size are supported (it will draw)
+bool oe_ui_img_dsc_valid(const oe_ui_img_dsc_t *d);
+// Draw `d` untransformed with its top-left at (x, y) into an RGB565-BE buffer (canvas helper)
+void oe_ui_img_blit_buf(uint16_t *dst_be, int dst_w, int dst_h, int x, int y, const oe_ui_img_dsc_t *d);
+
+oe_ui_obj_t *oe_ui_imgbtn_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+// Any of left/mid/right may be NULL; mid is tiled between left and right. A state without
+// images falls back to CHECKED_RELEASED (checked states) and then RELEASED, as in LVGL.
+void oe_ui_imgbtn_set_src(oe_ui_ctx_t *ctx, oe_ui_obj_t *btn, oe_ui_imgbtn_state_t state,
+                          const oe_ui_img_dsc_t *left, const oe_ui_img_dsc_t *mid,
+                          const oe_ui_img_dsc_t *right);
+void oe_ui_imgbtn_set_state(oe_ui_ctx_t *ctx, oe_ui_obj_t *btn, oe_ui_imgbtn_state_t state);
 
 // Typed widget mutators (all auto-invalidate only affected bounds)
 void oe_ui_label_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *text);

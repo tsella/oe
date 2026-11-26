@@ -105,20 +105,7 @@ void oe_lv_canvas_draw_line(oe_lv_canvas_t *c, int16_t x0, int16_t y0, int16_t x
 
 void oe_lv_img_blit_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
                         int16_t x, int16_t y, const lv_img_dsc_t *img) {
-    if (!dst_be || !img || !img->data_rgb565_be) return;
-    for (int sy = 0; sy < (int)img->h; sy++) {
-        int dy = y + sy;
-        if (dy < 0 || dy >= dst_h) continue;
-        const uint16_t *src = &img->data_rgb565_be[sy * img->w];
-        uint16_t *dst = &dst_be[dy * dst_w];
-        for (int sx = 0; sx < (int)img->w; sx++) {
-            int dx = x + sx;
-            if (dx < 0 || dx >= dst_w) continue;
-            uint16_t px = src[sx];
-            if (img->color_key_black && px == 0) continue;
-            dst[dx] = px;
-        }
-    }
+    oe_ui_img_blit_buf(dst_be, dst_w, dst_h, x, y, img);
 }
 
 static inline uint16_t rd_u16_le(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }

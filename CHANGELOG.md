@@ -5,7 +5,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (breaking, `CONFIG_OE_LVGL_EXT_MEDIA`)
+* `lv_img_dsc_t` is now LVGL's own layout (shared with `lv_image_dsc_t`) instead of the old `{ w, h, data_rgb565_be, color_key_black }` struct, so converter output compiles unchanged. `oe_lv_img_blit_buf()` accepts any supported descriptor.
+
+### Changed
+* `oe-ui-kit` starts with dithering off, matching the `oe_ui` default; the switch, the style dropdown and BOOT turn it on. The showcase raises `CONFIG_OE_UI_MAX_OBJECTS` to 128.
+* **Cost-aware banding** (`INV-U9`): a full-repaint band shrinks until its pixels plus a surcharge for transformed images fit one band, so costly content spreads over more frames (`T81`). Found when a band holding a rotating image took 16.9 ms.
+
 ### Added
+* **LVGL Pro parity Phase 2, M2 (images)**: `oe_ui` image and image-button widgets drawing LVGL 8 and 9 image-converter C arrays straight from flash (RGB565 incl. big-endian, RGB565A8, ARGB8565, RGB888, ARGB8888, XRGB8888, L8, AL88, A1–A8, I1–I8; premultiplied alpha), with scale, rotation and pivot (nearest or bilinear), inner align (incl. tile, stretch, contain, cover), offset, recolour and opacity. ≈ 28 KB Flash, linked only when an image is created.
+  * `oe_lvgl_compat`: `lv_image_*` and `lv_img_*` (LVGL 9 centres, LVGL 8 tiles a larger box), `lv_imagebutton_*` / `lv_imgbtn_*`, `lv_image_dsc_t` / `lv_img_dsc_t`, `LV_IMAGE_DECLARE` / `LV_IMG_DECLARE`, `LV_COLOR_FORMAT_*` / `LV_IMG_CF_*`, `image_*` / `img_*` style setters, `LV_OBJ_FLAG_CHECKABLE` on any widget, `lv_image_set_blend_mode` (NORMAL only), and an `include/lvgl/lvgl.h` forwarder for the converters' default include.
+  * `oe-ui-kit` card 10 (IMAGE + IMAGEBUTTON): serial `x` spins the planet, `q` times the painter. Assets from `tools/gen_demo_images.py`.
+  * `[SLOW_FRAME]` lines now report the pushed pixels and the time until the push.
+  * Host tests `T78`–`T81`; the render suite compiles two converter-shaped C files (`tests/assets/`).
 * **LVGL Pro parity Phase 2, M1 (small widgets)**; plan in `docs/LVGL_PRO_PHASE2.md`:
   * `oe_ui` spinner (`oe_ui_spinner_create`, `oe_ui_spinner_set_anim_params`): a stretching arc segment that animates only while visible on the active screen and repaints only the arc spans its ends swept each frame.
   * `oe_ui` LED (`oe_ui_led_create`, `oe_ui_led_set_brightness`) with a glow blended into the parent background, and line (`oe_ui_line_create`, `set_points`, `set_width`, `set_y_invert`), an AA polyline through caller-owned points that sizes itself to them.
@@ -14,6 +26,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   * Host tests `T73`–`T76`.
 
 ### Fixed
+* Resizing any widget in place (same position) did not repaint its new area until something else did (`T79`).
+* The `oe-ui-kit` crashed at boot when the object pool ran out (a NULL modal child); it now skips missing objects.
 * **M1 widgets now match LVGL** (`T77`): `lv_obj_set_style_line_rounded(false)` gives flat line ends (new `oe_gfx_draw_line_aa_caps`), `lv_obj_set_style_arc_rounded` is honoured per part on arcs and spinners (it was ignored), the LED glow blends over gradient and image backgrounds instead of assuming a solid parent colour, and a spinner scrolled out of its viewport no longer keeps the frame loop awake.
 * Small updates during a banded repaint (a spinner while the kit scrolls) were painted beside the band, and the flush merged both into one rect taller than a band: 5 frames of up to 17.5 ms on the board. They now join the band cycle (`T76`).
 

@@ -115,6 +115,7 @@ enum {
     LV_OBJ_FLAG_HIDDEN     = OE_UI_FLAG_HIDDEN,
     LV_OBJ_FLAG_CLICKABLE  = OE_UI_FLAG_CLICKABLE,
     LV_OBJ_FLAG_SCROLLABLE = OE_UI_FLAG_CLIP_CHILD,
+    LV_OBJ_FLAG_CHECKABLE  = OE_UI_FLAG_CHECKABLE,
 };
 
 typedef enum {
@@ -825,6 +826,261 @@ static inline void lv_obj_set_style_arc_rounded(lv_obj_t *o, bool en, lv_style_s
     *f = en ? (uint8_t)(*f & ~bit) : (uint8_t)(*f | bit);
     oe_ui_invalidate(ctx, o);
 }
+
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M2: images & image buttons (LVGL 8 lv_img_* and LVGL 9 lv_image_*)
+// ----------------------------------------------------------------------------
+// One descriptor type serves both image converters' C arrays (designated initializers), so
+// LV_IMG_DECLARE / LV_IMAGE_DECLARE'd assets compile unchanged. LVGL 8 TRUE_COLOR data is read
+// as the LV_COLOR_16_SWAP variant (big-endian, the panel's own order: copied without conversion).
+typedef oe_ui_img_header_t lv_image_header_t;
+typedef oe_ui_img_header_t lv_img_header_t;
+typedef oe_ui_img_dsc_t    lv_image_dsc_t;
+typedef oe_ui_img_dsc_t    lv_img_dsc_t;
+#ifndef LV_COLOR_DEPTH
+#define LV_COLOR_DEPTH 16
+#endif
+#ifndef LV_COLOR_16_SWAP
+#define LV_COLOR_16_SWAP 1
+#endif
+#ifndef LV_COLOR_SIZE
+#define LV_COLOR_SIZE 16
+#endif
+#define LV_IMG_PX_SIZE_ALPHA_BYTE 3
+#ifndef LV_ATTRIBUTE_MEM_ALIGN
+#define LV_ATTRIBUTE_MEM_ALIGN
+#endif
+#ifndef LV_ATTRIBUTE_LARGE_CONST
+#define LV_ATTRIBUTE_LARGE_CONST
+#endif
+#define LV_IMG_DECLARE(var)   extern const lv_img_dsc_t var
+#define LV_IMAGE_DECLARE(var) extern const lv_image_dsc_t var
+#define LV_IMAGE_HEADER_MAGIC OE_UI_IMG_MAGIC
+#define LV_IMAGE_FLAGS_PREMULTIPLIED 0x0001
+#define LV_IMAGE_FLAGS_COMPRESSED    0x0008
+enum { // LVGL 8 lv_img_cf_t
+    LV_IMG_CF_UNKNOWN = 0, LV_IMG_CF_RAW, LV_IMG_CF_RAW_ALPHA, LV_IMG_CF_RAW_CHROMA_KEYED,
+    LV_IMG_CF_TRUE_COLOR, LV_IMG_CF_TRUE_COLOR_ALPHA, LV_IMG_CF_TRUE_COLOR_CHROMA_KEYED,
+    LV_IMG_CF_INDEXED_1BIT, LV_IMG_CF_INDEXED_2BIT, LV_IMG_CF_INDEXED_4BIT, LV_IMG_CF_INDEXED_8BIT,
+    LV_IMG_CF_ALPHA_1BIT, LV_IMG_CF_ALPHA_2BIT, LV_IMG_CF_ALPHA_4BIT, LV_IMG_CF_ALPHA_8BIT,
+    LV_IMG_CF_RGB888, LV_IMG_CF_RGBA8888, LV_IMG_CF_RGBX8888, LV_IMG_CF_RGB565, LV_IMG_CF_RGBA5658,
+    LV_IMG_CF_RGB565A8,
+};
+typedef uint8_t lv_img_cf_t;
+enum { // LVGL 9 lv_color_format_t
+    LV_COLOR_FORMAT_UNKNOWN = 0x00, LV_COLOR_FORMAT_RAW = 0x01, LV_COLOR_FORMAT_RAW_ALPHA = 0x02,
+    LV_COLOR_FORMAT_L8 = 0x06, LV_COLOR_FORMAT_I1 = 0x07, LV_COLOR_FORMAT_I2 = 0x08,
+    LV_COLOR_FORMAT_I4 = 0x09, LV_COLOR_FORMAT_I8 = 0x0A, LV_COLOR_FORMAT_A1 = 0x0B,
+    LV_COLOR_FORMAT_A2 = 0x0C, LV_COLOR_FORMAT_A4 = 0x0D, LV_COLOR_FORMAT_A8 = 0x0E,
+    LV_COLOR_FORMAT_RGB888 = 0x0F, LV_COLOR_FORMAT_ARGB8888 = 0x10, LV_COLOR_FORMAT_XRGB8888 = 0x11,
+    LV_COLOR_FORMAT_RGB565 = 0x12, LV_COLOR_FORMAT_ARGB8565 = 0x13, LV_COLOR_FORMAT_RGB565A8 = 0x14,
+    LV_COLOR_FORMAT_AL88 = 0x15, LV_COLOR_FORMAT_RGB565_SWAPPED = 0x1B,
+    LV_COLOR_FORMAT_NATIVE = 0x12, LV_COLOR_FORMAT_NATIVE_WITH_ALPHA = 0x14,
+};
+typedef uint8_t lv_color_format_t;
+#define LV_IMG_ZOOM_NONE 256
+#define LV_SCALE_NONE    256
+typedef enum { LV_IMG_SIZE_MODE_VIRTUAL = 0, LV_IMG_SIZE_MODE_REAL } lv_img_size_mode_t;
+typedef oe_ui_img_align_t lv_image_align_t;
+#define LV_IMAGE_ALIGN_DEFAULT        OE_UI_IMG_ALIGN_DEFAULT
+#define LV_IMAGE_ALIGN_TOP_LEFT       OE_UI_IMG_ALIGN_TOP_LEFT
+#define LV_IMAGE_ALIGN_TOP_MID        OE_UI_IMG_ALIGN_TOP_MID
+#define LV_IMAGE_ALIGN_TOP_RIGHT      OE_UI_IMG_ALIGN_TOP_RIGHT
+#define LV_IMAGE_ALIGN_BOTTOM_LEFT    OE_UI_IMG_ALIGN_BOTTOM_LEFT
+#define LV_IMAGE_ALIGN_BOTTOM_MID     OE_UI_IMG_ALIGN_BOTTOM_MID
+#define LV_IMAGE_ALIGN_BOTTOM_RIGHT   OE_UI_IMG_ALIGN_BOTTOM_RIGHT
+#define LV_IMAGE_ALIGN_LEFT_MID       OE_UI_IMG_ALIGN_LEFT_MID
+#define LV_IMAGE_ALIGN_RIGHT_MID      OE_UI_IMG_ALIGN_RIGHT_MID
+#define LV_IMAGE_ALIGN_CENTER         OE_UI_IMG_ALIGN_CENTER
+#define LV_IMAGE_ALIGN_AUTO_TRANSFORM OE_UI_IMG_ALIGN_AUTO_TRANSFORM
+#define LV_IMAGE_ALIGN_STRETCH        OE_UI_IMG_ALIGN_STRETCH
+#define LV_IMAGE_ALIGN_TILE           OE_UI_IMG_ALIGN_TILE
+#define LV_IMAGE_ALIGN_CONTAIN        OE_UI_IMG_ALIGN_CONTAIN
+#define LV_IMAGE_ALIGN_COVER          OE_UI_IMG_ALIGN_COVER
+
+// `src` may be a descriptor, a file path or an LV_SYMBOL string (LVGL tells them apart by the first
+// byte). Only descriptors draw: paths and symbols are accepted and show nothing.
+static inline const oe_ui_img_dsc_t *oe_lv_img_src_dsc(const void *src) {
+    return (src && *(const uint8_t *)src < 0x20) ? (const oe_ui_img_dsc_t *)src : NULL;
+}
+
+// LVGL 9 (centred inside a larger object by default)
+static inline lv_obj_t *lv_image_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_image_create(ctx, parent) : NULL;
+}
+static inline void lv_image_set_src(lv_obj_t *o, const void *src) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_image_set_src(ctx, o, oe_lv_img_src_dsc(src));
+}
+static inline const void *lv_image_get_src(const lv_obj_t *o) {
+    return (o && o->type == OE_UI_TYPE_IMAGE) ? (const void *)o->data.img_src : NULL;
+}
+static inline void lv_image_set_offset_x(lv_obj_t *o, int32_t x) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_offset(ctx, o, (int16_t)x, o->data.img_ofs_y);
+}
+static inline void lv_image_set_offset_y(lv_obj_t *o, int32_t y) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_offset(ctx, o, o->data.img_ofs_x, (int16_t)y);
+}
+static inline void lv_image_set_rotation(lv_obj_t *o, int32_t angle) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_image_set_rotation(ctx, o, (int16_t)(angle % 3600));
+}
+static inline void lv_image_set_pivot(lv_obj_t *o, int32_t x, int32_t y) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (!ctx || !o || o->type != OE_UI_TYPE_IMAGE) return;
+    const oe_ui_img_dsc_t *d = o->data.img_src; // LV_PCT() pivots are a percentage of the image
+    int16_t px = (int16_t)(OE_UI_COORD_IS_PCT(x) && d ? (d->header.w * (x - OE_UI_COORD_PCT_BASE)) / 100 : x);
+    int16_t py = (int16_t)(OE_UI_COORD_IS_PCT(y) && d ? (d->header.h * (y - OE_UI_COORD_PCT_BASE)) / 100 : y);
+    oe_ui_image_set_pivot(ctx, o, px, py);
+}
+static inline void lv_image_set_scale(lv_obj_t *o, uint32_t zoom) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    uint16_t z = (uint16_t)(zoom > 0xFFFF ? 0xFFFF : zoom);
+    if (ctx && o) oe_ui_image_set_scale(ctx, o, z, z);
+}
+static inline void lv_image_set_scale_x(lv_obj_t *o, uint32_t zoom) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE)
+        oe_ui_image_set_scale(ctx, o, (uint16_t)(zoom > 0xFFFF ? 0xFFFF : zoom), o->data.img_scale_y);
+}
+static inline void lv_image_set_scale_y(lv_obj_t *o, uint32_t zoom) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE)
+        oe_ui_image_set_scale(ctx, o, o->data.img_scale_x, (uint16_t)(zoom > 0xFFFF ? 0xFFFF : zoom));
+}
+static inline void lv_image_set_antialias(lv_obj_t *o, bool en) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_image_set_antialias(ctx, o, en);
+}
+static inline void lv_image_set_inner_align(lv_obj_t *o, lv_image_align_t align) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_image_set_align(ctx, o, align);
+}
+// Blend modes: accepted so LVGL code compiles; only NORMAL renders (ADDITIVE / SUBTRACTIVE /
+// MULTIPLY draw as NORMAL; listed in docs/LVGL_PRO_PHASE2.md §4)
+typedef enum { LV_BLEND_MODE_NORMAL = 0, LV_BLEND_MODE_ADDITIVE, LV_BLEND_MODE_SUBTRACTIVE,
+               LV_BLEND_MODE_MULTIPLY, LV_BLEND_MODE_DIFFERENCE } lv_blend_mode_t;
+static inline void lv_image_set_blend_mode(lv_obj_t *o, lv_blend_mode_t m) { (void)o; (void)m; }
+static inline void lv_obj_set_style_blend_mode(lv_obj_t *o, lv_blend_mode_t m, lv_style_selector_t sel) {
+    (void)o; (void)m; (void)sel;
+}
+static inline int32_t  lv_image_get_offset_x(const lv_obj_t *o) { return o ? o->data.img_ofs_x : 0; }
+static inline int32_t  lv_image_get_offset_y(const lv_obj_t *o) { return o ? o->data.img_ofs_y : 0; }
+static inline int32_t  lv_image_get_rotation(const lv_obj_t *o) { return o ? o->data.img_rot : 0; }
+static inline int32_t  lv_image_get_scale(const lv_obj_t *o)    { return o ? o->data.img_scale_x : LV_SCALE_NONE; }
+static inline int32_t  lv_image_get_scale_x(const lv_obj_t *o)  { return o ? o->data.img_scale_x : LV_SCALE_NONE; }
+static inline int32_t  lv_image_get_scale_y(const lv_obj_t *o)  { return o ? o->data.img_scale_y : LV_SCALE_NONE; }
+static inline bool     lv_image_get_antialias(const lv_obj_t *o) { return o ? o->data.img_antialias : false; }
+static inline lv_image_align_t lv_image_get_inner_align(const lv_obj_t *o) {
+    return o ? (lv_image_align_t)o->data.img_align : LV_IMAGE_ALIGN_DEFAULT;
+}
+static inline int32_t lv_image_get_src_width(const lv_obj_t *o) {
+    return (o && o->data.img_src) ? o->data.img_src->header.w : 0;
+}
+static inline int32_t lv_image_get_src_height(const lv_obj_t *o) {
+    return (o && o->data.img_src) ? o->data.img_src->header.h : 0;
+}
+
+// LVGL 8 names. An LVGL 8 lv_img repeats its image to fill a larger object (TILE) and
+// lv_img_set_offset_x/y scroll that tiling with wrap-around.
+static inline lv_obj_t *lv_img_create(lv_obj_t *parent) {
+    lv_obj_t *o = lv_image_create(parent);
+    lv_image_set_inner_align(o, LV_IMAGE_ALIGN_TILE);
+    return o;
+}
+static inline void lv_img_set_src(lv_obj_t *o, const void *src)     { lv_image_set_src(o, src); }
+static inline const void *lv_img_get_src(const lv_obj_t *o)         { return lv_image_get_src(o); }
+static inline void lv_img_set_offset_x(lv_obj_t *o, lv_coord_t x)   { lv_image_set_offset_x(o, x); }
+static inline void lv_img_set_offset_y(lv_obj_t *o, lv_coord_t y)   { lv_image_set_offset_y(o, y); }
+static inline void lv_img_set_angle(lv_obj_t *o, int16_t angle)     { lv_image_set_rotation(o, angle); }
+static inline void lv_img_set_pivot(lv_obj_t *o, lv_coord_t x, lv_coord_t y) { lv_image_set_pivot(o, x, y); }
+static inline void lv_img_set_zoom(lv_obj_t *o, uint16_t zoom)      { lv_image_set_scale(o, zoom); }
+static inline void lv_img_set_antialias(lv_obj_t *o, bool en)       { lv_image_set_antialias(o, en); }
+// REAL size mode (object grows to the transformed size) is not implemented: VIRTUAL behaviour
+static inline void lv_img_set_size_mode(lv_obj_t *o, lv_img_size_mode_t mode) { (void)o; (void)mode; }
+static inline lv_coord_t lv_img_get_offset_x(const lv_obj_t *o)     { return (lv_coord_t)lv_image_get_offset_x(o); }
+static inline lv_coord_t lv_img_get_offset_y(const lv_obj_t *o)     { return (lv_coord_t)lv_image_get_offset_y(o); }
+static inline uint16_t lv_img_get_angle(const lv_obj_t *o)          { return (uint16_t)lv_image_get_rotation(o); }
+static inline uint16_t lv_img_get_zoom(const lv_obj_t *o)           { return (uint16_t)lv_image_get_scale(o); }
+static inline bool     lv_img_get_antialias(const lv_obj_t *o)      { return lv_image_get_antialias(o); }
+
+// Image styles (LVGL 8 img_* and LVGL 9 image_* names). Alpha-only (A1..A8) images are drawn in
+// the recolour colour.
+static inline void lv_obj_set_style_image_recolor(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_recolor(ctx, o, c, o->data.img_recolor_opa);
+}
+static inline void lv_obj_set_style_image_recolor_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_recolor(ctx, o, o->data.img_recolor, opa);
+}
+static inline void lv_obj_set_style_image_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
+    (void)sel;
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_image_set_opa(ctx, o, opa);
+}
+static inline void lv_obj_set_style_img_recolor(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
+    lv_obj_set_style_image_recolor(o, c, sel);
+}
+static inline void lv_obj_set_style_img_recolor_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
+    lv_obj_set_style_image_recolor_opa(o, opa, sel);
+}
+static inline void lv_obj_set_style_img_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
+    lv_obj_set_style_image_opa(o, opa, sel);
+}
+
+// Image button (LVGL 9 lv_imagebutton_*, LVGL 8 lv_imgbtn_*)
+typedef oe_ui_imgbtn_state_t lv_imagebutton_state_t;
+typedef oe_ui_imgbtn_state_t lv_imgbtn_state_t;
+#define LV_IMAGEBUTTON_STATE_RELEASED         OE_UI_IMGBTN_RELEASED
+#define LV_IMAGEBUTTON_STATE_PRESSED          OE_UI_IMGBTN_PRESSED
+#define LV_IMAGEBUTTON_STATE_DISABLED         OE_UI_IMGBTN_DISABLED
+#define LV_IMAGEBUTTON_STATE_CHECKED_RELEASED OE_UI_IMGBTN_CHECKED_RELEASED
+#define LV_IMAGEBUTTON_STATE_CHECKED_PRESSED  OE_UI_IMGBTN_CHECKED_PRESSED
+#define LV_IMAGEBUTTON_STATE_CHECKED_DISABLED OE_UI_IMGBTN_CHECKED_DISABLED
+#define LV_IMGBTN_STATE_RELEASED              OE_UI_IMGBTN_RELEASED
+#define LV_IMGBTN_STATE_PRESSED               OE_UI_IMGBTN_PRESSED
+#define LV_IMGBTN_STATE_DISABLED              OE_UI_IMGBTN_DISABLED
+#define LV_IMGBTN_STATE_CHECKED_RELEASED      OE_UI_IMGBTN_CHECKED_RELEASED
+#define LV_IMGBTN_STATE_CHECKED_PRESSED       OE_UI_IMGBTN_CHECKED_PRESSED
+#define LV_IMGBTN_STATE_CHECKED_DISABLED      OE_UI_IMGBTN_CHECKED_DISABLED
+static inline lv_obj_t *lv_imagebutton_create(lv_obj_t *parent) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    return ctx ? oe_ui_imgbtn_create(ctx, parent) : NULL;
+}
+static inline void lv_imagebutton_set_src(lv_obj_t *o, lv_imagebutton_state_t st, const void *src_left,
+                                          const void *src_mid, const void *src_right) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_imgbtn_set_src(ctx, o, st, oe_lv_img_src_dsc(src_left), oe_lv_img_src_dsc(src_mid),
+                                       oe_lv_img_src_dsc(src_right));
+}
+static inline void lv_imagebutton_set_state(lv_obj_t *o, lv_imagebutton_state_t st) {
+    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+    if (ctx && o) oe_ui_imgbtn_set_state(ctx, o, st);
+}
+static inline const void *lv_imagebutton_get_src_left(lv_obj_t *o, lv_imagebutton_state_t st) {
+    return (o && o->type == OE_UI_TYPE_IMGBTN && (unsigned)st < OE_UI_IMGBTN_NUM) ? o->data.ib_src[st][0] : NULL;
+}
+static inline const void *lv_imagebutton_get_src_middle(lv_obj_t *o, lv_imagebutton_state_t st) {
+    return (o && o->type == OE_UI_TYPE_IMGBTN && (unsigned)st < OE_UI_IMGBTN_NUM) ? o->data.ib_src[st][1] : NULL;
+}
+static inline const void *lv_imagebutton_get_src_right(lv_obj_t *o, lv_imagebutton_state_t st) {
+    return (o && o->type == OE_UI_TYPE_IMGBTN && (unsigned)st < OE_UI_IMGBTN_NUM) ? o->data.ib_src[st][2] : NULL;
+}
+static inline lv_obj_t *lv_imgbtn_create(lv_obj_t *parent) { return lv_imagebutton_create(parent); }
+static inline void lv_imgbtn_set_src(lv_obj_t *o, lv_imgbtn_state_t st, const void *l, const void *m,
+                                     const void *r) {
+    lv_imagebutton_set_src(o, st, l, m, r);
+}
+static inline void lv_imgbtn_set_state(lv_obj_t *o, lv_imgbtn_state_t st) { lv_imagebutton_set_state(o, st); }
+static inline const void *lv_imgbtn_get_src_left(lv_obj_t *o, lv_imgbtn_state_t st)   { return lv_imagebutton_get_src_left(o, st); }
+static inline const void *lv_imgbtn_get_src_middle(lv_obj_t *o, lv_imgbtn_state_t st) { return lv_imagebutton_get_src_middle(o, st); }
+static inline const void *lv_imgbtn_get_src_right(lv_obj_t *o, lv_imgbtn_state_t st)  { return lv_imagebutton_get_src_right(o, st); }
 
 // Bonus OE-native superpower accessible right from ported LVGL apps:
 static inline void lv_oe_set_dither(oe_ui_dither_t mode) {

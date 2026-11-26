@@ -283,6 +283,8 @@ static bool is_obj_enabled(const oe_ui_obj_t *obj) {
     return obj && !(obj->state & OE_UI_STATE_DISABLED);
 }
 
+const oe_ui_img_ops_t *oe_ui_img_ops = NULL; // Set by oe_ui_image.cpp when images are used
+
 static oe_gfx_rect_t obj_screen_rect(const oe_ui_obj_t *obj) {
     int e = oe_ui_obj_ext(obj);
     oe_gfx_rect_t r = {
@@ -633,7 +635,7 @@ void oe_ui_set_pos(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t x, int16_t y) {
 
 void oe_ui_set_size(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t w, int16_t h) {
     if (!ctx || !obj) return;
-    if (obj->type == OE_UI_TYPE_LINE) obj->data.line_auto_size = false; // Explicit size wins
+    obj->flags &= (uint16_t)~OE_UI_FLAG_SIZE_CONTENT; // An explicit size wins over content size
     if (obj->w == w && obj->h == h) return;
     oe_ui_invalidate(ctx, obj);
     obj->w = w;
@@ -706,12 +708,16 @@ static void layout_node(oe_ui_ctx_t *ctx, oe_ui_obj_t *node, int16_t origin_x, i
     int16_t new_abs_x = (int16_t)(origin_x + node->x);
     int16_t new_abs_y = (int16_t)(origin_y + node->y);
     bool moved = (!node->has_prev_bounds || new_abs_x != node->abs_x || new_abs_y != node->abs_y);
+    node->abs_x = new_abs_x;
+    node->abs_y = new_abs_y;
+    if (!moved) { // Resized (or its draw extent changed) in place: repaint the new area too
+        oe_gfx_rect_t nb = obj_screen_rect(node);
+        moved = memcmp(&nb, &node->prev_bounds, sizeof(nb)) != 0;
+    }
     if (moved && node->has_prev_bounds && node->type != OE_UI_TYPE_SCREEN) {
         oe_dirty_mark(&ctx->dirty, node->prev_bounds.x0, node->prev_bounds.y0,
                       node->prev_bounds.x1, node->prev_bounds.y1);
     }
-    node->abs_x = new_abs_x;
-    node->abs_y = new_abs_y;
 
     const int16_t pad_x = node->style.pad_x;
     const int16_t pad_y = node->style.pad_y;
@@ -1194,6 +1200,13 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                     bool next = !(obj->state & OE_UI_STATE_CHECKED);
                     oe_ui_switch_set_checked(ctx, obj, next, true);
                     dispatch_ev(ctx, obj, OE_UI_EV_VALUE_CHANGED, next ? 1 : 0, tp->x, tp->y);
+                    if (!obj->in_use) goto release_done;
+                } else if (obj->flags & OE_UI_FLAG_CHECKABLE) { // LV_OBJ_FLAG_CHECKABLE on any widget
+                    obj->state ^= OE_UI_STATE_CHECKED;
+                    oe_ui_notify_state(ctx, obj);
+                    oe_ui_invalidate(ctx, obj);
+                    bool on = (obj->state & OE_UI_STATE_CHECKED) != 0;
+                    dispatch_ev(ctx, obj, OE_UI_EV_VALUE_CHANGED, on ? 1 : 0, tp->x, tp->y);
                     if (!obj->in_use) goto release_done;
                 } else if (obj->type == OE_UI_TYPE_DROPDOWN && obj->data.dd_count > 0) {
                     obj->data.dd_open    = true;

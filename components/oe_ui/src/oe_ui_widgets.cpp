@@ -641,12 +641,12 @@ oe_ui_obj_t *oe_ui_line_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent) {
     l->style.accent_color = ctx->theme.text_primary;
     l->data.line_width     = 2;
     l->data.line_round     = true;
-    l->data.line_auto_size = true;
+    l->flags              |= OE_UI_FLAG_SIZE_CONTENT;
     return l;
 }
 
 static void line_fit(oe_ui_obj_t *l) {
-    if (!l->data.line_auto_size) return;
+    if (!(l->flags & OE_UI_FLAG_SIZE_CONTENT)) return;
     int32_t mx = 0, my = 0;
     for (uint16_t i = 0; i < l->data.line_count; i++) {
         if (l->data.line_pts[i].x > mx) mx = l->data.line_pts[i].x;

@@ -923,6 +923,11 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             break;
         }
 
+        case OE_UI_TYPE_IMAGE:
+        case OE_UI_TYPE_IMGBTN:
+            if (oe_ui_img_ops) oe_ui_img_ops->paint(s, o, &eff_clip);
+            break;
+
         case OE_UI_TYPE_LINE: {
             const oe_ui_point_t *p = o->data.line_pts;
             uint16_t n = o->data.line_count;
@@ -1048,6 +1053,30 @@ static void band_add(oe_ui_ctx_t *ctx, oe_gfx_rect_t r) {
     }
 }
 
+// Extra paint cost, in plain-pixel equivalents, of the region (x0..x1, y0..y1): transformed images
+// cost several plain pixels each, so a band holding one gets fewer rows (more, smaller bands)
+static long band_extra_cost(const oe_ui_ctx_t *ctx, int x0, int y0, int x1, int y1) {
+    long extra = 0;
+    for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) {
+        const oe_ui_obj_t *o = &ctx->pool[i];
+        if (!o->in_use || o->type != OE_UI_TYPE_IMAGE) continue;
+        int wgt = oe_ui_img_ops ? oe_ui_img_ops->weight(o) : 0;
+        if (wgt <= 1) continue;
+        bool shown = true, on_screen = false;
+        for (const oe_ui_obj_t *p = o; p; p = p->parent) {
+            if (!(p->flags & OE_UI_FLAG_VISIBLE) || (p->flags & OE_UI_FLAG_HIDDEN)) { shown = false; break; }
+            if (p == ctx->active_screen) { on_screen = true; break; }
+        }
+        if (!shown || !on_screen) continue;
+        int e = oe_ui_obj_ext(o);
+        int ox0 = max_i(x0, o->abs_x - e), ox1 = min_i(x1, o->abs_x + o->w - 1 + e);
+        int oy0 = max_i(y0, o->abs_y - e), oy1 = min_i(y1, o->abs_y + o->h - 1 + e);
+        if (ox0 > ox1 || oy0 > oy1) continue;
+        extra += (long)(ox1 - ox0 + 1) * (oy1 - oy0 + 1) * (wgt - 1);
+    }
+    return extra;
+}
+
 static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
     if (!ctx || !s || !s->px || !ctx->active_screen) return false;
     oe_ui_update_layout(ctx);
@@ -1116,6 +1145,12 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
             int w    = ctx->band_x1 - ctx->band_x0 + 1;
             int rows = (w >= OE_DISP_W) ? band_rows : (int)((band_px / w + 1) & ~1);
             int y0   = ctx->band_next_y;
+            if (budgeted) { // Costly content (transformed images): shrink the band until it fits
+                while (rows > 8 && (long)w * rows + band_extra_cost(ctx, ctx->band_x0, y0, ctx->band_x1,
+                                                                    y0 + rows - 1) > band_px) {
+                    rows = ((rows * 3) / 4 + 1) & ~1;
+                }
+            }
             int y1   = y0 + rows - 1;
             if (!budgeted || y1 >= ctx->band_y_end) y1 = ctx->band_y_end; // Complete mode: the rest
             oe_gfx_rect_t band = { ctx->band_x0, (int16_t)y0, ctx->band_x1, (int16_t)y1 };

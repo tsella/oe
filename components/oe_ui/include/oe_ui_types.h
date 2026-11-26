@@ -129,11 +129,72 @@ typedef enum {
     OE_UI_TYPE_SPINNER,     // Rotating, stretching arc segment over a track ring (lv_spinner)
     OE_UI_TYPE_LED,         // Glowing indicator disc with 0..255 brightness (lv_led)
     OE_UI_TYPE_LINE,        // AA polyline through caller-owned points (lv_line)
+    OE_UI_TYPE_IMAGE,       // Image from an LVGL v8/v9 image descriptor, with scale/rotation (lv_image)
+    OE_UI_TYPE_IMGBTN,      // Button drawn from left/mid/right images per state (lv_imagebutton)
 } oe_ui_type_t;
+
+// ---------------------------------------------------------------------------
+// Image descriptor: one superset of LVGL 8 lv_img_dsc_t and LVGL 9 lv_image_dsc_t, so the C
+// arrays both versions' image converters emit (designated initializers) compile unchanged.
+// LVGL 9 descriptors set header.magic = OE_UI_IMG_MAGIC; colour formats are read with LVGL 8
+// meaning otherwise (the numbering is shared except 4..6). Not copied: keep it alive (const).
+// ---------------------------------------------------------------------------
+#define OE_UI_IMG_MAGIC 0x19u
+typedef struct {
+    uint8_t  magic;       // LVGL 9: LV_IMAGE_HEADER_MAGIC; 0 for LVGL 8 descriptors
+    uint8_t  cf;          // Colour format (LV_IMG_CF_* / LV_COLOR_FORMAT_*)
+    uint16_t flags;       // LVGL 9 LV_IMAGE_FLAGS_* (premultiplied, compressed, ...)
+    uint16_t w;
+    uint16_t h;
+    uint16_t stride;      // LVGL 9 bytes per row (0 = packed)
+    uint16_t reserved_2;
+    uint8_t  always_zero; // LVGL 8 fields (ignored)
+    uint8_t  reserved;
+} oe_ui_img_header_t;
+
+typedef struct {
+    oe_ui_img_header_t header;
+    uint32_t           data_size;
+    const uint8_t     *data;
+    const void        *reserved;   // LVGL 9.2 fields (ignored)
+    const void        *reserved_2;
+} oe_ui_img_dsc_t;
+
+// Where an image sits inside a larger (or smaller) object (LVGL 9 lv_image_align_t order)
+typedef enum {
+    OE_UI_IMG_ALIGN_DEFAULT = 0, // CENTER
+    OE_UI_IMG_ALIGN_TOP_LEFT,
+    OE_UI_IMG_ALIGN_TOP_MID,
+    OE_UI_IMG_ALIGN_TOP_RIGHT,
+    OE_UI_IMG_ALIGN_BOTTOM_LEFT,
+    OE_UI_IMG_ALIGN_BOTTOM_MID,
+    OE_UI_IMG_ALIGN_BOTTOM_RIGHT,
+    OE_UI_IMG_ALIGN_LEFT_MID,
+    OE_UI_IMG_ALIGN_RIGHT_MID,
+    OE_UI_IMG_ALIGN_CENTER,
+    OE_UI_IMG_ALIGN_AUTO_TRANSFORM, // Scale to the object size (like STRETCH)
+    OE_UI_IMG_ALIGN_STRETCH,
+    OE_UI_IMG_ALIGN_TILE,           // Repeat to fill; offset scrolls with wrap-around (LVGL 8 default)
+    OE_UI_IMG_ALIGN_CONTAIN,
+    OE_UI_IMG_ALIGN_COVER,
+} oe_ui_img_align_t;
+
+// Image button states (LVGL lv_imagebutton_state_t order)
+typedef enum {
+    OE_UI_IMGBTN_RELEASED = 0,
+    OE_UI_IMGBTN_PRESSED,
+    OE_UI_IMGBTN_DISABLED,
+    OE_UI_IMGBTN_CHECKED_RELEASED,
+    OE_UI_IMGBTN_CHECKED_PRESSED,
+    OE_UI_IMGBTN_CHECKED_DISABLED,
+    OE_UI_IMGBTN_NUM,
+} oe_ui_imgbtn_state_t;
 
 // Arc / spinner caps: set a bit for flat (butt) ends on that part (lv_obj_set_style_arc_rounded false)
 #define OE_UI_ARC_FLAT_MAIN 0x01u // Background track
 #define OE_UI_ARC_FLAT_IND  0x02u // Value / moving segment
+
+#define OE_UI_IMG_PIVOT_CENTER INT16_MIN
 
 // Polyline point (lv_point_t / lv_point_precise_t share this layout in oe_lvgl_compat)
 typedef struct {
@@ -158,6 +219,8 @@ enum {
     OE_UI_FLAG_CLIP_CHILD = (1u << 3),
     OE_UI_FLAG_HIDDEN     = (1u << 4),
     OE_UI_FLAG_MODAL_TRAP = (1u << 5), // Intercepts all pointer hits while visible
+    OE_UI_FLAG_SIZE_CONTENT = (1u << 6), // Size follows the content (lines, images); a set size clears it
+    OE_UI_FLAG_CHECKABLE  = (1u << 7), // A click toggles OE_UI_STATE_CHECKED (+ VALUE_CHANGED)
 };
 
 // Flex layout modes
@@ -421,7 +484,24 @@ typedef struct {
             uint8_t  line_width;
             bool     line_round;
             bool     line_y_invert;
-            bool     line_auto_size;   // Size follows the points (LV_SIZE_CONTENT)
+        };
+        struct {                       // OE_UI_TYPE_IMAGE
+            const oe_ui_img_dsc_t *img_src;
+            uint16_t      img_scale_x;      // 256 = 1x
+            uint16_t      img_scale_y;
+            int16_t       img_rot;          // 0.1 degree, clockwise
+            int16_t       img_pivot_x;      // Relative to the image; OE_UI_IMG_PIVOT_CENTER = middle
+            int16_t       img_pivot_y;
+            int16_t       img_ofs_x;
+            int16_t       img_ofs_y;
+            uint8_t       img_align;        // oe_ui_img_align_t
+            bool          img_antialias;    // Bilinear sampling when scaled / rotated
+            uint8_t       img_opa;
+            uint8_t       img_recolor_opa;
+            oe_ui_color_t img_recolor;      // Also the colour of alpha-only (A1..A8) images
+        };
+        struct {                       // OE_UI_TYPE_IMGBTN: [state][left, mid, right]
+            const oe_ui_img_dsc_t *ib_src[OE_UI_IMGBTN_NUM][3];
         };
         struct {                       // OE_UI_TYPE_KEYBOARD (multi-language RTL)
             bool                     kb_symbols;   // false = alphabet, true = 0-9 & symbols/accents

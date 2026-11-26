@@ -201,13 +201,7 @@ bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param);
 // ============================================================================
 #if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
 
-// Compact RGB565-BE image descriptor (compatible with LVGL static image tables)
-typedef struct {
-    uint16_t        w;
-    uint16_t        h;
-    const uint16_t *data_rgb565_be; // Big-endian RGB565 pixels (0x0000 optionally keyed)
-    bool            color_key_black;
-} lv_img_dsc_t;
+// lv_img_dsc_t / lv_image_dsc_t are the LVGL-shaped descriptors from oe_lvgl_compat.h (Phase 2 M2)
 
 // Lightweight RGB565-BE offscreen canvas handle
 typedef struct {
@@ -223,7 +217,7 @@ void oe_lv_canvas_set_px(oe_lv_canvas_t *c, int16_t x, int16_t y, lv_color_t col
 void oe_lv_canvas_draw_rect(oe_lv_canvas_t *c, int16_t x, int16_t y, int16_t w, int16_t h, lv_color_t col);
 void oe_lv_canvas_draw_line(oe_lv_canvas_t *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1, lv_color_t col);
 
-// Blit an RGB565-BE image descriptor onto a destination RGB565-BE buffer (stride = dst_w)
+// Blit an LVGL 8 / 9 image descriptor (any supported format) onto an RGB565-BE buffer (stride = dst_w)
 void oe_lv_img_blit_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
                         int16_t x, int16_t y, const lv_img_dsc_t *img);
 

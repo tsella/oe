@@ -34,6 +34,7 @@ FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
   -I"$ROOT_DIR/components/oe_power/include" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_image.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_styles.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_grid.cpp" \
@@ -56,6 +57,19 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
 "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Werror -c \
   -I"$ROOT_DIR/components/oe_gfx/include" \
   "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FONTS_OBJ"
+IMG_OBJS=()
+for img_c in "$ROOT_DIR/tests/assets/lvgl_v8_images.c" "$ROOT_DIR/tests/assets/lvgl_v9_images.c"; do
+  img_o="${OUT_BIN}_$(basename "$img_c" .c).o"
+  # Converter-shaped C files, compiled as C exactly as an LVGL project would (Phase 2 M2, T78)
+  "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c \
+    -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
+    -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 \
+    -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_co5300/include" \
+    -I"$ROOT_DIR/components/oe_cst9217/include" -I"$ROOT_DIR/components/oe_gfx/include" \
+    -I"$ROOT_DIR/components/oe_ui/include" -I"$ROOT_DIR/components/oe_lvgl_compat/include" \
+    "$img_c" -o "$img_o"
+  IMG_OBJS+=("$img_o")
+done
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -pthread \
   -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
   -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 \
@@ -68,6 +82,7 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   "$ROOT_DIR/components/oe_gfx/src/oe_gfx.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_image.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
@@ -79,7 +94,7 @@ FONTS_OBJ="${OUT_BIN}_fonts.o"
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_anim.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_translation.cpp" \
   "$ROOT_DIR/tests/test_render.cpp" \
-  "$FONTS_OBJ" \
+  "$FONTS_OBJ" "${IMG_OBJS[@]}" \
   -o "$RENDER_BIN"
 
 "$RENDER_BIN"
