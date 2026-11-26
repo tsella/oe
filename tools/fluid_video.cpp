@@ -54,7 +54,6 @@ int main(int argc, char **argv) {
             rgb[i * 3 + 2] = in ? (v & 31) * 255 / 31 : 0;
         }
         fwrite(rgb.data(), 1, rgb.size(), ff);
-        if (f == frames / 2) { FILE *p = fopen("fluid_mid.ppm", "wb"); fprintf(p, "P6 466 466 255\n"); fwrite(rgb.data(), 1, rgb.size(), p); fclose(p); }
     }
     pclose(ff);
 }
