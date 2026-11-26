@@ -19,6 +19,7 @@ idf_component_register(
         "demos/demo_shader_metaballs.cpp"
         "demos/demo_shader_voronoi.cpp"
         "demos/demo_spaceballs.cpp"
+        "demos/oe_mod.cpp"
         "demos/demo_dot_cube.cpp"
         "demos/demo_rgb_cube.cpp"
         "demos/demo_glsl_clock.cpp"
