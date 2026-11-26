@@ -279,16 +279,35 @@ static void draw_aligned_text(oe_gfx_surface_t *s, const oe_bm_font_t *font,
     draw_aligned_text_dir(s, font, rx, ry, rw, rh, str, col, align, clip, OE_TEXT_DIR_AUTO);
 }
 
+// Halve 1 RGB565-BE pixel in-place with zero byte-swaps (bit-exact with bswap((bswap(p)>>1)&0x7BEF))
+static inline uint16_t dim_px_be(uint16_t be) {
+    if (be == 0) return 0;
+    return (uint16_t)(((be >> 1) & 0x6F7Bu) | ((be & 0x0001u) << 15));
+}
+
 static void dim_surface_region(oe_gfx_surface_t *s, const oe_gfx_rect_t *clip) {
     for (int y = clip->y0; y <= clip->y1; y++) {
         uint16_t *row = &s->px[y * OE_DISP_W];
-        for (int x = clip->x0; x <= clip->x1; x++) {
-            uint16_t be = row[x];
-            if (be == 0) continue;
-            uint16_t v = (uint16_t)((be >> 8) | (be << 8));
-            // Halve R, G, B cleanly in RGB565
-            v = (uint16_t)((v >> 1) & 0x7BEF);
-            row[x] = (uint16_t)((v >> 8) | (v << 8));
+        int x = clip->x0;
+        const int x1 = clip->x1;
+        if (x <= x1 && (((uintptr_t)&row[x]) & 3u)) {
+            row[x] = dim_px_be(row[x]);
+            x++;
+        }
+        // Halve 2 RGB565-BE pixels in-place with zero byte-swaps:
+        // In LE uint16 p = (lo<<8)|hi: R4..R0=bits 7..3, G5..G3=bits 2..0, G2..G0=bits 15..13, B4..B0=bits 12..8
+        // Shifting right by 1 shifts R4..R1->R3..R0, G5..G4->G4..G3, G2..G1->G1..G0, B4..B1->B3..B0;
+        // bit 0 (G3) wraps into bit 15 (G2) via (w & 0x00010001u) << 15; mask 0x6F7B6F7Bu clears bleed bits.
+        for (; x + 1 <= x1; x += 2) {
+            uint32_t w;
+            memcpy(&w, &row[x], sizeof(w));
+            if (w != 0) {
+                w = ((w >> 1) & 0x6F7B6F7Bu) | ((w & 0x00010001u) << 15);
+                memcpy(&row[x], &w, sizeof(w));
+            }
+        }
+        if (x <= x1) {
+            row[x] = dim_px_be(row[x]);
         }
     }
 }

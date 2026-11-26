@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/badge/Release-v0.3.1-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 [![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
-[![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C843%2F1%2C843%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
+[![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C844%2F1%2C844%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
 [![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
@@ -161,9 +161,9 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 ### 🌈 Zero-PSRAM `oe_shader` Procedural Shaders
 | # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
-| **13** | `shader-tunnel` | `d` | `12.64 / 15.22 ms` | Inspired by classic polar-LUT demoscene tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
-| **14** | `shader-metaballs` | `e` | `12.86 / 15.47 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D SDF metaballs (division-free `1/r²` LUT). |
-| **15** | `shader-voronoi` | `f` | `12.16 / 14.79 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
+| **13** | `shader-tunnel` | `d` | `12.01 / 14.47 ms` | Inspired by classic polar-LUT demoscene tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
+| **14** | `shader-metaballs` | `e` | `12.22 / 14.84 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D SDF metaballs (division-free `1/r²` LUT). |
+| **15** | `shader-voronoi` | `f` | `11.96 / 14.49 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
 
 ### 🧭 6-Axis IMU, 3D & Real-Time Physics
 | # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
@@ -171,7 +171,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 | **18** | `rgb-cube` | `j` | **`10.76 / 13.78 ms`** | Original: the RGB565 color space rendered as a spinning cube whose white corner is carved back and forth, exposing the interior so all **65,536** panel colors stream to the AMOLED each sweep (live distinct-color census badge). Affine per-face color raster, painter's order without a z-buffer, bounding-box `push_rect_stream`. Tap/`BOOT`: SWEEP ↔ SOLID tumble. |
 | **12** | `3d-imu-engine` | `c` | **`4.47 / 5.38 ms`** | Inspired by Atari ST / Amiga flat & Bayer-halftone 3D polyhedra, rect-streamed with 6-axis QMI8658 tilt/gyro. |
 | **4** | `verlet-spider-web` | `3` | **`6.27 / 6.76 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` / Thomas Jakobsen Verlet constraints). |
-| **11** | `neon-fluid` | `a` | **`12.55 / 14.81 ms`** | Inspired by WebGL fluid playgrounds (Pavel Dobryakov's *WebGL Fluid Simulation*, *neonfluid*) on Jos Stam's *Stable Fluids* (1999): fixed-point Navier-Stokes with a `44×44` velocity grid and a `66×66` dye grid, vorticity confinement, the round screen as the container wall, 1,024 bubbles, bloom and specular glints. The simulation runs on core 1 while core 0 streams the frame. Drag to paint, tilt is gravity (colour pours and pools, bubbles rise), shake to splash; BOOT: NEON / LIQUID METAL / INK. |
+| **11** | `neon-fluid` | `a` | **`11.38 / 13.67 ms`** | Inspired by WebGL fluid playgrounds (Pavel Dobryakov's *WebGL Fluid Simulation*, *neonfluid*) on Jos Stam's *Stable Fluids* (1999): fixed-point Navier-Stokes with a `44×44` velocity grid and a `66×66` dye grid, vorticity confinement, the round screen as the container wall, 1,024 bubbles, bloom and specular glints. The simulation runs on core 1 while core 0 streams the frame. Drag to paint, tilt is gravity (colour pours and pools, bubbles rise), shake to splash; BOOT: NEON / LIQUID METAL / INK. |
 | **5** | `sandspiel-falling-sand` | `4` | **`2.30 / 3.25 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 23, inspired by Max Bittker's *Sandspiel* cellular automaton. |
 
 ### 🌐 Uncommon Web (`webdev.teknium.io`) Creative Coding & UI Kit
@@ -184,7 +184,7 @@ All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel
 | **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
 | **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
 | **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 20-widget showcase (multi-language RTL keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** (M1, key `l`): 7 easing curves, delays, repeats & `done_cb`. Card 6 **Timeline** (M3, key `t`): `lv_anim_timeline_t` stagger, bezier/overshoot/bounce, scrub & reverse. Card 7 **Language** (M4, key `r`): EN/HE/AR/RU tagged labels with RTL alignment. Card 8 **Gradients + transitions** (M5, key `k`): dithered vertical/horizontal/radial/conical swatches & animated state styles. Card 9 **Spinner + LED + Line** (Phase 2 M1, key `v`). Card 10 **Image + Image Button** (Phase 2 M2, key `x` spin / `q` painter bench). Key `w` runs animated screen loads (M6) across all directions and fades. |
-| — | `zero-copy-circle-swipe` | `< >` | **`10.43 / 10.69 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
+| — | `zero-copy-circle-swipe` | `< >` | **`9.98 / 10.24 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
 
 ---
 

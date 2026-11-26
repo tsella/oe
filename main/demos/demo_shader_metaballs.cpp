@@ -4,6 +4,7 @@
 
 #include "demo_registry.h"
 #include "oe_shader.h"
+#include "esp_attr.h"
 
 #include <math.h>
 #include <string.h>
@@ -40,7 +41,7 @@ static const char * const k_mb_modes[4] = {
     "BAYER BLOBS",
 };
 
-static void metaballs_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe_shader_uniforms_t *u) {
+static void IRAM_ATTR metaballs_eval_row(uint32_t *__restrict dst, int gx0, int count, int gy, const oe_shader_uniforms_t *u) {
     const metaball_priv_t *p = (const metaball_priv_t *)u->u_user;
     const uint32_t *pal      = u->u_pal32;
     const bool bayer         = (u->u_mode == 3);

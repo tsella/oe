@@ -145,6 +145,35 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Where**: `main/video_rec.h` (`vrec_encode_circle_rle`).
 * **Bought**: 55.2–72.0 KB/frame on `neon-fluid` (4.7–6.2× smaller than raw, < 0.8% worst-case overhead; 900 frames / 15 s @ 60 FPS in 103 s).
 
+### 27. Zero-ISR `spi_device_polling_start/end` + cached `CASET` beats async SPI queueing
+* **Symptom**: `spi_device_queue_trans`/`get_trans_result` fires an SPI ISR + FreeRTOS queue wakeup on every band (16 ISRs/frame). Trying to pipeline `CASET`/`RASET`/`RAMWR` as 3 queued transactions tripped **48 ISRs/frame** and slowed CPU-bound shaders by +0.2–0.5 ms.
+* **Trick**: kick off hardware GDMA with `spi_device_polling_start()`, synthesize the next band in parallel on Core 0, then wait with `spi_device_polling_end()` (register bit check, **0 ISRs, 0 queue wakeups**). Send `0x2A`/`0x2B` with `SPI_TRANS_USE_TXDATA` and skip redundant `0x2A` when `x0..x1` matches the previous band (4 middle bands share `0..465`). Mark all `push_circle_*` band-fill helpers `IRAM_ATTR`.
+* **Where**: `components/oe_co5300/src/oe_co5300.cpp` (`push_bands_generic`).
+* **Bought**: `zero-copy-circle-swipe` **10.43 → 9.98 ms** (first sub-10 ms 466×466 round swipe), `shader-tunnel` **12.67 → 12.01 ms**, `shader-metaballs` **12.89 → 12.22 ms**, `plasma-imu` **11.74 → 11.33 ms**, `dot-cube-zoom` **12.53 → 12.10 ms**.
+
+### 28. `-O3` bloats Flash by +100 KB and hurts ICache; `-O2 -fno-math-errno` is the sweet spot
+* **Measured**: adding `-O3` to `oe_co5300`/`oe_gfx`/`oe_ui`/`oe_shader` grew `oe_optimi.bin` by **+101 KB** (`0x129b20 → 0x142550`) and slowed `shader-voronoi`/`plasma` via 32 KB ICache pressure. Dropping `-O3` while keeping `-fno-math-errno -fno-trapping-math` reclaimed 100 KB (+1.3 KB net) and ran faster on every demo.
+
+### 29. Kill per-scanline `sqrtf()` and integer divides with incremental steppers, Q16.16 DDA & LUTs
+* **Symptom**: `spaceballs-sota` zoomed to `1.92×` on beat cuts, triggering ~8,000 `sqrtf()` calls/frame (`band_fill_disc`/`ellipse`) + ~12,000 divides/frame (`band_fill_tri`) and spiking to 17.5 ms.
+* **Trick**: bit-exact integer incremental stepper (`rem -= 2*dy + 1`) for discs, a 258-entry Q15 `sqrt` LUT for ellipses, split upper/lower Q16.16 DDA edges for triangles, and skip 105 KB PSRAM chrome clears when palette index didn't change.
+* **Where**: `main/demos/demo_spaceballs.cpp`.
+* **Bought**: `spaceballs-sota` **13.05 → 11.42 ms** avg (**14.61 → 13.13 ms** max, **−1.63 ms**).
+
+### 30. Circular-mask culling on Core 1 + precomputed `ix/fx` LUT on Core 0
+* **Trick**: clip `pass_pressure()` to `s.lo[y]..s.hi[y]` and `shade_rows()` to `s.dlo[y]..s.dhi[y]` (skips 22% invisible corner cells on Core 1), precompute `ix[233]`/`fx[233]` (466 B DRAM) for Core 0 `render_band()`, and let `render_band()` inline into `IRAM_ATTR fluid_band()`.
+* **Xtensa linker gotcha**: never put `IRAM_ATTR` on `inline` C++ functions in headers (causes `l32r: literal placed after use`); put `IRAM_ATTR` on the caller in the `.cpp` and let it inline.
+* **Where**: `main/demos/fluid_sim.h`, `main/demos/demo_fluid.cpp`.
+* **Bought**: `neon-fluid` **12.63 → 11.38 ms** avg (**14.96 → 13.67 ms** max, **−1.25 ms**).
+
+### 31. Byte-swap-free 32-bit SWAR RGB565-BE halving + packed-lane `blend_be` + black-AMOLED glyph LUT
+* **Trick**:
+  * Halve two big-endian RGB565 pixels in place with **zero byte-swaps**: `w = ((w >> 1) & 0x6F7B6F7Bu) | ((w & 0x00010001u) << 15)` (exhaustively verified bit-exact across all 65,536 values).
+  * Use 5-bit packed-lane SWAR (`0x07E0F81Fu`) in `oe_gfx::blend_be()` and `oe_ui_image::mix565()`, plus a 16-entry `black_lut[16]` and 2-pixel empty-byte skip in `blit_glyph_4bit()`.
+  * Cache the 256-entry gradient LUT across bands in `oe_ui_grad.cpp` (keyed on stop/dither contents) and place `k_atan`/`k_bayer4` in `DRAM_ATTR`.
+* **Where**: `components/oe_ui/src/oe_ui_render.cpp`, `oe_ui_image.cpp`, `oe_ui_grad.cpp`, `components/oe_gfx/src/oe_gfx.cpp`.
+* **Bought**: `lcars-arwes-hud` **6.78 → 6.49 ms** (−4.3%), `numberflow-voyager` **0.56 → 0.51 ms** (−9%), and 4–6× faster modal/dropdown dimming.
+
 ---
 
 ## How to measure

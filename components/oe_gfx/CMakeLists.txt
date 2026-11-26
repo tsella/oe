@@ -3,3 +3,5 @@ idf_component_register(
     INCLUDE_DIRS "include"
     REQUIRES oe_co5300
 )
+
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-math-errno -fno-trapping-math)

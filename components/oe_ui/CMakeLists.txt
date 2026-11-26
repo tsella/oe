@@ -9,3 +9,5 @@ idf_component_register(
     INCLUDE_DIRS "include"
     REQUIRES oe_gfx oe_co5300 oe_cst9217
 )
+
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-math-errno -fno-trapping-math)

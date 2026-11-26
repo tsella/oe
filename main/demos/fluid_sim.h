@@ -20,6 +20,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#define FLUID_IRAM_ATTR
+
 #ifndef FLUID_PROF
 #define FLUID_PROF(phase) // Optional timing hook
 #endif
@@ -85,6 +87,8 @@ struct State {
     uint8_t   g0[M], g1[M];        // Fine -> coarse interpolation: the two coarse neighbours
     uint16_t  gw[M];               // ... and the weight of g0 (Q8, 0..256)
     uint8_t   cf[N], cd[N];        // Coarse -> fine: nearest fine cell, 2x2 downsample origin
+    uint8_t   ix[DISP / 2];        // Precomputed fine-cell index for each 2x2 render block
+    uint8_t   fx[DISP / 2];        // Precomputed 5-bit lerp weight (0..31) for each 2x2 block
     // Shading scratch rows. Kept here, not on the stack: a >1 KB stack frame is beyond Xtensa's
     // load/store offset range, and every access then costs an extra movi + add (BLACKMAGIC.md)
     int16_t   lum[3][M];
@@ -175,6 +179,16 @@ inline void init(State &s, Buffers *bf, uint16_t *col_a, uint16_t *col_b, int32_
         int n = (int)lroundf(c), d = (int)floorf(c);
         s.cf[x] = (uint8_t)(n < 0 ? 0 : n > M - 1 ? M - 1 : n);
         s.cd[x] = (uint8_t)(d < 0 ? 0 : d > M - 2 ? M - 2 : d);
+    }
+    constexpr int32_t R_STEP = (int32_t)((2.0 * M / DISP) * 65536.0 + 0.5);
+    constexpr int32_t R_BASE = (int32_t)((1.0 * M / DISP - 0.5) * 65536.0);
+    for (int b = 0; b < DISP / 2; b++) {
+        int32_t g = R_BASE + b * R_STEP;
+        if (g < 0) g = 0;
+        int idx = g >> 16, f = (g >> 11) & 31;
+        if (idx >= M - 1) { idx = M - 2; f = 31; }
+        s.ix[b] = (uint8_t)idx;
+        s.fx[b] = (uint8_t)f;
     }
     for (int i = 0; i < NP; i++) {
         Particle &q = bf->part[i];
@@ -346,10 +360,12 @@ inline void pass_pressure(State &s) { // One Gauss-Seidel sweep + Neumann bounda
     int32_t *P = s.p;
     const int16_t *D = s.div;
     for (int y = 1; y < N - 1; y++) {
+        const int lo = s.lo[y], hi = s.hi[y];
+        if (lo > hi) continue;
         int32_t *row = P + y * N;
         const int16_t *drow = D + y * N;
-        int32_t left = row[0];
-        for (int x = 1; x < N - 1; x++) {
+        int32_t left = row[lo - 1];
+        for (int x = lo; x <= hi; x++) {
             left = (left + row[x + 1] + row[x - N] + row[x + N] - drow[x]) >> 2;
             row[x] = left;
         }
@@ -548,54 +564,58 @@ inline void shade_rows(State &s, int y0, int y1) {
     fill_luma(lc, y0);
     for (int y = y0; y <= y1; y++) {
         fill_luma(lb, y + 1);
-        const int row = y * M;
-        // Bloom for this fine row: coarse rows interpolated vertically, then per fine column
-        const int ga = g0[y] * N, gb_ = g1[y] * N, wa = gw[y], wb = 256 - wa;
-        uint16_t (*gc)[N] = s.gc;
-        for (int c = 0; c < 3; c++)
-            for (int x = 0; x < N; x++)
-                gc[c][x] = (uint16_t)((f.glow[c][ga + x] * wa + f.glow[c][gb_ + x] * wb) >> 8);
-        uint8_t *__restrict glr = s.gl[0], *__restrict glg = s.gl[1], *__restrict glb = s.gl[2];
-        for (int x = 0; x < M; x++) {
-            const int h0 = g0[x], h1 = g1[x], hw = gw[x], hw1 = 256 - hw;
-            int vr = (gc[0][h0] * hw + gc[0][h1] * hw1) >> 8;
-            int vg = (gc[1][h0] * hw + gc[1][h1] * hw1) >> 8;
-            int vb = (gc[2][h0] * hw + gc[2][h1] * hw1) >> 8;
-            glr[x] = (uint8_t)(vr > 255 ? 255 : vr);
-            glg[x] = (uint8_t)(vg > 255 ? 255 : vg);
-            glb[x] = (uint8_t)(vb > 255 ? 255 : vb);
-        }
-        for (int x = 0; x < M; x++) {
-            const int xl = x > 0 ? x - 1 : x, xr = x < M - 1 ? x + 1 : x;
-            // Light from the upper left: highlights on slopes facing it, squared for a tight glint
-            int sl = -((lc[xr] - lc[xl]) + (lb[x] - lt[x]));
-            sl = sl < 0 ? 0 : sl > 255 ? 255 : sl;
-            const int spec = (sl * sl) >> 8;
-            const uint32_t w = D[row + x];
-            const int R = dR(w), G = dG(w), B = dB(w);
-            int cr, cg, cb;
-            if constexpr (MODE == MODE_LIQUID_METAL) { // Chrome: grey body, strong highlights, cool tint
-                int h = lc[x] >> 2;
-                int body = (tm[h > 255 ? 255 : h] * 3) >> 2;
-                cr = body + spec; cg = body + spec + (glg[x] >> 4); cb = body + (body >> 2) + spec + (glb[x] >> 3);
-            } else if constexpr (MODE == MODE_INK) { // Ink on paper: darkens by density, keeps its hue
-                int l = R > G ? R : G;
-                l = B > l ? B : l;
-                int d = tm[l], inv = l ? recip[l - 1] : 0; // 65535 / l (per cell)
-                int keep = (d * 180) >> 8;                  // Dominant channel keeps 70%
-                cr = 232 - d + ((keep * R * inv) >> 16) + (spec >> 3);
-                cg = 232 - d + ((keep * G * inv) >> 16) + (spec >> 3);
-                cb = 238 - d + ((keep * B * inv) >> 16) + (spec >> 3);
-            } else { // Neon: tonemapped dye + bloom halo + white glints
-                int gr = glr[x], gg = glg[x], gb = glb[x];
-                cr = tm[R] + gr + (gr >> 1) + spec;
-                cg = tm[G] + gg + (gg >> 1) + spec;
-                cb = tm[B] + gb + (gb >> 1) + spec + 6; // Deep blue floor
+        const int lo = s.dlo[y], hi = s.dhi[y];
+        if (lo <= hi) {
+            const int row = y * M;
+            // Bloom for this fine row: coarse rows interpolated vertically, then per fine column
+            const int ga = g0[y] * N, gb_ = g1[y] * N, wa = gw[y], wb = 256 - wa;
+            const int c_lo = g0[lo], c_hi = g1[hi];
+            uint16_t (*gc)[N] = s.gc;
+            for (int c = 0; c < 3; c++)
+                for (int x = c_lo; x <= c_hi; x++)
+                    gc[c][x] = (uint16_t)((f.glow[c][ga + x] * wa + f.glow[c][gb_ + x] * wb) >> 8);
+            uint8_t *__restrict glr = s.gl[0], *__restrict glg = s.gl[1], *__restrict glb = s.gl[2];
+            for (int x = lo; x <= hi; x++) {
+                const int h0 = g0[x], h1 = g1[x], hw = gw[x], hw1 = 256 - hw;
+                int vr = (gc[0][h0] * hw + gc[0][h1] * hw1) >> 8;
+                int vg = (gc[1][h0] * hw + gc[1][h1] * hw1) >> 8;
+                int vb = (gc[2][h0] * hw + gc[2][h1] * hw1) >> 8;
+                glr[x] = (uint8_t)(vr > 255 ? 255 : vr);
+                glg[x] = (uint8_t)(vg > 255 ? 255 : vg);
+                glb[x] = (uint8_t)(vb > 255 ? 255 : vb);
             }
-            cr = cr < 0 ? 0 : cr > 255 ? 255 : cr;
-            cg = cg < 0 ? 0 : cg > 255 ? 255 : cg;
-            cb = cb < 0 ? 0 : cb > 255 ? 255 : cb;
-            out[row + x] = (uint16_t)(((cr & 0xF8) << 8) | ((cg & 0xFC) << 3) | (cb >> 3));
+            for (int x = lo; x <= hi; x++) {
+                // circle_rows() guarantees 1 <= lo <= hi <= M - 2, so x - 1 and x + 1 are always in bounds
+                // Light from the upper left: highlights on slopes facing it, squared for a tight glint
+                int sl = -((lc[x + 1] - lc[x - 1]) + (lb[x] - lt[x]));
+                sl = sl < 0 ? 0 : sl > 255 ? 255 : sl;
+                const int spec = (sl * sl) >> 8;
+                const uint32_t w = D[row + x];
+                const int R = dR(w), G = dG(w), B = dB(w);
+                int cr, cg, cb;
+                if constexpr (MODE == MODE_LIQUID_METAL) { // Chrome: grey body, strong highlights, cool tint
+                    int h = lc[x] >> 2;
+                    int body = (tm[h > 255 ? 255 : h] * 3) >> 2;
+                    cr = body + spec; cg = body + spec + (glg[x] >> 4); cb = body + (body >> 2) + spec + (glb[x] >> 3);
+                } else if constexpr (MODE == MODE_INK) { // Ink on paper: darkens by density, keeps its hue
+                    int l = R > G ? R : G;
+                    l = B > l ? B : l;
+                    int d = tm[l], inv = l ? recip[l - 1] : 0; // 65535 / l (per cell)
+                    int keep = (d * 180) >> 8;                  // Dominant channel keeps 70%
+                    cr = 232 - d + ((keep * R * inv) >> 16) + (spec >> 3);
+                    cg = 232 - d + ((keep * G * inv) >> 16) + (spec >> 3);
+                    cb = 238 - d + ((keep * B * inv) >> 16) + (spec >> 3);
+                } else { // Neon: tonemapped dye + bloom halo + white glints
+                    int gr = glr[x], gg = glg[x], gb = glb[x];
+                    cr = tm[R] + gr + (gr >> 1) + spec;
+                    cg = tm[G] + gg + (gg >> 1) + spec;
+                    cb = tm[B] + gb + (gb >> 1) + spec + 6; // Deep blue floor
+                }
+                cr = cr < 0 ? 0 : cr > 255 ? 255 : cr;
+                cg = cg < 0 ? 0 : cg > 255 ? 255 : cg;
+                cb = cb < 0 ? 0 : cb > 255 ? 255 : cb;
+                out[row + x] = (uint16_t)(((cr & 0xF8) << 8) | ((cg & 0xFC) << 3) | (cb >> 3));
+            }
         }
         int16_t *t = lt; lt = lc; lc = lb; lb = t; // Roll the luma rows
     }
@@ -665,38 +685,30 @@ inline void step_all(State &s, float body_fx, float body_fy) {
     publish(s);
 }
 
-inline uint32_t lanes(uint16_t c) { return ((uint32_t)c | ((uint32_t)c << 16)) & LANES; }
+inline uint32_t FLUID_IRAM_ATTR lanes(uint16_t c) { return ((uint32_t)c | ((uint32_t)c << 16)) & LANES; }
 
 // Render one stream band (x0..x0+w-1, y0..y0+h-1; even y0, h) from the FRONT buffers into
 // `dst` (BE RGB565, stride w): 2x2 blocks bilinear-interpolating fine-cell colours on packed lanes.
-inline void render_band(const State &s, uint16_t *dst, int x0, int y0, int w, int h) {
+inline void FLUID_IRAM_ATTR render_band(const State &s, uint16_t *dst, int x0, int y0, int w, int h) {
+    if (w <= 0 || h <= 0) return;
     const ParticleDraw &d = s.bf->draw[s.front];
     const uint16_t *col = s.col[s.front];
-    // Block centre (2k + 1) px -> fine grid coordinate (2k + 1) * M / 466 - 0.5, in Q16
-    constexpr int32_t STEP = (int32_t)((2.0 * M / DISP) * 65536.0 + 0.5);
-    constexpr int32_t BASE = (int32_t)((1.0 * M / DISP - 0.5) * 65536.0);
     uint32_t vrow[M];
     const int bx0 = x0 >> 1, bx1 = (x0 + w - 1) >> 1;
-    int32_t gxa = BASE + bx0 * STEP, gxb = BASE + bx1 * STEP;
-    int ix_lo = gxa < 0 ? 0 : (gxa >> 16), ix_hi = (gxb >> 16) + 1;
-    if (ix_lo > M - 2) ix_lo = M - 2;
-    if (ix_hi > M - 1) ix_hi = M - 1;
+    const int ix_lo = s.ix[bx0], ix_hi = s.ix[bx1] + 1;
+    const uint8_t *__restrict bix = s.ix + bx0;
+    const uint8_t *__restrict bfx = s.fx + bx0;
+    const int nblocks = bx1 - bx0;
     for (int r = 0; r < h; r += 2) {
         int by = (y0 + r) >> 1;
-        int32_t gy = BASE + by * STEP;
-        if (gy < 0) gy = 0;
-        int iy = gy >> 16, fy = (gy >> 11) & 31; // 5-bit weights for lane maths
-        if (iy >= M - 1) { iy = M - 2; fy = 31; }
+        int iy = s.ix[by], fy = s.fx[by];
         const uint16_t *c0 = col + iy * M, *c1 = c0 + M;
         for (int i = ix_lo; i <= ix_hi; i++) // Vertical lerp once per block row
             vrow[i] = (((lanes(c0[i]) * (32 - fy) + lanes(c1[i]) * fy) >> 5) & LANES);
         uint32_t *row0 = (uint32_t *)(dst + r * w);
         uint32_t *row1 = (uint32_t *)(dst + (r + 1) * w);
-        int32_t gx = gxa;
-        for (int k = 0, n = bx1 - bx0; k <= n; k++, gx += STEP) {
-            int32_t g = gx < 0 ? 0 : gx;
-            int ix = g >> 16, fx = (g >> 11) & 31;
-            if (ix >= M - 1) { ix = M - 2; fx = 31; }
+        for (int k = 0; k <= nblocks; k++) {
+            int ix = bix[k], fx = bfx[k];
             uint32_t m = ((vrow[ix] * (32 - fx) + vrow[ix + 1] * fx) >> 5) & LANES;
             uint16_t c = (uint16_t)(m | (m >> 16));
             uint16_t be = (uint16_t)((c >> 8) | (c << 8));

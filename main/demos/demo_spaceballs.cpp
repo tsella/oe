@@ -52,6 +52,7 @@ static sota_pose_t  s_active_poses[5]; // L1 cache resident during 16-band DMA!
 static uint16_t     s_acid_blocks[15][15];
 static uint32_t     s_acid_seed_cached = 0xFFFFFFFFu;
 static uint8_t      s_div32[OE_DISP_W]; // Fast macroblock lookup (32px blocks on 466x466)
+static uint16_t     s_sqrt_lut[258];    // Q15 sqrt(i / 256.0) LUT for zero-sqrtf ellipse rasterization
 static int          s_write_idx = 0;
 static bool         s_inited    = false;
 
@@ -415,8 +416,11 @@ static inline float rand01(void) {
 static void trigger_beat_cut(bool advance_palette) {
     if (advance_palette) {
         s_cut_idx = (s_cut_idx + 1) % 14;
-        s_pal_idx = k_cut_seq[s_cut_idx];
-        s_chrome_dirty = true;
+        int next_pal = k_cut_seq[s_cut_idx];
+        if (next_pal != s_pal_idx) {
+            s_pal_idx = next_pal;
+            s_chrome_dirty = true;
+        }
     }
     s_pose_mode = (s_pose_mode + 1) & 3;
     float r = rand01();
@@ -595,18 +599,48 @@ static inline void IRAM_ATTR band_hline(uint16_t *dst, int x0, int y0, int w, in
     oe_simd_fill_u16(dst + ly * w + (sx0 - x0), col, (size_t)(sx1 - sx0 + 1));
 }
 
+static inline int IRAM_ATTR fast_isqrt(int v) {
+    if (v <= 0) return 0;
+    int bit = 1 << ((31 - __builtin_clz((unsigned)v)) & ~1);
+    int res = 0;
+    while (bit != 0) {
+        if (v >= res + bit) {
+            v -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
 static inline void IRAM_ATTR band_fill_disc(uint16_t *dst, int x0, int y0, int w, int h,
                                             int cx, int cy, int r, uint16_t col) {
     if (r <= 0 || cy + r < y0 || cy - r >= y0 + h) return;
     int sy0 = (cy - r < y0) ? y0 : (cy - r);
     int sy1 = (cy + r >= y0 + h) ? (y0 + h - 1) : (cy + r);
-    int r2  = r * r;
+    int dy  = sy0 - cy;
+    int rem = r * r - dy * dy;
+    int hw  = fast_isqrt(rem);
+    int hw2 = hw * hw;
     for (int y = sy0; y <= sy1; y++) {
-        int dy = y - cy;
-        int rem = r2 - dy * dy;
-        if (rem < 0) continue;
-        int hw = (int)sqrtf((float)rem);
+        if (dy <= 0) {
+            int next = hw2 + (hw << 1) + 1;
+            while (next <= rem) {
+                hw2 = next;
+                hw++;
+                next += (hw << 1) + 1;
+            }
+        } else {
+            while (hw2 > rem) {
+                hw--;
+                hw2 -= (hw << 1) + 1;
+            }
+        }
         band_hline(dst, x0, y0, w, h, cx - hw, cx + hw, y, col);
+        rem -= (dy << 1) + 1;
+        dy++;
     }
 }
 
@@ -615,13 +649,19 @@ static inline void IRAM_ATTR band_fill_ellipse(uint16_t *dst, int x0, int y0, in
     if (e.maxy < y0 || e.miny >= y0 + h || e.rx <= 0 || e.ry <= 0) return;
     int sy0 = (e.miny < y0) ? y0 : e.miny;
     int sy1 = (e.maxy >= y0 + h) ? (y0 + h - 1) : e.maxy;
-    float inv_ry = 1.0f / (float)e.ry;
-    float rxf    = (float)e.rx;
+    int32_t inv_ry_q16 = (65536 + (e.ry >> 1)) / e.ry;
+    int32_t ny_q16     = (sy0 - e.cy) * inv_ry_q16;
     for (int y = sy0; y <= sy1; y++) {
-        float ny  = (float)(y - e.cy) * inv_ry;
-        float rem = 1.0f - ny * ny;
-        if (rem <= 0.0f) continue;
-        int hw = (int)(rxf * sqrtf(rem) + 0.5f);
+        int32_t ny_q12  = ny_q16 >> 4;
+        int32_t rem_q16 = 65536 - ((ny_q12 * ny_q12) >> 8);
+        ny_q16 += inv_ry_q16;
+        if (rem_q16 <= 0) continue;
+        if (rem_q16 > 65536) rem_q16 = 65536;
+        int idx  = rem_q16 >> 8;
+        int frac = rem_q16 & 255;
+        int s0   = s_sqrt_lut[idx];
+        int sq   = s0 + (((s_sqrt_lut[idx + 1] - s0) * frac) >> 8);
+        int hw   = (e.rx * sq + 16384) >> 15;
         band_hline(dst, x0, y0, w, h, e.cx - hw, e.cx + hw, y, col);
     }
 }
@@ -633,19 +673,40 @@ static inline void IRAM_ATTR band_fill_tri(uint16_t *dst, int x0, int y0, int w,
     if (by > cy) { int t = bx; bx = cx; cx = t; t = by; by = cy; cy = t; }
     if (ay == cy || cy < y0 || ay >= y0 + h) return;
 
-    int sy0 = (ay < y0) ? y0 : ay;
-    int sy1 = (cy >= y0 + h) ? (y0 + h - 1) : cy;
+    int sy0  = (ay < y0) ? y0 : ay;
+    int sy1  = (cy >= y0 + h) ? (y0 + h - 1) : cy;
     int h_ac = cy - ay;
-    int h_ab = by - ay;
-    int h_bc = cy - by;
+    int32_t dxl  = ((cx - ax) * 65536) / h_ac;
+    int32_t xl_q = ax * 65536 + 0x8000 + dxl * (sy0 - ay);
 
-    for (int y = sy0; y <= sy1; y++) {
-        int xl = ax + ((cx - ax) * (y - ay)) / h_ac;
-        int xr;
-        if (y < by) xr = (h_ab > 0) ? (ax + ((bx - ax) * (y - ay)) / h_ab) : bx;
-        else        xr = (h_bc > 0) ? (bx + ((cx - bx) * (y - by)) / h_bc) : bx;
-        if (xl > xr) { int t = xl; xl = xr; xr = t; }
-        band_hline(dst, x0, y0, w, h, xl, xr, y, col);
+    if (sy0 < by) {
+        int h_ab     = by - ay;
+        int32_t dxr  = ((bx - ax) * 65536) / h_ab;
+        int32_t xr_q = ax * 65536 + 0x8000 + dxr * (sy0 - ay);
+        int y_mid    = (by - 1 < sy1) ? (by - 1) : sy1;
+        for (int y = sy0; y <= y_mid; y++) {
+            int xl = xl_q >> 16;
+            int xr = xr_q >> 16;
+            if (xl > xr) { int t = xl; xl = xr; xr = t; }
+            band_hline(dst, x0, y0, w, h, xl, xr, y, col);
+            xl_q += dxl;
+            xr_q += dxr;
+        }
+    }
+
+    if (sy1 >= by) {
+        int y_start  = (sy0 > by) ? sy0 : by;
+        int h_bc     = cy - by;
+        int32_t dxr  = (h_bc > 0) ? (((cx - bx) * 65536) / h_bc) : 0;
+        int32_t xr_q = bx * 65536 + 0x8000 + dxr * (y_start - by);
+        for (int y = y_start; y <= sy1; y++) {
+            int xl = xl_q >> 16;
+            int xr = xr_q >> 16;
+            if (xl > xr) { int t = xl; xl = xr; xr = t; }
+            band_hline(dst, x0, y0, w, h, xl, xr, y, col);
+            xl_q += dxl;
+            xr_q += dxr;
+        }
     }
 }
 
@@ -774,6 +835,10 @@ static void sota_init(void) {
         int d = i >> 5;
         s_div32[i] = (uint8_t)((d > 14) ? 14 : d);
     }
+    for (int i = 0; i <= 256; i++) {
+        s_sqrt_lut[i] = (uint16_t)lroundf(sqrtf((float)i / 256.0f) * 32768.0f);
+    }
+    s_sqrt_lut[257] = 32768;
     s_pose_ring = (sota_pose_t *)heap_caps_calloc(POSE_HIST, sizeof(sota_pose_t), MALLOC_CAP_SPIRAM);
     s_chrome = demo_shared_chrome();
 }

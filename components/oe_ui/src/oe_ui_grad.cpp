@@ -27,6 +27,9 @@
 #ifndef EXT_RAM_BSS_ATTR
 #define EXT_RAM_BSS_ATTR
 #endif
+#ifndef DRAM_ATTR
+#define DRAM_ATTR
+#endif
 
 namespace {
 
@@ -41,7 +44,7 @@ constexpr uint32_t TURN     = 65536;            // Binary angle units per full t
 constexpr int      CONE_EXACT_R2 = 48 * 48;     // Exact conical angles inside this radius
 constexpr int      CONE_STEP     = 8;           // Interpolation step (px) outside it
 
-const uint8_t k_bayer4[4][4] = {
+DRAM_ATTR const uint8_t k_bayer4[4][4] = {
     {  0,  8,  2, 10 },
     { 12,  4, 14,  6 },
     {  3, 11,  1,  9 },
@@ -49,7 +52,7 @@ const uint8_t k_bayer4[4][4] = {
 };
 
 // atan(i / 256) in binary angle units (65536 per turn), i = 0..256
-const uint16_t k_atan[257] = {
+DRAM_ATTR const uint16_t k_atan[257] = {
        0,   41,   81,  122,  163,  204,  244,  285,  326,  367,  407,  448,  489,  529,  570,  610,
      651,  692,  732,  773,  813,  854,  894,  935,  975, 1015, 1056, 1096, 1136, 1177, 1217, 1257,
     1297, 1337, 1377, 1417, 1457, 1497, 1537, 1577, 1617, 1656, 1696, 1736, 1775, 1815, 1854, 1894,
@@ -70,8 +73,7 @@ const uint16_t k_atan[257] = {
 };
 
 struct setup_t {
-    uint16_t  lut[LUT_N + 2 * LUT_PAD];
-    uint16_t *lut0;   // &lut[LUT_PAD]: index 0
+    const uint16_t *lut0;   // &s_lut_data[LUT_PAD]: index 0
     int32_t   amp;    // Dither amplitude in LUT entries (0 = off)
     uint8_t   dir, extend;
     // Linear family: t(x, y) = ax*x + ay*y + c, in Q16 LUT-index units (absolute coordinates)
@@ -81,6 +83,13 @@ struct setup_t {
     float     r_kf;   // Radial: Q8.8 index per px of distance
     uint32_t  a_start, a_span, a_mid, a_k8; // Conical, binary angle units
 };
+
+// 1-entry static LUT cache keyed on actual gradient stop/extend/dither contents so banded
+// repaints (3..6 bands/screen) don't recompute 256-entry build_lut() (768 divides) on every band.
+static bool         s_lut_valid = false;
+static oe_ui_grad_t s_lut_grad;
+static int32_t      s_lut_amp = 0;
+static uint16_t     s_lut_data[LUT_N + 2 * LUT_PAD];
 
 // Row scratch, read once per pixel: internal DRAM (1.9 KB, only with CONFIG_OE_UI_GRADIENTS).
 // In PSRAM it competes with the framebuffer stream for the data cache.
@@ -109,7 +118,35 @@ inline int fold(int v) {
     return v; // PAD: caller keeps v within the pads
 }
 
+bool lut_cache_hit(const oe_ui_grad_t *d) {
+    if (!s_lut_valid) return false;
+    if (d->stops_count != s_lut_grad.stops_count ||
+        d->extend      != s_lut_grad.extend ||
+        d->dither      != s_lut_grad.dither) {
+        return false;
+    }
+    int n = d->stops_count;
+    if (n < 1) n = 1;
+    if (n > OE_UI_GRAD_MAX_STOPS) n = OE_UI_GRAD_MAX_STOPS;
+    for (int i = 0; i < n; i++) {
+        if (d->stops[i].frac != s_lut_grad.stops[i].frac ||
+            d->stops[i].color.r != s_lut_grad.stops[i].color.r ||
+            d->stops[i].color.g != s_lut_grad.stops[i].color.g ||
+            d->stops[i].color.b != s_lut_grad.stops[i].color.b) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void build_lut(setup_t *G, const oe_ui_grad_t *d) {
+    uint16_t *lut0 = &s_lut_data[LUT_PAD];
+    G->lut0 = lut0;
+    if (lut_cache_hit(d)) {
+        G->amp = s_lut_amp;
+        return;
+    }
+
     int n = d->stops_count;
     if (n < 1) n = 1;
     if (n > OE_UI_GRAD_MAX_STOPS) n = OE_UI_GRAD_MAX_STOPS;
@@ -120,7 +157,6 @@ void build_lut(setup_t *G, const oe_ui_grad_t *d) {
         f[i]   = d->stops[i].frac;
         if (i > 0 && f[i] < f[i - 1]) f[i] = f[i - 1]; // Stops must not go backwards
     }
-    G->lut0 = &G->lut[LUT_PAD];
     int k = 0;
     for (int i = 0; i < LUT_N; i++) {
         oe_ui_color_t c;
@@ -136,44 +172,52 @@ void build_lut(setup_t *G, const oe_ui_grad_t *d) {
             c.g = mix8(col[k].g, col[k + 1].g, num, span);
             c.b = mix8(col[k].b, col[k + 1].b, num, span);
         }
-        G->lut0[i] = oe_rgb565_be(c.r, c.g, c.b);
+        lut0[i] = oe_rgb565_be(c.r, c.g, c.b);
     }
     for (int p = 1; p <= LUT_PAD; p++) {
         uint16_t lo, hi;
         if (d->extend == OE_UI_GRAD_EXTEND_REPEAT) {
-            lo = G->lut0[LUT_N - p];
-            hi = G->lut0[p - 1];
+            lo = lut0[LUT_N - p];
+            hi = lut0[p - 1];
         } else if (d->extend == OE_UI_GRAD_EXTEND_REFLECT) {
-            lo = G->lut0[p - 1];
-            hi = G->lut0[LUT_N - p];
+            lo = lut0[p - 1];
+            hi = lut0[LUT_N - p];
         } else {
-            lo = G->lut0[0];
-            hi = G->lut0[LUT_N - 1];
+            lo = lut0[0];
+            hi = lut0[LUT_N - 1];
         }
-        G->lut0[-p]            = lo;
-        G->lut0[LUT_N - 1 + p] = hi;
+        lut0[-p]            = lo;
+        lut0[LUT_N - 1 + p] = hi;
     }
 
     // Dither amplitude: LUT entries per RGB565 step (8 levels R/B, 4 levels G) of the finest
     // changing channel in a segment (the widest such step over all segments). Offsets cover
     // [0, amp) because RGB565 packing truncates: averaging floor((c + u) / step) over a uniform
     // u in [0, step) gives exactly c / step, so the dithered mean matches the RGB888 colour.
-    G->amp = 0;
-    if (!d->dither) return;
-    int amp = 0;
-    for (int s = 0; s + 1 < n; s++) {
-        int span = f[s + 1] - f[s];
-        if (span <= 0) continue;
-        int dr = abs((int)col[s + 1].r - (int)col[s].r);
-        int dg = abs((int)col[s + 1].g - (int)col[s].g);
-        int db = abs((int)col[s + 1].b - (int)col[s].b);
-        int seg = 0x7FFF;
-        if (dr) seg = imin(seg, span * 8 / dr);
-        if (dg) seg = imin(seg, span * 4 / dg);
-        if (db) seg = imin(seg, span * 8 / db);
-        if (seg != 0x7FFF) amp = imax(amp, imin(LUT_PAD, seg));
+    int32_t final_amp = 0;
+    if (d->dither) {
+        int amp = 0;
+        for (int s = 0; s + 1 < n; s++) {
+            int span = f[s + 1] - f[s];
+            if (span <= 0) continue;
+            int dr = abs((int)col[s + 1].r - (int)col[s].r);
+            int dg = abs((int)col[s + 1].g - (int)col[s].g);
+            int db = abs((int)col[s + 1].b - (int)col[s].b);
+            int seg = 0x7FFF;
+            if (dr) seg = imin(seg, span * 8 / dr);
+            if (dg) seg = imin(seg, span * 4 / dg);
+            if (db) seg = imin(seg, span * 8 / db);
+            if (seg != 0x7FFF) amp = imax(amp, imin(LUT_PAD, seg));
+        }
+        final_amp = amp >= 2 ? amp : 0; // A step per entry or less: nothing to hide
     }
-    G->amp = amp >= 2 ? amp : 0; // A step per entry or less: nothing to hide
+    G->amp = final_amp;
+    s_lut_amp = final_amp;
+    s_lut_grad.stops_count = d->stops_count;
+    s_lut_grad.extend      = d->extend;
+    s_lut_grad.dither      = d->dither;
+    for (int i = 0; i < n; i++) s_lut_grad.stops[i] = d->stops[i];
+    s_lut_valid = true;
 }
 
 bool setup(setup_t *G, const oe_ui_grad_t *d, int x, int y, int w, int h) {

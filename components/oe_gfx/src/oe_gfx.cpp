@@ -15,24 +15,22 @@ static inline float clamp_f(float v, float lo, float hi) { return v < lo ? lo : 
 static inline IRAM_ATTR uint16_t blend_be(uint16_t bg_be, uint8_t fr, uint8_t fg, uint8_t fb, uint8_t a) {
     if (a == 0) return bg_be;
     if (a >= 252) return oe_rgb565_be(fr, fg, fb);
+    // 5-bit packed-lane SWAR blend (G | R | B spread into 32 bits via 0x07E0F81Fu): 1-2 multiplies
+    constexpr uint32_t kM = 0x07E0F81Fu;
+    uint32_t fg565 = ((uint32_t)(fr & 0xF8) << 8) | ((uint32_t)(fg & 0xFC) << 3) | (fb >> 3);
+    uint32_t pf = (fg565 | (fg565 << 16)) & kM;
+    uint32_t t5 = ((uint32_t)a + 4u) >> 3;
     if (bg_be == 0) {
-        // Pure-black OLED fast path: skips RGB565 unpack & inverse-alpha math
-        return oe_rgb565_be((uint8_t)((fr * a + 128) >> 8),
-                            (uint8_t)((fg * a + 128) >> 8),
-                            (uint8_t)((fb * a + 128) >> 8));
+        // Pure-black OLED fast path: skips bg unpack & inverse-alpha multiply
+        uint32_t mix = ((pf * t5 + 0x02008010u) >> 5) & kM;
+        uint16_t out = (uint16_t)(mix | (mix >> 16));
+        return (uint16_t)((out >> 8) | (out << 8));
     }
-    uint16_t bg = (uint16_t)((bg_be >> 8) | (bg_be << 8));
-    int br = (bg >> 11) & 0x1F;
-    br = (br << 3) | (br >> 2);
-    int bg_g = (bg >> 5) & 0x3F;
-    bg_g = (bg_g << 2) | (bg_g >> 4);
-    int bb = bg & 0x1F;
-    bb = (bb << 3) | (bb >> 2);
-    int ia = 255 - a;
-    uint8_t r = (uint8_t)((fr * a + br * ia + 128) >> 8);
-    uint8_t g = (uint8_t)((fg * a + bg_g * ia + 128) >> 8);
-    uint8_t b = (uint8_t)((fb * a + bb * ia + 128) >> 8);
-    return oe_rgb565_be(r, g, b);
+    uint32_t bg = (uint32_t)((uint16_t)((bg_be >> 8) | (bg_be << 8)));
+    uint32_t pb = (bg | (bg << 16)) & kM;
+    uint32_t mix = ((pb * (32u - t5) + pf * t5 + 0x02008010u) >> 5) & kM;
+    uint16_t out = (uint16_t)(mix | (mix >> 16));
+    return (uint16_t)((out >> 8) | (out << 8));
 }
 
 static inline void blend_px_h(uint16_t *fb, int surf_h, int x, int y, oe_rgb_t c, uint8_t a) {
@@ -706,20 +704,51 @@ static void IRAM_ATTR blit_glyph_4bit(oe_gfx_surface_t *s, const oe_bm_font_t *f
     const uint8_t *bm = font->bitmap + g->offset;
     uint16_t solid_be = oe_rgb_to_be(col);
 
+    // Precompute 16-entry alpha & black-AMOLED fast-path LUT once per glyph
+    uint8_t a8_lut[16];
+    uint16_t black_lut[16];
+    a8_lut[0] = 0;
+    black_lut[0] = 0;
+    for (int i = 1; i < 16; i++) {
+        uint8_t a8 = (uint8_t)((i << 4) | i);
+        if (opacity < 255) {
+            a8 = (uint8_t)((a8 * opacity + 128) >> 8);
+        }
+        a8_lut[i] = a8;
+        black_lut[i] = (a8 >= 252) ? solid_be : blend_be(0, col.r, col.g, col.b, a8);
+    }
+
+    auto put_nibble = [&](uint16_t *d, uint8_t a4) {
+        uint8_t a8 = a8_lut[a4];
+        if (a8 == 0) return;
+        if (a8 >= 252) {
+            *d = solid_be;
+        } else {
+            uint16_t bg = *d;
+            *d = (bg == 0) ? black_lut[a4] : blend_be(bg, col.r, col.g, col.b, a8);
+        }
+    };
+
     for (int sy = sy_start; sy <= sy_end; sy++) {
         const uint8_t *row_bm = bm + sy * stride;
         uint16_t *dst_row = &s->px[(y0 + sy) * OE_DISP_W];
-        for (int sx = sx_start; sx <= sx_end; sx++) {
+        int sx = sx_start;
+        if (sx <= sx_end && (sx & 1)) {
+            uint8_t a4 = row_bm[sx >> 1] & 0x0F;
+            if (a4) put_nibble(&dst_row[x0 + sx], a4);
+            sx++;
+        }
+        for (; sx + 1 <= sx_end; sx += 2) {
             uint8_t packed = row_bm[sx >> 1];
-            uint8_t a4 = (sx & 1) ? (packed & 0x0F) : (packed >> 4);
-            if (a4 == 0) continue;
-            uint8_t a8 = (uint8_t)((a4 << 4) | a4);
-            if (opacity < 255) {
-                a8 = (uint8_t)((a8 * opacity + 128) >> 8);
-                if (a8 == 0) continue;
-            }
-            int dx = x0 + sx;
-            dst_row[dx] = (a8 >= 252) ? solid_be : blend_be(dst_row[dx], col.r, col.g, col.b, a8);
+            if (packed == 0) continue; // Skip 2 transparent pixels in 1 branch
+            uint8_t hi = packed >> 4;
+            if (hi) put_nibble(&dst_row[x0 + sx], hi);
+            uint8_t lo = packed & 0x0F;
+            if (lo) put_nibble(&dst_row[x0 + sx + 1], lo);
+        }
+        if (sx <= sx_end) {
+            uint8_t a4 = row_bm[sx >> 1] >> 4;
+            if (a4) put_nibble(&dst_row[x0 + sx], a4);
         }
     }
 }

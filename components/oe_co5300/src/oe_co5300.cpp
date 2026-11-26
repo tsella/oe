@@ -165,7 +165,7 @@ esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg) {
     dev_cfg.clock_speed_hz = pclk_mhz * 1000 * 1000;
     dev_cfg.spics_io_num   = s_cfg.cs;
     dev_cfg.flags          = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY;
-    dev_cfg.queue_size     = 4;
+    dev_cfg.queue_size     = 8;
 
     ret = spi_bus_add_device(SPI2_HOST, &dev_cfg, &s_spi);
     if (ret != ESP_OK) {
@@ -460,6 +460,7 @@ static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, co
     memset(tx, 0, sizeof(tx));
     int cur_buf = 0;
     bool dma_busy = false;
+    int last_x0 = -1, last_x1 = -1;
 
     spi_device_acquire_bus(s_spi, portMAX_DELAY);
     for (int b = 0; b < NUM_CIRCLE_BANDS; b++) {
@@ -468,15 +469,48 @@ static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, co
         const int w = bd->x1 - bd->x0 + 1;
         const int h = bd->y1 - bd->y0 + 1;
 
+        // Synthesize next band into s_dma_buf[cur_buf] in parallel with the previous band's
+        // hardware GDMA transfer (zero SPI ISRs / FreeRTOS queue wakeups via polling_start/end).
         fill_band(s_dma_buf[cur_buf], bd, arg);
 
         if (dma_busy) {
-            spi_transaction_t *done = NULL;
-            spi_device_get_trans_result(s_spi, &done, portMAX_DELAY);
+            spi_device_polling_end(s_spi, portMAX_DELAY);
             dma_busy = false;
         }
-        set_window(bd->x0, bd->y0, bd->x1, bd->y1);
 
+        // 0x2A CASET (skip when consecutive bands share the same X span, e.g. 4 middle bands)
+        if (bd->x0 != last_x0 || bd->x1 != last_x1) {
+            const int cx0 = bd->x0 + OE_DISP_X_GAP;
+            const int cx1 = bd->x1 + OE_DISP_X_GAP;
+            spi_transaction_t ct = {};
+            ct.flags      = SPI_TRANS_USE_TXDATA;
+            ct.cmd        = OPCODE_WRITE_CMD;
+            ct.addr       = 0x002A00;
+            ct.length     = 32;
+            ct.tx_data[0] = (uint8_t)(cx0 >> 8);
+            ct.tx_data[1] = (uint8_t)cx0;
+            ct.tx_data[2] = (uint8_t)(cx1 >> 8);
+            ct.tx_data[3] = (uint8_t)cx1;
+            spi_device_polling_transmit(s_spi, &ct);
+            last_x0 = bd->x0;
+            last_x1 = bd->x1;
+        }
+
+        // 0x2B RASET
+        {
+            spi_transaction_t rt = {};
+            rt.flags      = SPI_TRANS_USE_TXDATA;
+            rt.cmd        = OPCODE_WRITE_CMD;
+            rt.addr       = 0x002B00;
+            rt.length     = 32;
+            rt.tx_data[0] = (uint8_t)(bd->y0 >> 8);
+            rt.tx_data[1] = (uint8_t)bd->y0;
+            rt.tx_data[2] = (uint8_t)(bd->y1 >> 8);
+            rt.tx_data[3] = (uint8_t)bd->y1;
+            spi_device_polling_transmit(s_spi, &rt);
+        }
+
+        // 0x2C RAMWR — async GDMA start, zero ISR overhead
         spi_transaction_ext_t *t = &tx[cur_buf];
         memset(t, 0, sizeof(*t));
         t->base.flags     = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR;
@@ -487,7 +521,7 @@ static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, co
         t->base.tx_buffer = s_dma_buf[cur_buf];
         t->base.length    = (size_t)w * (size_t)h * 16;
 
-        if (spi_device_queue_trans(s_spi, &t->base, portMAX_DELAY) != ESP_OK) {
+        if (spi_device_polling_start(s_spi, &t->base, portMAX_DELAY) != ESP_OK) {
             break;
         }
         dma_busy = true;
@@ -495,46 +529,74 @@ static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, co
         total_px += (uint32_t)(w * h);
     }
     if (dma_busy) {
-        spi_transaction_t *done = NULL;
-        spi_device_get_trans_result(s_spi, &done, portMAX_DELAY);
+        spi_device_polling_end(s_spi, portMAX_DELAY);
     }
     spi_device_release_bus(s_spi);
     xSemaphoreGive(s_disp_mutex);
     return total_px;
 }
 
+static void IRAM_ATTR fill_circle_full(uint16_t *dst, const circle_band_t *bd, void *arg) {
+    const uint16_t *fb = (const uint16_t *)arg;
+    int w = bd->x1 - bd->x0 + 1;
+    int h = bd->y1 - bd->y0 + 1;
+    const uint16_t *src = fb + (size_t)bd->y0 * OE_DISP_W + bd->x0;
+    if (w == OE_DISP_W) {
+        memcpy(dst, src, (size_t)h * OE_DISP_W * sizeof(uint16_t));
+    } else {
+        size_t rb = (size_t)w * sizeof(uint16_t);
+        for (int r = 0; r < h; r++) { memcpy(dst, src, rb); dst += w; src += OE_DISP_W; }
+    }
+}
+
 uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be) {
     if (!fb_be) return 0;
-    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *arg) {
-        const uint16_t *fb = (const uint16_t *)arg;
-        int w = bd->x1 - bd->x0 + 1;
-        int h = bd->y1 - bd->y0 + 1;
-        const uint16_t *src = fb + (size_t)bd->y0 * OE_DISP_W + bd->x0;
-        if (w == OE_DISP_W) {
-            memcpy(dst, src, (size_t)h * OE_DISP_W * sizeof(uint16_t));
-        } else {
-            size_t rb = (size_t)w * sizeof(uint16_t);
-            for (int r = 0; r < h; r++) { memcpy(dst, src, rb); dst += w; src += OE_DISP_W; }
-        }
-    };
-    return push_bands_generic(fill, (void *)fb_be);
+    return push_bands_generic(fill_circle_full, (void *)fb_be);
+}
+
+struct circle_stream_arg_t {
+    oe_co5300_stream_cb_t cb;
+    void *user_ctx;
+};
+
+static void IRAM_ATTR fill_circle_stream(uint16_t *dst, const circle_band_t *bd, void *varg) {
+    const circle_stream_arg_t *sa = (const circle_stream_arg_t *)varg;
+    int w = bd->x1 - bd->x0 + 1;
+    int h = bd->y1 - bd->y0 + 1;
+    sa->cb(dst, bd->x0, bd->y0, w, h, sa->user_ctx);
+    capture_chunk(dst, bd->x0, bd->y0, w, h);
 }
 
 uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx) {
     if (!cb) return 0;
-    struct stream_arg_t {
-        oe_co5300_stream_cb_t cb;
-        void *user_ctx;
-    } a = { cb, user_ctx };
+    circle_stream_arg_t a = { cb, user_ctx };
+    return push_bands_generic(fill_circle_stream, &a);
+}
 
-    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
-        const stream_arg_t *sa = (const stream_arg_t *)varg;
-        int w = bd->x1 - bd->x0 + 1;
-        int h = bd->y1 - bd->y0 + 1;
-        sa->cb(dst, bd->x0, bd->y0, w, h, sa->user_ctx);
-        capture_chunk(dst, bd->x0, bd->y0, w, h);
-    };
-    return push_bands_generic(fill, &a);
+struct circle_swipe_arg_t {
+    const uint16_t *l, *r, *ov;
+    int scroll_px, split_x, ov_y;
+};
+
+static void IRAM_ATTR fill_circle_swipe(uint16_t *dst, const circle_band_t *bd, void *varg) {
+    const circle_swipe_arg_t *s = (const circle_swipe_arg_t *)varg;
+    int bx0 = bd->x0, bx1 = bd->x1, w = bx1 - bx0 + 1;
+    for (int y = bd->y0; y <= bd->y1; y++) {
+        const uint16_t *rl = s->l + (size_t)y * OE_DISP_W;
+        const uint16_t *rr = s->r + (size_t)y * OE_DISP_W;
+        if (s->ov && y >= s->ov_y) {
+            memcpy(dst, s->ov + (size_t)(y - s->ov_y) * OE_DISP_W + bx0, (size_t)w * sizeof(uint16_t));
+        } else if (s->split_x <= bx0) {
+            memcpy(dst, rr + (bx0 - s->split_x), (size_t)w * sizeof(uint16_t));
+        } else if (s->split_x > bx1) {
+            memcpy(dst, rl + (bx0 + s->scroll_px), (size_t)w * sizeof(uint16_t));
+        } else {
+            int lw = s->split_x - bx0;
+            memcpy(dst, rl + (bx0 + s->scroll_px), (size_t)lw * sizeof(uint16_t));
+            memcpy(dst + lw, rr, (size_t)(w - lw) * sizeof(uint16_t));
+        }
+        dst += w;
+    }
 }
 
 uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be, const uint16_t *screen_r_be,
@@ -546,87 +608,74 @@ uint32_t oe_co5300_push_circle_swipe(const uint16_t *screen_l_be, const uint16_t
         bottom_bar_y = OE_DISP_H;
         overlay_bar_be = NULL;
     }
-    struct swipe_arg_t {
-        const uint16_t *l, *r, *ov;
-        int scroll_px, split_x, ov_y;
-    } a = { screen_l_be, screen_r_be, overlay_bar_be, scroll_px, OE_DISP_W - scroll_px, bottom_bar_y };
+    circle_swipe_arg_t a = { screen_l_be, screen_r_be, overlay_bar_be, scroll_px, OE_DISP_W - scroll_px, bottom_bar_y };
+    return push_bands_generic(fill_circle_swipe, &a);
+}
 
-    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
-        const swipe_arg_t *s = (const swipe_arg_t *)varg;
-        int bx0 = bd->x0, bx1 = bd->x1, w = bx1 - bx0 + 1;
-        for (int y = bd->y0; y <= bd->y1; y++) {
-            const uint16_t *rl = s->l + (size_t)y * OE_DISP_W;
-            const uint16_t *rr = s->r + (size_t)y * OE_DISP_W;
-            if (s->ov && y >= s->ov_y) {
-                memcpy(dst, s->ov + (size_t)(y - s->ov_y) * OE_DISP_W + bx0, (size_t)w * sizeof(uint16_t));
-            } else if (s->split_x <= bx0) {
-                memcpy(dst, rr + (bx0 - s->split_x), (size_t)w * sizeof(uint16_t));
-            } else if (s->split_x > bx1) {
-                memcpy(dst, rl + (bx0 + s->scroll_px), (size_t)w * sizeof(uint16_t));
-            } else {
-                int lw = s->split_x - bx0;
-                memcpy(dst, rl + (bx0 + s->scroll_px), (size_t)lw * sizeof(uint16_t));
-                memcpy(dst + lw, rr, (size_t)(w - lw) * sizeof(uint16_t));
-            }
-            dst += w;
-        }
-    };
-    return push_bands_generic(fill, &a);
+static void IRAM_ATTR fill_circle_compose(uint16_t *dst, const circle_band_t *bd, void *varg) {
+    const oe_co5300_layers_t *l = (const oe_co5300_layers_t *)varg;
+    int w = bd->x1 - bd->x0 + 1;
+    int h = bd->y1 - bd->y0 + 1;
+    uint16_t *row = dst;
+    for (int y = bd->y0; y <= bd->y1; y++) {
+        oe_co5300_compose_row(row, bd->x0, bd->x1, y, l);
+        row += w;
+    }
+    capture_chunk(dst, bd->x0, bd->y0, w, h);
 }
 
 uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers) {
     if (!layers || (!layers->bot && !layers->top)) return 0;
-    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
-        const oe_co5300_layers_t *l = (const oe_co5300_layers_t *)varg;
-        int w = bd->x1 - bd->x0 + 1;
-        int h = bd->y1 - bd->y0 + 1;
-        uint16_t *row = dst;
-        for (int y = bd->y0; y <= bd->y1; y++) {
-            oe_co5300_compose_row(row, bd->x0, bd->x1, y, l);
-            row += w;
-        }
-        capture_chunk(dst, bd->x0, bd->y0, w, h);
-    };
-    return push_bands_generic(fill, (void *)layers);
+    return push_bands_generic(fill_circle_compose, (void *)layers);
+}
+
+struct circle_fade_arg_t {
+    const uint16_t *a, *b;
+    uint32_t alpha;
+};
+
+static void IRAM_ATTR fill_circle_crossfade(uint16_t *dst, const circle_band_t *bd, void *varg) {
+    const circle_fade_arg_t *fa = (const circle_fade_arg_t *)varg;
+    int w = bd->x1 - bd->x0 + 1;
+    int h = bd->y1 - bd->y0 + 1;
+    uint16_t *row = dst;
+    for (int y = bd->y0; y <= bd->y1; y++) {
+        size_t o = (size_t)y * OE_DISP_W + bd->x0;
+        oe_co5300_crossfade_row(row, fa->a + o, fa->b + o, w, fa->alpha);
+        row += w;
+    }
+    capture_chunk(dst, bd->x0, bd->y0, w, h);
 }
 
 uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a_be, const uint16_t *b_be, uint32_t alpha,
                                          uint32_t band_mask) {
     if (!a_be || !b_be) return 0;
-    struct fade_arg_t { const uint16_t *a, *b; uint32_t alpha; } f = { a_be, b_be, alpha };
-    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
-        const fade_arg_t *fa = (const fade_arg_t *)varg;
-        int w = bd->x1 - bd->x0 + 1;
-        int h = bd->y1 - bd->y0 + 1;
-        uint16_t *row = dst;
-        for (int y = bd->y0; y <= bd->y1; y++) {
-            size_t o = (size_t)y * OE_DISP_W + bd->x0;
-            oe_co5300_crossfade_row(row, fa->a + o, fa->b + o, w, fa->alpha);
-            row += w;
-        }
-        capture_chunk(dst, bd->x0, bd->y0, w, h);
-    };
-    return push_bands_generic(fill, &f, band_mask);
+    circle_fade_arg_t f = { a_be, b_be, alpha };
+    return push_bands_generic(fill_circle_crossfade, &f, band_mask);
+}
+
+struct circle_vslide_arg_t {
+    const uint16_t *top, *bot;
+    int slide_y, split_y;
+};
+
+static void IRAM_ATTR fill_circle_vslide(uint16_t *dst, const circle_band_t *bd, void *varg) {
+    const circle_vslide_arg_t *v = (const circle_vslide_arg_t *)varg;
+    int bx0 = bd->x0, w = bd->x1 - bx0 + 1;
+    size_t rb = (size_t)w * sizeof(uint16_t);
+    for (int y = bd->y0; y <= bd->y1; y++) {
+        const uint16_t *src = (y < v->split_y)
+            ? (v->top + (size_t)(y + v->slide_y) * OE_DISP_W + bx0)
+            : (v->bot + (size_t)(y - v->split_y) * OE_DISP_W + bx0);
+        memcpy(dst, src, rb);
+        dst += w;
+    }
 }
 
 uint32_t oe_co5300_push_circle_vslide(const uint16_t *top_be, const uint16_t *bot_be, int slide_y) {
     if (!top_be || !bot_be) return 0;
     if (slide_y < 0) slide_y = 0;
     if (slide_y > OE_DISP_H) slide_y = OE_DISP_H;
-    struct vslide_arg_t { const uint16_t *top, *bot; int slide_y, split_y; } a = {
-        top_be, bot_be, slide_y, OE_DISP_H - slide_y
-    };
-    auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
-        const vslide_arg_t *v = (const vslide_arg_t *)varg;
-        int bx0 = bd->x0, w = bd->x1 - bx0 + 1;
-        size_t rb = (size_t)w * sizeof(uint16_t);
-        for (int y = bd->y0; y <= bd->y1; y++) {
-            const uint16_t *src = (y < v->split_y)
-                ? (v->top + (size_t)(y + v->slide_y) * OE_DISP_W + bx0)
-                : (v->bot + (size_t)(y - v->split_y) * OE_DISP_W + bx0);
-            memcpy(dst, src, rb);
-            dst += w;
-        }
-    };
-    return push_bands_generic(fill, &a);
+    circle_vslide_arg_t a = { top_be, bot_be, slide_y, OE_DISP_H - slide_y };
+    return push_bands_generic(fill_circle_vslide, &a);
 }

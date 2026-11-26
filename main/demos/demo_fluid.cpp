@@ -103,9 +103,11 @@ typedef struct {
     const uint16_t *chrome;
 } band_ctx_t;
 
-static void fluid_band(uint16_t *dst, int x0, int y0, int w, int h, void *user) {
+static void IRAM_ATTR fluid_band(uint16_t *dst, int x0, int y0, int w, int h, void *user) {
     const band_ctx_t *c = (const band_ctx_t *)user;
+#ifdef FLUID_PROFILE
     int64_t t0 = esp_timer_get_time();
+#endif
     fluid::render_band(s_fl, dst, x0, y0, w, h);
     if (c->chrome && (y0 < 64 || y0 + h > 417)) {
         for (int r = 0; r < h; r++) { // Black-keyed carousel chrome in the top / bottom bezel rows
@@ -117,7 +119,9 @@ static void fluid_band(uint16_t *dst, int x0, int y0, int w, int h, void *user) 
                 if (ov[x]) out[x] = ov[x];
         }
     }
+#ifdef FLUID_PROFILE
     s_render_us += esp_timer_get_time() - t0;
+#endif
 }
 
 static void fluid_seed(void) {

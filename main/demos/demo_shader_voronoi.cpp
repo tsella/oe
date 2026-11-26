@@ -4,6 +4,7 @@
 
 #include "demo_registry.h"
 #include "oe_shader.h"
+#include "esp_attr.h"
 
 #include <math.h>
 #include <string.h>
@@ -40,13 +41,15 @@ static const char * const k_vn_modes[4] = {
     "BAYER CELLS",
 };
 
-static void voronoi_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe_shader_uniforms_t *u) {
+static void IRAM_ATTR voronoi_eval_row(uint32_t *__restrict dst, int gx0, int count, int gy, const oe_shader_uniforms_t *u) {
     const voronoi_priv_t *p = (const voronoi_priv_t *)u->u_user;
     const uint32_t *pal     = u->u_pal32;
     const int mode          = u->u_mode;
 
+    int sx[VN_COUNT];
     int dy[VN_COUNT];
     for (int k = 0; k < VN_COUNT; k++) {
+        sx[k] = p->sx[k];
         int d = gy - p->sy[k];
         dy[k] = d < 0 ? -d : d;
     }
@@ -58,7 +61,7 @@ static void voronoi_eval_row(uint32_t *dst, int gx0, int count, int gy, const oe
         int best_k = 0;
 
         for (int k = 0; k < VN_COUNT; k++) {
-            int ax = gx - p->sx[k];
+            int ax = gx - sx[k];
             if (ax < 0) ax = -ax;
             int ay = dy[k];
             int dist = (ax > ay) ? (ax + ((ay * 3) >> 3)) : (ay + ((ax * 3) >> 3));

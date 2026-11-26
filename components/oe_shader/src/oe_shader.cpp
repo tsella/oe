@@ -58,15 +58,37 @@ static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int
 
             uint16_t *row0 = dst + r * w;
             int x = 0, c = 0;
-            uint16_t v = (uint16_t)cell_buf[c++];
-            for (; x < x_first && x < w; x++) row0[x] = v;
+            if (x_first < 3) {
+                uint16_t v = (uint16_t)cell_buf[c++];
+                for (; x < x_first && x < w; x++) row0[x] = v;
+                // Align x to even pixel boundary (4-byte aligned for 32-bit packed stores)
+                if ((x & 1) && x + 3 <= w) {
+                    v = (uint16_t)cell_buf[c++];
+                    row0[x] = v; row0[x + 1] = v; row0[x + 2] = v;
+                    x += 3;
+                }
+            }
+            // Pack pairs of cells (2 cells = 6 px) into 3 aligned 32-bit stores: [v0|v0], [v0|v1], [v1|v1]
+            if ((x & 1) == 0) {
+                uint32_t *dst32 = (uint32_t *)(row0 + x);
+                while (x + 6 <= w) {
+                    uint32_t p0 = cell_buf[c];
+                    uint32_t p1 = cell_buf[c + 1];
+                    dst32[0] = p0;
+                    dst32[1] = (p0 & 0xFFFFu) | (p1 & 0xFFFF0000u);
+                    dst32[2] = p1;
+                    dst32 += 3;
+                    c += 2;
+                    x += 6;
+                }
+            }
             while (x + 3 <= w) {
-                v = (uint16_t)cell_buf[c++];
+                uint16_t v = (uint16_t)cell_buf[c++];
                 row0[x] = v; row0[x + 1] = v; row0[x + 2] = v;
                 x += 3;
             }
             if (x < w) {
-                v = (uint16_t)cell_buf[c];
+                uint16_t v = (uint16_t)cell_buf[c];
                 for (; x < w; x++) row0[x] = v;
             }
             size_t row_bytes = (size_t)w * sizeof(uint16_t);

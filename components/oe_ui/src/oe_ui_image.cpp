@@ -188,12 +188,12 @@ struct Shade {
 };
 
 inline __attribute__((always_inline)) uint16_t mix565(uint16_t a, uint16_t b, int t) { // t: 0 = a .. 256 = b
-    int ar = a >> 11, ag = (a >> 5) & 63, ab = a & 31;
-    int br = b >> 11, bg = (b >> 5) & 63, bb = b & 31;
-    ar += ((br - ar) * t) >> 8;
-    ag += ((bg - ag) * t) >> 8;
-    ab += ((bb - ab) * t) >> 8;
-    return (uint16_t)((ar << 11) | (ag << 5) | ab);
+    constexpr uint32_t kM = 0x07E0F81Fu;
+    uint32_t t5 = (uint32_t)(t + 4) >> 3; // 0..32
+    uint32_t pa = ((uint32_t)a | ((uint32_t)a << 16)) & kM;
+    uint32_t pb = ((uint32_t)b | ((uint32_t)b << 16)) & kM;
+    uint32_t mix = ((pa * (32u - t5) + pb * t5 + 0x02008010u) >> 5) & kM;
+    return (uint16_t)(mix | (mix >> 16));
 }
 
 // Write one pixel without shading (opacity 255, no recolour, straight alpha): the common case
