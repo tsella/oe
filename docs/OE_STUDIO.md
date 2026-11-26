@@ -75,7 +75,34 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' ht
   -d '{"path":"watch/watch.xml","ops":[{"op":"add","parent":{"page":"settings"},"xml":"<switch link=\"dnd\" x=\"center\" y=\"300\"/>"}]}'
 ```
 
-## 4. Security
+## 4. MCP Server
+
+```bash
+node tools/oe_studio/bin/oe-studio.js mcp examples/oe_xml      # JSON-RPC 2.0 over stdio, one message per line
+```
+
+Register it with an MCP client, for example in a project's `.mcp.json` for Claude Code:
+
+```json
+{ "mcpServers": { "oe-studio": { "command": "node", "args": ["tools/oe_studio/bin/oe-studio.js", "mcp", "examples/oe_xml"] } } }
+```
+
+If `oe-studio serve` is running on the same workspace, the MCP server sends every call through it, so you watch the agent's edits arrive in the browser. It finds the server through `.oe-studio/server.json` and confirms it with a live request; a stale lock, or one that points anywhere but `127.0.0.1`, is ignored. Otherwise it works on the files directly, with the same working-copy and version rules.
+
+| Tool | Does |
+| :--- | :--- |
+| `list_projects`, `create_project` | List or create projects |
+| `get_project` | XML text, revision, version, pages, vars, languages, diagnostics |
+| `dialect_reference`, `schema` | This dialect's reference ([`OE_XML.md`](OE_XML.md)); the schema, or one widget's attributes |
+| `edit`, `set_text`, `undo`, `redo` | Change the working copy (§3 operations) |
+| `validate` | Diagnostics with `line:col` |
+| `preview` | The real render as an MCP image, plus object rectangles mapped to XML positions |
+| `save`, `history`, `diff`, `restore` | Versions |
+| `generate` | Write the LVGL 9 C next to the project |
+
+A failed call returns `isError` with the reason, and with the diagnostics when the project has errors. The server's instructions ask agents to read before editing, check with `validate` and `preview`, and then save.
+
+## 5. Security
 
 The server is a local tool:
 

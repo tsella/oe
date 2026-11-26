@@ -15,12 +15,14 @@ import { schemaMarkdown } from '../lib/docs.js';
 import { generate, eventsStubs } from '../lib/gen.js';
 import { preview } from '../lib/preview.js';
 import { createStudioServer, lockFile } from '../lib/server.js';
+import { serveStdio } from '../lib/mcp.js';
 
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
   oe-studio generate <project.xml> [--out <dir>]   (default: <project dir>/gen)
   oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>]
   oe-studio serve [<workspace dir>] [--port <n>]   (default: the current directory, port 4466)
+  oe-studio mcp [<workspace dir>]                   (MCP server on stdio; uses a running serve when there is one)
   oe-studio schema [--markdown | --update-doc <docs/OE_XML.md>]`;
 
 function die(msg, code = 2) {
@@ -118,6 +120,11 @@ if (cmd === 'validate') {
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(0); });
     process.stderr.write(`oe-studio: workspace ${studio.ws.root}\n  open ${url}\n  (agents: oe-studio mcp ${studio.ws.root})\n`);
   }).catch((e) => die(e.code === 'EADDRINUSE' ? `port ${port} is in use (try --port 0)` : e.message));
+} else if (cmd === 'mcp') {
+  if (args.length > 1) die(USAGE);
+  const dir = path.resolve(args[0] || '.');
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) die(`${dir} is not a directory`);
+  serveStdio(dir);
 } else if (cmd === 'schema') {
   if (flags.has('--update-doc')) {
     // Rewrite the generated section of docs/OE_XML.md (between the schema markers)
