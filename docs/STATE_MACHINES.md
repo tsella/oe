@@ -326,6 +326,11 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T79` | `lvgl` render | `lv_image` / `lv_img`: content size, v9 centring vs v8 tiling + wrapping offset, exact 90° rotation, 2× zoom overflow erased on shrink, STRETCH, recolour, opacity, A8 in the recolour colour; any widget resized in place repaints its new area |
 | `T80` | `lvgl` render | `lv_imagebutton`: left / tiled mid / right fill the width, per-state sources with LVGL fallback, `LV_OBJ_FLAG_CHECKABLE` click toggles CHECKED with VALUE_CHANGED |
 | `T81` | `oe_ui` render | Cost-aware bands: a full repaint over a bilinear-rotated image takes more frames than a plain one and converges pixel-identical (`INV-U9`) |
+| `T82` | `oe_ui` / `lvgl` | Round 2: anim re-entrancy slot generation guard, `early_apply=false`, and timeline self-deletion safety (`R2-P0-1`, `R2-P2-17`) |
+| `T83` | `oe_lvgl_compat` | Round 2: subject `flush_pending()` in-flight deinit/free, `obs_add` self-removal, truncated string INV-S1 dedup (`R2-P0-2`, `R2-P1-10`, `R2-P1-14`, `R2-P2-19`) |
+| `T84` | `oe_ui` render | Round 2: image safety (`0×0` header, `""` empty src, extreme scale `1` / `65535`, premultiplied `img_opa` RGB attenuation) (`R2-P0-3`, `R2-P0-4`, `R2-P1-13`, `R2-P2-16`) |
+| `T85` | `oe_ui` screen | Round 2: direct `oe_ui_screen_load()` cancels active `scr_trans` and clears `OE_UI_STATE_PRESSED` on outgoing widget (`R2-P1-11`, `R2-P2-18`) |
+| `T86` | `fluid_sim` | Round 2: `fluid_sim.h` step + narrow right-edge `render_band()` (`x0=464`) under ASan/UBSan (`R2-P2-20`) |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -347,7 +352,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T37..T41 (oe_bidi UTF-8/RTL/Arabic shaping + multi-language RTL keyboard)
 [PASS] T42..T47 (Code Review regressions: power, touch, oe_ui lifecycle, lvgl side tables, BMP)
 === Summary: 47 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T81) ===
+=== ws-optimi Host Render Suite (T48..T86) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)

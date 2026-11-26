@@ -9,6 +9,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
+#include "hal/gpio_ll.h"
+#include "soc/gpio_struct.h"
 #include <atomic>
 
 static const char *TAG = "oe_i2c_bus";
@@ -30,16 +32,16 @@ static i2c_master_dev_handle_t s_tca_dev   = NULL;
 static bool                    s_prev_boot = false;
 static bool                    s_prev_pwr  = false;
 
-// Wake ISR state (Code Review P2-5)
-// Each button is a debounced press/release FSM driven by BOTH edges: an edge counts only if
-// the line was quiet for BTN_DEBOUNCE_US before it, and it toggles RELEASED <-> DOWN. Only
-// RELEASED -> DOWN latches a press, so release bounce never reports a second press. The poll
-// path resyncs `down` to the pin once the line has been quiet (a tap shorter than the
-// debounce window can swallow its release edge).
+// Wake ISR state (Code Review P2-5 / R2-P1-7)
+// Each button is a debounced press/release FSM driven by BOTH edges: inside IRAM_ATTR btn_isr()
+// we read the actual pin level via gpio_ll_get_level(&GPIO, pin), debounce with BTN_DEBOUNCE_US,
+// and latch ONLY on !was_down && now_down. Zero task-context resync -> zero TOCTOU race.
 typedef struct {
     std::atomic<bool>     latched;
     std::atomic<bool>     down;
     std::atomic<uint32_t> last_edge_us; // Wraps every ~71 min; compared with unsigned deltas
+    int                   pin;
+    bool                  active_high;
 } btn_isr_state_t;
 static btn_isr_state_t         s_boot_isr = {};
 static btn_isr_state_t         s_pwr_isr  = {};
@@ -53,20 +55,12 @@ static void IRAM_ATTR btn_isr(void *arg) {
     const uint32_t now  = (uint32_t)esp_timer_get_time();
     const uint32_t prev = st->last_edge_us.exchange(now, std::memory_order_relaxed);
     if (now - prev < BTN_DEBOUNCE_US) return; // Contact bounce (press or release)
-    if (st->down.load(std::memory_order_relaxed)) {
-        st->down.store(false, std::memory_order_relaxed); // Release
-        return;
-    }
-    st->down.store(true, std::memory_order_relaxed);
-    st->latched.store(true, std::memory_order_release);
-    if (s_btn_cb) s_btn_cb(s_btn_cb_ctx);
-}
-
-// Task context: once the line has been quiet past the debounce window, `down` must match it
-static void btn_isr_resync(btn_isr_state_t *st, bool level_down) {
-    const uint32_t now = (uint32_t)esp_timer_get_time();
-    if (now - st->last_edge_us.load(std::memory_order_relaxed) >= BTN_DEBOUNCE_US) {
-        st->down.store(level_down, std::memory_order_relaxed);
+    const int  lvl      = gpio_ll_get_level(&GPIO, (gpio_num_t)st->pin);
+    const bool now_down = st->active_high ? (lvl != 0) : (lvl == 0);
+    const bool was_down = st->down.exchange(now_down, std::memory_order_relaxed);
+    if (!was_down && now_down) {
+        st->latched.store(true, std::memory_order_release);
+        if (s_btn_cb) s_btn_cb(s_btn_cb_ctx);
     }
 }
 
@@ -266,13 +260,12 @@ void oe_rtc_save_utc(time_t now_utc) {
 }
 
 bool oe_btn_boot_edge(void) {
-    bool down = (gpio_get_level(GPIO_NUM_0) == 0);
     if (s_btn_isr_on) {
         // The ISR FSM is the single source of presses (OR-ing it with a polled edge reported
         // one press twice when the ISR and the poll saw it in different loop iterations)
-        btn_isr_resync(&s_boot_isr, down);
         return s_boot_isr.latched.exchange(false, std::memory_order_acq_rel);
     }
+    bool down = (gpio_get_level(GPIO_NUM_0) == 0);
     bool edge = (down && !s_prev_boot);
     s_prev_boot = down;
     return edge;
@@ -282,6 +275,8 @@ esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx) {
     if (s_state != BUS_READY) return ESP_ERR_INVALID_STATE;
     s_btn_cb     = on_press;
     s_btn_cb_ctx = ctx;
+    s_boot_isr.pin         = GPIO_NUM_0;
+    s_boot_isr.active_high = false;
     s_boot_isr.down.store(gpio_get_level(GPIO_NUM_0) == 0, std::memory_order_relaxed); // BOOT: active low
     gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_ANYEDGE);
     // Install the shared GPIO ISR service only if nobody did yet (oe_cst9217 usually has;
@@ -293,6 +288,8 @@ esp_err_t oe_btn_enable_wake_isr(oe_btn_isr_cb_t on_press, void *ctx) {
     }
     if (err != ESP_OK) return err;
     if (!s_info.has_tca9554) {
+        s_pwr_isr.pin         = GPIO_NUM_3;
+        s_pwr_isr.active_high = true;
         s_pwr_isr.down.store(gpio_get_level(GPIO_NUM_3) == 1, std::memory_order_relaxed); // -1.75C PWR: active high
         gpio_set_intr_type(GPIO_NUM_3, GPIO_INTR_ANYEDGE);
         err = gpio_isr_handler_add(GPIO_NUM_3, btn_isr, (void *)1);
@@ -333,11 +330,10 @@ bool oe_btn_pwr_edge(void) {
             oe_i2c_unlock();
         }
     } else {
-        bool down = (gpio_get_level(GPIO_NUM_3) == 1);
         if (s_btn_isr_on) {
-            btn_isr_resync(&s_pwr_isr, down);
             triggered = s_pwr_isr.latched.exchange(false, std::memory_order_acq_rel);
         } else {
+            bool down = (gpio_get_level(GPIO_NUM_3) == 1);
             triggered = (down && !s_prev_pwr);
             s_prev_pwr = down;
         }

@@ -119,7 +119,9 @@ class PosixSerial:
             r, _, _ = select.select([self.fd], [], [], 0.03)
             if r:
                 try:
-                    os.read(self.fd, 65536)
+                    chunk = os.read(self.fd, 65536)
+                    if chunk == b"":
+                        break
                 except BlockingIOError:
                     pass
         self.buf.clear()
@@ -147,8 +149,9 @@ class PosixSerial:
             if r:
                 try:
                     chunk = os.read(self.fd, 65536)
-                    if chunk:
-                        self.buf.extend(chunk)
+                    if chunk == b"":
+                        raise EOFError("Serial port disconnected")
+                    self.buf.extend(chunk)
                 except BlockingIOError:
                     pass
         raise TimeoutError(f"Timed out waiting for {token!r} (buffered {len(self.buf)} B)")
@@ -162,9 +165,10 @@ class PosixSerial:
             if r:
                 try:
                     chunk = os.read(self.fd, max(65536, n - len(self.buf)))
-                    if chunk:
-                        self.buf.extend(chunk)
-                        last_rx = time.monotonic()
+                    if chunk == b"":
+                        raise EOFError("Serial port disconnected")
+                    self.buf.extend(chunk)
+                    last_rx = time.monotonic()
                 except BlockingIOError:
                     pass
         out = bytes(self.buf[:n])
@@ -179,22 +183,30 @@ def generate_random_presses(num_frames: int, fps: int, num_presses: int, seed: i
     Returns a per-frame list of (flags, x, y, vx, vy) plus a human summary list.
     """
     rng = random.Random(seed)
-    timeline = [(0, 0, 0, 0, 0)] * num_frames
+    timeline = [(0, 0, 0, 0, 0)] * max(0, num_frames)
     summary = []
-    if num_presses <= 0:
+    if num_presses <= 0 or num_frames <= 0:
         return timeline, summary
 
     # Leave small lead-in (12 frames) and tail (40 frames) so final plume blooms
     lead_in = min(14, max(4, num_frames // 20))
     tail = min(44, max(12, num_frames // 7))
-    usable = max(num_presses * 20, num_frames - lead_in - tail)
-    slot = usable / num_presses
+    usable = max(0, num_frames - lead_in - tail)
+    if usable < 8:
+        return timeline, summary
+    eff_presses = min(num_presses, usable // 8)
+    slot = usable / eff_presses
 
-    for p in range(num_presses):
-        start_f = int(lead_in + p * slot + rng.uniform(0.0, max(1.0, slot * 0.15)))
+    for p in range(eff_presses):
+        start_f = int(lead_in + p * slot + rng.uniform(0.0, max(0.0, slot * 0.15)))
+        if start_f >= num_frames - 1:
+            continue
         dur_f = rng.randint(18, 26)
-        if start_f + dur_f + 1 >= num_frames:
-            dur_f = max(6, num_frames - start_f - 2)
+        max_dur = num_frames - start_f - 1
+        if dur_f > max_dur:
+            dur_f = max_dur
+        if dur_f <= 0:
+            continue
 
         # Random starting point inside radius 105 of (233, 233) -> y in [128..338]
         ang = rng.uniform(0.0, 2.0 * math.pi)
@@ -215,6 +227,8 @@ def generate_random_presses(num_frames: int, fps: int, num_presses: int, seed: i
         prev_x, prev_y = x0, y0
         for k in range(dur_f):
             f = start_f + k
+            if f >= num_frames:
+                break
             u = k / max(1, dur_f - 1)
             # Smooth ease-in-out along a gentle arc
             s = u * u * (3.0 - 2.0 * u)
@@ -266,6 +280,8 @@ def decode_circle_rle_to_rgb24(payload: bytes, spans, lut, total_expected_px: in
         ctrl = payload[i]
         i += 1
         if ctrl < 128:
+            if i + 2 > n:
+                raise ValueError("Truncated RLE payload")
             count = ctrl + 1
             v = (payload[i] << 8) | payload[i + 1]
             i += 2
@@ -274,6 +290,8 @@ def decode_circle_rle_to_rgb24(payload: bytes, spans, lut, total_expected_px: in
         else:
             count = ctrl - 127
             end = i + count * 2
+            if end > n:
+                raise ValueError("Truncated RLE payload")
             # Decode literal pixels
             for j in range(i, end, 2):
                 chunks.append(lut[(payload[j] << 8) | payload[j + 1]])
@@ -310,6 +328,8 @@ def main():
     ap.add_argument("--codec", choices=("h264", "h265"), default="h264", help="Video codec: h264 (libx264) or h265 (libx265, hvc1 tag for macOS/QuickTime)")
     ap.add_argument("--crf", type=int, default=None, help="CRF quality (default: 16 for h264, 20 for h265)")
     args = ap.parse_args()
+    if not (16 <= args.fps <= 1000):
+        ap.error("--fps must be between 16 and 1000")
     if args.crf is None:
         args.crf = 20 if args.codec == "h265" else 16
     if args.length is not None:
@@ -318,6 +338,8 @@ def main():
         args.frames = max(1, int(round(args.length * args.fps)))
     elif args.frames is None:
         args.frames = 300
+    if args.frames < 1:
+        ap.error("--frames must be >= 1")
 
     port = find_port(args.port)
     ffmpeg_bin = find_ffmpeg(args.ffmpeg)
@@ -349,8 +371,9 @@ def main():
     if args.codec == "h265":
         ff_cmd += ["-tag:v", "hvc1"]
     ff_cmd += ["-movflags", "+faststart", args.out]
-    ff = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
 
+    ff = None
+    capture_err = False
     total_rle_bytes = 0
     t_start = time.monotonic()
 
@@ -368,6 +391,9 @@ def main():
             ser.write_all(b"Z")
             ser.read_until_token(b"<<<VREC_READY>>>", timeout=6.0)
             print("Board ready! Capturing frames...")
+
+            ff = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
+            t_start = time.monotonic()
 
             try:
                 for f in range(args.frames):
@@ -402,18 +428,25 @@ def main():
                             flush=True,
                         )
             finally:
-                ser.write_all(b"Q")
                 try:
+                    ser.write_all(b"Q")
                     ser.read_until_token(b"<<<VREC_DONE>>>", timeout=3.0)
-                except TimeoutError:
+                except (TimeoutError, EOFError, OSError):
                     pass
+    except BaseException:
+        capture_err = True
+        raise
     finally:
-        if ff.stdin:
-            ff.stdin.close()
-        rc = ff.wait()
-        if rc != 0:
-            print(f"ffmpeg exited with code {rc}", file=sys.stderr)
-            sys.exit(rc)
+        if ff is not None:
+            if ff.stdin:
+                try:
+                    ff.stdin.close()
+                except OSError:
+                    pass
+            rc = ff.wait()
+            if rc != 0 and not capture_err:
+                print(f"ffmpeg exited with code {rc}", file=sys.stderr)
+                sys.exit(rc)
 
     elapsed = time.monotonic() - t_start
     mp4_kb = os.path.getsize(args.out) / 1024.0

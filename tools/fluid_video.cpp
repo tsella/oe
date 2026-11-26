@@ -4,9 +4,12 @@
 //   clang++ -std=c++20 -O2 -Imain/demos tools/fluid_video.cpp -o /tmp/fluid_video
 //   /tmp/fluid_video 900 neon_fluid.mp4 -1 tilt  # frames, output, mode (0 neon, 1 metal, 2 ink,
 //                                                # -1 cycle), optional 'tilt' gravity sweep
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 #include "fluid_sim.h"
 using namespace fluid;
@@ -18,13 +21,61 @@ int main(int argc, char **argv) {
     int frames = argc > 1 ? atoi(argv[1]) : 600;
     int mode = argc > 3 ? atoi(argv[3]) : 0;
     const char *out = argc > 2 ? argv[2] : "fluid.mp4";
-    char cmd[512];
-    snprintf(cmd, sizeof cmd, "ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgb24 -s 466x466 -r 60 -i - -c:v libx264 -pix_fmt yuv420p -crf 18 %s", out);
-    FILE *ff = popen(cmd, "w");
+    if (frames <= 0) {
+        fprintf(stderr, "fluid_video: frames must be > 0\n");
+        return 1;
+    }
+
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        perror("pipe");
+        return 1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("fork");
+        close(pfd[0]);
+        close(pfd[1]);
+        return 1;
+    }
+    if (pid == 0) {
+        if (dup2(pfd[0], STDIN_FILENO) < 0) _exit(127);
+        close(pfd[0]);
+        close(pfd[1]);
+        char *const ff_argv[] = {
+            const_cast<char *>("ffmpeg"),
+            const_cast<char *>("-loglevel"), const_cast<char *>("error"),
+            const_cast<char *>("-y"),
+            const_cast<char *>("-f"), const_cast<char *>("rawvideo"),
+            const_cast<char *>("-pix_fmt"), const_cast<char *>("rgb24"),
+            const_cast<char *>("-s"), const_cast<char *>("466x466"),
+            const_cast<char *>("-r"), const_cast<char *>("60"),
+            const_cast<char *>("-i"), const_cast<char *>("-"),
+            const_cast<char *>("-c:v"), const_cast<char *>("libx264"),
+            const_cast<char *>("-pix_fmt"), const_cast<char *>("yuv420p"),
+            const_cast<char *>("-crf"), const_cast<char *>("18"),
+            const_cast<char *>(out),
+            nullptr,
+        };
+        execvp("ffmpeg", ff_argv);
+        perror("execvp");
+        _exit(127);
+    }
+    close(pfd[0]);
+    FILE *ff = fdopen(pfd[1], "wb");
+    if (!ff) {
+        perror("fdopen");
+        close(pfd[1]);
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        return 1;
+    }
+
     State s; init(s, &bf, col, col2, pres, dv); s.mode = mode < 0 ? 0 : mode;
     std::vector<uint16_t> fb(466 * 466);
     std::vector<unsigned char> rgb(466 * 466 * 3);
     float px = 0, py = 0;
+    bool write_ok = true;
     for (int f = 0; f < frames; f++) {
         float t = f / 60.0f;
         if (mode < 0) s.mode = (f * 3 / frames) % MODE_COUNT; // -1: cycle the three modes
@@ -53,7 +104,17 @@ int main(int argc, char **argv) {
             rgb[i * 3 + 1] = in ? ((v >> 5) & 63) * 255 / 63 : 0;
             rgb[i * 3 + 2] = in ? (v & 31) * 255 / 31 : 0;
         }
-        fwrite(rgb.data(), 1, rgb.size(), ff);
+        if (fwrite(rgb.data(), 1, rgb.size(), ff) != rgb.size()) {
+            perror("fwrite");
+            write_ok = false;
+            break;
+        }
     }
-    pclose(ff);
+    if (fclose(ff) != 0) write_ok = false;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (!write_ok || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return 1;
+    }
+    return 0;
 }

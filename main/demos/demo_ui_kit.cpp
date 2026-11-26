@@ -158,6 +158,7 @@ static void on_bright_subject(lv_observer_t *obs, lv_subject_t *subj) {
 
 // Called from the telemetry task (any task): lock-free queue, delivered on the UI frame.
 void demo_ui_kit_set_battery_async(int percent) {
+    if (!s_ui) return;
     lv_subject_set_int_async(&s_subj_batt, percent);
 }
 
@@ -1291,6 +1292,17 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     return drew;
 }
 
+static void ui_kit_on_exit(void) {
+    if (!s_ui || !oe_ui_screen_trans_busy(s_ui)) return;
+    oe_ui_obj_t *target = (s_ui->scr_trans.has_pend && s_ui->scr_trans.pend && s_ui->scr_trans.pend->in_use)
+                              ? s_ui->scr_trans.pend
+                              : s_ui->scr_trans.to;
+    memset(&s_ui->scr_trans, 0, sizeof(s_ui->scr_trans));
+    if (target && target->in_use) {
+        oe_ui_screen_load(s_ui, target);
+    }
+}
+
 const oe_demo_t g_demo_ui_kit = {
     .id              = "oe-ui-kit",
     .title           = "OE_UI PRIMITIVES",
@@ -1298,7 +1310,8 @@ const oe_demo_t g_demo_ui_kit = {
     .hint            = "SCROLL / DROPDOWN / TYPE",
     .init            = ui_kit_init,
     .on_enter        = ui_kit_on_enter,
-    .on_exit         = NULL,
+    .on_exit         = ui_kit_on_exit,
     .on_boot_btn     = ui_kit_on_boot,
     .step_and_render = ui_kit_step,
+    .needs_imu       = false,
 };

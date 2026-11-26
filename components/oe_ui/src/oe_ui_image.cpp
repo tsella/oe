@@ -212,10 +212,17 @@ inline __attribute__((always_inline)) void put(uint16_t *dst, uint16_t c, int a,
     if (a >= 255) { *dst = bswap16(c); return; }        // Opaque: no framebuffer read
     uint16_t b = bswap16(*dst);
     if (sh.premul && !sh.alpha_only) {
+        int sr = c >> 11, sg = (c >> 5) & 63, sb = c & 31;
+        if (sh.opa < 255) { // R2-P2-16: scale premultiplied RGB by whole-image opacity
+            int sc = sh.opa + 1;
+            sr = (sr * sc) >> 8;
+            sg = (sg * sc) >> 8;
+            sb = (sb * sc) >> 8;
+        }
         int ia = 255 - a;
-        int r = (c >> 11) + (((b >> 11) * ia) >> 8);
-        int g = ((c >> 5) & 63) + ((((b >> 5) & 63) * ia) >> 8);
-        int bl = (c & 31) + (((b & 31) * ia) >> 8);
+        int r = sr + (((b >> 11) * ia) >> 8);
+        int g = sg + ((((b >> 5) & 63) * ia) >> 8);
+        int bl = sb + (((b & 31) * ia) >> 8);
         if (r > 31) r = 31;
         if (g > 63) g = 63;
         if (bl > 31) bl = 31;
@@ -239,8 +246,13 @@ int clamp_i(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // Where and how the image is drawn inside the object (mirrors LVGL 9 lv_image layout)
 Place place(const oe_ui_obj_t *o, int iw, int ih) {
-    const oe_ui_data_t &d = o->data;
     Place p{};
+    if (iw <= 0 || ih <= 0) { // R2-P0-3: guard against zero-size descriptors
+        p.sx = p.sy = 256;
+        p.crop = true;
+        return p;
+    }
+    const oe_ui_data_t &d = o->data;
     p.sx = d.img_scale_x ? d.img_scale_x : 256;
     p.sy = d.img_scale_y ? d.img_scale_y : 256;
     p.rot = d.img_rot;
@@ -286,6 +298,12 @@ Place place(const oe_ui_obj_t *o, int iw, int ih) {
     return p;
 }
 
+inline int16_t clamp_i16f(float v) {
+    if (!(v > (float)INT16_MIN)) return INT16_MIN;
+    if (v >= (float)INT16_MAX) return INT16_MAX;
+    return (int16_t)v;
+}
+
 // Screen bounding box of the transformed image
 oe_gfx_rect_t xform_bbox(const Place &p, int iw, int ih) {
     float a = (float)p.rot * 0.00174532925f;
@@ -303,8 +321,8 @@ oe_gfx_rect_t xform_bbox(const Place &p, int iw, int ih) {
         if (Y < y0) y0 = Y;
         if (Y > y1) y1 = Y;
     }
-    oe_gfx_rect_t r = { (int16_t)floorf(x0 - 1.0f), (int16_t)floorf(y0 - 1.0f),
-                        (int16_t)ceilf(x1 + 1.0f), (int16_t)ceilf(y1 + 1.0f) };
+    oe_gfx_rect_t r = { clamp_i16f(floorf(x0 - 1.0f)), clamp_i16f(floorf(y0 - 1.0f)),
+                        clamp_i16f(ceilf(x1 + 1.0f)),  clamp_i16f(ceilf(y1 + 1.0f)) };
     return r;
 }
 
@@ -373,10 +391,30 @@ void draw_plain_k(uint16_t *fb, int fb_w, const Img &m, int ox, int oy, bool til
     else            draw_plain_kp<K, false>(fb, fb_w, m, ox, oy, tile, r, sh);
 }
 
+// Clip integer span [k_lo, k_hi] to where f(k) = f0 + k * df stays within [lo, hi] (once per row)
+static inline bool clip_span_i64(int64_t f0, int64_t df, int64_t lo, int64_t hi, int *k_lo, int *k_hi) {
+    if (df == 0) return f0 >= lo && f0 <= hi;
+    int64_t a, b;
+    if (df > 0) {
+        if (f0 > hi) return false;
+        a = (f0 < lo) ? (lo - f0 + df - 1) / df : 0;
+        b = (hi - f0) / df;
+    } else {
+        int64_t adf = -df;
+        if (f0 < lo) return false;
+        a = (f0 > hi) ? (f0 - hi + adf - 1) / adf : 0;
+        b = (f0 - lo) / adf;
+    }
+    if (a > *k_lo) *k_lo = (a > *k_hi) ? (*k_hi + 1) : (int)a;
+    if (b < *k_hi) *k_hi = (b < *k_lo) ? (*k_lo - 1) : (int)b;
+    return *k_lo <= *k_hi;
+}
+
 // Inverse-mapped transformed blit (16.16 fixed point; nearest or bilinear)
 template <Kind K>
 void draw_xform_k(uint16_t *fb, int fb_w, const Img &m, const Place &p, bool aa, const oe_gfx_rect_t &r,
                   const Shade &sh_in) {
+    if (m.w <= 0 || m.h <= 0 || m.w > 16384 || m.h > 16384 || p.sx <= 0 || p.sy <= 0) return;
     const Shade sh = sh_in;
     const bool Plain = sh.plain(); // Runtime: one copy of this loop per format keeps Flash small
     const int w = m.w, h = m.h, bits = m.bits, wm1 = w - 1, hm1 = h - 1;
@@ -386,16 +424,29 @@ void draw_xform_k(uint16_t *fb, int fb_w, const Img &m, const Place &p, bool aa,
     float a = (float)p.rot * 0.00174532925f;
     float c = cosf(a), s = sinf(a);
     float isx = 256.0f / (float)p.sx, isy = 256.0f / (float)p.sy;
-    // Image coords u, v of screen pixel centre (X + 0.5, Y + 0.5), relative to the pivot
-    const int32_t du_dx = (int32_t)lroundf(c * isx * 65536.0f), dv_dx = (int32_t)lroundf(-s * isy * 65536.0f);
+    // Image coords u, v of screen pixel centre (X + 0.5, Y + 0.5), relative to the pivot.
+    // Row setup & span clipping run in int64_t so tiny scales never signed-overflow the 32-bit
+    // inner loop (R2-P1-13), while keeping the inner loop 100% 32-bit integer.
+    const int64_t du64 = llroundf(c * isx * 65536.0f), dv64 = llroundf(-s * isy * 65536.0f);
+    const int32_t du_dx = (int32_t)du64, dv_dx = (int32_t)dv64;
     const float Px = (float)(p.ox + p.px), Py = (float)(p.oy + p.py);
-    const int32_t W16 = w << 16, H16 = h << 16, pu = p.px << 16, pv = p.py << 16;
+    const int32_t W16 = w << 16, H16 = h << 16;
+    const int64_t pu = (int64_t)p.px << 16, pv = (int64_t)p.py << 16;
+    const int64_t lo_uv = aa ? -0x10000LL : 0LL;
+    const int64_t hi_u  = (int64_t)W16 + (aa ? 0x10000LL : -1LL);
+    const int64_t hi_v  = (int64_t)H16 + (aa ? 0x10000LL : -1LL);
+    const int row_n = rx1 - rx0;
     for (int y = ry0; y <= ry1; y++) {
         float dx = (float)rx0 + 0.5f - Px, dy = (float)y + 0.5f - Py;
-        int32_t u = (int32_t)lroundf((c * dx + s * dy) * isx * 65536.0f) + pu;
-        int32_t v = (int32_t)lroundf((-s * dx + c * dy) * isy * 65536.0f) + pv;
-        uint16_t *__restrict d = fb + (size_t)y * fb_w + rx0;
-        for (int x = rx0; x <= rx1; x++, d++, u += du_dx, v += dv_dx) {
+        int64_t u0 = llroundf((c * dx + s * dy) * isx * 65536.0f) + pu;
+        int64_t v0 = llroundf((-s * dx + c * dy) * isy * 65536.0f) + pv;
+        int k_lo = 0, k_hi = row_n;
+        if (!clip_span_i64(u0, du64, lo_uv, hi_u, &k_lo, &k_hi)) continue;
+        if (!clip_span_i64(v0, dv64, lo_uv, hi_v, &k_lo, &k_hi)) continue;
+        int32_t u = (int32_t)(u0 + (int64_t)k_lo * du64);
+        int32_t v = (int32_t)(v0 + (int64_t)k_lo * dv64);
+        uint16_t *__restrict d = fb + (size_t)y * fb_w + rx0 + k_lo;
+        for (int x = rx0 + k_lo; x <= rx0 + k_hi; x++, d++, u += du_dx, v += dv_dx) {
             if (!aa) {
                 if ((uint32_t)u >= (uint32_t)W16 || (uint32_t)v >= (uint32_t)H16) continue;
                 int iv = v >> 16;
@@ -525,6 +576,7 @@ void oe_ui_img_blit_buf(uint16_t *dst_be, int dst_w, int dst_h, int x, int y, co
 int oe_ui_image_ext(const oe_ui_obj_t *o) {
     if (!o || o->type != OE_UI_TYPE_IMAGE || !o->data.img_src) return 0;
     const oe_ui_img_header_t &h = o->data.img_src->header;
+    if (!h.w || !h.h) return 0;
     Place p = place(o, h.w, h.h);
     if (p.crop) return 0;
     oe_gfx_rect_t b = xform_bbox(p, h.w, h.h);

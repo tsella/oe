@@ -597,7 +597,7 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
     obj->in_use = false;
 }
 
-void oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
+void oe_ui_screen_load_raw(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
     if (!ctx || !screen) return;
     // Code Review P0-7: close overlays owned by the outgoing screen so they cannot trap input
     if (ctx->active_dropdown) {
@@ -614,6 +614,11 @@ void oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
         kb->flags &= (uint16_t)~OE_UI_FLAG_VISIBLE;
         ctx->active_keyboard = NULL;
     }
+    // R2-P2-18: release PRESSED state on captured widget before dropping pointer capture
+    if (ctx->captured_obj && ctx->captured_obj->in_use && (ctx->captured_obj->state & OE_UI_STATE_PRESSED)) {
+        ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
+        oe_ui_notify_state(ctx, ctx->captured_obj);
+    }
     ctx->last_click_obj = NULL;
     ctx->active_screen = screen;
     ctx->captured_obj  = NULL;
@@ -622,6 +627,12 @@ void oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
     ctx->layout_dirty  = true;
     oe_ui_update_layout(ctx);
     oe_ui_invalidate_all(ctx);
+}
+
+void oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
+    if (!ctx || !screen) return;
+    memset(&ctx->scr_trans, 0, sizeof(ctx->scr_trans)); // R2-P1-11: cancel any active transition
+    oe_ui_screen_load_raw(ctx, screen);
 }
 
 void oe_ui_set_pos(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t x, int16_t y) {
@@ -1000,7 +1011,7 @@ void oe_ui_screen_trans_forget(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
         oe_ui_obj_t *from = tr->from;
         tr->state = OE_UI_SCR_IDLE;
         tr->to    = NULL;
-        if (shown && from && from->in_use) oe_ui_screen_load(ctx, from); // Back to the old screen
+        if (shown && from && from->in_use) oe_ui_screen_load_raw(ctx, from); // Back to the old screen
     }
 }
 
@@ -1270,6 +1281,7 @@ bool oe_ui_anim_start(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float *field_ptr,
     oe_ui_anim_t *a = &ctx->anims[slot];
     memset(a, 0, sizeof(*a));
     a->active    = true;
+    a->gen       = ++ctx->anim_gen_seq;
     a->target    = obj;
     a->field_ptr = field_ptr;
     a->start_val = from_val;
@@ -1350,12 +1362,14 @@ int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t n
     oe_ui_anim_t *a = &ctx->anims[slot];
     memset(a, 0, sizeof(*a));
     a->active          = true;
+    a->gen             = ++ctx->anim_gen_seq;
     a->target          = cfg->target;
     a->exec_cb         = cfg->exec_cb;
     a->user            = cfg->user;
     a->start_i         = cfg->start;
     a->end_i           = cfg->end;
     a->last_i          = cfg->start;
+    a->has_last        = !cfg->skip_early_apply;
     a->path            = cfg->path ? cfg->path : oe_ui_anim_path_linear;
     a->path_ex         = cfg->path_ex;
     a->done_cb         = cfg->done_cb;
@@ -1370,8 +1384,12 @@ int oe_ui_anim_start_ex(oe_ui_ctx_t *ctx, const oe_ui_anim_cfg_t *cfg, int64_t n
     a->pb_delay_us     = cfg->playback_delay_us > 0 ? cfg->playback_delay_us : 0;
     a->repeat_delay_us = cfg->repeat_delay_us > 0 ? cfg->repeat_delay_us : 0;
     a->start_us        = now_us + (cfg->delay_us > 0 ? cfg->delay_us : 0);
-    cfg->exec_cb(cfg->target, cfg->start, cfg->user);           // Early-apply the start value
-    if (cfg->target) oe_ui_invalidate(ctx, cfg->target);
+    if (!cfg->skip_early_apply) {
+        uint32_t gen = a->gen;
+        cfg->exec_cb(cfg->target, cfg->start, cfg->user);       // Early-apply the start value
+        if (!a->active || a->gen != gen) return -1;             // Callback cancelled/replaced this slot
+        if (cfg->target) oe_ui_invalidate(ctx, cfg->target);
+    }
     return slot;
 }
 
@@ -1396,24 +1414,29 @@ int oe_ui_anim_active_count(const oe_ui_ctx_t *ctx) {
 }
 
 // Apply progress p (Q15, eased) of the current phase to the anim's target.
-static void anim_apply(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int32_t p) {
+// Returns false if a callback cancelled, deleted, or reused this slot (R2-P0-1).
+static bool anim_apply(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int32_t p, uint32_t gen) {
     if (a->exec_cb) {
         int32_t from = a->reverse_phase ? a->end_i : a->start_i;
         int32_t to   = a->reverse_phase ? a->start_i : a->end_i;
         int32_t v    = lerp_q15(from, to, p);
-        if (v != a->last_i) {
-            a->last_i = v;
-            a->exec_cb(a->target, v, a->user);
-            if (a->target) oe_ui_invalidate(ctx, a->target);
+        if (!a->has_last || v != a->last_i) {
+            a->last_i   = v;
+            a->has_last = true;
+            oe_ui_obj_t *target = a->target;
+            a->exec_cb(target, v, a->user);
+            if (!a->active || a->gen != gen) return false;
+            if (target) oe_ui_invalidate(ctx, target);
         }
     } else if (a->field_ptr) {
         *a->field_ptr = a->start_val + (a->end_val - a->start_val) * ((float)p * (1.0f / 32768.0f));
         oe_ui_invalidate(ctx, a->target);
     }
+    return true;
 }
 
-// Advance one animation; returns true while it stays active.
-static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
+// Advance one animation; returns true while it stays active (or was cancelled/reused in a callback).
+static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us, uint32_t gen) {
     for (int guard = 0; guard < 4; guard++) {       // Catch up at most a few phases per frame
         if (now_us < a->start_us) return true;      // In (repeat) delay: nothing changes, stay alive
         int64_t el  = now_us - a->start_us;
@@ -1421,11 +1444,15 @@ static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
         if (el < dur) {
             float inv = a->reverse_phase ? a->inv_pb_dur : a->inv_dur;
             int32_t t = (int32_t)((float)el * inv * 32768.0f);
-            anim_apply(ctx, a, a->path_ex ? a->path_ex(t, a->user) : a->path(t));
+            int32_t p = a->path_ex ? a->path_ex(t, a->user) : a->path(t);
+            if (!a->active || a->gen != gen) return true;
+            anim_apply(ctx, a, p, gen);
             return true;
         }
         // Phase finished: land exactly on its end value
-        anim_apply(ctx, a, a->path_ex ? a->path_ex(OE_UI_ANIM_Q15_ONE, a->user) : a->path(OE_UI_ANIM_Q15_ONE));
+        int32_t p_end = a->path_ex ? a->path_ex(OE_UI_ANIM_Q15_ONE, a->user) : a->path(OE_UI_ANIM_Q15_ONE);
+        if (!a->active || a->gen != gen) return true;
+        if (!anim_apply(ctx, a, p_end, gen)) return true;
         int64_t phase_end = a->start_us + dur;
         if (a->playback && !a->reverse_phase) {
             a->reverse_phase = true;
@@ -1437,9 +1464,12 @@ static bool anim_step(oe_ui_ctx_t *ctx, oe_ui_anim_t *a, int64_t now_us) {
         a->reverse_phase = false;
         a->start_us      = phase_end + a->repeat_delay_us;
         if (a->exec_cb) {
-            a->last_i = a->start_i;
-            a->exec_cb(a->target, a->start_i, a->user);
-            if (a->target) oe_ui_invalidate(ctx, a->target);
+            a->last_i   = a->start_i;
+            a->has_last = true;
+            oe_ui_obj_t *target = a->target;
+            a->exec_cb(target, a->start_i, a->user);
+            if (!a->active || a->gen != gen) return true;
+            if (target) oe_ui_invalidate(ctx, target);
         }
     }
     return true;
@@ -1478,11 +1508,15 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
     for (int i = 0; i < OE_UI_MAX_ANIMS; i++) {
         oe_ui_anim_t *a = &ctx->anims[i];
         if (!a->active) continue;
-        if (anim_step(ctx, a, now_us)) {
-            any_active = true;
-        } else {
+        uint32_t gen = a->gen;
+        if (anim_step(ctx, a, now_us, gen)) {
+            if (a->active) any_active = true;
+        } else if (a->active && a->gen == gen) {
+            oe_ui_anim_done_cb_t done_cb = a->done_cb;
+            oe_ui_obj_t *target          = a->target;
+            void *user                   = a->user;
             a->active = false;
-            if (a->done_cb) a->done_cb(a->target, a->user);
+            if (done_cb) done_cb(target, user);
         }
     }
 

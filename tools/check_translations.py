@@ -37,7 +37,8 @@ def font_codepoints(name):
 
 
 def decode_c_string(body):
-    """Decode the inside of one C string literal to bytes (greedy \\x like C)."""
+    """Decode the inside of one C string literal to bytes (greedy \\x, \\uXXXX, \\UXXXXXXXX like C)."""
+    hex_digits = "0123456789abcdefABCDEF"
     out = bytearray()
     i = 0
     while i < len(body):
@@ -47,13 +48,21 @@ def decode_c_string(body):
             i += 1
             continue
         i += 1
+        if i >= len(body):
+            break
         e = body[i]
         if e == "x":
             j = i + 1
-            while j < len(body) and body[j] in "0123456789abcdefABCDEF":
+            while j < len(body) and body[j] in hex_digits:
                 j += 1
             out.append(int(body[i + 1:j], 16) & 0xFF)
             i = j
+        elif e == "u" and i + 5 <= len(body) and all(ch in hex_digits for ch in body[i + 1:i + 5]):
+            out += chr(int(body[i + 1:i + 5], 16)).encode("utf-8")
+            i += 5
+        elif e == "U" and i + 9 <= len(body) and all(ch in hex_digits for ch in body[i + 1:i + 9]):
+            out += chr(int(body[i + 1:i + 9], 16)).encode("utf-8")
+            i += 9
         elif e in "01234567":
             j = i
             while j < len(body) and j < i + 3 and body[j] in "01234567":
@@ -67,12 +76,13 @@ def decode_c_string(body):
 
 
 def strip_comments(src):
-    # Remove // and /* */ comments outside string literals.
+    # Remove // and /* */ comments outside string and character literals.
     out, i, n = [], 0, len(src)
     while i < n:
-        if src[i] == '"':
+        if src[i] == '"' or src[i] == "'":
+            q = src[i]
             j = i + 1
-            while j < n and src[j] != '"':
+            while j < n and src[j] != q:
                 j += 2 if src[j] == "\\" else 1
             out.append(src[i:j + 1])
             i = j + 1
@@ -88,18 +98,52 @@ def strip_comments(src):
     return "".join(out)
 
 
+def _find_brace_body(src, start):
+    """Return the substring inside `{ ... };` starting at `start` (right after `{`), ignoring
+    braces inside string/char literals, or None if no matching `};` is found."""
+    i, n, depth = start, len(src), 1
+    while i < n and depth > 0:
+        c = src[i]
+        if c == '"' or c == "'":
+            q = c
+            i += 1
+            while i < n and src[i] != q:
+                i += 2 if src[i] == "\\" else 1
+            i += 1
+        elif c == "{":
+            depth += 1
+            i += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                body = src[start:i]
+                j = i + 1
+                while j < n and src[j].isspace():
+                    j += 1
+                if j < n and src[j] == ";":
+                    return body
+                return None
+            i += 1
+        else:
+            i += 1
+    return None
+
+
 def array_entries(src, name, before):
     """Entries of the last `name[] = { ... };` defined before offset `before`, as bytes (None for
     NULL), or None if not found. Taking the nearest preceding definition handles function-local
     arrays that reuse a name."""
-    m = None
-    for cand in re.finditer(r"\b%s\s*\[[^\]]*\]\s*=\s*\{(.*?)\}\s*;" % re.escape(name), src, re.S):
-        if cand.start() < before:
-            m = cand
-    if not m:
+    body = None
+    for cand in re.finditer(r"\b%s\s*\[[^\]]*\]\s*=\s*\{" % re.escape(name), src):
+        if cand.start() >= before:
+            break
+        found = _find_brace_body(src, cand.end())
+        if found is not None:
+            body = found
+    if body is None:
         return None
     entries, cur, seen = [], bytearray(), False
-    for tok in re.finditer(r'"((?:[^"\\]|\\.)*)"|(NULL|nullptr|0)\b|(,)', m.group(1), re.S):
+    for tok in re.finditer(r'"((?:[^"\\]|\\.)*)"|(NULL|nullptr|0)\b|(,)', body, re.S):
         if tok.group(1) is not None:
             cur += decode_c_string(tok.group(1))
             seen = True

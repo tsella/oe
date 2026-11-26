@@ -1,5 +1,6 @@
 #include "oe_co5300.h"
 
+#include <atomic>
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -26,30 +27,30 @@ static spi_device_handle_t s_spi        = NULL;
 static uint16_t           *s_dma_buf[2] = { NULL, NULL };
 static int                 s_actual_hz  = 0;
 static bool                s_idle_mode  = false;
-static uint16_t           *s_capture_fb     = NULL;  // Optional stream tee target (P2-4)
-static uint32_t            s_capture_chunks = 0;
+static std::atomic<uint16_t *> s_capture_fb{NULL};    // Optional stream tee target (P2-4 / R2-P2-21)
+static std::atomic<uint32_t>   s_capture_chunks{0};
 
 // Copy a synthesized stream chunk (w x h at x0,y0) into the capture surface (if armed).
 static inline void capture_chunk(const uint16_t *src, int x0, int y0, int w, int h) {
-    uint16_t *fb = s_capture_fb;
+    uint16_t *fb = s_capture_fb.load(std::memory_order_acquire);
     if (!fb) return;
-    s_capture_chunks++;
+    s_capture_chunks.fetch_add(1, std::memory_order_relaxed);
     for (int r = 0; r < h; r++) {
         memcpy(&fb[(size_t)(y0 + r) * OE_DISP_W + x0], src + (size_t)r * w, (size_t)w * sizeof(uint16_t));
     }
 }
 
 void oe_co5300_set_stream_capture(uint16_t *fb_be) {
-    s_capture_fb = fb_be;
-    if (fb_be) s_capture_chunks = 0;
+    if (fb_be) s_capture_chunks.store(0, std::memory_order_relaxed);
+    s_capture_fb.store(fb_be, std::memory_order_release);
 }
 
 bool oe_co5300_stream_capture_armed(void) {
-    return s_capture_fb != NULL;
+    return s_capture_fb.load(std::memory_order_acquire) != NULL;
 }
 
 uint32_t oe_co5300_stream_capture_chunks(void) {
-    return s_capture_chunks;
+    return s_capture_chunks.load(std::memory_order_acquire);
 }
 
 struct circle_band_t { int y0, y1, x0, x1; };
@@ -578,10 +579,13 @@ uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers) {
     auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
         const oe_co5300_layers_t *l = (const oe_co5300_layers_t *)varg;
         int w = bd->x1 - bd->x0 + 1;
+        int h = bd->y1 - bd->y0 + 1;
+        uint16_t *row = dst;
         for (int y = bd->y0; y <= bd->y1; y++) {
-            oe_co5300_compose_row(dst, bd->x0, bd->x1, y, l);
-            dst += w;
+            oe_co5300_compose_row(row, bd->x0, bd->x1, y, l);
+            row += w;
         }
+        capture_chunk(dst, bd->x0, bd->y0, w, h);
     };
     return push_bands_generic(fill, (void *)layers);
 }
@@ -593,11 +597,14 @@ uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a_be, const uint16_t *b
     auto fill = [](uint16_t *dst, const circle_band_t *bd, void *varg) {
         const fade_arg_t *fa = (const fade_arg_t *)varg;
         int w = bd->x1 - bd->x0 + 1;
+        int h = bd->y1 - bd->y0 + 1;
+        uint16_t *row = dst;
         for (int y = bd->y0; y <= bd->y1; y++) {
             size_t o = (size_t)y * OE_DISP_W + bd->x0;
-            oe_co5300_crossfade_row(dst, fa->a + o, fa->b + o, w, fa->alpha);
-            dst += w;
+            oe_co5300_crossfade_row(row, fa->a + o, fa->b + o, w, fa->alpha);
+            row += w;
         }
+        capture_chunk(dst, bd->x0, bd->y0, w, h);
     };
     return push_bands_generic(fill, &f, band_mask);
 }

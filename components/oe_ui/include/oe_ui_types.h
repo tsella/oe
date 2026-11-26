@@ -141,8 +141,8 @@ typedef enum {
 // ---------------------------------------------------------------------------
 #define OE_UI_IMG_MAGIC 0x19u
 typedef struct {
+    uint8_t  cf;          // Colour format (LV_IMG_CF_* / LV_COLOR_FORMAT_*; 0x04..0x1B, never 0)
     uint8_t  magic;       // LVGL 9: LV_IMAGE_HEADER_MAGIC; 0 for LVGL 8 descriptors
-    uint8_t  cf;          // Colour format (LV_IMG_CF_* / LV_COLOR_FORMAT_*)
     uint16_t flags;       // LVGL 9 LV_IMAGE_FLAGS_* (premultiplied, compressed, ...)
     uint16_t w;
     uint16_t h;
@@ -569,7 +569,9 @@ typedef struct {
     bool                 active;
     bool                 reverse_phase;   // Currently playing end -> start (playback)
     bool                 playback;        // Ping-pong each cycle
+    bool                 has_last;        // Whether last_i holds a value already applied via exec_cb
     uint16_t             repeats_left;    // Extra cycles after the current one (0xFFFF = infinite)
+    uint32_t             gen;             // Monotonic generation counter (R2-P0-1 re-entrancy guard)
     oe_ui_obj_t         *target;
     // Mode A (legacy): tween a float field in place
     float               *field_ptr;
@@ -605,6 +607,7 @@ typedef struct {
     int64_t              repeat_delay_us; // Between cycles
     uint16_t             repeat_count;    // Total cycles (0 or 1 = once, 0xFFFF = forever)
     bool                 playback;        // Each cycle runs start -> end -> start
+    bool                 skip_early_apply;// False (default) = apply `start` immediately; true = wait until delay ends
     int64_t              playback_duration_us; // Reverse phase length (0 = duration_us)
     int64_t              playback_delay_us;    // Pause between the forward and reverse phase
     oe_ui_anim_path_cb_t path;            // NULL = linear
@@ -669,6 +672,7 @@ struct oe_ui_ctx_s {
     // Frame clock of the latest oe_ui_step_and_render() / oe_ui_tick_anims() call, so code that
     // starts animations from event callbacks uses the same time base as the frame loop
     int64_t             now_us;
+    uint32_t            anim_gen_seq; // Monotonic animation slot generation counter (R2-P0-1)
 
     // Animated screen load in progress (SM-14)
     oe_ui_scr_trans_t   scr_trans;

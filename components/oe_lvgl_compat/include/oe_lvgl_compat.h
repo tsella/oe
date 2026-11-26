@@ -899,9 +899,12 @@ typedef oe_ui_img_align_t lv_image_align_t;
 #define LV_IMAGE_ALIGN_COVER          OE_UI_IMG_ALIGN_COVER
 
 // `src` may be a descriptor, a file path or an LV_SYMBOL string (LVGL tells them apart by the first
-// byte). Only descriptors draw: paths and symbols are accepted and show nothing.
+// byte). In oe_ui_img_header_t, byte 0 is `cf` (0x04..0x1B for every supported v8/v9 descriptor),
+// whereas `""` has byte 0 == 0x00, paths have >= 0x20, and UTF-8 symbols have >= 0x80 (R2-P0-4).
 static inline const oe_ui_img_dsc_t *oe_lv_img_src_dsc(const void *src) {
-    return (src && *(const uint8_t *)src < 0x20) ? (const oe_ui_img_dsc_t *)src : NULL;
+    if (!src) return NULL;
+    uint8_t b0 = *(const uint8_t *)src;
+    return (b0 >= 0x04u && b0 < 0x20u) ? (const oe_ui_img_dsc_t *)src : NULL;
 }
 
 // LVGL 9 (centred inside a larger object by default)
@@ -967,21 +970,21 @@ static inline void lv_image_set_blend_mode(lv_obj_t *o, lv_blend_mode_t m) { (vo
 static inline void lv_obj_set_style_blend_mode(lv_obj_t *o, lv_blend_mode_t m, lv_style_selector_t sel) {
     (void)o; (void)m; (void)sel;
 }
-static inline int32_t  lv_image_get_offset_x(const lv_obj_t *o) { return o ? o->data.img_ofs_x : 0; }
-static inline int32_t  lv_image_get_offset_y(const lv_obj_t *o) { return o ? o->data.img_ofs_y : 0; }
-static inline int32_t  lv_image_get_rotation(const lv_obj_t *o) { return o ? o->data.img_rot : 0; }
-static inline int32_t  lv_image_get_scale(const lv_obj_t *o)    { return o ? o->data.img_scale_x : LV_SCALE_NONE; }
-static inline int32_t  lv_image_get_scale_x(const lv_obj_t *o)  { return o ? o->data.img_scale_x : LV_SCALE_NONE; }
-static inline int32_t  lv_image_get_scale_y(const lv_obj_t *o)  { return o ? o->data.img_scale_y : LV_SCALE_NONE; }
-static inline bool     lv_image_get_antialias(const lv_obj_t *o) { return o ? o->data.img_antialias : false; }
+static inline int32_t  lv_image_get_offset_x(const lv_obj_t *o) { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_ofs_x : 0; }
+static inline int32_t  lv_image_get_offset_y(const lv_obj_t *o) { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_ofs_y : 0; }
+static inline int32_t  lv_image_get_rotation(const lv_obj_t *o) { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_rot : 0; }
+static inline int32_t  lv_image_get_scale(const lv_obj_t *o)    { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_scale_x : LV_SCALE_NONE; }
+static inline int32_t  lv_image_get_scale_x(const lv_obj_t *o)  { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_scale_x : LV_SCALE_NONE; }
+static inline int32_t  lv_image_get_scale_y(const lv_obj_t *o)  { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_scale_y : LV_SCALE_NONE; }
+static inline bool     lv_image_get_antialias(const lv_obj_t *o) { return (o && o->type == OE_UI_TYPE_IMAGE) ? o->data.img_antialias : false; }
 static inline lv_image_align_t lv_image_get_inner_align(const lv_obj_t *o) {
-    return o ? (lv_image_align_t)o->data.img_align : LV_IMAGE_ALIGN_DEFAULT;
+    return (o && o->type == OE_UI_TYPE_IMAGE) ? (lv_image_align_t)o->data.img_align : LV_IMAGE_ALIGN_DEFAULT;
 }
 static inline int32_t lv_image_get_src_width(const lv_obj_t *o) {
-    return (o && o->data.img_src) ? o->data.img_src->header.w : 0;
+    return (o && o->type == OE_UI_TYPE_IMAGE && o->data.img_src) ? o->data.img_src->header.w : 0;
 }
 static inline int32_t lv_image_get_src_height(const lv_obj_t *o) {
-    return (o && o->data.img_src) ? o->data.img_src->header.h : 0;
+    return (o && o->type == OE_UI_TYPE_IMAGE && o->data.img_src) ? o->data.img_src->header.h : 0;
 }
 
 // LVGL 8 names. An LVGL 8 lv_img repeats its image to fill a larger object (TILE) and

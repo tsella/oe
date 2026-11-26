@@ -35,7 +35,7 @@ static int16_t         *s_div    = NULL;
 static bool             s_inited = false;
 static bool             s_first  = false;
 static float            s_time   = 0.0f;
-static int64_t          s_last_touch_us = 0;
+static int64_t          s_last_touch_us = -10000000LL;
 static bool             s_was_down = false;
 static float            s_touch_hue = 0.0f;
 static const uint16_t  *s_chrome = NULL;
@@ -74,27 +74,29 @@ static void fluid_worker(void *arg) {
 static void fluid_init(void) {
     if (s_inited) return;
     s_inited = true;
+    // Allocate simulation buffers in PSRAM (BLACKMAGIC.md #10: pressure in SRAM vs PSRAM
+    // measured identical 3.4 ms, and keeping 12.7 KB of internal SRAM free guarantees the
+    // Core 1 fluid_worker task stack always allocates cleanly).
     s_buf = (fluid::Buffers *)heap_caps_malloc(sizeof(fluid::Buffers), MALLOC_CAP_SPIRAM);
-    const uint32_t fast = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    s_p   = (int32_t *)heap_caps_malloc(sizeof(int32_t) * fluid::CELLS, fast);
-    if (!s_p) s_p = (int32_t *)heap_caps_malloc(sizeof(int32_t) * fluid::CELLS, MALLOC_CAP_SPIRAM);
-    s_div = (int16_t *)heap_caps_malloc(sizeof(int16_t) * fluid::CELLS, fast);
-    if (!s_div) s_div = (int16_t *)heap_caps_malloc(sizeof(int16_t) * fluid::CELLS, MALLOC_CAP_SPIRAM);
-    s_go = xSemaphoreCreateBinary();
-    s_done = xSemaphoreCreateBinary();
-    if (s_go && s_done &&
-        xTaskCreatePinnedToCore(fluid_worker, "oe_fluid", 3072, NULL, tskIDLE_PRIORITY + 5, NULL, 1) != pdPASS) {
-        vSemaphoreDelete(s_go);
-        vSemaphoreDelete(s_done);
-        s_go = s_done = NULL; // Run the simulation on core 0 after the stream instead
-    }
+    s_p   = (int32_t *)heap_caps_malloc(sizeof(int32_t) * fluid::CELLS, MALLOC_CAP_SPIRAM);
+    s_div = (int16_t *)heap_caps_malloc(sizeof(int16_t) * fluid::CELLS, MALLOC_CAP_SPIRAM);
     if (!s_buf || !s_p || !s_div) {
         ESP_LOGW("fluid", "no memory for the fluid buffers (%u B)", (unsigned)sizeof(fluid::Buffers));
-        s_buf = NULL;
-    } else {
-        ESP_LOGI("fluid", "buffers %u B PSRAM; pressure in %s", (unsigned)sizeof(fluid::Buffers),
-                 esp_ptr_internal(s_p) ? "SRAM" : "PSRAM");
+        free(s_buf); s_buf = NULL;
+        free(s_p);   s_p   = NULL;
+        free(s_div); s_div = NULL;
+        return;
     }
+    s_go = xSemaphoreCreateBinary();
+    s_done = xSemaphoreCreateBinary();
+    if (!s_go || !s_done ||
+        xTaskCreatePinnedToCore(fluid_worker, "oe_fluid", 4096, NULL, tskIDLE_PRIORITY + 5, NULL, 1) != pdPASS) {
+        if (s_go)   { vSemaphoreDelete(s_go);   s_go   = NULL; }
+        if (s_done) { vSemaphoreDelete(s_done); s_done = NULL; }
+        ESP_LOGW("fluid", "Core 1 worker unavailable; falling back to Core 0");
+    }
+    ESP_LOGI("fluid", "buffers %u B PSRAM; worker=%s", (unsigned)sizeof(fluid::Buffers),
+             s_go ? "Core 1" : "Core 0");
 }
 
 typedef struct {
@@ -120,10 +122,11 @@ static void fluid_band(uint16_t *dst, int x0, int y0, int w, int h, void *user) 
 
 static void fluid_seed(void) {
     // A few splashes so the screen is never empty when the demo appears
+    constexpr float mid = fluid::N * 0.5f;
     for (int k = 0; k < 5; k++) {
         float a = (float)k * 1.2566f, r, g, b;
         fluid::hsv((float)k * 0.2f, 0.85f, 1.0f, &r, &g, &b);
-        fluid::splat(s_fl, 28.0f + cosf(a) * 12.0f, 28.0f + sinf(a) * 12.0f, -sinf(a) * 2.5f, cosf(a) * 2.5f,
+        fluid::splat(s_fl, mid + cosf(a) * 12.0f, mid + sinf(a) * 12.0f, -sinf(a) * 2.5f, cosf(a) * 2.5f,
                      r * 0.9f, g * 0.9f, b * 0.9f, 2.6f);
     }
     for (int k = 0; k < 20; k++) fluid::step_all(s_fl, 0.0f, 0.0f);
@@ -201,11 +204,16 @@ static bool fluid_step_render(oe_gfx_surface_t *s, const oe_touch_sample_t *tp, 
     float amb = since < 3.0f ? 0.25f : 1.0f;
     fluid::ambient(s_fl, s_time, amb, bx, by);
 
-    if (s_chrome_dirty) { // Black-keyed chrome strips in `s` (top 0..63, bottom 417..465)
-        memset(&s->px[0], 0, 64 * OE_DISP_W * sizeof(uint16_t));
-        memset(&s->px[417 * OE_DISP_W], 0, (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
-        demo_draw_chrome(s, &g_demo_fluid, sys->demo_index, sys->demo_count, k_mode_names[s_fl.mode]);
-        s_chrome = s->px;
+    if (s_chrome_dirty) { // Black-keyed chrome strips in shared chrome surface (top 0..63, bottom 417..465)
+        oe_gfx_surface_t *cs = demo_shared_chrome();
+        if (cs && cs->px) {
+            memset(&cs->px[0], 0, 64 * OE_DISP_W * sizeof(uint16_t));
+            memset(&cs->px[417 * OE_DISP_W], 0, (OE_DISP_H - 417) * OE_DISP_W * sizeof(uint16_t));
+            demo_draw_chrome(cs, &g_demo_fluid, sys->demo_index, sys->demo_count, k_mode_names[s_fl.mode]);
+            s_chrome = cs->px;
+        } else {
+            s_chrome = NULL;
+        }
         s_chrome_dirty = false;
     }
     // This frame shows the last published state; core 1 computes the next one meanwhile

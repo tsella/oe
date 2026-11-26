@@ -679,6 +679,7 @@ inline void render_band(const State &s, uint16_t *dst, int x0, int y0, int w, in
     const int bx0 = x0 >> 1, bx1 = (x0 + w - 1) >> 1;
     int32_t gxa = BASE + bx0 * STEP, gxb = BASE + bx1 * STEP;
     int ix_lo = gxa < 0 ? 0 : (gxa >> 16), ix_hi = (gxb >> 16) + 1;
+    if (ix_lo > M - 2) ix_lo = M - 2;
     if (ix_hi > M - 1) ix_hi = M - 1;
     for (int r = 0; r < h; r += 2) {
         int by = (y0 + r) >> 1;

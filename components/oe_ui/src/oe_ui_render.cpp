@@ -1125,8 +1125,9 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
                 px += (long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
                 rect_union(&box, r);
             }
-            if (budgeted && px > band_px) {
-                band_add(ctx, box); // Too big for one frame (e.g. a moved list): band it
+            long cost = px + (budgeted ? band_extra_cost(ctx, box.x0, box.y0, box.x1, box.y1) : 0);
+            if (budgeted && cost > band_px) {
+                band_add(ctx, box); // Too big for one frame (e.g. a moved list or transformed image): band it
             } else if (budgeted && ctx->band_active) {
                 // A band cycle is running: painting these beside this frame's band would let the
                 // flush merge both into one rect taller than the band (T76). Rows the cycle has

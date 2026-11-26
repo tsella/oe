@@ -158,7 +158,13 @@ static void vrec_run_session(const oe_demo_t *demo,
         return;
     }
 
+    // Seed fb_next with fb_cur once so partial-rect stream demos preserve their outer bezel/chrome
+    if (fb_cur->px && fb_next->px) {
+        memcpy(fb_next->px, fb_cur->px, (size_t)OE_DISP_W * OE_DISP_H * sizeof(uint16_t));
+    }
+
     // Silence all ESP_LOG output so telemetry / Wi-Fi / driver logs never corrupt binary frames
+    const oe_pwr_profile_t saved_profile = oe_power_get_profile();
     esp_log_level_set("*", ESP_LOG_NONE);
     oe_power_set_profile(OE_PWR_PROFILE_PERFORMANCE);
     oe_power_notify_activity();
@@ -235,6 +241,7 @@ static void vrec_run_session(const oe_demo_t *demo,
 
         const uint16_t *src_px = (streamed > 0) ? fb_next->px : fb_cur->px;
         size_t rle_len = vrec_encode_circle_rle(src_px, rle_buf, RLE_CAP);
+        if (rle_len == 0) break;
         uint32_t csum  = vrec_adler32(rle_buf, rle_len);
 
         uint8_t hdr[16];
@@ -267,6 +274,7 @@ static void vrec_run_session(const oe_demo_t *demo,
 
     oe_co5300_set_stream_capture(NULL);
     free(rle_buf);
+    oe_power_set_profile(saved_profile);
     esp_log_level_set("*", ESP_LOG_INFO);
     const char *done_msg = "\n<<<VREC_DONE>>>\n";
     vrec_write_all((const uint8_t *)done_msg, strlen(done_msg));

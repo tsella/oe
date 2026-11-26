@@ -635,7 +635,7 @@ const oe_demo_t g_demo_my_effect = {
 ./tests/run_tests.sh
 ```
 
-Compiles real production C++ files (`oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_lvgl_compat.cpp`, `oe_lvgl_ext_*.cpp`, `oe_shader_math.cpp`, plus all portable `*_fsm.h`, `oe_gfx_dirty.h`, `oe_gfx_simd.h`, and `oe_text_bidi.h`) with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` and runs the FSM suite and the host render suite (`oe_gfx` + `oe_ui` render code, gradients, screen compositors and the LVGL extensions) — **81** deterministic tests (`T01`–`T81`) in about a second. `OE_SANITIZE=1 ./tests/run_tests.sh` reruns them under ASan + UBSan.
+Compiles real production C++ files (`oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_lvgl_compat.cpp`, `oe_lvgl_ext_*.cpp`, `oe_shader_math.cpp`, plus all portable `*_fsm.h`, `oe_gfx_dirty.h`, `oe_gfx_simd.h`, and `oe_text_bidi.h`) with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` and runs the FSM suite and the host render suite (`oe_gfx` + `oe_ui` render code, gradients, screen compositors and the LVGL extensions) — **86** deterministic tests (`T01`–`T86`) in about a second. `OE_SANITIZE=1 ./tests/run_tests.sh` reruns them under ASan + UBSan.
 
 ---
 

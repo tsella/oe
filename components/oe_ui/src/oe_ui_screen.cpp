@@ -54,21 +54,19 @@ static void finish_events(oe_ui_ctx_t *ctx, oe_ui_obj_t *from, oe_ui_obj_t *to, 
 // Instant switch with LVGL's event order (UNLOAD_START was already sent by begin())
 static void load_now(oe_ui_ctx_t *ctx, oe_ui_obj_t *to, oe_ui_obj_t *from, bool auto_del, bool send_start) {
     if (send_start) oe_ui_send_event(ctx, to, OE_UI_EV_SCREEN_LOAD_START);
-    if (to && to->in_use) oe_ui_screen_load(ctx, to);
+    if (to && to->in_use) oe_ui_screen_load_raw(ctx, to);
     finish_events(ctx, from, to, auto_del);
 }
+
+static void start_pending(oe_ui_ctx_t *ctx);
 
 static void begin(oe_ui_ctx_t *ctx, oe_ui_obj_t *scr, uint8_t anim, uint32_t time_ms, uint32_t delay_ms,
                   bool auto_del) {
     oe_ui_scr_trans_t *tr = &ctx->scr_trans;
     oe_ui_obj_t *from = ctx->active_screen;
-    if (from) oe_ui_send_event(ctx, from, OE_UI_EV_SCREEN_UNLOAD_START);
-    if (!scr->in_use) return; // A callback deleted it
     bool instant = anim >= OE_UI_SCR_ANIM_COUNT || (delay_ms == 0 && (time_ms == 0 || anim == OE_UI_SCR_ANIM_NONE));
-    if (instant) {
-        load_now(ctx, scr, from, auto_del, true);
-        return;
-    }
+    // Populate `tr` before UNLOAD_START so oe_ui_screen_trans_forget() tracks deletion of `from`/`to`
+    // and any re-entrant oe_ui_screen_load_anim() queues cleanly into `tr->pend` (R2-P1-12).
     memset(tr, 0, sizeof(*tr));
     tr->state    = OE_UI_SCR_DELAY;
     tr->anim     = anim;
@@ -77,6 +75,19 @@ static void begin(oe_ui_ctx_t *ctx, oe_ui_obj_t *scr, uint8_t anim, uint32_t tim
     tr->to       = scr;
     tr->time_ms  = time_ms;
     tr->t_us     = ctx->now_us + (int64_t)delay_ms * 1000;
+
+    if (from) oe_ui_send_event(ctx, from, OE_UI_EV_SCREEN_UNLOAD_START);
+    if (tr->state != OE_UI_SCR_DELAY || !tr->to || !tr->to->in_use) return;
+    if (instant) {
+        oe_ui_obj_t *cur_from = tr->from;
+        oe_ui_obj_t *cur_to   = tr->to;
+        bool cur_ad           = tr->auto_del;
+        tr->state = OE_UI_SCR_IDLE;
+        tr->from  = NULL;
+        tr->to    = NULL;
+        load_now(ctx, cur_to, cur_from, cur_ad, true);
+        start_pending(ctx);
+    }
 }
 
 static void start_pending(oe_ui_ctx_t *ctx) {
@@ -143,7 +154,7 @@ oe_ui_scr_step_t oe_ui_screen_trans_step(oe_ui_ctx_t *ctx, oe_gfx_surface_t *fro
             }
             ctx->now_us = now_us;
             oe_ui_render_complete(ctx, front); // Front = the old screen, nothing left pending
-            oe_ui_screen_load(ctx, tr->to);     // Closes overlays, resets capture, full invalidation
+            oe_ui_screen_load_raw(ctx, tr->to); // Closes overlays, resets capture, full invalidation
             tr->state = OE_UI_SCR_PREP;
         }
         // fall through

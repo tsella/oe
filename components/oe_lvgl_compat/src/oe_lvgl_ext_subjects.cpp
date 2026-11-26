@@ -48,9 +48,17 @@ struct lv_observer_t {
     uint8_t          in_cb;      // Callback running (INV-S4 re-entrancy guard)
 };
 
+#define OE_SUBJECT_FLUSH_MAX_DEPTH 8
+typedef struct {
+    lv_subject_t **items;
+    uint8_t        count;
+} flush_frame_t;
+
 static lv_observer_t *s_obs = NULL;            // PSRAM pool, allocated once
 static lv_subject_t  *s_pending[OE_LVGL_SUBJECT_PENDING_MAX];
 static uint8_t        s_pending_n   = 0;
+static flush_frame_t  s_flush_frames[OE_SUBJECT_FLUSH_MAX_DEPTH];
+static uint8_t        s_flush_depth = 0;       // Active flush_pending() stack depth (R2-P0-2, R2-P1-10)
 static int            s_depth       = 0;       // Nested deliveries in progress
 static bool           s_need_sweep  = false;
 static int64_t        s_now_us      = 0;
@@ -175,10 +183,22 @@ static bool pending_contains(const lv_subject_t *subject) {
 }
 
 static void flush_pending(void);
+static void deliver(lv_subject_t *subject);
 
 static void mark_dirty(lv_subject_t *subject) {
     if (subject->pending && pending_contains(subject)) return;
-    if (s_pending_n >= OE_LVGL_SUBJECT_PENDING_MAX) flush_pending(); // Ring full: deliver early
+    if (s_pending_n >= OE_LVGL_SUBJECT_PENDING_MAX) {
+        if (s_flush_depth < OE_SUBJECT_FLUSH_MAX_DEPTH) {
+            flush_pending(); // Ring full: deliver early (bounded recursion, R2-P0-2)
+        }
+        if (s_pending_n >= OE_LVGL_SUBJECT_PENDING_MAX) {
+            // Still full after bounded flush (or max recursion depth reached): never write OOB.
+            if (!subject->notifying && s_flush_depth < OE_SUBJECT_FLUSH_MAX_DEPTH) {
+                deliver(subject);
+            }
+            return;
+        }
+    }
     subject->pending = 1;
     s_pending[s_pending_n++] = subject;
 }
@@ -234,20 +254,25 @@ static bool changed_since_delivery(const lv_subject_t *s) {
 }
 
 static void flush_pending(void) {
+    if (s_pending_n == 0 || s_flush_depth >= OE_SUBJECT_FLUSH_MAX_DEPTH) return;
     // Copy out first: observers may queue further sets while we deliver
     lv_subject_t *batch[OE_LVGL_SUBJECT_PENDING_MAX];
     uint8_t n = s_pending_n;
     memcpy(batch, s_pending, n * sizeof(batch[0]));
     s_pending_n = 0;
+    s_flush_frames[s_flush_depth].items = batch;
+    s_flush_frames[s_flush_depth].count = n;
+    s_flush_depth++;
     for (uint8_t i = 0; i < n; i++) {
         lv_subject_t *s = batch[i];
-        if (!s->pending) continue;      // Already delivered via lv_subject_notify()
+        if (!s || !s->pending) continue; // Nullified by lv_subject_deinit() (R2-P1-10) or already delivered
         if (changed_since_delivery(s)) {
             deliver(s);
         } else {
             s->pending = 0;
         }
     }
+    s_flush_depth--;
 }
 
 static void set_value(lv_subject_t *subject, uint8_t type, lv_subject_value_t v) {
@@ -320,12 +345,17 @@ void lv_subject_deinit(lv_subject_t *subject) {
             }
         }
     }
-    // Never leave a dangling pointer in the pending ring
+    // Never leave a dangling pointer in the pending ring or any in-flight flush_pending() batch (R2-P1-10)
     uint8_t out = 0;
     for (uint8_t i = 0; i < s_pending_n; i++) {
         if (s_pending[i] != subject) s_pending[out++] = s_pending[i];
     }
     s_pending_n = out;
+    for (uint8_t f = 0; f < s_flush_depth; f++) {
+        for (uint8_t i = 0; i < s_flush_frames[f].count; i++) {
+            if (s_flush_frames[f].items[i] == subject) s_flush_frames[f].items[i] = NULL;
+        }
+    }
     subject->obs_head = 0;
     subject->pending  = 0;
 }
@@ -355,15 +385,17 @@ void lv_subject_set_color(lv_subject_t *subject, lv_color_t value) {
 }
 
 void lv_subject_copy_string(lv_subject_t *subject, const char *value) {
-    if (!subject || subject->type != LV_SUBJECT_TYPE_STRING || !subject->str_buf) return;
-    if (strncmp(subject->str_buf, value ? value : "", subject->size - 1) == 0 &&
-        strlen(value ? value : "") <= subject->size - 1) {
-        return; // INV-S1
+    if (!subject || subject->type != LV_SUBJECT_TYPE_STRING || !subject->str_buf || subject->size == 0) return;
+    const char *v = value ? value : "";
+    size_t n = strlen(v);
+    if (n > subject->size - 1) n = subject->size - 1;
+    if (strncmp(subject->str_buf, v, n) == 0 && subject->str_buf[n] == '\0') {
+        return; // INV-S1: compare only the prefix that will actually fit (R2-P2-19)
     }
     if (!subject->pending && subject->prev_str_buf) {
         copy_str(subject->prev_str_buf, subject->size, subject->str_buf);
     }
-    copy_str(subject->str_buf, subject->size, value);
+    copy_str(subject->str_buf, subject->size, v);
     mark_dirty(subject);
 }
 
@@ -450,11 +482,13 @@ static lv_observer_t *obs_add(lv_subject_t *subject, lv_observer_cb_t cb, lv_obj
         tail->next = obs_link(o);
     }
 
-    // LVGL 9: the callback runs once immediately so the target starts in sync
+    // LVGL 9: the callback runs once immediately so the target starts in sync (R2-P1-14: guard with s_depth)
+    s_depth++;
     o->in_cb = 1;
     cb(o, subject);
     o->in_cb = 0;
-    return o->in_use ? o : NULL;
+    if (--s_depth == 0 && s_need_sweep) obs_sweep();
+    return (!o->dead && o->in_use) ? o : NULL;
 }
 
 lv_observer_t *lv_subject_add_observer(lv_subject_t *subject, lv_observer_cb_t cb, void *user_data) {
@@ -588,7 +622,6 @@ static void binder_cb(lv_observer_t *o, lv_subject_t *s) {
             if (lv_obj_has_state(obj, o->bits) != cond) {
                 if (cond) lv_obj_add_state(obj, o->bits);
                 else lv_obj_clear_state(obj, o->bits);
-                oe_ui_notify_state(ctx, obj); // Re-cascade state styles
             }
             break;
         }
@@ -645,9 +678,10 @@ void oe_lvgl_subjects_reset(void) {
     } else {
         memset(s_obs, 0, sizeof(lv_observer_t) * OE_LVGL_MAX_OBSERVERS);
     }
-    s_pending_n  = 0;
-    s_depth      = 0;
-    s_need_sweep = false;
+    s_pending_n   = 0;
+    s_flush_depth = 0;
+    s_depth       = 0;
+    s_need_sweep  = false;
     // Discard queued cross-task sets (consumer-side only; producers stay lock-free)
     lv_subject_t *subj;
     uint8_t type;

@@ -39,6 +39,7 @@ typedef struct {
     lv_anim_t a;          // Running copy handed back to the app (completed_cb, lv_anim_get)
     path_t    path;
     int16_t   slot;       // oe_ui anim slot, -1 = free
+    uint32_t  gen;        // Matching oe_ui_anim_t::gen (R2-P0-1)
 } anim_rec_t;
 
 typedef struct {
@@ -55,6 +56,7 @@ struct lv_anim_timeline_t {
     uint8_t    count;
     uint16_t   progress;
     int16_t    master_slot;                  // oe_ui slot of the playing master anim, -1 = paused
+    uint32_t   master_gen;                   // Matching oe_ui_anim_t::gen (R2-P0-1)
     tl_child_t ch[OE_LVGL_TIMELINE_MAX_ANIMS];
 };
 
@@ -226,13 +228,14 @@ static bool ensure_state(void) {
     return true;
 }
 
-// A record (or timeline master) is live only while its oe_ui slot still runs it: oe_ui frees
-// slots on completion, replacement or target deletion without telling us.
-static bool slot_runs(oe_ui_ctx_t *ctx, int16_t slot, const void *user) {
-    return ctx && slot >= 0 && slot < OE_UI_MAX_ANIMS && ctx->anims[slot].active && ctx->anims[slot].user == user;
+// A record (or timeline master) is live only while its oe_ui slot still runs the same generation:
+// oe_ui frees or recycles slots on completion, replacement or target deletion without telling us.
+static bool slot_runs(oe_ui_ctx_t *ctx, int16_t slot, uint32_t gen, const void *user) {
+    return ctx && slot >= 0 && slot < OE_UI_MAX_ANIMS && ctx->anims[slot].active &&
+           ctx->anims[slot].gen == gen && ctx->anims[slot].user == user;
 }
 
-static bool rec_live(oe_ui_ctx_t *ctx, const anim_rec_t *r) { return slot_runs(ctx, r->slot, r); }
+static bool rec_live(oe_ui_ctx_t *ctx, const anim_rec_t *r) { return slot_runs(ctx, r->slot, r->gen, r); }
 
 static bool is_pool_obj(oe_ui_ctx_t *ctx, const void *var) {
     const oe_ui_obj_t *o = (const oe_ui_obj_t *)var;
@@ -297,13 +300,15 @@ lv_anim_t *lv_anim_start(const lv_anim_t *a) {
     c.repeat_count         = a->repeat_cnt;
     c.repeat_delay_us      = (int64_t)a->repeat_delay * 1000;
     c.playback             = a->playback_duration > 0;
+    c.skip_early_apply     = (a->early_apply == 0); // R2-P2-17
     c.playback_duration_us = (int64_t)a->playback_duration * 1000;
     c.playback_delay_us    = (int64_t)a->playback_delay * 1000;
     c.path_ex              = rec_path;
     c.done_cb              = rec_done;
     int slot = oe_ui_anim_start_ex(ctx, &c, ctx->now_us);
-    if (slot < 0) return NULL;              // Ran to completion synchronously (duration 0)
+    if (slot < 0) return NULL;              // Ran to completion synchronously (duration 0) or cancelled
     r->slot = (int16_t)slot;
+    r->gen  = ctx->anims[slot].gen;
     return &r->a;
 }
 
@@ -401,6 +406,7 @@ static void tl_apply(lv_anim_timeline_t *at) {
         int64_t d_us = (int64_t)(c->a.duration > 0 ? c->a.duration : 0) * 1000;
         int32_t v;
         if (t_us < s_us) {
+            if (!c->a.early_apply) continue;        // R2-P2-17: honor early_apply == 0
             v = c->a.start_value;
         } else if (t_us >= s_us + d_us) {
             v = c->a.end_value;
@@ -413,6 +419,7 @@ static void tl_apply(lv_anim_timeline_t *at) {
             c->has_last = true;
             c->a.current_value = v;
             c->a.exec_cb(c->a.var, v);
+            if (!at->in_use) return;                // R2-P2-17: callback deleted the timeline
         }
     }
 }
@@ -436,13 +443,13 @@ static void tl_master_done(oe_ui_obj_t *obj, void *user) {
 }
 
 bool lv_anim_timeline_is_running(lv_anim_timeline_t *at) {
-    return at && at->in_use && slot_runs(oe_lvgl_get_ctx(), at->master_slot, at);
+    return at && at->in_use && slot_runs(oe_lvgl_get_ctx(), at->master_slot, at->master_gen, at);
 }
 
 void lv_anim_timeline_pause(lv_anim_timeline_t *at) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!at || !at->in_use) return;
-    if (slot_runs(ctx, at->master_slot, at)) ctx->anims[at->master_slot].active = false;
+    if (slot_runs(ctx, at->master_slot, at->master_gen, at)) ctx->anims[at->master_slot].active = false;
     at->master_slot = -1;
 }
 
@@ -465,6 +472,7 @@ uint32_t lv_anim_timeline_start(lv_anim_timeline_t *at) {
     c.done_cb     = tl_master_done;
     int slot = oe_ui_anim_start_ex(ctx, &c, ctx->now_us);
     at->master_slot = (int16_t)(slot < 0 ? -1 : slot);
+    at->master_gen  = (slot >= 0) ? ctx->anims[slot].gen : 0;
     return playtime;
 }
 

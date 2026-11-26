@@ -52,7 +52,7 @@ static uint32_t tp_get(const lv_obj_t *o, int tp) {
     switch (tp) {
         case TP_RADIUS:       return o->style.radius;
         case TP_BG_COLOR:     return pack_rgb(bg_is_track(o) ? o->style.track_color : o->style.bg_color);
-        case TP_BG_OPA:       return o->style.opacity;
+        case TP_BG_OPA:       return o->style.has_bg ? o->style.opacity : 0;
         case TP_BORDER_WIDTH: return o->style.border_width;
         case TP_BORDER_COLOR: return pack_rgb(o->style.border_color);
         default:              return pack_rgb(o->style.text_color);

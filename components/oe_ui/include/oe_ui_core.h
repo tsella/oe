@@ -23,6 +23,8 @@ void oe_ui_set_default_font(oe_ui_ctx_t *ctx, const oe_bm_font_t *font);
 oe_ui_obj_t *oe_ui_obj_alloc(oe_ui_ctx_t *ctx, oe_ui_type_t type, oe_ui_obj_t *parent);
 void         oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj);
 void         oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen);
+// Internal (oe_ui_screen.cpp): load `screen` without cancelling ctx->scr_trans
+void         oe_ui_screen_load_raw(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen);
 // Send an event code to obj's on_event callback (e.g. the M6 screen-load events)
 void         oe_ui_send_event(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t code);
 // Internal (oe_ui_screen.cpp): drop `obj` from an in-flight screen transition before it is freed

@@ -14,6 +14,7 @@
 #include "oe_ui.h"
 #include "lvgl.h"
 #include "oe_co5300.h" // Host stub (tests/host_stubs/oe_co5300.h)
+#include "fluid_sim.h"
 
 // ---------------------------------------------------------------------------
 // Stub panel
@@ -2384,6 +2385,246 @@ static bool test_T81_cost_aware_bands() {
     return true;
 }
 
+// ============================================================================
+// Round 2 Code Review Regression Tests (T82..T86)
+// ============================================================================
+
+// T82: Anim re-entrancy (P0-1) + early_apply=false + tl_apply self-delete (P2-17)
+static oe_ui_ctx_t *g_r2_ui = nullptr;
+static oe_ui_obj_t *g_r2_obj = nullptr;
+static int g_r2_done_a = 0, g_r2_done_b = 0, g_r2_exec_b = 0, g_r2_early_calls = 0;
+static void r2_exec_b(oe_ui_obj_t *, int32_t, void *) { g_r2_exec_b++; }
+static void r2_done_a(oe_ui_obj_t *, void *) { g_r2_done_a++; }
+static void r2_done_b(oe_ui_obj_t *, void *) { g_r2_done_b++; }
+static void r2_exec_cancel_and_replace(oe_ui_obj_t *o, int32_t v, void *) {
+    if (v >= 100) {
+        oe_ui_anim_stop(g_r2_ui, o, r2_exec_cancel_and_replace);
+        oe_ui_anim_cfg_t b = {};
+        b.target = o; b.exec_cb = r2_exec_b; b.done_cb = r2_done_b;
+        b.start = 0; b.end = 50; b.duration_us = 200000;
+        oe_ui_anim_start_ex(g_r2_ui, &b, 1000000);
+    }
+}
+static void r2_early_exec(void *, int32_t) { g_r2_early_calls++; }
+static lv_anim_timeline_t *g_r2_tl = nullptr;
+static void r2_tl_self_del(void *, int32_t) {
+    if (g_r2_tl) { lv_anim_timeline_delete(g_r2_tl); g_r2_tl = nullptr; }
+}
+
+static bool test_T82_r2_anim_reentrancy_and_early_apply() {
+    oe_ui_ctx_t ui = {};
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    auto *box = oe_ui_card_create(&ui, scr, 40, 40);
+    g_r2_ui = &ui; g_r2_obj = box;
+    g_r2_done_a = g_r2_done_b = g_r2_exec_b = g_r2_early_calls = 0;
+
+    // 1. P0-1: exec_cb on final frame cancels A and starts B in the same slot
+    oe_ui_anim_cfg_t a = {};
+    a.target = box; a.exec_cb = r2_exec_cancel_and_replace; a.done_cb = r2_done_a;
+    a.start = 0; a.end = 100; a.duration_us = 100000;
+    oe_ui_anim_start_ex(&ui, &a, 0);
+    oe_ui_tick_anims(&ui, 100000, 0.016f);
+    ASSERT_TRUE(g_r2_done_a == 0, "cancelled anim A must not fire done_cb");
+    ASSERT_TRUE(g_r2_done_b == 0 && g_r2_exec_b >= 1, "replacement anim B must survive");
+    oe_ui_tick_anims(&ui, 1250000, 0.016f);
+    ASSERT_TRUE(g_r2_done_b == 1, "replacement anim B finishes normally");
+
+    // 2. P2-17: early_apply == false skips exec_cb during delay
+    lv_anim_t la; lv_anim_init(&la);
+    lv_anim_set_var(&la, box);
+    lv_anim_set_exec_cb(&la, r2_early_exec);
+    lv_anim_set_values(&la, 0, 100);
+    lv_anim_set_duration(&la, 100);
+    lv_anim_set_delay(&la, 200);
+    lv_anim_set_early_apply(&la, false);
+    lv_anim_start(&la);
+    ASSERT_TRUE(g_r2_early_calls == 0, "early_apply=false skips initial exec_cb");
+
+    // 3. P2-17: timeline self-delete inside child exec_cb is safe
+    g_r2_tl = lv_anim_timeline_create();
+    lv_anim_t c1, c2; lv_anim_init(&c1); lv_anim_init(&c2);
+    lv_anim_set_var(&c1, box); lv_anim_set_exec_cb(&c1, r2_tl_self_del);
+    lv_anim_set_values(&c1, 0, 10); lv_anim_set_duration(&c1, 100);
+    lv_anim_set_var(&c2, box); lv_anim_set_exec_cb(&c2, r2_early_exec);
+    lv_anim_set_values(&c2, 0, 10); lv_anim_set_duration(&c2, 100);
+    lv_anim_timeline_add(g_r2_tl, 0, &c1);
+    lv_anim_timeline_add(g_r2_tl, 0, &c2);
+    lv_anim_timeline_set_progress(g_r2_tl, 32768);
+    ASSERT_TRUE(g_r2_tl == nullptr, "self-deleting timeline exited cleanly");
+    return true;
+}
+
+// T83: Subjects P0-2 (pending refill), P1-10 (deinit+free in-flight), P1-14 (obs_add self-rm), P2-19 (truncated string dedup)
+static lv_subject_t *g_r2_free_target = nullptr;
+static int g_r2_str_hits = 0;
+static void r2_obs_deinit_other(lv_observer_t *, lv_subject_t *s) {
+    if (lv_subject_get_int(s) == 1 && g_r2_free_target) {
+        lv_subject_deinit(g_r2_free_target);
+        std::free(g_r2_free_target);
+        g_r2_free_target = nullptr;
+    }
+}
+static void r2_obs_self_remove(lv_observer_t *o, lv_subject_t *) { lv_observer_remove(o); }
+static void r2_obs_count_str(lv_observer_t *, lv_subject_t *) { g_r2_str_hits++; }
+
+static bool test_T83_r2_subjects_safety_and_dedup() {
+    oe_ui_ctx_t ui = {};
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live;
+    oe_touch_sample_t nt = {};
+
+    // 1. P1-10: observer deinits & frees another subject already in flush_pending batch[]
+    lv_subject_t s1; lv_subject_init_int(&s1, 0);
+    auto *s2 = (lv_subject_t *)std::calloc(1, sizeof(lv_subject_t));
+    lv_subject_init_int(s2, 0);
+    g_r2_free_target = s2;
+    lv_subject_add_observer(&s1, r2_obs_deinit_other, nullptr);
+    lv_subject_add_observer(s2, r2_obs_count_str, nullptr);
+    g_r2_str_hits = 0;
+    lv_subject_set_int(&s1, 1);
+    lv_subject_set_int(s2, 2);
+    oe_ui_step_and_render(&ui, &live.s, &nt, 16667, 0.016f); // Flushes pending batch under ASan
+    ASSERT_TRUE(g_r2_free_target == nullptr && g_r2_str_hits == 0, "freed batch subject skipped cleanly");
+    lv_subject_deinit(&s1);
+
+    // 2. P1-14: obs_add self-removal returns NULL cleanly
+    lv_subject_t s3; lv_subject_init_int(&s3, 5);
+    lv_observer_t *ret = lv_subject_add_observer(&s3, r2_obs_self_remove, nullptr);
+    ASSERT_TRUE(ret == nullptr, "self-removing initial observer returns NULL");
+    lv_subject_deinit(&s3);
+
+    // 3. P2-19: truncated string dedup (INV-S1)
+    char sbuf[8] = {}, pbuf[8] = {};
+    lv_subject_t ss; lv_subject_init_string(&ss, sbuf, pbuf, sizeof(sbuf), "hello");
+    g_r2_str_hits = 0;
+    lv_subject_add_observer(&ss, r2_obs_count_str, nullptr);
+    ASSERT_TRUE(g_r2_str_hits == 1, "initial notify");
+    lv_subject_copy_string(&ss, "0123456789abcdef");
+    oe_ui_step_and_render(&ui, &live.s, &nt, 33334, 0.016f);
+    ASSERT_TRUE(g_r2_str_hits == 2, "first truncated write notifies");
+    lv_subject_copy_string(&ss, "0123456789abcdef");
+    oe_ui_step_and_render(&ui, &live.s, &nt, 50000, 0.016f);
+    ASSERT_TRUE(g_r2_str_hits == 2, "identical truncated write deduplicated");
+    lv_subject_deinit(&ss);
+    return true;
+}
+
+// T84: Image safety (P0-3 zero-dim, P0-4 empty string, P1-13 extreme scale, P2-16 premul opa)
+static bool test_T84_r2_image_safety_and_premul() {
+    oe_ui_ctx_t ui = {};
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    scr->style.bg_color = oe_ui_rgb(0, 0, 0);
+    oe_ui_screen_load(&ui, scr);
+    HostSurface live;
+    auto frame = [&]() { oe_ui_update_layout(&ui); oe_ui_render(&ui, &live.s); };
+
+    // 1. P0-4: passing "" must not OOB-read or crash
+    lv_obj_t *im = lv_image_create(scr);
+    lv_image_set_src(im, "");
+    ASSERT_TRUE(lv_image_get_src(im) == nullptr, "empty string treated as NULL src");
+    frame();
+
+    // 2. P0-3: 0x0 image header with STRETCH must not divide by zero
+    static const uint8_t dummy[4] = {0};
+    lv_image_dsc_t z = {};
+    z.header.magic = LV_IMAGE_HEADER_MAGIC;
+    z.header.cf = LV_COLOR_FORMAT_RGB565;
+    z.header.w = 0; z.header.h = 0;
+    z.data_size = sizeof(dummy); z.data = dummy;
+    lv_image_set_src(im, &z);
+    lv_obj_set_size(im, 40, 40);
+    lv_image_set_inner_align(im, LV_IMAGE_ALIGN_STRETCH);
+    frame();
+
+    // 3. P1-13: extreme tiny scale (1) and huge scale (65535) must not signed-overflow under UBSan
+    lv_image_set_src(im, &g_img8);
+    lv_obj_set_pos(im, 200, 200);
+    lv_obj_set_size(im, 200, 200);
+    lv_image_set_inner_align(im, LV_IMAGE_ALIGN_CENTER);
+    lv_image_set_scale(im, 1);
+    lv_image_set_rotation(im, 450);
+    frame();
+    lv_image_set_scale(im, 65535);
+    frame();
+
+    // 4. P2-16: premultiplied ARGB8888 with opa=128 over black attenuates RGB
+    lv_obj_del(im);
+    static const uint8_t pm_px[4] = { 255, 255, 255, 255 }; // BGRA premul white
+    lv_image_dsc_t pm = {};
+    pm.header.magic = LV_IMAGE_HEADER_MAGIC;
+    pm.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    pm.header.flags = LV_IMAGE_FLAGS_PREMULTIPLIED;
+    pm.header.w = 1; pm.header.h = 1; pm.header.stride = 4;
+    pm.data_size = 4; pm.data = pm_px;
+    lv_obj_t *im2 = lv_image_create(scr);
+    lv_image_set_src(im2, &pm);
+    lv_obj_set_pos(im2, 120, 120);
+    lv_obj_set_style_image_opa(im2, 128, 0);
+    frame();
+    uint16_t p = px_at(&live.s, 120, 120);
+    ASSERT_TRUE(ch_r(p) >= 14 && ch_r(p) <= 17, "premul RGB attenuated by img_opa");
+    return true;
+}
+
+// T85: Screen load cancels scr_trans (P1-11) & clears stuck PRESSED on outgoing widget (P2-18)
+static bool test_T85_r2_screen_load_cancel_and_pressed() {
+    oe_ui_ctx_t ui = {};
+    oe_ui_ctx_init(&ui, 466, 466);
+    oe_lvgl_bind_ctx(&ui);
+    auto *a = oe_ui_screen_create(&ui);
+    auto *b = oe_ui_screen_create(&ui);
+    auto *c = oe_ui_screen_create(&ui);
+    auto *btn = oe_ui_button_create(&ui, a, "GO", 100, 50);
+    oe_ui_set_pos(&ui, btn, 180, 200);
+    oe_ui_screen_load(&ui, a);
+    HostSurface live;
+    oe_ui_update_layout(&ui);
+
+    // Press btn on screen A, then start animated load A->B and immediately interrupt with load(C)
+    oe_touch_sample_t down = {}; down.pressed = true; down.just_pressed = true; down.x = 220; down.y = 220;
+    oe_ui_step_and_render(&ui, &live.s, &down, 1000, 0.016f);
+    ASSERT_TRUE((btn->state & OE_UI_STATE_PRESSED) != 0, "btn pressed on A");
+
+    oe_ui_screen_load_anim(&ui, b, OE_UI_SCR_ANIM_MOVE_LEFT, 300, 100, false);
+    ASSERT_TRUE(ui.scr_trans.state != OE_UI_SCR_IDLE, "A->B transition active");
+
+    oe_ui_screen_load(&ui, c);
+    ASSERT_TRUE(ui.scr_trans.state == OE_UI_SCR_IDLE, "direct load(C) cancels active A->B transition");
+    ASSERT_TRUE(ui.active_screen == c, "active screen is C");
+    ASSERT_TRUE((btn->state & OE_UI_STATE_PRESSED) == 0, "outgoing btn PRESSED cleared");
+    return true;
+}
+
+// T86: fluid_sim.h host ASan/UBSan test incl. narrow right-edge render_band (P2-20)
+static bool test_T86_r2_fluid_sim_edge_band() {
+    auto *bf = new fluid::Buffers();
+    auto *col = new uint16_t[fluid::DCELLS]();
+    auto *col2 = new uint16_t[fluid::DCELLS]();
+    auto *pres = new int32_t[fluid::CELLS]();
+    auto *dv = new int16_t[fluid::CELLS]();
+    fluid::State st = {};
+    fluid::init(st, bf, col, col2, pres, dv);
+    fluid::splat(st, 22.0f, 22.0f, 1.5f, -1.0f, 0.8f, 0.4f, 0.9f, 2.0f);
+    fluid::step_all(st, 0.1f, 0.0f);
+    fluid::publish(st);
+    uint16_t band[466 * 8] = {};
+    fluid::render_band(st, band, 0, 200, 466, 8);
+    // Narrow right-edge rect (x0 = 464, w = 2) previously read uninitialized vrow[64]
+    uint16_t edge[2 * 8] = {};
+    fluid::render_band(st, edge, 464, 200, 2, 8);
+    delete[] dv; delete[] pres; delete[] col2; delete[] col; delete bf;
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -2420,6 +2661,11 @@ int main() {
     RUN_TEST("T79 lvgl      lv_image/lv_img: centre vs tile + offset, rotate, zoom overflow, stretch, recolour, resize", test_T79_image_widget);
     RUN_TEST("T80 lvgl      lv_imagebutton: left/mid/right, state fallback, checkable click", test_T80_imagebutton);
     RUN_TEST("T81 oe_ui     cost-aware bands: transformed images split a repaint into more frames", test_T81_cost_aware_bands);
+    RUN_TEST("T82 oe_ui     R2 anim re-entrancy, early_apply=false, timeline self-delete", test_T82_r2_anim_reentrancy_and_early_apply);
+    RUN_TEST("T83 lvgl      R2 subject batch deinit/free, obs_add self-rm, truncated str dedup", test_T83_r2_subjects_safety_and_dedup);
+    RUN_TEST("T84 oe_ui     R2 image safety: 0x0, empty str, extreme scale, premul opa", test_T84_r2_image_safety_and_premul);
+    RUN_TEST("T85 oe_ui     R2 screen_load cancels scr_trans & clears outgoing PRESSED", test_T85_r2_screen_load_cancel_and_pressed);
+    RUN_TEST("T86 fluid     R2 fluid_sim step + narrow right-edge render_band (ASan/UBSan)", test_T86_r2_fluid_sim_edge_band);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

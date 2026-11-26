@@ -234,4 +234,5 @@ const oe_demo_t g_demo_bytebeat = {
     .on_exit         = bytebeat_on_exit,
     .on_boot_btn     = bytebeat_on_boot,
     .step_and_render = bytebeat_step,
+    .needs_imu       = false,
 };
