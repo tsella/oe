@@ -21,6 +21,7 @@ idf_component_register(
         "demos/demo_spaceballs.cpp"
         "demos/demo_dot_cube.cpp"
         "demos/demo_rgb_cube.cpp"
+        "demos/demo_glsl_clock.cpp"
         # Phase 3: a screen designed in oe XML (oe-studio generate examples/oe_xml/watch/watch.xml)
         "../examples/oe_xml/watch/gen/watch_gen.c"
     INCLUDE_DIRS "." "demos" "../examples/oe_xml/watch/gen"

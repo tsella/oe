@@ -24,8 +24,9 @@ extern const oe_demo_t g_demo_shader_voronoi;
 extern const oe_demo_t g_demo_spaceballs;
 extern const oe_demo_t g_demo_dot_cube;
 extern const oe_demo_t g_demo_rgb_cube;
+extern const oe_demo_t g_demo_glsl_clock;
 
-#define OE_DEMO_COUNT 18
+#define OE_DEMO_COUNT 19
 
 // Hands-free test hook: scroll oe-ui-kit to its Easing Lab card and play it (serial 'l')
 void demo_ui_kit_play_easing_lab(void);
