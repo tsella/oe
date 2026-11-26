@@ -162,6 +162,8 @@ void oe_ui_image_set_recolor(oe_ui_ctx_t *ctx, oe_ui_obj_t *img, oe_ui_color_t c
 #define OE_UI_IMG_COST_NEAREST  2
 #define OE_UI_IMG_COST_BILINEAR 5
 int oe_ui_image_px_weight(const oe_ui_obj_t *img);
+// Extra paint cost per band pixel while a modal's dimmed backdrop is up (frame budgeting)
+#define OE_UI_MODAL_DIM_COST 1
 // True if the descriptor's format and size are supported (it will draw)
 bool oe_ui_img_dsc_valid(const oe_ui_img_dsc_t *d);
 // Draw `d` untransformed with its top-left at (x, y) into an RGB565-BE buffer (canvas helper)
@@ -217,6 +219,9 @@ typedef struct {
     void (*set_selected)(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, uint32_t index, bool animate);
 } oe_ui_picker_ops_t;
 extern const oe_ui_picker_ops_t *oe_ui_picker_ops; // Set by oe_ui_picker_create()
+// Text measurer for content-sized labels (OE_UI_FLAG_SIZE_CONTENT): installed by the renderer
+// (oe_ui_render.cpp), so layout-only builds (host FSM suite) link no glyph code
+extern int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str);
 // Send a user-driven OE_UI_EV_VALUE_CHANGED (fires ctx->on_value_change first, like the built-ins)
 void oe_ui_emit_value_changed(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t value);
 

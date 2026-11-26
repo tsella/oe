@@ -174,6 +174,12 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Where**: `components/oe_ui/src/oe_ui_render.cpp`, `oe_ui_image.cpp`, `oe_ui_grad.cpp`, `components/oe_gfx/src/oe_gfx.cpp`.
 * **Bought**: `lcars-arwes-hud` **6.78 → 6.49 ms** (−4.3%), `numberflow-voyager` **0.56 → 0.51 ms** (−9%), and 4–6× faster modal/dropdown dimming.
 
+### 32. A modal's dimmed backdrop doubles band cost: count it in the band budget
+* **Symptom**: opening an `lv_msgbox` (modal) over the busy ui-kit screen repaints the whole screen in bands, and each band also dims every pixel behind the modal (a PSRAM read-modify-write after painting it). Three bands of 72,696 px took **19.98 / 20.99 / 29.40 ms** (16.6-25.0 ms until the push).
+* **Trick**: `band_extra_cost()` adds `OE_UI_MODAL_DIM_COST` (1) per band pixel while a modal is visible on the active screen, so the cost-aware bands (#12, `INV-U9`) shrink to about half the rows and the repaint spreads over more frames.
+* **Where**: `components/oe_ui/src/oe_ui_render.cpp` (`band_extra_cost`).
+* **Bought**: msgbox open / close on card 13: max **29.40 → 12.52 ms**, 0 slow frames (open takes ~2× the frames, each under budget).
+
 ---
 
 ## How to measure

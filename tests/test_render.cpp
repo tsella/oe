@@ -2968,6 +2968,218 @@ static bool test_T93_roller_binding() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 M5: lv_list, lv_msgbox, lv_menu (composites from scroll, buttons, labels, modal)
+// ---------------------------------------------------------------------------
+struct UiDriver { // Frames + taps through the real step path
+    oe_ui_ctx_t *ui;
+    HostSurface  s;
+    int64_t      t = 1000000;
+    explicit UiDriver(oe_ui_ctx_t *u) : ui(u) {}
+    void frame(const oe_touch_sample_t *tp = nullptr) {
+        oe_touch_sample_t none = {};
+        oe_ui_step_and_render(ui, &s.s, tp ? tp : &none, t, 0.016f);
+        t += 16000;
+    }
+    void settle() { for (int i = 0; i < 120; i++) frame(); }
+    void tap(int x, int y) {
+        oe_touch_sample_t dn = touch_at(x, y, true, true), up = touch_at(x, y, false, true);
+        frame(&dn);
+        frame(&up);
+    }
+    void tap(const oe_ui_obj_t *o) { tap(o->abs_x + o->w / 2, o->abs_y + o->h / 2); }
+};
+static int g_m5_clicks = 0, g_m5_values = 0;
+static lv_obj_t *g_m5_target = nullptr, *g_m5_current = nullptr;
+static void m5_cb(lv_event_t *e) {
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) g_m5_clicks++;
+    if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) g_m5_values++;
+    g_m5_target  = lv_event_get_target(e);
+    g_m5_current = lv_event_get_current_target(e);
+}
+static int m5_column_h(const oe_ui_obj_t *o) {
+    int h = 2 * o->style.pad_y, n = 0;
+    for (uint8_t i = 0; i < o->child_count; i++) { h += o->children[i]->h + (n ? o->style.gap : 0); n++; }
+    return h;
+}
+static int text_px(const oe_gfx_surface_t *s, int x0, int y0, int x1, int y1, oe_ui_color_t c) {
+    return count_color_in(s, x0, y0, x1, y1, oe_rgb565_be(c.r, c.g, c.b));
+}
+
+// T94: lv_list rows (left-aligned text, scrolling, clicks), lv_msgbox v9 builders (wrapped text,
+// footer and close buttons, modal trap, async close) and the v8 one-call form (active button).
+static bool test_T94_list_msgbox() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    // --- list ---
+    lv_obj_t *list = lv_list_create(scr);
+    lv_obj_set_pos(list, 103, 60);
+    lv_obj_t *hdr = lv_list_add_text(list, "Network");
+    lv_obj_t *b0 = lv_list_add_button(list, NULL, "Wi-Fi");
+    for (int i = 0; i < 8; i++) lv_list_add_btn(list, NULL, "Row");
+    g_m5_clicks = 0;
+    lv_obj_add_event_cb(b0, m5_cb, LV_EVENT_CLICKED, NULL);
+    d.settle();
+    ASSERT_TRUE(hdr && b0 && list->data.content_h > list->h, "rows overflow: the list scrolls");
+    ASSERT_TRUE(b0->w == list->w - 2 * list->style.pad_x, "button rows are full width");
+    int left  = text_px(&d.s.s, b0->abs_x, b0->abs_y, b0->abs_x + b0->w / 2, b0->abs_y + b0->h - 1, ui.theme.text_primary);
+    int right = text_px(&d.s.s, b0->abs_x + b0->w / 2, b0->abs_y, b0->abs_x + b0->w - 1, b0->abs_y + b0->h - 1, ui.theme.text_primary);
+    ASSERT_TRUE(left > 20 && right == 0, "button text is left-aligned");
+    ASSERT_TRUE(strcmp(lv_list_get_button_text(list, b0), "Wi-Fi") == 0, "get text");
+    lv_list_set_button_text(list, b0, "WLAN");
+    ASSERT_TRUE(strcmp(lv_list_get_btn_text(list, b0), "WLAN") == 0, "set text");
+    d.tap(b0);
+    ASSERT_TRUE(g_m5_clicks == 1, "a row click reaches the app");
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "list partial == full");
+    }
+    lv_obj_delete(list);
+    // --- msgbox, LVGL 9 ---
+    lv_obj_t *bg_btn = lv_button_create(scr);
+    lv_obj_set_pos(bg_btn, 30, 210);
+    lv_obj_set_size(bg_btn, 40, 40);
+    lv_obj_add_event_cb(bg_btn, m5_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *mb = lv_msgbox_create(NULL);
+    lv_obj_t *title = lv_msgbox_add_title(mb, "Update");
+    lv_msgbox_add_text(mb, "A new firmware version is ready to install on this watch now.");
+    lv_obj_t *ok = lv_msgbox_add_footer_button(mb, "OK");
+    lv_obj_t *cls = lv_msgbox_add_close_button(mb);
+    d.settle();
+    lv_obj_t *content = lv_msgbox_get_content(mb);
+    ASSERT_TRUE(mb->type == OE_UI_TYPE_MODAL && title && ok && cls && content, "parts");
+    ASSERT_TRUE(content->child_count >= 2, "long text wraps onto several lines");
+    for (uint8_t i = 0; i < content->child_count; i++)
+        ASSERT_TRUE(oe_gfx_text_width(&oe_font_ui_15, content->children[i]->data.text) <= content->w, "each line fits");
+    ASSERT_TRUE(lv_msgbox_get_header(mb) == mb->children[0] && lv_msgbox_get_footer(mb) == mb->children[mb->child_count - 1],
+                "header first, footer last");
+    ASSERT_TRUE(mb->h == m5_column_h(mb) && mb->x == (OE_DISP_W - mb->w) / 2, "sized to its parts, centred");
+    g_m5_clicks = 0;
+    d.tap(35, 215); // Background button under the modal backdrop
+    ASSERT_TRUE(g_m5_clicks == 0, "modal traps background taps");
+    lv_obj_add_event_cb(ok, m5_cb, LV_EVENT_CLICKED, NULL);
+    d.tap(ok);
+    ASSERT_TRUE(g_m5_clicks == 1 && mb->in_use, "footer buttons are the app's (no built-in action)");
+    d.tap(cls);
+    ASSERT_TRUE(!mb->in_use, "close button deletes the msgbox");
+    d.tap(35, 215);
+    ASSERT_TRUE(g_m5_clicks == 2, "background clickable again");
+    // close_async: deleted on the next frame, not inside the caller
+    lv_obj_t *mb2 = lv_msgbox_create(NULL);
+    lv_msgbox_add_text(mb2, "Bye");
+    lv_msgbox_close_async(mb2);
+    ASSERT_TRUE(mb2->in_use, "async: still alive in the call");
+    d.frame();
+    d.frame();
+    ASSERT_TRUE(!mb2->in_use, "async: gone after a frame");
+    // --- msgbox, LVGL 8 ---
+    static const char *btns[] = {"Apply", "Cancel", ""};
+    lv_obj_t *mb8 = lv_msgbox_create(NULL, "Settings", "Apply the new settings?", btns, true);
+    ASSERT_TRUE(lv_msgbox_get_active_btn(mb8) == LV_BTNMATRIX_BTN_NONE, "no button yet");
+    g_m5_values = 0;
+    lv_obj_add_event_cb(mb8, m5_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    d.settle();
+    lv_obj_t *foot = lv_msgbox_get_btns(mb8);
+    ASSERT_TRUE(foot && foot->child_count == 2 && lv_msgbox_get_close_btn(mb8), "v8: two buttons and a close button");
+    d.tap(foot->children[1]);
+    ASSERT_TRUE(g_m5_values == 1 && lv_msgbox_get_active_btn(mb8) == 1 &&
+                strcmp(lv_msgbox_get_active_btn_text(mb8), "Cancel") == 0 && g_m5_current == mb8,
+                "v8: VALUE_CHANGED on the msgbox with the active button");
+    ASSERT_TRUE(strcmp(lv_label_get_text(lv_msgbox_get_title(mb8)), "Settings") == 0, "v8 title");
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "msgbox partial == full");
+    }
+    // A visible modal costs its dimmed backdrop in the band budget: a full repaint takes more
+    // (smaller) bands than without it (BLACKMAGIC #32)
+    auto bands_for_full = [&]() {
+        d.settle();
+        oe_ui_invalidate_all(&ui);
+        int n = 0;
+        do { d.frame(); n++; } while (oe_ui_render_pending(&ui) && n < 50);
+        return n;
+    };
+    int with_modal = bands_for_full();
+    lv_msgbox_close(mb8);
+    int without = bands_for_full();
+    ASSERT_TRUE(with_modal > without, "modal backdrop shrinks the bands");
+    return true;
+}
+
+// T95: lv_menu. Load-page events push pages, the back button pops them, the header follows;
+// VALUE_CHANGED per page change; root back button forwarded to the menu (LVGL bubbling);
+// sections size to their rows; deleting a page in the history is safe.
+static bool test_T95_menu() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *menu = lv_menu_create(scr);
+    lv_obj_center(menu);
+    lv_obj_t *main_pg = lv_menu_page_create(menu, "Settings");
+    lv_obj_t *sub = lv_menu_page_create(menu, "Display");
+    lv_obj_t *sec = lv_menu_section_create(main_pg);
+    lv_obj_t *c1 = lv_menu_cont_create(sec);
+    lv_obj_t *l1 = lv_label_create(c1);
+    lv_label_set_text(l1, "Display");
+    lv_menu_separator_create(sec);
+    lv_obj_t *c2 = lv_menu_cont_create(sec);
+    lv_label_set_text(lv_label_create(c2), "Sound");
+    lv_obj_t *s1 = lv_menu_cont_create(sub);
+    lv_label_set_text(lv_label_create(s1), "Brightness");
+    lv_menu_set_load_page_event(menu, c1, sub);
+    g_m5_values = g_m5_clicks = 0;
+    lv_obj_add_event_cb(menu, m5_cb, LV_EVENT_ALL, NULL);
+    lv_menu_set_page(menu, main_pg);
+    d.settle();
+    lv_obj_t *back = lv_menu_get_main_header_back_button(menu);
+    ASSERT_TRUE(sec->h == 2 * 4 + 44 + 1 + 44, "section fits its rows");
+    ASSERT_TRUE(lv_menu_get_cur_main_page(menu) == main_pg && g_m5_values == 1, "root page, one VALUE_CHANGED");
+    ASSERT_TRUE(!lv_obj_has_flag(back, LV_OBJ_FLAG_HIDDEN) == false, "no back button on the root page");
+    d.tap(c1);
+    ASSERT_TRUE(lv_menu_get_cur_main_page(menu) == sub && g_m5_values == 2, "load-page event opens the sub page");
+    ASSERT_TRUE(lv_obj_has_flag(main_pg, LV_OBJ_FLAG_HIDDEN) && !lv_obj_has_flag(sub, LV_OBJ_FLAG_HIDDEN), "one page visible");
+    ASSERT_TRUE(!lv_obj_has_flag(back, LV_OBJ_FLAG_HIDDEN), "back button shown");
+    lv_obj_t *hdr = lv_menu_get_main_header(menu);
+    ASSERT_TRUE(strcmp(hdr->children[1]->data.text, "Display") == 0, "header title is the page title");
+    {
+        HostSurface ref;
+        d.settle();
+        render_full(&ui, scr, &ref.s);
+        ASSERT_TRUE(same_frame(d.s, ref), "menu partial == full");
+    }
+    g_m5_clicks = 0;
+    d.tap(back);
+    ASSERT_TRUE(lv_menu_get_cur_main_page(menu) == main_pg && g_m5_values == 3, "back pops to the root");
+    ASSERT_TRUE(g_m5_clicks == 1 && g_m5_target == back && g_m5_current == menu, "back click forwarded to the menu");
+    ASSERT_TRUE(lv_obj_has_flag(back, LV_OBJ_FLAG_HIDDEN), "root: back hidden again");
+    lv_menu_set_mode_root_back_btn(menu, LV_MENU_ROOT_BACK_BTN_ENABLED);
+    d.settle();
+    ASSERT_TRUE(!lv_obj_has_flag(back, LV_OBJ_FLAG_HIDDEN) && lv_menu_back_btn_is_root(menu, back), "root back button");
+    bool root_seen = false;
+    g_m5_clicks = 0;
+    d.tap(back);
+    root_seen = g_m5_clicks == 1 && lv_menu_back_button_is_root(menu, g_m5_target);
+    ASSERT_TRUE(root_seen && lv_menu_get_cur_main_page(menu) == main_pg, "root back click: app decides, page stays");
+    d.tap(c1);
+    lv_obj_delete(main_pg); // In the history
+    d.tap(back);            // Nothing to pop: stays, no crash
+    ASSERT_TRUE(lv_menu_get_cur_main_page(menu) == sub, "deleted history page is skipped");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -3015,6 +3227,8 @@ int main() {
     RUN_TEST("T91 lvgl      lv_roller: rows, selection band colours, wrap-around, content size, partial == full", test_T91_roller_render);
     RUN_TEST("T92 oe_ui     roller SM-16: drag/snap, fling clamp, tap, catch, scroll capture, silent sets", test_T92_roller_interaction);
     RUN_TEST("T93 lvgl      lv_roller_bind_value two-way", test_T93_roller_binding);
+    RUN_TEST("T94 lvgl      lv_list rows + lv_msgbox v9 builders / v8 form: wrap, modal trap, close, async, active button", test_T94_list_msgbox);
+    RUN_TEST("T95 lvgl      lv_menu: load-page events, history + back, header, VALUE_CHANGED, root back bubbling", test_T95_menu);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

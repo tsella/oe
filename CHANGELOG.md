@@ -6,15 +6,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+* **LVGL Pro parity Phase 2, M5 (composites)**: `lv_list` (text and button rows, image icons), `lv_msgbox` (LVGL 9 builders, the LVGL 8 one-call form, modal over the screen with wrapped text, close / async close, active button) and `lv_menu` (pages with history and back button, sections, separators, load-page events, root back button) in the LVGL shim, built from existing widgets: ≈ 4.8 KB Flash in three files, each linked only when used. New shim plumbing: internal handlers for shim-built parts (`oe_lvgl_set_internal_cb`), delete listeners, `lv_event_get_current_target`, `lv_event_send`. `oe-ui-kit` card 13 (serial `u`); host tests `T94`–`T95`. The showcase raises `CONFIG_OE_UI_MAX_OBJECTS` to 192.
 * **LVGL Pro parity Phase 2, M4 (roller)**: `oe_ui` roller (`oe_ui_picker_*`) with LVGL 8 / 9 `lv_roller_*`: drag, fling and tap with a spring snap (state machine SM-16), visible row count, normal and infinite modes, `LV_PART_SELECTED` band and text colours, `lv_obj_set_style_text_line_space`, and `lv_roller_bind_value` in the subjects extension. A roller inside a scroll container owns its vertical drags. 3.6 KB Flash + 6.2 KB PSRAM pool, linked only when a roller is created. `oe-ui-kit` card 12 (serial `o`); host tests `T91`–`T93`.
 * **LVGL Pro parity Phase 2, M3 (scale)**: `oe_ui` scale widget (round inner / outer and four linear modes; ticks, labels, sections, meter indicators) with LVGL 9 `lv_scale_*` (incl. sections, `lv_scale_section_set_style`, line and image needles) and LVGL 8 `lv_meter_*` (arcs, scale lines, line / image needles, indicator values) on top. Needle and arc value changes repaint only the swept slice. New style properties `line_*`, `arc_*` and `length` (`lv_style_set_*`, `lv_obj_set_style_*`, per scale part). ≈ 7.9 KB Flash, linked only when a scale is created. `oe-ui-kit` card 11 (serial `y`); host tests `T88`–`T90`. The showcase raises `CONFIG_OE_UI_MAX_OBJECTS` to 144.
 
 ### Fixed
+* **Slow frames under a modal**: a full repaint behind a visible modal (its dimmed backdrop is a PSRAM read-modify-write of every pixel) took up to 29.4 ms per band. Bands now include that cost and shrink (max 12.5 ms on the ui-kit). `T94`, BLACKMAGIC #32.
 * **BOOT / PWR buttons missed presses** (regression from the Round 2 review, `R2-P1-7`): the button ISR read the pin level at its first edge, mid-bounce, so a press could be dropped or the state left "down", swallowing the next press. Replaced by the debounce FSM SM-15 (`oe_btn_fsm.h`): the press edge latches at once, the release is confirmed after 30 ms of quiet with the pin up, and the idle loop polls every 10 ms while a release is pending (`oe_btn_settling()`). Host test `T87`.
 
 ### Demos
 * **`neon-fluid` replaces `smoke-imu`** (demo 11, serial `a`): fixed-point Navier-Stokes with a 44×44 velocity grid and a 66×66 dye grid, vorticity confinement, the round screen as the container wall, per-cell bloom and specular glints, streamed into the DMA bands. Drag to paint; tilt is gravity (the heavier dyed fluid pours and pools, 1,024 particles rise as bubbles); shake to splash; BOOT for NEON / LIQUID METAL / INK. The simulation runs on core 1 while core 0 renders and streams: 12.55 ms avg, 14.81 ms max, 0 slow. The engine (`main/demos/fluid_sim.h`) is portable: `tools/fluid_video.cpp` renders it to MP4 on the host.
 * `BLACKMAGIC.md`: a measured log of performance tricks and pitfalls; `AGENTS.md` asks every change to keep it current.
+
+### Changed
+* `lv_label_create` in a flex row makes a content-sized, start-aligned label (LVGL's default) instead of a centred 180 px box. Buttons honour a `text_align` other than centre, inset by `pad_x`.
 
 ### Changed (breaking, `CONFIG_OE_LVGL_EXT_MEDIA`)
 * `lv_img_dsc_t` is now LVGL's own layout (shared with `lv_image_dsc_t`) instead of the old `{ w, h, data_rgb565_be, color_key_black }` struct, so converter output compiles unchanged. `oe_lv_img_blit_buf()` accepts any supported descriptor.

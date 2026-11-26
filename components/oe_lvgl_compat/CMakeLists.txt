@@ -1,4 +1,5 @@
-set(OE_LVGL_SRCS "src/oe_lvgl_compat.cpp" "src/oe_lvgl_display.cpp")
+set(OE_LVGL_SRCS "src/oe_lvgl_compat.cpp" "src/oe_lvgl_display.cpp"
+                  "src/oe_lvgl_list.cpp" "src/oe_lvgl_msgbox.cpp" "src/oe_lvgl_menu.cpp")
 
 if(CONFIG_OE_LVGL_EXT_STYLES)
     list(APPEND OE_LVGL_SRCS "src/oe_lvgl_ext_styles.cpp")

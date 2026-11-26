@@ -138,6 +138,11 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * A 12-month `lv_roller` (3 rows) and an infinite minutes roller (5 rows, green `LV_PART_SELECTED` band). Drag, fling or tap; each settled pick clicks and updates the status line. Serial `o` scrolls here and flings the minutes roller through the same release path a finger takes.
 * **Silicon**: two `o` runs (scroll-in repaint + fling): 2.24 ms avg, max **10.66 ms**, 0 slow; idle afterwards 0 frames. Object pool 133 / 144.
 
+### Card 13: list + menu + msgbox (LVGL Pro Parity Phase 2 M5)
+
+* An `lv_list` of settings rows (it scrolls inside the kit's scroll view) and an `lv_menu` with a root page and a sub page. Tapping a list row opens a modal `lv_msgbox` over the whole screen; its **OK** closes it with `lv_msgbox_close_async`. Serial `u` steps through: open the menu's sub page, open a msgbox, close it, go back.
+* **Silicon**: two `u` cycles: 9.03 ms avg, max **12.52 ms**, 0 slow; idle afterwards 0 frames. Before the modal band cost (BLACKMAGIC #32) the msgbox opened in three bands of up to 29.4 ms. Object pool 159 / 192.
+
 ### Second screen: animated screen loads (LVGL Pro Parity Phase 1 M6)
 
 * Serial `w` (or the second screen's **BACK** button) runs the next of 8 `oe_ui_screen_load_anim` loads (400 ms each) between the kit and a second screen with a radial gradient background: `MOVE_LEFT`, `MOVE_RIGHT`, `MOVE_TOP`, `MOVE_BOTTOM`, `OVER_LEFT`, `OUT_RIGHT`, `FADE_IN`, `FADE_OUT`. Each logs `[SCR] <anim> prep … | run …`.

@@ -45,9 +45,10 @@ void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev) {
         lve.value     = ev->value;
         s->cb(&lve);
     }
+    oe_lvgl_run_internal_cb(ev->target, code); // Shim-built widgets (skipped if deleted)
 }
 
-bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param) {
+bool oe_lvgl_multicb_send_from(lv_obj_t *obj, lv_obj_t *target, lv_event_code_t code, void *param) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !obj) return false;
     ptrdiff_t idx = obj - ctx->pool;
@@ -59,13 +60,18 @@ bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param) {
         if (!s->cb || (s->filter != LV_EVENT_ALL && s->filter != code)) continue;
         lv_event_t lve = {};
         lve.code      = code;
-        lve.target    = obj;
+        lve.target    = target ? target : obj;
+        lve.current_target = obj;
         lve.user_data = s->user_data;
         lve.param     = param;
         s->cb(&lve);
         ran = true;
     }
     return ran;
+}
+
+bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param) {
+    return oe_lvgl_multicb_send_from(obj, obj, code, param);
 }
 
 void oe_lvgl_multicb_add(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data) {

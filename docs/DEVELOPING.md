@@ -31,7 +31,7 @@ Read the relevant guide before touching hardware-facing code:
 ws-optimi/
 ├── components/         # The 11 standalone oe_* libraries (see AGENTS.md §2 for what each does)
 ├── main/               # 18-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')
-├── tests/              # C++20 host suites: FSM T01..T47 + T87 + render T48..T86 + T88..T93 (OE_SANITIZE=1 for ASan/UBSan) + micro-benchmarks
+├── tests/              # C++20 host suites: FSM T01..T47 + T87 + render T48..T86 + T88..T95 (OE_SANITIZE=1 for ASan/UBSan) + micro-benchmarks
 ├── tools/              # Font generator (4-bit AA), dark-mode benchmark chart generator, serial screencap client
 ├── docs/               # Usage guide, benchmark report, roadmap, state machine audit, porting guides, hardware manuals
 └── .github/            # CI (host tests, sanitizers, firmware build) and PR policy checks

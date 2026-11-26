@@ -192,6 +192,7 @@ typedef struct {
     void           *user_data;
     int32_t         value;
     void           *param;     // lv_obj_send_event() payload (NULL for oe_ui input events)
+    lv_obj_t       *current_target; // Object whose callback runs (NULL = target)
 } lv_event_t;
 
 typedef void (*lv_event_cb_t)(lv_event_t *e);
@@ -199,12 +200,31 @@ typedef void (*lv_event_cb_t)(lv_event_t *e);
 static inline lv_event_code_t lv_event_get_code(lv_event_t *e)      { return e ? e->code : LV_EVENT_ALL; }
 static inline lv_obj_t       *lv_event_get_target(lv_event_t *e)    { return e ? e->target : NULL; }
 static inline void           *lv_event_get_user_data(lv_event_t *e) { return e ? e->user_data : NULL; }
+// Events go to the object they were sent to (no general bubbling). Shim-built widgets forward
+// the few LVGL relies on (the menu's back button -> the menu) with the original target.
+static inline lv_obj_t       *lv_event_get_current_target(lv_event_t *e) {
+    return e ? (e->current_target ? e->current_target : e->target) : NULL;
+}
+static inline lv_obj_t       *lv_event_get_target_obj(lv_event_t *e)     { return e ? e->target : NULL; } // 9.1+
 static inline void           *lv_event_get_param(lv_event_t *e)     { return e ? e->param : NULL; }
 
 void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data);
 // Deliver `code` to obj's registered callbacks (filter-matched), synchronously on the UI task.
 // LVGL returns lv_result_t; the shim returns true when at least one callback ran.
 bool lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param);
+static inline bool lv_event_send(lv_obj_t *obj, lv_event_code_t code, void *param) { // LVGL 8 name
+    return lv_obj_send_event(obj, code, param);
+}
+// Internal handler for widgets the shim builds from parts (msgbox buttons, menu items, tab
+// buttons): runs after the app's own callbacks, on every event the object receives, and never
+// replaces them. One per object; NULL removes it. Cleared when the object is deleted.
+typedef void (*oe_lvgl_internal_cb_t)(lv_obj_t *obj, lv_event_code_t code, void *arg);
+void oe_lvgl_set_internal_cb(lv_obj_t *obj, oe_lvgl_internal_cb_t cb, void *arg);
+void oe_lvgl_run_internal_cb(lv_obj_t *obj, lv_event_code_t code); // Called by the dispatchers
+// Called for every deleted object before its slot is recycled (up to 6 listeners; false if full)
+bool oe_lvgl_add_delete_listener(void (*fn)(lv_obj_t *obj));
+// lv_obj_send_event to `obj` with lv_event_get_target() = `target` (an emulated bubble)
+bool oe_lvgl_send_event_from(lv_obj_t *obj, lv_obj_t *target, lv_event_code_t code, void *param);
 
 // ----------------------------------------------------------------------------
 // 4. Screen & Base Object API
@@ -1336,6 +1356,82 @@ static inline void lv_meter_set_indicator_end_value(lv_obj_t *o, lv_meter_indica
     oe_ui_scale_set_indicator_value(ctx, o, in, in->start, value);
     oe_lv_meter_update_img(o, in);
 }
+
+// ----------------------------------------------------------------------------
+// LVGL Pro parity Phase 2, M5: list, msgbox, menu (built from scroll, buttons, labels, modal;
+// oe_lvgl_list.cpp / oe_lvgl_msgbox.cpp / oe_lvgl_menu.cpp, each linked only when used)
+// ----------------------------------------------------------------------------
+lv_obj_t   *lv_list_create(lv_obj_t *parent);
+lv_obj_t   *lv_list_add_text(lv_obj_t *list, const char *txt);
+lv_obj_t   *lv_list_add_button(lv_obj_t *list, const void *icon, const char *txt);
+const char *lv_list_get_button_text(lv_obj_t *list, lv_obj_t *btn);
+void        lv_list_set_button_text(lv_obj_t *list, lv_obj_t *btn, const char *txt);
+static inline lv_obj_t *lv_list_add_btn(lv_obj_t *list, const void *icon, const char *txt) { // LVGL 8
+    return lv_list_add_button(list, icon, txt);
+}
+static inline const char *lv_list_get_btn_text(lv_obj_t *list, lv_obj_t *btn) { return lv_list_get_button_text(list, btn); }
+
+// msgbox: LVGL 9 lv_msgbox_create(parent) + builders, LVGL 8 lv_msgbox_create(parent, title,
+// txt, btn_txts, add_close_btn). parent == NULL: modal over the active screen.
+#ifndef LV_BTNMATRIX_BTN_NONE
+#define LV_BTNMATRIX_BTN_NONE 0xFFFF
+#endif
+lv_obj_t *oe_lv_msgbox_create1(lv_obj_t *parent);
+lv_obj_t *oe_lv_msgbox_create5(lv_obj_t *parent, const char *title, const char *txt,
+                               const char *btn_txts[], bool add_close_btn);
+#define OE_LV_MSGBOX_PICK(_1, _2, _3, _4, _5, NAME, ...) NAME
+#define lv_msgbox_create(...) \
+    OE_LV_MSGBOX_PICK(__VA_ARGS__, oe_lv_msgbox_create5, oe_lv_msgbox_create4_invalid, \
+                      oe_lv_msgbox_create3_invalid, oe_lv_msgbox_create2_invalid, oe_lv_msgbox_create1, 0)(__VA_ARGS__)
+lv_obj_t   *lv_msgbox_add_title(lv_obj_t *mb, const char *title);
+lv_obj_t   *lv_msgbox_add_header_button(lv_obj_t *mb, const void *icon);
+lv_obj_t   *lv_msgbox_add_text(lv_obj_t *mb, const char *text);
+lv_obj_t   *lv_msgbox_add_footer_button(lv_obj_t *mb, const char *text);
+lv_obj_t   *lv_msgbox_add_close_button(lv_obj_t *mb);
+lv_obj_t   *lv_msgbox_get_header(lv_obj_t *mb);
+lv_obj_t   *lv_msgbox_get_footer(lv_obj_t *mb);
+lv_obj_t   *lv_msgbox_get_content(lv_obj_t *mb);
+lv_obj_t   *lv_msgbox_get_title(lv_obj_t *mb);
+lv_obj_t   *lv_msgbox_get_text(lv_obj_t *mb);      // LVGL 8: the first text line
+lv_obj_t   *lv_msgbox_get_close_btn(lv_obj_t *mb); // LVGL 8
+static inline lv_obj_t *lv_msgbox_get_btns(lv_obj_t *mb) { return lv_msgbox_get_footer(mb); } // LVGL 8
+uint16_t    lv_msgbox_get_active_btn(lv_obj_t *mb);      // LVGL 8
+const char *lv_msgbox_get_active_btn_text(lv_obj_t *mb); // LVGL 8
+void        lv_msgbox_close(lv_obj_t *mb);
+void        lv_msgbox_close_async(lv_obj_t *mb);
+
+// menu
+typedef enum { LV_MENU_HEADER_TOP_FIXED = 0, LV_MENU_HEADER_TOP_UNFIXED, LV_MENU_HEADER_BOTTOM_FIXED } lv_menu_mode_header_t;
+typedef enum { LV_MENU_ROOT_BACK_BUTTON_DISABLED = 0, LV_MENU_ROOT_BACK_BUTTON_ENABLED } lv_menu_mode_root_back_button_t;
+#define LV_MENU_ROOT_BACK_BTN_DISABLED LV_MENU_ROOT_BACK_BUTTON_DISABLED // LVGL 8
+#define LV_MENU_ROOT_BACK_BTN_ENABLED  LV_MENU_ROOT_BACK_BUTTON_ENABLED
+typedef lv_menu_mode_root_back_button_t lv_menu_mode_root_back_btn_t;
+lv_obj_t *lv_menu_create(lv_obj_t *parent);
+lv_obj_t *lv_menu_page_create(lv_obj_t *menu, const char *title);
+void      lv_menu_set_page_title(lv_obj_t *page, const char *title);
+static inline void lv_menu_set_page_title_static(lv_obj_t *page, const char *title) { lv_menu_set_page_title(page, title); }
+lv_obj_t *lv_menu_cont_create(lv_obj_t *parent);
+lv_obj_t *lv_menu_section_create(lv_obj_t *parent);
+lv_obj_t *lv_menu_separator_create(lv_obj_t *parent);
+void      lv_menu_set_page(lv_obj_t *menu, lv_obj_t *page);
+void      lv_menu_set_sidebar_page(lv_obj_t *menu, lv_obj_t *page);
+void      lv_menu_set_load_page_event(lv_obj_t *menu, lv_obj_t *obj, lv_obj_t *page);
+void      lv_menu_clear_history(lv_obj_t *menu);
+void      lv_menu_set_mode_root_back_button(lv_obj_t *menu, lv_menu_mode_root_back_button_t mode);
+static inline void lv_menu_set_mode_root_back_btn(lv_obj_t *menu, lv_menu_mode_root_back_button_t mode) {
+    lv_menu_set_mode_root_back_button(menu, mode);
+}
+void      lv_menu_set_mode_header(lv_obj_t *menu, lv_menu_mode_header_t mode);
+lv_obj_t *lv_menu_get_cur_main_page(lv_obj_t *menu);
+lv_obj_t *lv_menu_get_cur_sidebar_page(lv_obj_t *menu);
+lv_obj_t *lv_menu_get_main_header(lv_obj_t *menu);
+lv_obj_t *lv_menu_get_main_header_back_button(lv_obj_t *menu);
+static inline lv_obj_t *lv_menu_get_main_header_back_btn(lv_obj_t *menu) { return lv_menu_get_main_header_back_button(menu); }
+lv_obj_t *lv_menu_get_sidebar_header(lv_obj_t *menu);
+lv_obj_t *lv_menu_get_sidebar_header_back_button(lv_obj_t *menu);
+static inline lv_obj_t *lv_menu_get_sidebar_header_back_btn(lv_obj_t *menu) { return lv_menu_get_sidebar_header_back_button(menu); }
+bool      lv_menu_back_button_is_root(lv_obj_t *menu, lv_obj_t *obj);
+static inline bool lv_menu_back_btn_is_root(lv_obj_t *menu, lv_obj_t *obj) { return lv_menu_back_button_is_root(menu, obj); }
 
 // ----------------------------------------------------------------------------
 // LVGL Pro parity Phase 2, M4: lv_roller (option picker; LVGL 8 and 9)

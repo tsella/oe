@@ -16,12 +16,31 @@ typedef struct {
 EXT_RAM_BSS_ATTR static lv_cb_slot_t s_lv_cbs[OE_UI_MAX_OBJECTS];
 #endif
 
+typedef struct {
+    oe_lvgl_internal_cb_t cb;
+    void                 *arg;
+} lv_internal_slot_t;
+EXT_RAM_BSS_ATTR static lv_internal_slot_t s_lv_internal[OE_UI_MAX_OBJECTS];
+static void (*s_del_listeners[6])(lv_obj_t *obj);
+
+bool oe_lvgl_add_delete_listener(void (*fn)(lv_obj_t *obj)) {
+    if (!fn) return false;
+    for (auto &l : s_del_listeners) {
+        if (l == fn) return true;
+        if (!l) { l = fn; return true; }
+    }
+    return false;
+}
+
 // Code Review P1-2: zero every pool-index side table when oe_ui recycles a slot so the next
 // widget allocated into pool[idx] never inherits stale callbacks / styles / grid placement.
 static void lv_on_obj_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx) {
     (void)hook_ctx;
     (void)obj;
     if (idx >= OE_UI_MAX_OBJECTS) return;
+    for (auto l : s_del_listeners) if (l) l(obj);
+    s_lv_internal[idx].cb  = NULL;
+    s_lv_internal[idx].arg = NULL;
 #if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
     oe_lvgl_multicb_clear_idx(idx);
 #else
@@ -134,19 +153,42 @@ static void lv_event_trampoline(const oe_ui_event_t *ev) {
     if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
 
     const lv_cb_slot_t *slot = &s_lv_cbs[idx];
-    if (!slot->cb) return;
-
     lv_event_code_t code = oe_lvgl_map_event(ev->code);
-    if (slot->filter != LV_EVENT_ALL && slot->filter != code) return;
-
-    lv_event_t lve = {};
-    lve.code      = code;
-    lve.target    = ev->target;
-    lve.user_data = slot->user_data;
-    lve.value     = ev->value;
-    slot->cb(&lve);
+    lv_obj_t *target = ev->target;
+    if (slot->cb && (slot->filter == LV_EVENT_ALL || slot->filter == code)) {
+        lv_event_t lve = {};
+        lve.code      = code;
+        lve.target    = target;
+        lve.user_data = slot->user_data;
+        lve.value     = ev->value;
+        slot->cb(&lve);
+    }
+    oe_lvgl_run_internal_cb(target, code); // Skipped if the app's callback deleted the object
 }
 #endif
+
+void oe_lvgl_set_internal_cb(lv_obj_t *obj, oe_lvgl_internal_cb_t cb, void *arg) {
+    if (!obj || !s_lv_ctx) return;
+    ptrdiff_t idx = obj - s_lv_ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
+    s_lv_internal[idx].cb  = cb;
+    s_lv_internal[idx].arg = arg;
+    if (cb && !obj->on_event) { // Route this object's events through the dispatcher
+#if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
+        oe_ui_set_event_cb(obj, oe_lvgl_multicb_dispatch, NULL);
+#else
+        oe_ui_set_event_cb(obj, lv_event_trampoline, NULL);
+#endif
+    }
+}
+
+void oe_lvgl_run_internal_cb(lv_obj_t *obj, lv_event_code_t code) {
+    if (!obj || !s_lv_ctx || !obj->in_use) return;
+    ptrdiff_t idx = obj - s_lv_ctx->pool;
+    if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
+    lv_internal_slot_t sl = s_lv_internal[idx];
+    if (sl.cb) sl.cb(obj, code, sl.arg);
+}
 
 void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data) {
 #if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
@@ -164,8 +206,12 @@ void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter
 }
 
 bool lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param) {
+    return oe_lvgl_send_event_from(obj, obj, code, param);
+}
+
+bool oe_lvgl_send_event_from(lv_obj_t *obj, lv_obj_t *target, lv_event_code_t code, void *param) {
 #if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
-    return oe_lvgl_multicb_send(obj, code, param);
+    return oe_lvgl_multicb_send_from(obj, target, code, param);
 #else
     if (!obj || !s_lv_ctx) return false;
     ptrdiff_t idx = obj - s_lv_ctx->pool;
@@ -174,7 +220,8 @@ bool lv_obj_send_event(lv_obj_t *obj, lv_event_code_t code, void *param) {
     if (!slot->cb || (slot->filter != LV_EVENT_ALL && slot->filter != code)) return false;
     lv_event_t lve = {};
     lve.code      = code;
-    lve.target    = obj;
+    lve.target    = target ? target : obj;
+    lve.current_target = obj;
     lve.user_data = slot->user_data;
     lve.param     = param;
     slot->cb(&lve);
@@ -221,6 +268,12 @@ lv_obj_t *lv_label_create(lv_obj_t *parent) {
         oe_ui_set_size(s_lv_ctx, lbl, parent->w, parent->h);
         lbl->style.text_align = OE_UI_TEXT_CENTER;
         lbl->style.text_color = parent->style.text_color;
+    } else if (lbl && parent && parent->layout == OE_UI_LAYOUT_FLEX_ROW) {
+        // In a row (menu containers, toolbars) a label sizes to its text like LVGL's, so the
+        // row packs from the start instead of centring text in a fixed 180 px box
+        lbl->flags |= OE_UI_FLAG_SIZE_CONTENT;
+        lbl->style.text_align = OE_UI_TEXT_AUTO;
+        lbl->w = 2;
     }
     return lbl;
 }

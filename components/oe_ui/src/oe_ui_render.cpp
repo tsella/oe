@@ -618,9 +618,13 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                           o->w - 2 * inset, o->h - 2 * inset, o->style.radius,
                           bg, o->style.border_color, o->style.border_width > 0,
                           dither, &eff_clip);
-            draw_aligned_text(s, font,
-                              o->abs_x, o->abs_y, o->w, o->h,
-                              o->data.text, to_rgb(fg), OE_UI_TEXT_CENTER, &eff_clip);
+            if (o->style.text_align == OE_UI_TEXT_CENTER) {
+                draw_aligned_text(s, font, o->abs_x, o->abs_y, o->w, o->h,
+                                  o->data.text, to_rgb(fg), OE_UI_TEXT_CENTER, &eff_clip);
+            } else { // List rows (lv_list), menu items: text inset by the padding
+                draw_aligned_text(s, font, o->abs_x + o->style.pad_x, o->abs_y, o->w - 2 * o->style.pad_x, o->h,
+                                  o->data.text, to_rgb(fg), o->style.text_align, &eff_clip);
+            }
             break;
         }
 
@@ -1086,9 +1090,18 @@ static void band_add(oe_ui_ctx_t *ctx, oe_gfx_rect_t r) {
 // cost several plain pixels each, so a band holding one gets fewer rows (more, smaller bands)
 static long band_extra_cost(const oe_ui_ctx_t *ctx, int x0, int y0, int x1, int y1) {
     long extra = 0;
+    bool dimmed = false;
     for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) {
         const oe_ui_obj_t *o = &ctx->pool[i];
-        if (!o->in_use || o->type != OE_UI_TYPE_IMAGE) continue;
+        if (!o->in_use) continue;
+        if (o->type == OE_UI_TYPE_MODAL && !dimmed && o->parent == ctx->active_screen &&
+            (o->flags & OE_UI_FLAG_VISIBLE) && !(o->flags & OE_UI_FLAG_HIDDEN)) {
+            // A visible modal dims everything behind it: a PSRAM read-modify-write of every
+            // band pixel on top of painting it (BLACKMAGIC #32)
+            dimmed = true;
+            extra += (long)(x1 - x0 + 1) * (y1 - y0 + 1) * OE_UI_MODAL_DIM_COST;
+        }
+        if (o->type != OE_UI_TYPE_IMAGE) continue;
         int wgt = oe_ui_img_ops ? oe_ui_img_ops->weight(o) : 0;
         if (wgt <= 1) continue;
         bool shown = true, on_screen = false;
@@ -1201,7 +1214,11 @@ static bool render_impl(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, bool budgeted) {
     return oe_gfx_is_dirty(s) || ctx->band_active;
 }
 
+// Install the text measurer used by layout for content-sized labels (any app that renders)
+static const bool s_measure_installed = (oe_ui_text_width_fn = oe_gfx_text_width, true);
+
 bool oe_ui_render(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s) {
+    (void)s_measure_installed;
     return render_impl(ctx, s, false);
 }
 

@@ -714,6 +714,8 @@ void oe_ui_set_event_cb(oe_ui_obj_t *obj, oe_ui_event_cb_t cb, void *user_data) 
 // ============================================================================
 // Recursive Flex Layout & Absolute Coordinate Solver
 // ============================================================================
+int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str) = NULL;
+
 static void layout_node(oe_ui_ctx_t *ctx, oe_ui_obj_t *node, int16_t origin_x, int16_t origin_y) {
     if (!node || !node->in_use) return;
 
@@ -744,6 +746,10 @@ static void layout_node(oe_ui_ctx_t *ctx, oe_ui_obj_t *node, int16_t origin_x, i
         oe_ui_obj_t *ch = node->children[i];
         if (!is_obj_visible(ch)) continue;
         if (ch->type == OE_UI_TYPE_TOAST || ch->type == OE_UI_TYPE_MODAL || ch->type == OE_UI_TYPE_KEYBOARD) continue;
+        if (ch->type == OE_UI_TYPE_LABEL && (ch->flags & OE_UI_FLAG_SIZE_CONTENT) && oe_ui_text_width_fn) {
+            const oe_bm_font_t *f = ch->style.font ? ch->style.font : (ctx->default_font ? ctx->default_font : &oe_font_ui_15);
+            ch->w = (int16_t)(oe_ui_text_width_fn(f, ch->data.text) + 2); // LVGL content width
+        }
         vis_count++;
         total_main += (node->layout == OE_UI_LAYOUT_FLEX_COL) ? ch->h : ch->w;
     }

@@ -654,6 +654,104 @@ static void build_roller_card(void) {
     r_show();
 }
 
+// ---------------------------------------------------------------------------
+// Card 13: LIST + MSGBOX + MENU — LVGL Pro parity Phase 2 M5 (composites)
+// ---------------------------------------------------------------------------
+// An lv_list (scrolls inside the kit's scroll), an lv_menu with a sub page, and an lv_msgbox that
+// a list row opens over the whole screen. Serial 'u' scrolls here, opens the menu's sub page,
+// pops the msgbox, then closes it and goes back: each step is a partial repaint, then 0 frames.
+static oe_ui_obj_t *s_c_card   = NULL;
+static lv_obj_t    *s_c_menu   = NULL;
+static lv_obj_t    *s_c_root   = NULL;
+static lv_obj_t    *s_c_sub    = NULL;
+static lv_obj_t    *s_c_mb     = NULL;
+static oe_ui_obj_t *s_c_status = NULL;
+static int          s_c_step   = 0;
+
+static void c_msgbox(const char *what) {
+    if (s_c_mb && s_c_mb->in_use) return;
+    s_c_mb = lv_msgbox_create(NULL);
+    lv_msgbox_add_title(s_c_mb, what);
+    lv_msgbox_add_close_button(s_c_mb);
+    lv_msgbox_add_text(s_c_mb, "Opened from a list row. The box is modal: the kit behind it ignores taps.");
+    lv_obj_t *ok = lv_msgbox_add_footer_button(s_c_mb, "OK");
+    if (ok) lv_obj_add_event_cb(ok, [](lv_event_t *e) {
+        (void)e;
+        lv_msgbox_close_async(s_c_mb);
+    }, LV_EVENT_CLICKED, NULL);
+}
+static void c_on_row(lv_event_t *e) {
+    play_ui_click(1100);
+    lv_obj_t *b = lv_event_get_target(e);
+    c_msgbox(b ? b->data.text : "Row");
+}
+static void c_on_menu(lv_event_t *e) {
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED || !s_c_status) return;
+    lv_obj_t *pg = lv_menu_get_cur_main_page(s_c_menu);
+    oe_ui_label_set_text_fmt(s_ui, s_c_status, "MENU: %s", pg ? pg->data.text : "-");
+}
+void demo_ui_kit_composites_step(void) {
+    if (!s_ui || !s_scroll || !s_c_card) return;
+    if (s_c_step == 0) {
+        float max_s = (float)(s_scroll->data.content_h - s_scroll->h);
+        float want  = (float)(s_c_card->y - 8);
+        s_scroll->data.scroll_y  = (want < max_s) ? want : (max_s > 0.0f ? max_s : 0.0f);
+        s_scroll->data.scroll_vy = 0.0f;
+        s_ui->layout_dirty = true;
+        oe_ui_invalidate_all(s_ui);
+    }
+    switch (s_c_step++ % 4) { // Each 'u' advances one step: sub page, msgbox, close, back
+        case 0: lv_menu_set_page(s_c_menu, s_c_sub); break;
+        case 1: c_msgbox("Serial"); break;
+        case 2: if (s_c_mb && s_c_mb->in_use) lv_msgbox_close(s_c_mb); break;
+        case 3: lv_menu_set_page(s_c_menu, s_c_root); lv_menu_clear_history(s_c_menu); break;
+    }
+}
+
+static void build_composites_card(void) {
+    s_c_card = oe_ui_card_create(s_ui, s_scroll, 320, 470);
+    if (!s_c_card) return;
+    oe_ui_set_layout(s_ui, s_c_card, OE_UI_LAYOUT_FLEX_COL, OE_UI_ALIGN_CENTER, OE_UI_ALIGN_CENTER, 8);
+    oe_ui_obj_t *title = oe_ui_label_create(s_ui, s_c_card, "LIST + MENU + MSGBOX");
+    if (title) { oe_ui_set_size(s_ui, title, 290, 20); title->style.text_color = s_ui->theme.primary; }
+    lv_obj_t *list = lv_list_create(s_c_card);
+    if (list) {
+        lv_obj_set_size(list, 292, 150);
+        lv_list_add_text(list, "Connectivity");
+        const char *rows[] = {"Wi-Fi", "Bluetooth", "Location"};
+        for (const char *r : rows) {
+            lv_obj_t *b = lv_list_add_button(list, NULL, r);
+            if (b) lv_obj_add_event_cb(b, c_on_row, LV_EVENT_CLICKED, NULL);
+        }
+        lv_list_add_text(list, "Device");
+        lv_obj_t *b = lv_list_add_button(list, NULL, "About");
+        if (b) lv_obj_add_event_cb(b, c_on_row, LV_EVENT_CLICKED, NULL);
+    }
+    s_c_menu = lv_menu_create(s_c_card);
+    if (s_c_menu) {
+        lv_obj_set_size(s_c_menu, 292, 230);
+        s_c_root = lv_menu_page_create(s_c_menu, "Settings");
+        s_c_sub  = lv_menu_page_create(s_c_menu, "Display");
+        lv_obj_t *sec = lv_menu_section_create(s_c_root);
+        lv_obj_t *c1 = lv_menu_cont_create(sec);
+        lv_label_set_text(lv_label_create(c1), "Display  >");
+        lv_menu_set_load_page_event(s_c_menu, c1, s_c_sub);
+        lv_menu_separator_create(sec);
+        lv_label_set_text(lv_label_create(lv_menu_cont_create(sec)), "Sound");
+        lv_obj_t *d1 = lv_menu_cont_create(s_c_sub);
+        lv_label_set_text(lv_label_create(d1), "Always on");
+        lv_obj_t *sw = lv_switch_create(d1);
+        (void)sw;
+        lv_obj_add_event_cb(s_c_menu, c_on_menu, LV_EVENT_VALUE_CHANGED, NULL);
+        lv_menu_set_page(s_c_menu, s_c_root);
+    }
+    s_c_status = oe_ui_label_create(s_ui, s_c_card, "MENU: Settings");
+    if (s_c_status) {
+        oe_ui_set_size(s_ui, s_c_status, 290, 20);
+        s_c_status->style.text_color = s_ui->theme.text_muted;
+    }
+}
+
 static void build_detail_screen(void) {
     s_detail = oe_ui_screen_create(s_ui);
     if (!s_detail) return;
@@ -1353,6 +1451,9 @@ static void ui_kit_build(void) {
     // --- Card 12: Roller (Phase 2 M4) ---
     build_roller_card();
 
+    // --- Card 13: List, menu, msgbox (Phase 2 M5) ---
+    build_composites_card();
+
     // --- Second screen for animated screen loads (Phase 1 M6) ---
     build_detail_screen();
 
@@ -1392,7 +1493,7 @@ static void ui_kit_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     if (s_dd_power) oe_ui_dropdown_set_selected(s_ui, s_dd_power, (uint8_t)oe_power_get_profile());
     oe_ui_invalidate_all(s_ui);
     oe_ui_render(s_ui, s);
-    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "21 PRIMITIVES + DITHER");
+    demo_draw_chrome(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count, "22 PRIMITIVES + DITHER");
     oe_gfx_mark_full(s);
 }
 
@@ -1477,7 +1578,7 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                 : s->dirty.rects[i];
             if (r.y0 < 64 || r.y1 > 416) {
                 demo_draw_chrome_clipped(s, &g_demo_ui_kit, sys->demo_index, sys->demo_count,
-                                         "21 PRIMITIVES + DITHER", &r);
+                                         "22 PRIMITIVES + DITHER", &r);
             }
         }
     }

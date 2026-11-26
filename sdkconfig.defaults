@@ -60,7 +60,7 @@ CONFIG_OE_POWER_LIGHT_SLEEP_ON_BATTERY=y
 
 # oe_lvgl_compat opt-in extensions (component defaults are n; showcase enables all 4)
 # The oe-ui-kit showcase (6 cards + overlays) needs more than the default 64 objects
-CONFIG_OE_UI_MAX_OBJECTS=144
+CONFIG_OE_UI_MAX_OBJECTS=192
 CONFIG_OE_UI_GRADIENTS=y
 CONFIG_OE_LVGL_EXT_STYLES=y
 CONFIG_OE_LVGL_EXT_GRID=y

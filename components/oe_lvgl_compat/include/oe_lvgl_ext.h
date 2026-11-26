@@ -221,6 +221,7 @@ uint32_t lv_obj_remove_event_cb(lv_obj_t *obj, lv_event_cb_t cb);
 uint32_t lv_obj_remove_event_cb_with_user_data(lv_obj_t *obj, lv_event_cb_t cb, void *user_data);
 void oe_lvgl_multicb_dispatch(const oe_ui_event_t *ev);
 bool oe_lvgl_multicb_send(lv_obj_t *obj, lv_event_code_t code, void *param);
+bool oe_lvgl_multicb_send_from(lv_obj_t *obj, lv_obj_t *target, lv_event_code_t code, void *param);
 
 #endif // OE_LVGL_EXT_MULTI_CB
 
