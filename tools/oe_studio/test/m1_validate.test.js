@@ -256,3 +256,23 @@ test('S21 docs: docs/OE_XML.md §9 matches the schema', async () => {
   assert.ok(m, 'schema markers present');
   assert.equal(m[1], schemaMarkdown().trimEnd(), 'run: node tools/oe_studio/bin/oe-studio.js schema --update-doc docs/OE_XML.md');
 });
+
+test('S21b analyze: text in the digit-only 44 / 48 px font is linted', () => {
+  const ws = (src) => analyze(src).diags.filter((d) => d.level === 'warning').map((d) => [d.code, d.msg]);
+  assert.deepEqual(ws(page('<label text="12:30" font="48"/>')), []);
+  const w = ws(page('<label text="{fmt(\'%d%%\', v)}" font="48"/>', '<state-var name="v" type="int"/>'));
+  assert.equal(w.length, 1);
+  assert.match(w[0][1], /'%' will not show/);
+  assert.deepEqual(ws(page('<label text="Hi there" look="big"/>', '<look name="big" font="44"/>')).map((x) => x[0]), ['font-glyphs']);
+  assert.deepEqual(ws(page('<label text="Hi" font="24"/>')), []);
+});
+
+test('S21c analyze: a parent holds at most 16 child objects', () => {
+  const many = (n, tag = '<label/>') => tag.repeat(n);
+  assert.deepEqual(codes(page(many(16))), []);
+  assert.deepEqual(codes(page(many(17))), ['too-many-children']);
+  assert.deepEqual(codes(page(`<box>${many(17)}</box>`)), ['too-many-children']);
+  assert.deepEqual(codes(page(`<button text="x">${many(15)}</button>`)), [], 'label + 15 = 16');
+  assert.deepEqual(codes(page(`<button text="x">${many(16)}</button>`)), ['too-many-children'], 'the text label counts');
+  assert.deepEqual(codes(page(`<list>${many(17, '<list-text text="a"/>')}</list>`)), ['too-many-children']);
+});

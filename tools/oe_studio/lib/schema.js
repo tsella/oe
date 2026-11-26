@@ -27,6 +27,12 @@ export const FONTS = { 12: 'lv_font_montserrat_12', 14: 'lv_font_montserrat_14',
   18: 'lv_font_montserrat_18', 20: 'lv_font_montserrat_20', 24: 'lv_font_montserrat_24', 26: 'lv_font_montserrat_26',
   28: 'lv_font_montserrat_28', 44: 'lv_font_montserrat_44', 48: 'lv_font_montserrat_48' };
 
+/** oe_ui's OE_UI_MAX_CHILDREN: a parent holds at most this many children (extra ones are not created). */
+export const MAX_CHILDREN = 16;
+
+/** Fonts with a reduced glyph set: size → characters they can draw (others are skipped). */
+export const FONT_GLYPHS = { 44: '+,-./0123456789:', 48: '+,-./0123456789:' };
+
 export const PARTS = { main: 'LV_PART_MAIN', indicator: 'LV_PART_INDICATOR', knob: 'LV_PART_KNOB', items: 'LV_PART_ITEMS', selected: 'LV_PART_SELECTED' };
 export const STATES = { pressed: 'LV_STATE_PRESSED', checked: 'LV_STATE_CHECKED', disabled: 'LV_STATE_DISABLED', focused: 'LV_STATE_FOCUSED' };
 

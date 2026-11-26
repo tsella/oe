@@ -50,6 +50,7 @@ const hex6 = (n) => `0x${n.toString(16).toUpperCase().padStart(6, '0')}`;
 
 export function generate(model) {
   const P = model.name;
+  const PU = P.toUpperCase();
   const V = `${P}_vars`;
   const U = `${P}_ui`;
   const used = new Set(); // Runtime helpers that are referenced
@@ -302,16 +303,17 @@ export function generate(model) {
     } else bind(o, a.expr, (oo, v) => `${setter}(${oo}, ${v});`);
   };
 
-  const applyLooks = (o, w, { textChild = null } = {}) => {
+  // textOnly: apply only the text properties of the main part (a button's label)
+  const applyLooks = (o, w, { textOnly = false } = {}) => {
     for (const ln of w.attrs.look || []) {
       for (const st of lookStyles[ln]) {
-        if (!st.textOnly) lines.push(`lv_obj_add_style(${o}, &${st.name}, ${st.sel});`);
-        else if (textChild && st.part === 'main') { emitStyle(st); lines.push(`lv_obj_add_style(${textChild}, &${st.name}, ${st.sel});`); }
+        if (!textOnly && !st.textOnly) lines.push(`lv_obj_add_style(${o}, &${st.name}, ${st.sel});`);
+        else if (textOnly && st.textOnly && st.part === 'main') { emitStyle(st); lines.push(`lv_obj_add_style(${o}, &${st.name}, ${st.sel});`); }
       }
     }
     for (const p of w.look || []) {
-      lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC(p.part, p.state)});`);
-      if (textChild && p.part === 'main' && TEXT_PROPS.has(p.prop)) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${textChild}, ${lookValueC(p.prop, p.value)}, ${selC('main', p.state)});`);
+      if (!textOnly) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC(p.part, p.state)});`);
+      else if (p.part === 'main' && TEXT_PROPS.has(p.prop)) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC('main', p.state)});`);
     }
   };
 
@@ -407,6 +409,8 @@ export function generate(model) {
 
   let ov = 0;
   const newObj = () => `o${ov++}`;
+  // Source position of an object (no-op outside oe-studio previews; maps pixels back to XML)
+  const src = (o, n) => `${PU}_SRC(${o}, ${n.line}, ${n.col});`;
 
   /** Emit a widget; returns its C variable. */
   const emitWidget = (w, parent, local) => {
@@ -427,6 +431,7 @@ export function generate(model) {
     } else {
       lines.push(`lv_obj_t *${o} = ${WIDGETS[w.kind].c}(${parent});`);
     }
+    lines.push(src(o, w));
     if (a.id) {
       lines.push(`${idLvalue(a.id, local)} = ${o};`);
       ctxIds[a.id] = idLvalue(a.id, local);
@@ -437,10 +442,9 @@ export function generate(model) {
       case 'label': setText(o, a.text, 'lv_label_set_text'); break;
       case 'button':
         if (a.text !== undefined) {
+          // The label is created after the button's looks (below): the shim copies the button's
+          // text colour into a new label, as LVGL's inheritance would show it
           textChild = `${o}_l`;
-          lines.push(`lv_obj_t *${textChild} = lv_label_create(${o});`);
-          setText(textChild, a.text, 'lv_label_set_text');
-          lines.push(`lv_obj_center(${textChild});`);
           stats.objects++;
         }
         break;
@@ -514,7 +518,7 @@ export function generate(model) {
             }
           } else if (s.kind === 'needle') {
             const nd = `${o}_n${s.line}_${s.col}`;
-            lines.push(`lv_obj_t *${nd} = lv_line_create(${o});`);
+            lines.push(`lv_obj_t *${nd} = lv_line_create(${o});`, src(nd, s));
             stats.objects++;
             if (s.attrs.id) { lines.push(`${idLvalue(s.attrs.id, local)} = ${nd};`); ctxIds[s.attrs.id] = idLvalue(s.attrs.id, local); }
             if (s.attrs.color !== undefined) lines.push(`lv_obj_set_style_line_color(${nd}, ${colorC(s.attrs.color)}, 0);`);
@@ -528,7 +532,7 @@ export function generate(model) {
         for (const s of w.subs) {
           if (s.kind === 'list-text') { lines.push(`lv_list_add_text(${o}, ${cstr(s.attrs.text)});`); stats.objects++; } else {
             const b = `${o}_b${s.line}_${s.col}`;
-            lines.push(`lv_obj_t *${b} = lv_list_add_button(${o}, NULL, ${cstr(s.attrs.text)});`);
+            lines.push(`lv_obj_t *${b} = lv_list_add_button(${o}, NULL, ${cstr(s.attrs.text)});`, src(b, s));
             stats.objects += 2;
             if (s.attrs.id) { lines.push(`${idLvalue(s.attrs.id, local)} = ${b};`); ctxIds[s.attrs.id] = idLvalue(s.attrs.id, local); }
             attachEvents(b, s.on);
@@ -538,7 +542,7 @@ export function generate(model) {
       case 'tileview':
         for (const s of w.subs) {
           const t = `${o}_t${s.attrs.col}_${s.attrs.row}`;
-          lines.push(`lv_obj_t *${t} = lv_tileview_add_tile(${o}, ${s.attrs.col}, ${s.attrs.row}, ${DIRS[s.attrs.dir || 'all']});`);
+          lines.push(`lv_obj_t *${t} = lv_tileview_add_tile(${o}, ${s.attrs.col}, ${s.attrs.row}, ${DIRS[s.attrs.dir || 'all']});`, src(t, s));
           stats.objects++;
           emitContainerBody(t, s, local);
         }
@@ -548,7 +552,7 @@ export function generate(model) {
         if (a['bar-size'] !== undefined) lines.push(`lv_tabview_set_tab_bar_size(${o}, ${a['bar-size']});`);
         w.subs.forEach((s, i) => {
           const t = `${o}_p${i}`;
-          lines.push(`lv_obj_t *${t} = lv_tabview_add_tab(${o}, ${cstr(s.attrs.title)});`);
+          lines.push(`lv_obj_t *${t} = lv_tabview_add_tab(${o}, ${cstr(s.attrs.title)});`, src(t, s));
           stats.objects += 2;
           emitContainerBody(t, s, local);
         });
@@ -590,7 +594,13 @@ export function generate(model) {
         break;
       default: break;
     }
-    applyLooks(o, w, { textChild });
+    applyLooks(o, w);
+    if (textChild) {
+      lines.push(`lv_obj_t *${textChild} = lv_label_create(${o});`, src(textChild, w));
+      setText(textChild, a.text, 'lv_label_set_text');
+      lines.push(`lv_obj_center(${textChild});`);
+      applyLooks(textChild, w, { textOnly: true });
+    }
     applyFlex(o, a);
     applyFlags(o, a);
     const extra = w.link ? linkC(o, w) : [];
@@ -656,6 +666,7 @@ export function generate(model) {
   for (const pg of model.pages) {
     lines.length = 0; post.length = 0; ov = 0; ctxIds = {};
     const scr = 'scr';
+    lines.push(src(scr, pg));
     applyLooks(scr, { attrs: {}, look: pg.look });
     applyFlex(scr, pg.attrs);
     attachEvents(scr, pg.on);
@@ -744,7 +755,6 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) lv_anim_delete(${tgt},
   }
 
   // ---------------- assemble ----------------
-  const PU = P.toUpperCase();
   const pages = model.pages.map((p) => p.name);
   const allIds = Object.values(pageIds).flat();
   const varEntries = Object.entries(model.vars);
@@ -891,6 +901,8 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
   body.push(`// Generated by oe-studio from ${P}.xml (oe dialect v1). Do not edit: regenerate instead.`);
   body.push(`// ${model.pages.length} page(s), ${stats.objects} object(s), ${stats.styles} style(s), ${stats.observers} observer(s), ${stats.handlers} event handler(s).`);
   body.push(`#include "${P}_gen.h"`, '#include <stdint.h>', '#include <stdio.h>', '#include <string.h>', '');
+  body.push('#ifdef OE_STUDIO_PREVIEW', '#include "oe_studio_preview.h"', `#define ${PU}_SRC(o, line, col) oe_studio_tag((o), (line), (col))`, '#else',
+    `#define ${PU}_SRC(o, line, col) ((void)(o))`, '#endif', '');
   if (varEntries.length) body.push(`${P}_vars_t ${V};`);
   body.push(`${P}_ui_t ${U};`, '');
   if (varDefs.length) body.push(...varDefs, '');
@@ -908,6 +920,11 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
   body.push(...pageFns.map((s) => `${s}\n`));
   body.push(...forgetFns.map((s) => `${s}\n`));
   body.push(nav, '', init, '');
+  const vt = { int: 'i', float: 'f', bool: 'b', string: 's' };
+  body.push('#ifdef OE_STUDIO_PREVIEW', `static void ${P}_studio_go(int page) { ${P}_go((${P}_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }`,
+    `static const char *const ${P}_studio_pages[] = { ${[...pages.map(cstr), 'NULL'].join(', ')} };`,
+    `static const oe_studio_var_t ${P}_studio_vars[] = {${varEntries.map(([k, v]) => ` { ${cstr(k)}, &${V}.${k}, '${vt[v.type]}' },`).join('')} { NULL, NULL, 0 } };`,
+    `const oe_studio_app_t oe_studio_app = { ${cstr(P)}, ${P}_init, ${P}_studio_go, ${P}_studio_pages, ${P}_studio_vars };`, '#endif', '');
 
   return {
     files: { [`${P}_gen.h`]: [...h, ...hTail].join('\n'), [`${P}_gen.c`]: body.join('\n') },

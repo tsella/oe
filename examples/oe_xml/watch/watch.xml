@@ -7,7 +7,7 @@
     <value name="accent" type="color" v="#36D1DC"/>
     <value name="card" type="color" v="#161B26"/>
     <value name="muted" type="color" v="#8A93A6"/>
-    <look name="pill" radius="28" bg="$card" border="0" bg.pressed="$accent" text-color.pressed="#000000"/>
+    <look name="pill" radius="28" bg="$card" border="0" text-color="#E6EAF2" bg.pressed="$accent" text-color.pressed="#000000"/>
     <look name="card" radius="24" bg="$card" border="0" pad="16"/>
     <look name="title" text-color="$accent" font="24"/>
     <state-var name="volume" type="int" v="40" min="0" max="100"/>
@@ -36,7 +36,7 @@
   <page name="home" keep="true">
     <on load="play:intro"/>
     <label id="home_title" x="center" y="70" text="@home" look="title"/>
-    <label x="center" y="150" text="{fmt('%d%%', batt)}" font="48"/>
+    <label x="center" y="150" text="{fmt('%d%%', batt)}" font="28"/>
     <bar x="center" y="220" w="220" h="10" link="batt" radius="5" indicator.bg="$accent"/>
     <slider id="vol_slider" x="center" y="280" w="260" link="volume"/>
     <label x="center" y="310" text="{'Vol ' . volume}" text-color="$muted"/>

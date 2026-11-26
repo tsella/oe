@@ -92,13 +92,15 @@ test('S24 generate: every widget, sub-element, look and binding compiles', { ski
         <on tap="inc:i; dec:i=2; inc:f=0.5; toggle:b; set:s=s . '!'; set:i={i * 2}; set:b=i > 3; play:m2; stop:m2; lang:de; call:my_cb; go:q fade-in 250; back"/>
         <on long="call:other_cb"/>
       </button>
-      <switch link="b"/><checkbox text="C" link="i"/>
+      <box w="100%" h="content" flow="row"><switch link="b"/><checkbox text="C" link="i"/>
       <slider id="sl" min="0" max="10" value="{i}" link="i"/><arc id="ar" bg-start="120" bg-end="60" value="3" link="i"/><bar value="{i * 10}"/>
-      <dropdown options="a|b|c" selected="{i % 3}" link="i"/><roller options="x|y" rows="2" infinite="true" selected="1" link="i"/>
+      <dropdown options="a|b|c" selected="{i % 3}" link="i"/><roller options="x|y" rows="2" infinite="true" selected="1" link="i"/></box>
+      <box w="100%" h="content" flow="column">
       <textarea id="ta" text="t" placeholder="p" one-line="true" password="false"/><keyboard target="ta"/>
       <spinner ms="800" sweep="90"/><led color="#f00" brightness="{i * 20}" on="{b}"/>
       <line points="0,0 20,10 40,0"/>
-      <image src="op" scale="{i * 32}" rotation="900" pivot-x="2" pivot-y="2"/><imagebutton src="al" src-pressed="op"/>
+      <image src="op" scale="{i * 32}" rotation="900" pivot-x="2" pivot-y="2"/><imagebutton src="al" src-pressed="op"/></box>
+      <box w="100%" h="content" flow="column">
       <scale mode="round-outer" min="0" max="10" ticks="11" major-every="5" labels="true" angle-range="270" rotation="{i}">
         <section from="0" to="3" color="#0f0" width="4"/><needle id="nd" value="{i}" length="60" color="#fff" width="3"/></scale>
       <list><list-text text="Head"/><list-button id="lbtn" text="Row"><on tap="inc:i"/></list-button></list>
@@ -107,7 +109,7 @@ test('S24 generate: every widget, sub-element, look and binding compiles', { ski
       <buttonmatrix one-checked="true"><row><key text="1" w="2" ctrl="checkable checked"/><key text="2"/></row><row><key text="3" ctrl="click-trig no-repeat hidden disabled"/></row><on change="inc:i"/></buttonmatrix>
       <spinbox digits="5" dec-at="2" min="-100" max="100" step="10" value="{i}" rollover="true" link="i"/>
       <table cols="80,60"><cell r="0" c="0" text="A" merge="true"/><cell r="1" c="1" text="{'v' . i}"/></table>
-      <use part="chip" t="Go" n="90" k="#00ff00" on="true" x="center" y="10"><on tap="go:q"/></use>
+      <use part="chip" t="Go" n="90" k="#00ff00" on="true" x="center" y="10"><on tap="go:q"/></use></box>
     </page>
     <page name="q"><use part="chip"/><button text="@hello"><on tap="back"/></button></page>
   </oe-project>`;

@@ -13,10 +13,12 @@ import { analyze, formatDiags, hasErrors } from '../lib/analyze.js';
 import { describe } from '../lib/schema.js';
 import { schemaMarkdown } from '../lib/docs.js';
 import { generate, eventsStubs } from '../lib/gen.js';
+import { preview } from '../lib/preview.js';
 
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
   oe-studio generate <project.xml> [--out <dir>]   (default: <project dir>/gen)
+  oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>]
   oe-studio schema [--markdown | --update-doc <docs/OE_XML.md>]`;
 
 function die(msg, code = 2) {
@@ -63,6 +65,36 @@ if (cmd === 'validate') {
   const s = r.stats;
   process.stderr.write(`${pos[0]} -> ${path.relative(process.cwd(), out) || '.'}: ${Object.keys(r.files).join(', ')}${r.stubs.length ? `, ${model.name}_events.c` : ''} (${s.objects} objects, ${s.styles} styles, ${s.observers} observers, ${s.handlers} handlers)\n`);
   if (s.observers > 48) process.stderr.write(`note: ${s.observers} observers; raise CONFIG_OE_LVGL_MAX_OBSERVERS (default 48)\n`);
+} else if (cmd === 'preview') {
+  const opt = { set: {} };
+  const pos = [];
+  let out = null, rects = null;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    const val = () => { if (i + 1 >= rest.length) die(`${a} needs a value`); return rest[++i]; };
+    if (a === '--page') opt.page = val();
+    else if (a === '--lang') opt.lang = val();
+    else if (a === '--ms') opt.ms = Number(val());
+    else if (a === '--set') { const kv = val(); const eq = kv.indexOf('='); if (eq < 1) die('--set takes var=value'); opt.set[kv.slice(0, eq)] = kv.slice(eq + 1); }
+    else if (a === '--out') out = val();
+    else if (a === '--rects') rects = val();
+    else if (a.startsWith('--')) die(`unknown option ${a}\n${USAGE}`);
+    else pos.push(a);
+  }
+  if (pos.length !== 1 || !out) die(USAGE);
+  const file = path.resolve(pos[0]);
+  let src;
+  try { src = fs.readFileSync(file, 'utf8'); } catch (e) { die(`cannot read ${pos[0]}: ${e.message}`); }
+  const { model, diags } = analyze(src, { file: pos[0], dir: path.dirname(file) });
+  if (diags.length) process.stderr.write(`${formatDiags(diags)}\n`);
+  if (hasErrors(diags)) process.exit(1);
+  const t0 = Date.now();
+  preview(model, opt).then((r) => {
+    fs.writeFileSync(out, r.png);
+    if (rects) fs.writeFileSync(rects, `${JSON.stringify(r.rects, null, 1)}\n`);
+    process.stderr.write(`${out}: page ${r.page}, ${r.w}×${r.h}, ${r.rects.length} objects, pool ${r.pool.used}/${r.pool.max} (${Date.now() - t0} ms)\n`);
+    if (r.pool.full) process.stderr.write(`warning: the object pool is full; some widgets were not created (raise CONFIG_OE_UI_MAX_OBJECTS)\n`);
+  }).catch((e) => die(e.message, 3));
 } else if (cmd === 'schema') {
   if (flags.has('--update-doc')) {
     // Rewrite the generated section of docs/OE_XML.md (between the schema markers)

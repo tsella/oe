@@ -12,7 +12,7 @@ import path from 'node:path';
 import { parseXml, XmlError, attr, elements } from './xml.js';
 import { parseExpr, typeOf, exprOf, ExprError, isConst, evalExpr } from './expr.js';
 import {
-  WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, parseLookAttr,
+  WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, parseLookAttr,
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -622,8 +622,32 @@ export function analyze(src, opts = {}) {
     }
   }
 
+  // Child limit: oe_ui parents hold OE_UI_MAX_CHILDREN objects; extra widgets would be missing
+  const objChildren = (w) => {
+    let n = w.children.length;
+    if (w.kind === 'button' && w.attrs.text !== undefined) n++;
+    if (['list', 'tileview', 'tabview'].includes(w.kind)) n += w.subs.length;
+    if (w.kind === 'scale') n += w.subs.filter((s) => s.kind === 'needle').length;
+    return n;
+  };
+  const checkKids = (w) => {
+    const n = objChildren(w);
+    if (n > MAX_CHILDREN) error(w, 'too-many-children', `<${w.kind}> has ${n} child objects; a parent holds at most ${MAX_CHILDREN} (OE_UI_MAX_CHILDREN): group them in <box>es`);
+    w.children.forEach(checkKids);
+    w.subs.forEach((s) => {
+      if (s.children.length > MAX_CHILDREN) error(s, 'too-many-children', `<${s.kind}> has ${s.children.length} child objects; at most ${MAX_CHILDREN}`);
+      s.children.forEach(checkKids);
+    });
+  };
+  for (const p of model.pages) {
+    if (p.children.length > MAX_CHILDREN) error(p, 'too-many-children', `page '${p.name}' has ${p.children.length} widgets; a screen holds at most ${MAX_CHILDREN} (OE_UI_MAX_CHILDREN): group them in <box>es`);
+    p.children.forEach(checkKids);
+  }
+  for (const part of Object.values(model.parts)) if (part.build) checkKids(part.build);
+
   // Round-panel safe-area lint
   if (model.panel.shape === 'round') lintRound(model, warn);
+  lintGlyphs(model, warn);
 
   return { root, model, diags };
 }
@@ -666,6 +690,46 @@ function lintRound(model, warn) {
     const flow = p.attrs.flow && p.attrs.flow !== 'none';
     for (const w of p.children) walk(w, { x: 0, y: 0, w: model.panel.w, h: model.panel.h }, flow);
   }
+}
+
+/** Warn when text shown in a reduced-glyph font (the 44 / 48 px digit font) has characters it lacks. */
+function lintGlyphs(model, warn) {
+  const fontOf = (w) => {
+    let f = null;
+    for (const ln of w.attrs.look || []) for (const p of model.looks[ln]?.props || []) if (p.prop === 'font' && p.part === 'main' && !p.state) f = p.value;
+    for (const p of w.look || []) if (p.prop === 'font' && p.part === 'main' && !p.state) f = p.value;
+    return f;
+  };
+  const texts = (t) => {
+    if (!t || typeof t !== 'object') return [];
+    if ('lit' in t) return [t.lit];
+    if ('tag' in t) return Object.values(model.strings?.table[t.tag] || {});
+    if (t.k === 'expr') {
+      const out = [];
+      const walk = (n) => {
+        if (!n) return;
+        if (n.k === 'str') out.push(n.v);
+        if (n.k === 'call' && n.fn === 'fmt') { out.push(n.args[0].v.replace(/%[-+ 0#]*\d*(\.\d+)?[a-zA-Z]/g, '').replace(/%%/g, '%')); n.args.slice(1).forEach(walk); return; }
+        for (const k of ['a', 'b', 'c']) walk(n[k]);
+        (n.args || []).forEach(walk);
+      };
+      walk(t.ast);
+      return out;
+    }
+    return [];
+  };
+  const visit = (w) => {
+    const f = fontOf(w);
+    if (f && FONT_GLYPHS[f] && (w.kind === 'label' || w.kind === 'button')) {
+      const bad = new Set();
+      for (const s of texts(w.attrs.text)) for (const ch of s) if (!FONT_GLYPHS[f].includes(ch)) bad.add(ch);
+      if (bad.size) warn(w, 'font-glyphs', `the ${f} px font only draws ${FONT_GLYPHS[f]}; ${[...bad].map((c) => (c === ' ' ? 'space' : `'${c}'`)).join(', ')} will not show (use a font up to 28 px for text)`);
+    }
+    w.children.forEach(visit);
+    w.subs.forEach((s) => s.children.forEach(visit));
+  };
+  for (const p of model.pages) p.children.forEach(visit);
+  for (const part of Object.values(model.parts)) if (part.build) visit(part.build);
 }
 
 /** Format diagnostics like a compiler: file:line:col: level: msg [code] */
