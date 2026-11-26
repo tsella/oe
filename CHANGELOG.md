@@ -17,6 +17,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 * **BOOT / PWR buttons missed presses** (regression from the Round 2 review, `R2-P1-7`): the button ISR read the pin level at its first edge, mid-bounce, so a press could be dropped or the state left "down", swallowing the next press. Replaced by the debounce FSM SM-15 (`oe_btn_fsm.h`): the press edge latches at once, the release is confirmed after 30 ms of quiet with the pin up, and the idle loop polls every 10 ms while a release is pending (`oe_btn_settling()`). Host test `T87`.
 
 ### Demos
+* **`dot-cube-zoom` BURST SPHERE rebuilt** (demo 17, serial `h`, tap / `BOOT` or serial `!` for the mode):
+  * 3,456 shaded bobs morph cube → sphere → torus on a seamless 12 s loop: travelling ripples, a staggered detonation every 4 s with comet tails, two shockwave rings and a flash, an overshooting snap into the next shape, depth fog, cycling cosine palettes, camera roll and dolly punch.
+  * The engine (`main/demos/dot_burst.h`) projects the next frame on a core-1 worker. Core 0 counting-sorts the sprites into strips that match the CO5300 stream bands; the band callback draws a 4-pixel-granular radial background and branch-free sprite spans.
+  * Silicon: **11.42 ms** avg / **13.49 ms** max over 2,646 frames, 0 slow (the old burst loop: 4,056 flat dots). Mode switches are slow-frame free.
+  * Credits now name the inspiration, Kefrens' *Desert Dream* (Amiga 500, 1993), in the demo source, `README.md` and `docs/DEMOS.md`.
+  * New: `tools/dot_burst_video.cpp` (host MP4 / stills / contact sheet), host test `T101`, serial `!` (`BOOT` emulation for any demo) and `@` (dot-cube timing split), and BLACKMAGIC #35–#39.
 * **`neon-fluid` replaces `smoke-imu`** (demo 11, serial `a`): fixed-point Navier-Stokes with a 44×44 velocity grid and a 66×66 dye grid, vorticity confinement, the round screen as the container wall, per-cell bloom and specular glints, streamed into the DMA bands. Drag to paint; tilt is gravity (the heavier dyed fluid pours and pools, 1,024 particles rise as bubbles); shake to splash; BOOT for NEON / LIQUID METAL / INK. The simulation runs on core 1 while core 0 renders and streams: 12.55 ms avg, 14.81 ms max, 0 slow. The engine (`main/demos/fluid_sim.h`) is portable: `tools/fluid_video.cpp` renders it to MP4 on the host.
 * `BLACKMAGIC.md`: a measured log of performance tricks and pitfalls; `AGENTS.md` asks every change to keep it current.
 

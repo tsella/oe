@@ -192,6 +192,33 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Where**: `components/oe_ui/src/oe_ui_tile.cpp` (SM-17).
 * **Bought**: full-screen tile swipe **10.26 ms** avg / 10.65 ms max per frame whatever is on the tiles; a 292×172 tabview page area **3.34 ms**.
 
+### 35. Count sprite pixels on the host before porting a sprite effect
+* **Symptom**: the first port of the dot-cube BURST SPHERE (3,456 shaded ball sprites) ran at **33 ms** per frame: sprites 19.0 ms, background 7.4 ms, per-dot projection 5.0 ms. The host preview had rendered a whole frame in 0.35 ms, which hid it.
+* **Trick**: count the pixels a frame writes with a host counter hook (`DOTBURST_COUNT`): 233k sprite pixels on average (373k at the burst peak), more than the whole 217k-pixel screen. Budget sprites at ~8–11 cycles per pixel on the board (a 6-instruction zero-overhead loop plus per-row and per-sprite setup). Then cut the pixels: cull dots of a closed shape that face away (per-shape normals, only while the shape is at rest), and shrink flying dots into sparks capped at 6 px.
+* **Where**: `main/demos/dot_burst.h` (`stage_dots`).
+* **Bought**: 233k → 123k sprite pixels per frame on average and 373k → ~200k at the peak; sprites 19.0 → 5.2 ms.
+
+### 36. Bin sprites into the stream's own bands, contiguous and painter-ordered
+* **Trick**: one counting sort, keyed by (strip, depth bucket), scatters 4-byte sprite records into an SRAM pool. Each strip is then a contiguous far-to-near run: no linked lists, and a sprite that straddles two strips is simply stored twice. Make the strips **the CO5300 circle-stream bands** (22, 26, 28, 30, 32 ×8, 30, 28, 26, 20 rows) instead of fixed 32-row strips, so each band walks exactly one strip.
+* **Pitfall**: a band that spans two strips paints the second strip's far sprites over the first strip's near ones where they straddle. The host tool and tests must fill frames in the same bands (`fill_frame()`); `T101` caught this.
+* **Where**: `main/demos/dot_burst.h` (`k_band_h`, `stage_finish`, `fill_band`).
+* **Bought**: one visit per sprite instead of about two (with #37: sprites 8.4 → 6.2 ms).
+
+### 37. Smooth radial backgrounds at 4-pixel granularity
+* **Trick**: a radial gradient (glow, flash, shockwave rings) is a per-frame LUT indexed by `r² >> 8`, with `r²` stepped incrementally and no `sqrtf`. The ring distance `|r − R|` is computed as `(r² − R²) / 2R` per LUT entry. Look up once per **4-pixel group** and store it as two 32-bit pairs, with two dither phases alternating by group and by row. Anchor the groups to absolute x (`4g..4g+3`), not to the band's `x0`, or the circle bands' different chord widths shift the pattern by 2 px between bands (`T101`).
+* **Where**: `main/demos/dot_burst.h` (`fill_band`, `build_bg_lut`).
+* **Bought**: background 8.1 ms (per pixel) → 3.5 ms (per pair) → **2.0 ms** (per 4 px) for the full circle. Steps show only at 3× zoom on the steep edges of a shockwave ring.
+
+### 38. Pipeline per-object projection on core 1, one frame ahead
+* **Trick**: an extension of #15. Core 1 projects frame *k+1* (positions, depth keys, per-strip counts and that frame's colour LUTs) into PSRAM staging buffers while core 0 streams frame *k*. Core 0 then only copies 3.7 KB of LUTs into SRAM and runs the counting-sort scatter. The worker's stack lives in PSRAM (`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`) because only ~11 KB of internal SRAM is free once all demos are up; the per-pixel tables go into the shared 32 KB demo arena next to the pool (an engine allocated with `MALLOC_CAP_INTERNAL` fell back to PSRAM).
+* **Pitfall (cold start)**: the first projection after a mode switch takes 6–8 ms on core 0 and made **17–18.7 ms** frames. Neither running it synchronously nor kicking the worker during a real frame (contention, #20: up to 15.7 ms) is safe. Instead, that one frame pushes nothing and returns "drawn": the main loop's frame pacing gives core 1 the time, and the panel holds its image for 16 ms. While a stream capture is armed (swipe snapshot, video), the frame projects synchronously instead.
+* **Where**: `main/demos/demo_dot_cube.cpp` (`burst_worker`, `burst_prepare`, `FRAME_SKIP`).
+* **Bought**: core-0 prep 5–7 ms → **0.47 ms**, worker wait 0.00 ms (core 1 needs 5.6 ms of its 16 ms); 16 mode toggles in a row with 0 slow frames (max 15.04 ms). The skip frame also redraws the HUD, so the first burst frame doesn't pay for it.
+
+### 39. Don't unroll a tight zero-overhead loop by hand
+* **Pitfall**: `for (i < n) d[i] = pal[s[i]]` compiles to a 6-instruction Xtensa `loop` with no branch overhead. Unrolling it by two (to issue both loads before the stores) cost the `loop` form and made sprite filling slower: **4.4 → 5.2–5.9 ms** per frame on the same scenes. Check the disassembly (`xtensa-esp32s3-elf-objdump -d`, look for `loop`) before and after.
+* **Where**: `main/demos/dot_burst.h` (`span_copy`).
+
 ---
 
 ## How to measure

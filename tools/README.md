@@ -9,6 +9,7 @@ Host-side scripts and utilities for capturing live hardware output, generating b
 | [record_video.py](record_video.py) | Capture | Record 60 FPS H.264 MP4s directly from live ESP32-S3 hardware via virtual-clock stepped capture (`'Z'`) | `ffmpeg` (stdlib Python only; no `pyserial`) |
 | [screencap.py](screencap.py) | Capture | Capture a single `466×466` PNG screenshot over USB-Serial/JTAG (`SCREENCAP` protocol) | `Pillow` (no `pyserial`) |
 | [fluid_video.cpp](fluid_video.cpp) | Capture (Host Sim) | Compile and render `main/demos/fluid_sim.h` natively on the host at 60 FPS with scripted touch/tilt into an MP4 | `clang++` (C++20), `ffmpeg` |
+| [dot_burst_video.cpp](dot_burst_video.cpp) | Capture (Host Sim) | Render the dot-cube BURST SPHERE engine (`main/demos/dot_burst.h`) on the host: a 60 FPS MP4 of the 12 s loop, single stills, or a 4×3 contact sheet | `clang++` (C++20), `ffmpeg` |
 | [gen_smooth_fonts.py](gen_smooth_fonts.py) | Asset Generator | Rasterize 4-bit anti-aliased multi-language Unicode bitmap fonts (Latin-Ext, Cyrillic, Hebrew RTL, connected Arabic RTL) into `oe_fonts.h`/`.c` | `Pillow`, macOS system TTFs |
 | [gen_demo_images.py](gen_demo_images.py) | Asset Generator | Generate LVGL-9-format `RGB565A8` and `A8` C image arrays for the `oe-ui-kit` image card (`main/demos/kit_images.c`) | None (stdlib only) |
 | [check_translations.py](check_translations.py) | Validation | Verify `lv_translation_add_static()` packs against `oe_fonts.c` glyphs, 63-byte label buffer limits, and `tags × languages` matrix sizes | None (stdlib only) |
@@ -62,6 +63,16 @@ clang++ -std=c++20 -O2 -Imain/demos tools/fluid_video.cpp -o /tmp/fluid_video
 ```
 
 **Positional args:** `[frames=600] [out=fluid.mp4] [mode=0]` (`0`=neon, `1`=metal, `2`=ink, `-1`=cycle all three) `[tilt]` (any 4th arg enables a 0.8 g gravity sweep after 2 s).
+
+### `dot_burst_video.cpp` — Host-Side dot-cube BURST SPHERE Renderer
+Compiles the same engine the board streams (`main/demos/dot_burst.h`) and fills frames through the same `fill_band()` in the CO5300 band rows, masked to the round panel. It also reports host projection / fill times and the peak sort-pool use (silicon numbers come from the board: serial `@` on the demo).
+
+```bash
+clang++ -std=c++20 -O2 -Imain/demos tools/dot_burst_video.cpp -o /tmp/dot_burst_video
+/tmp/dot_burst_video video dot_burst.mp4 12      # the 12 s loop at 60 fps
+/tmp/dot_burst_video still frame.ppm 6.15        # one frame at loop time 6.15 s
+/tmp/dot_burst_video sheet sheet.ppm             # 4x3 contact sheet across the loop
+```
 
 ---
 

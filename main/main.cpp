@@ -246,7 +246,7 @@ extern "C" void app_main(void) {
         sys.demo_index = s_cur_idx;
         sys.bench_mode = s_bench_active;
 
-        // 1. Optional non-blocking USB-Serial control (n/p, 0-9/a/c/d/e/f/g/h, s=power profile, m=power status, i=imu, b=bench)
+        // 1. Optional non-blocking USB-Serial control (n/p, 0-9/a/c/d/e/f/g/h, s=power profile, m=power status, i=imu, b=bench, !=BOOT)
         int cmd = poll_serial_cmd();
         if (cmd >= 0) oe_power_notify_activity();
         if (cmd == 'n' || cmd == 'N') {
@@ -307,6 +307,11 @@ extern "C" void app_main(void) {
         } else if ((cmd == 'q' || cmd == 'Q') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_images_bench();     // Phase 2 M2 image painter timings
             continue;                       // Not a UI frame: don't time this iteration
+        } else if (cmd == '!' && !s_sliding) {
+            if (g_demos[s_cur_idx]->on_boot_btn) g_demos[s_cur_idx]->on_boot_btn(); // BOOT emulation
+        } else if (cmd == '@' && g_demos[s_cur_idx] == &g_demo_dot_cube) {
+            demo_dot_cube_print_stats();    // dot-cube project / stream split (burst-mode bench)
+            continue;                       // Not a frame: don't time this iteration
         } else if (cmd == 'i' || cmd == 'I') {
             ESP_LOGI(TAG, "[IMU] present=%d screen_a=(%.2f, %.2f, %.2f)g tilt=(%.2f, %.2f) g=(%.2f, %.2f, %.2f)rad/s",
                      (int)sys.imu.present, sys.imu.ax, sys.imu.ay, sys.imu.az,

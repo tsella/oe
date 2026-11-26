@@ -160,6 +160,27 @@ Verified directly on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`/dev/cu.usbmode
 * **PLAY** resumes forward (restarting from 0 at the end), **REVERSE** plays backwards from wherever the timeline is, and the slider scrubs it (`lv_anim_timeline_set_progress`) and follows playback. Serial `t` scrolls to the card and plays it from the start.
 * **Silicon**: three serial plays plus the Easing Lab: 636 frames, `13.97 ms` max (the scroll-jump repaint), 0 slow; back to 0-frame idle afterwards.
 
+## Demo 17: `dot-cube-zoom` — Dot-Cube Zoom + BURST SPHERE
+
+* **Inspiration and credits**: the Amiga demoscene's vector-dot and "bob" effects, in particular **Kefrens' *Desert Dream*** (Amiga 500, released at The Gathering 1993; see [Amiga Scene: Desert Dream](https://microzeit.com/en-us/blogs/news/amiga-scene-desert-dream) by Antti Mutta on microzeit). Also Tom Sella's **dot-cube** (MIT) and its 3D optical-zoom source animation. Everything on screen is original: no art, music or code from those productions is used.
+* **INFINITE ZOOM** (mode 0, default): a 6-face 26×26 dot-lattice cube on an exponential seamless zoom loop (4.4 s). Steel-blue perspective dot field → violet/magenta fusion → a Lambert-shaded hot-pink cube → mint rebound → ice-white waffle fracture → a cyan dot field rushing past.
+* **BURST SPHERE** (mode 1, tap or `BOOT`; serial `!` emulates `BOOT`): 3,456 shaded bobs (lit balls with a specular hot spot and a dark rim) morph **CUBE → SPHERE → TORUS → CUBE** on a seamless 12 s loop:
+  * Each shape breathes with its own travelling ripple: concentric rings on the cube faces, spiral waves on the sphere, waves running round the torus.
+  * Every 4 s the dots detonate in a staggered wave from a moving epicentre. Flying dots shrink to sparks with comet tails, two shockwave rings and a flash sweep across the background, and the cloud snaps into the next shape with an ease-out-back overshoot.
+  * Colours cycle on per-shape cosine palettes (magenta / violet for the cube, mint / cyan for the sphere, amber / coral for the torus) and blend as the shapes morph. Far dots sink into the background fog; the camera spins faster on each burst, rolls and punches in.
+  * Drag to spin. The engine is `main/demos/dot_burst.h`; `tools/dot_burst_video.cpp` renders the same engine to an MP4 or stills on the host.
+* **How BURST SPHERE fits in a frame** (BLACKMAGIC #35–#39):
+  * A core-1 worker projects the *next* frame: shape blend, burst and easing from 256-entry LUTs, perspective, fog and depth from a Z LUT, and back-face culling while a shape is at rest. It also builds that frame's colour LUTs into PSRAM staging.
+  * Core 0 copies the LUTs into the shared 32 KB SRAM arena and counting-sorts the 4-byte sprite records into strips that are the CO5300 stream bands, each contiguous and far-to-near.
+  * The band callback draws the radial background (glow, flash, rings) from an `r² >> 8` LUT at 4-pixel granularity, then the sprites as branch-free row spans of level → colour lookups.
+  * No `sqrtf`, `/` or `%` per dot or pixel; no PSRAM framebuffer.
+* **Silicon** (BURST SPHERE, 2,646 frames ≈ 3.7 loops): **11.42 ms** avg, **13.49 ms** max, **0 slow**.
+  * Core-0 prep is 0.47 ms; the stream is 10.95 ms, of which the band fills take background 1.99 ms + sprites 5.24 ms, overlapped with the DMA.
+  * Core 1 takes 5.6 ms per frame with 0.00 ms wait. The pool peaks at 5,370 of 7,096 records, with 0 drops.
+  * Switching modes 16 times in a row: max 15.04 ms (a zoom frame), 0 slow.
+  * `b` sweep: mode 0 **12.03 / 13.38 ms**, mode 1 **11.93 / 12.79 ms**, 0 slow.
+  * Serial `@` prints the per-mode split (outside frame timing).
+
 ## 6. Demo 18: `rgb-cube` — RGB565 Palette Cube (All 65,536 Colors)
 
 * **Idea**: The RGB565 color space is a cube (`R` 5 bit × `G` 6 bit × `B` 5 bit), so the demo shows it as one. Object point `(x, y, z) ∈ [0,1]³` maps to exactly one panel color (`R = ⌊32x⌋`, `G = ⌊64y⌋`, `B = ⌊32z⌋`, no dithering), so each face is a 32 × 64 grid of distinct native colors.

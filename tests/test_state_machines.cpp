@@ -19,6 +19,7 @@
 #include "oe_shader_math.h"
 #include "oe_power_fsm.h"
 #include "oe_btn_fsm.h"
+#include "dot_burst.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -1532,6 +1533,92 @@ static bool test_T47_bmp_overflow_rejected() {
 }
 
 // ---------------------------------------------------------------------------
+// T101: dot-cube BURST SPHERE engine (main/demos/dot_burst.h). Over the whole 12 s loop with the
+// board's pool size: no record is ever dropped; each strip of the pool is exactly the stable
+// (depth bucket, record order) sequence of the records that touch it (painter order); frames
+// staged in buffer 1 (the core-1 pipeline) equal one-shot frames in buffer 0; and filling the
+// CO5300's narrower, x-clipped circle bands gives the same pixels as full-width bands.
+// ---------------------------------------------------------------------------
+static bool test_T101_dot_burst_engine() {
+    using namespace dotburst;
+    static Engine e;                                       // ~60 KB: keep it off the stack
+    std::vector<Pos> pos(3 * ND);
+    std::vector<Dir> dir(ND);
+    std::vector<Aux> aux(3 * ND);
+    std::vector<uint32_t> rec0(MAX_REC), rec1(MAX_REC);
+    std::vector<uint8_t> key0(MAX_REC), key1(MAX_REC);
+    static Hot hot;
+    const size_t hot_bytes = (sizeof(Hot) + 15) & ~(size_t)15;
+    const int cap = (int)((32768 - hot_bytes) / 4);       // same split as demo_dot_cube.cpp
+    std::vector<uint32_t> pool(cap);
+    e.bind({ pos.data(), dir.data(), aux.data(), { rec0.data(), rec1.data() }, { key0.data(), key1.data() },
+             &hot, pool.data(), cap });
+    e.build();
+
+    // Strip row ranges (the sort's bins)
+    int strip_y0[NSTRIP + 1];
+    for (int s = 0, y = 0; s < NSTRIP; s++) { strip_y0[s] = y; y += k_band_h[s]; strip_y0[s + 1] = y; }
+    ASSERT_TRUE(strip_y0[NSTRIP] == SCREEN, "strips cover the 466 rows");
+
+    std::vector<uint32_t> expect;
+    for (int f = 0; f < 720; f += 3) {                     // every 3rd frame of the 60 fps loop
+        const float t = (float)f / 60.0f;
+        const int buf = (f / 3) & 1;
+        e.stage_dots(t, 0.0f, 0.0f, buf);
+        e.stage_finish(buf);
+        ASSERT_TRUE(e.fr.drops == 0, "no record dropped (pool large enough)");
+        ASSERT_TRUE(e.n_pool <= cap, "pool within its capacity");
+        const uint32_t *rec = buf ? rec1.data() : rec0.data();
+        const uint8_t  *key = buf ? key1.data() : key0.data();
+        for (int s = 0; s < NSTRIP; s++) {
+            expect.clear();
+            for (int k = 0; k < NDEPTH; k++) {
+                for (int r = 0; r < e.fr.nrec; r++) {
+                    if (key[r] != k) continue;
+                    const int y = (int)((rec[r] >> 9) & 0x1FFu), d = e.spr_d[(rec[r] >> 24) & 7u];
+                    if (y + d <= strip_y0[s] || y >= strip_y0[s + 1]) continue;
+                    expect.push_back(rec[r]);
+                }
+            }
+            const int b0 = hot.strip_beg[s], b1 = hot.strip_beg[s + 1];
+            ASSERT_TRUE(b1 - b0 == (int)expect.size(), "strip holds every record touching it");
+            ASSERT_TRUE(std::memcmp(&pool[b0], expect.data(), expect.size() * 4) == 0,
+                        "strip is in stable far-to-near order");
+        }
+    }
+
+    // Pipelined (buffer 1) == one-shot (buffer 0), pixel for pixel, mid-burst
+    std::vector<uint16_t> a(SCREEN * SCREEN), b(SCREEN * SCREEN);
+    auto fill_full = [&](std::vector<uint16_t> &fb) { e.fill_frame(fb.data()); };
+    e.project(6.3f, 0.2f, -0.4f);
+    fill_full(a);
+    e.stage_dots(6.3f, 0.2f, -0.4f, 1);
+    e.stage_finish(1);
+    fill_full(b);
+    ASSERT_TRUE(a == b, "buffer 1 frame == buffer 0 frame");
+
+    // CO5300 circle bands: (y0, h) from k_band_h, x span = the band's chord, 2 px aligned
+    std::vector<uint16_t> band(SCREEN * 32);
+    for (int s = 0, y0 = 0; s < NSTRIP; y0 += k_band_h[s], s++) {
+        const int h = k_band_h[s];
+        float min_dy = 1e9f;
+        for (int yy = y0; yy < y0 + h; yy++) min_dy = std::fmin(min_dy, std::fabs((float)yy - 232.5f));
+        const float hw = (min_dy < 233.5f) ? std::sqrt(233.5f * 233.5f - min_dy * min_dy) : 0.0f;
+        int x0 = (int)std::floor(232.5f - hw) - 1, x1 = (int)std::ceil(232.5f + hw) + 1;
+        x0 = (x0 < 0 ? 0 : x0) & ~1;
+        x1 = (x1 > SCREEN - 1 ? SCREEN - 1 : x1) | 1;
+        const int w = x1 - x0 + 1;
+        e.fill_band(band.data(), x0, y0, w, h);
+        for (int r = 0; r < h; r++)
+            for (int x = 0; x < w; x++)
+                if (band[r * w + x] != a[(y0 + r) * SCREEN + x0 + x]) {
+                    ASSERT_TRUE(false, "clipped band pixel == full-width pixel");
+                }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // T87: button debounce FSM SM-15. Regression for the Round 2 ISR that read the pin level at the
 // first edge (mid-bounce): presses were lost and the FSM could stick "down", swallowing the next
 // press. A press edge must latch exactly once whatever the bounce does; release needs 30 ms of
@@ -1635,6 +1722,7 @@ int main() {
     RUN_TEST("T46 lvgl      side tables cleared on lv_obj_del (P1-2)", test_T46_lvgl_side_tables_cleared_on_delete);
     RUN_TEST("T47 lvgl_ext  BMP INT32_MIN / overflow headers rejected (P0-6)", test_T47_bmp_overflow_rejected);
     RUN_TEST("T87 oe_btn    debounce FSM: bouncy presses report once, no stuck-down, wraparound (SM-15)", test_T87_button_debounce_fsm);
+    RUN_TEST("T101 dotburst sort == stable (strip, depth) order, no drops over the loop, pipelined == one-shot, clipped bands", test_T101_dot_burst_engine);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
