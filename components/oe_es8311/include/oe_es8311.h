@@ -28,6 +28,11 @@ esp_err_t oe_es8311_init(int initial_volume_pct);
 
 oe_audio_state_t oe_es8311_get_state(void);
 
+// Return the shared full-duplex I2S_NUM_0 RX channel handle (i2s_chan_handle_t) allocated
+// alongside TX for oe_es7210 microphone capture, or NULL if oe_es8311 is uninitialized.
+// Left disabled until oe_es7210 enables it so idle DMA/power overhead is zero.
+void *oe_es8311_get_i2s_rx(void);
+
 // Play a mono 16 kHz 16-bit signed PCM buffer (duplicated to stereo I2S).
 esp_err_t oe_es8311_play_pcm_mono(const int16_t *mono_pcm, size_t sample_count, int volume_pct);
 

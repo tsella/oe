@@ -1,0 +1,43 @@
+# Lives with the component so external consumers copying components/oe_ble keep menuconfig.
+menu "Optimi Embedded (oe_ble) Bluetooth 5.0 LE Driver"
+
+    config OE_BLE_DEVICE_NAME
+        string "Default BLE GAP device name"
+        default "Optimi-1.75C"
+        help
+            Default advertised GAP name when oe_ble_cfg_t.device_name is NULL or empty.
+
+    config OE_BLE_POWER_PROFILE_DEFAULT
+        int "Default BLE power profile (0=Perf, 1=Balanced, 2=Saver)"
+        range 0 2
+        default 1
+        help
+            0 = Performance (conn 15-30 ms, latency 0, adv 40 ms)
+            1 = Balanced (conn 45-90 ms, latency 2, adv 150 ms)
+            2 = Battery Saver (conn 120-240 ms, latency 4, adv 500 ms)
+
+    config OE_BLE_TX_POWER_DBM
+        int "Default BLE TX power (dBm, -24 to +20)"
+        range -24 20
+        default 0
+        help
+            Quantized to the nearest supported ESP32-S3 BLE TX power step (-24..+20 dBm).
+
+    config OE_BLE_HOST_TASK_STACK_SIZE
+        int "NimBLE host task stack size (bytes, pinned to Core 0)"
+        range 3072 16384
+        default 4096
+
+    config OE_BLE_HOST_TASK_PRIO
+        int "NimBLE host task FreeRTOS priority"
+        range 1 20
+        default 5
+
+    config OE_BLE_AUTO_READVERTISE
+        bool "Automatically resume advertising after disconnect"
+        default y
+        help
+            When enabled, disconnecting transitions the BLE FSM back to ADVERTISING
+            unless the driver is entering sleep or deinitializing.
+
+endmenu

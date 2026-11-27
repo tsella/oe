@@ -1,0 +1,292 @@
+#include "oe_ext_io.h"
+#include "oe_i2c_bus.h"
+
+#include "driver/ledc.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+static const char *TAG = "oe_ext_io";
+
+static bool              s_uart_init = false;
+static SemaphoreHandle_t s_mutex     = nullptr;
+
+typedef struct {
+    int            gpio;
+    ledc_timer_t   timer;
+    ledc_channel_t channel;
+    bool           active;
+} ext_pwm_slot_t;
+
+// Reserve LEDC timers/channels 1..3 (leaving timer/channel 0 untouched).
+static ext_pwm_slot_t s_pwm_slots[3] = {
+    { OE_EXT_GPIO_16, LEDC_TIMER_1, LEDC_CHANNEL_1, false },
+    { OE_EXT_GPIO_17, LEDC_TIMER_2, LEDC_CHANNEL_2, false },
+    { OE_EXT_GPIO_18, LEDC_TIMER_3, LEDC_CHANNEL_3, false },
+};
+
+static bool ext_lock(void) {
+    if (!s_mutex) {
+        s_mutex = xSemaphoreCreateMutex();
+        if (!s_mutex) return false;
+    }
+    return xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE;
+}
+
+static void ext_unlock(void) {
+    if (s_mutex) {
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+static ext_pwm_slot_t *find_pwm_slot(int gpio) {
+    for (size_t i = 0; i < sizeof(s_pwm_slots) / sizeof(s_pwm_slots[0]); ++i) {
+        if (s_pwm_slots[i].gpio == gpio) {
+            return &s_pwm_slots[i];
+        }
+    }
+    return nullptr;
+}
+
+static void stop_pwm_slot_locked(int gpio) {
+    ext_pwm_slot_t *slot = find_pwm_slot(gpio);
+    if (slot && slot->active) {
+        ledc_stop(LEDC_LOW_SPEED_MODE, slot->channel, 0);
+        slot->active = false;
+    }
+}
+
+bool oe_ext_gpio_is_safe(int gpio) {
+    if (gpio == (int)OE_EXT_GPIO_17 || gpio == (int)OE_EXT_GPIO_18) {
+        return true;
+    }
+    if (gpio == (int)OE_EXT_GPIO_16) {
+        // GPIO 16 is I2S_MCLK on Waveshare -1.75C (has_tca9554 == false).
+        // Only safe on bare -1.75 (has_tca9554 == true).
+        const oe_board_info_t *info = oe_board_get_info();
+        return (info != nullptr) && info->has_tca9554;
+    }
+    return false;
+}
+
+// --- UART0 on 8-Pin Header (TX=43, RX=44) ---
+
+esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
+    if (baud_rate <= 0) return ESP_ERR_INVALID_ARG;
+    if (rx_buf_size < 256) rx_buf_size = 256;
+    if (tx_buf_size < 0) tx_buf_size = 0;
+
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    if (s_uart_init) {
+        ext_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uart_config_t cfg = {};
+    cfg.baud_rate     = baud_rate;
+    cfg.data_bits     = UART_DATA_8_BITS;
+    cfg.parity        = UART_PARITY_DISABLE;
+    cfg.stop_bits     = UART_STOP_BITS_1;
+    cfg.flow_ctrl     = UART_HW_FLOWCTRL_DISABLE;
+    cfg.source_clk    = UART_SCLK_DEFAULT;
+
+    esp_err_t err = uart_driver_install(OE_EXT_UART_PORT, rx_buf_size, tx_buf_size, 0, nullptr, 0);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
+        ext_unlock();
+        return err;
+    }
+
+    err = uart_param_config(OE_EXT_UART_PORT, &cfg);
+    if (err == ESP_OK) {
+        err = uart_set_pin(OE_EXT_UART_PORT, OE_EXT_UART_TX_GPIO, OE_EXT_UART_RX_GPIO,
+                           UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    }
+    if (err != ESP_OK) {
+        uart_driver_delete(OE_EXT_UART_PORT);
+        ESP_LOGE(TAG, "UART0 config/pin failed: %s", esp_err_to_name(err));
+        ext_unlock();
+        return err;
+    }
+
+    s_uart_init = true;
+    ESP_LOGI(TAG, "UART0 initialized on TX=%d RX=%d @ %d bps",
+             (int)OE_EXT_UART_TX_GPIO, (int)OE_EXT_UART_RX_GPIO, baud_rate);
+    ext_unlock();
+    return ESP_OK;
+}
+
+int oe_ext_uart_write(const void *data, size_t len) {
+    if (!data || len == 0) return 0;
+    if (!s_uart_init) return -1;
+    return uart_write_bytes(OE_EXT_UART_PORT, data, len);
+}
+
+int oe_ext_uart_read(void *dst, size_t max_len, uint32_t timeout_ms) {
+    if (!dst || max_len == 0) return 0;
+    if (!s_uart_init) return -1;
+    return uart_read_bytes(OE_EXT_UART_PORT, dst, max_len, pdMS_TO_TICKS(timeout_ms));
+}
+
+esp_err_t oe_ext_uart_deinit(void) {
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    if (!s_uart_init) {
+        ext_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = uart_driver_delete(OE_EXT_UART_PORT);
+    s_uart_init   = false;
+    ext_unlock();
+    return err;
+}
+
+bool oe_ext_uart_is_initialized(void) {
+    return s_uart_init;
+}
+
+// --- Safe Expansion Header GPIO ---
+
+esp_err_t oe_ext_gpio_config_in(int gpio, bool pull_up, bool pull_down) {
+    if (!oe_ext_gpio_is_safe(gpio)) {
+        ESP_LOGW(TAG, "Refusing GPIO %d config_in (unsafe on this board variant)", gpio);
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    stop_pwm_slot_locked(gpio);
+
+    gpio_config_t cfg = {};
+    cfg.pin_bit_mask  = (1ULL << (uint32_t)gpio);
+    cfg.mode          = GPIO_MODE_INPUT;
+    cfg.pull_up_en    = pull_up ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    cfg.pull_down_en  = pull_down ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE;
+    cfg.intr_type     = GPIO_INTR_DISABLE;
+
+    esp_err_t err = gpio_config(&cfg);
+    ext_unlock();
+    return err;
+}
+
+esp_err_t oe_ext_gpio_config_out(int gpio, int initial_level) {
+    if (!oe_ext_gpio_is_safe(gpio)) {
+        ESP_LOGW(TAG, "Refusing GPIO %d config_out (unsafe on this board variant)", gpio);
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    stop_pwm_slot_locked(gpio);
+
+    gpio_config_t cfg = {};
+    cfg.pin_bit_mask  = (1ULL << (uint32_t)gpio);
+    cfg.mode          = GPIO_MODE_OUTPUT;
+    cfg.pull_up_en    = GPIO_PULLUP_DISABLE;
+    cfg.pull_down_en  = GPIO_PULLDOWN_DISABLE;
+    cfg.intr_type     = GPIO_INTR_DISABLE;
+
+    esp_err_t err = gpio_config(&cfg);
+    if (err == ESP_OK) {
+        err = gpio_set_level((gpio_num_t)gpio, initial_level ? 1 : 0);
+    }
+    ext_unlock();
+    return err;
+}
+
+esp_err_t oe_ext_gpio_write(int gpio, int level) {
+    if (!oe_ext_gpio_is_safe(gpio)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return gpio_set_level((gpio_num_t)gpio, level ? 1 : 0);
+}
+
+int oe_ext_gpio_read(int gpio) {
+    if (!oe_ext_gpio_is_safe(gpio)) {
+        return -1;
+    }
+    return gpio_get_level((gpio_num_t)gpio);
+}
+
+// --- Safe Expansion Header LEDC PWM ---
+
+esp_err_t oe_ext_pwm_init(int gpio, uint32_t freq_hz) {
+    if (!oe_ext_gpio_is_safe(gpio) || freq_hz == 0) {
+        ESP_LOGW(TAG, "Refusing PWM init on GPIO %d @ %u Hz", gpio, (unsigned)freq_hz);
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+
+    ext_pwm_slot_t *slot = find_pwm_slot(gpio);
+    if (!slot) {
+        ext_unlock();
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    ledc_timer_config_t tcfg = {};
+    tcfg.speed_mode          = LEDC_LOW_SPEED_MODE;
+    tcfg.duty_resolution     = LEDC_TIMER_10_BIT;
+    tcfg.timer_num           = slot->timer;
+    tcfg.freq_hz             = freq_hz;
+    tcfg.clk_cfg             = LEDC_AUTO_CLK;
+
+    esp_err_t err = ledc_timer_config(&tcfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ledc_timer_config(GPIO %d, %u Hz) failed: %s",
+                 gpio, (unsigned)freq_hz, esp_err_to_name(err));
+        ext_unlock();
+        return err;
+    }
+
+    ledc_channel_config_t ccfg = {};
+    ccfg.gpio_num              = gpio;
+    ccfg.speed_mode            = LEDC_LOW_SPEED_MODE;
+    ccfg.channel               = slot->channel;
+    ccfg.intr_type             = LEDC_INTR_DISABLE;
+    ccfg.timer_sel             = slot->timer;
+    ccfg.duty                  = 0;
+    ccfg.hpoint                = 0;
+
+    err = ledc_channel_config(&ccfg);
+    if (err == ESP_OK) {
+        slot->active = true;
+    }
+    ext_unlock();
+    return err;
+}
+
+esp_err_t oe_ext_pwm_set_duty(int gpio, uint32_t duty_0_1023) {
+    if (!oe_ext_gpio_is_safe(gpio)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (duty_0_1023 > OE_EXT_PWM_MAX_DUTY) {
+        duty_0_1023 = OE_EXT_PWM_MAX_DUTY;
+    }
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+
+    ext_pwm_slot_t *slot = find_pwm_slot(gpio);
+    if (!slot || !slot->active) {
+        ext_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = ledc_set_duty(LEDC_LOW_SPEED_MODE, slot->channel, duty_0_1023);
+    if (err == ESP_OK) {
+        err = ledc_update_duty(LEDC_LOW_SPEED_MODE, slot->channel);
+    }
+    ext_unlock();
+    return err;
+}
+
+esp_err_t oe_ext_pwm_deinit(int gpio) {
+    if (!oe_ext_gpio_is_safe(gpio)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+
+    ext_pwm_slot_t *slot = find_pwm_slot(gpio);
+    if (!slot || !slot->active) {
+        ext_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = ledc_stop(LEDC_LOW_SPEED_MODE, slot->channel, 0);
+    slot->active  = false;
+    ext_unlock();
+    return err;
+}

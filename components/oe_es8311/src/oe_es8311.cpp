@@ -21,6 +21,7 @@ static oe_es8311_cfg_t s_cfg = OE_ES8311_CFG_WAVESHARE_AMOLED_175(); // Active w
 #define PIN_I2S_BCLK ((gpio_num_t)s_cfg.bclk_gpio)
 #define PIN_I2S_WS   ((gpio_num_t)s_cfg.ws_gpio)
 #define PIN_I2S_DOUT ((gpio_num_t)s_cfg.dout_gpio)
+#define PIN_I2S_DIN  GPIO_NUM_10
 #define PIN_PA_CTRL  ((gpio_num_t)s_cfg.pa_ctrl_gpio)
 static constexpr uint8_t    ADDR_ES8311  = 0x18;
 
@@ -28,6 +29,7 @@ static oe_audio_fsm_t              s_fsm               = {};
 static SemaphoreHandle_t           s_audio_mutex       = NULL;
 static i2c_master_dev_handle_t     s_es8311_dev        = NULL;
 static i2s_chan_handle_t           s_i2s_tx            = NULL;
+static i2s_chan_handle_t           s_i2s_rx            = NULL;
 static const uint8_t              *s_voice_mmap_ptr    = NULL;
 static esp_partition_mmap_handle_t s_voice_mmap_handle = 0;
 static uint16_t                    s_voice_num_voices  = 0;
@@ -189,14 +191,16 @@ esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct)
     gpio_config(&pa_cfg);
     gpio_set_level(PIN_PA_CTRL, 0);
 
-    // 3. Start I2S TX channel FIRST so 4.096 MHz MCLK is actively clocking ES8311 before I2C setup!
+    // 3. Allocate full-duplex I2S_NUM_0 (TX + RX) and start TX FIRST so 4.096 MHz MCLK is actively
+    //    clocking ES8311 & ES7210 before I2C setup. Leave s_i2s_rx disabled until oe_es7210 enables it
+    //    so idle DMA/power overhead is zero when the microphone is unused.
     gpio_num_t mclk_pin = (s_cfg.mclk_gpio >= 0) ? (gpio_num_t)s_cfg.mclk_gpio
                                                   : oe_board_get_info()->i2s_mclk_gpio;
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.auto_clear = true;
-    esp_err_t ret = i2s_new_channel(&chan_cfg, &s_i2s_tx, NULL);
+    esp_err_t ret = i2s_new_channel(&chan_cfg, &s_i2s_tx, &s_i2s_rx);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "i2s_new_channel failed: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "i2s_new_channel (full-duplex) failed: %s", esp_err_to_name(ret));
         return ret;
     }
 
@@ -209,22 +213,33 @@ esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct)
     std_cfg.gpio_cfg.bclk = PIN_I2S_BCLK;
     std_cfg.gpio_cfg.ws   = PIN_I2S_WS;
     std_cfg.gpio_cfg.dout = PIN_I2S_DOUT;
-    std_cfg.gpio_cfg.din  = I2S_GPIO_UNUSED;
+    std_cfg.gpio_cfg.din  = PIN_I2S_DIN;
 
     ret = i2s_channel_init_std_mode(s_i2s_tx, &std_cfg);
+    if (ret == ESP_OK) ret = i2s_channel_init_std_mode(s_i2s_rx, &std_cfg);
     if (ret == ESP_OK) ret = i2s_channel_enable(s_i2s_tx);
     if (ret != ESP_OK) {
-        i2s_del_channel(s_i2s_tx);
-        s_i2s_tx = NULL;
+        if (s_i2s_rx) {
+            i2s_del_channel(s_i2s_rx);
+            s_i2s_rx = NULL;
+        }
+        if (s_i2s_tx) {
+            i2s_del_channel(s_i2s_tx);
+            s_i2s_tx = NULL;
+        }
         return ret;
     }
     vTaskDelay(pdMS_TO_TICKS(15));
 
-    // Code Review P1-9: never leak the enabled I2S channel / I2C device on an init failure path
+    // Code Review P1-9: never leak the enabled I2S channels / I2C device on an init failure path
     auto release_hw = [&]() {
         if (s_es8311_dev) {
             i2c_master_bus_rm_device(s_es8311_dev);
             s_es8311_dev = NULL;
+        }
+        if (s_i2s_rx) {
+            i2s_del_channel(s_i2s_rx);
+            s_i2s_rx = NULL;
         }
         if (s_i2s_tx) {
             i2s_channel_disable(s_i2s_tx);
@@ -292,6 +307,11 @@ esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct)
 
 oe_audio_state_t oe_es8311_get_state(void) {
     return s_fsm.state;
+}
+
+void *oe_es8311_get_i2s_rx(void) {
+    if (s_fsm.state == OE_AUD_ST_UNINIT) return NULL;
+    return (void *)s_i2s_rx;
 }
 
 // Caller must hold s_audio_mutex (uses shared s_scratch_stereo).
