@@ -455,20 +455,15 @@ button, select, input, textarea { font: inherit; color: inherit; }
   color: #062112;
 }
 
-.target-badge {
-  font: 700 10.5px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  padding: 2px 7px;
-  border-radius: 999px;
+.target-btn[data-target="native"][aria-pressed="true"] {
   background: var(--pass-soft);
   color: var(--pass);
-  border: 1px solid currentColor;
-  flex: 0 0 auto;
+  box-shadow: inset 0 0 0 1px var(--pass);
 }
-.target-badge[data-target="lvgl"] {
+.target-btn[data-target="lvgl"][aria-pressed="true"] {
   background: var(--accent-blue-soft);
   color: var(--accent-blue);
+  box-shadow: inset 0 0 0 1px var(--accent-blue);
 }
 .safe-toggle {
   display: inline-flex;

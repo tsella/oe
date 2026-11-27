@@ -73,7 +73,10 @@
           <button type="button" id="mode-edit" class="mode-btn" aria-pressed="true" title="Edit layout, drag & resize widgets">Edit</button>
           <button type="button" id="mode-play" class="mode-btn" aria-pressed="false" title="Interactive prototype mode: click widgets to trigger actions">Play</button>
         </div>
-        <span id="target-badge" class="target-badge" data-target="native" title="Code generation target">native</span>
+        <div id="target-toggle" class="mode-group target-group" role="group" aria-label="Code generation target">
+          <button type="button" id="target-native" class="mode-btn target-btn" data-target="native" aria-pressed="true" title="Native oe_ui target (lightweight, zero LVGL)">Native</button>
+          <button type="button" id="target-lvgl" class="mode-btn target-btn" data-target="lvgl" aria-pressed="false" title="LVGL 9 compatibility target">LVGL</button>
+        </div>
         <label class="safe-toggle" title="Show 82% safe-area guide ring for round AMOLED panels">
           <input id="safe-area-on" type="checkbox">
           <span>Safe area</span>

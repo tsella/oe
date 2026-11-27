@@ -469,15 +469,11 @@ function renderBar() {
   const flashBtn = $('#flash');
   if (flashBtn) flashBtn.disabled = errs > 0;
 
-  // Target badge from state.target or <oe-project target="...">
+  // Target segmented toggle from state.target or <oe-project target="...">
   const root = S.nodes.get('');
   const target = (d.target || root?.attrs?.target) === 'lvgl' ? 'lvgl' : 'native';
-  const badge = $('#target-badge');
-  if (badge) {
-    badge.textContent = target;
-    badge.dataset.target = target;
-    badge.title = target === 'lvgl' ? 'LVGL 9 compatibility target' : 'Native oe_ui target';
-  }
+  $('#target-native')?.setAttribute('aria-pressed', target === 'native' ? 'true' : 'false');
+  $('#target-lvgl')?.setAttribute('aria-pressed', target === 'lvgl' ? 'true' : 'false');
 
   // Edit / Play segmented toggle
   $('#mode-edit')?.setAttribute('aria-pressed', S.playMode ? 'false' : 'true');
@@ -486,7 +482,7 @@ function renderBar() {
   const hint = $('#stage-hint');
   if (hint) {
     hint.textContent = S.playMode
-      ? 'Play mode active · Click widgets on the screen to trigger interactive actions and transitions.'
+      ? 'Play mode active · Click buttons, switches, or dropdowns, and click or drag sliders and arcs.'
       : 'Click to select · Shift-click multi-select · Drag or resize handles · Arrow keys nudge · Delete removes · Drag PNG from Assets.';
   }
 
@@ -599,6 +595,18 @@ $('#mode-play')?.addEventListener('click', () => {
   renderCanvas();
   renderOverlay();
 });
+for (const btn of document.querySelectorAll('.target-btn')) {
+  btn.addEventListener('click', async () => {
+    if (!S.doc) return;
+    const next = btn.dataset.target === 'lvgl' ? 'lvgl' : 'native';
+    const root = S.nodes.get('');
+    const cur = (S.doc.target || root?.attrs?.target) === 'lvgl' ? 'lvgl' : 'native';
+    if (cur === next) return;
+    if (await edit([{ op: 'set', node: '', attr: 'target', value: next }])) {
+      toast(next === 'lvgl' ? 'Target: LVGL 9' : 'Target: Native oe_ui');
+    }
+  });
+}
 $('#rtl-split')?.addEventListener('click', () => {
   S.rtlSplit = !S.rtlSplit;
   renderBar();
@@ -1040,14 +1048,19 @@ async function renderPreview() {
 }
 
 // ---------- Interactive Play mode ----------
-async function handlePlayClick(ev) {
+function playCoords(ev) {
+  const rect = $('#screen').getBoundingClientRect();
+  const k = scaleK();
+  return {
+    x: Math.round((ev.clientX - rect.left) / k),
+    y: Math.round((ev.clientY - rect.top) / k),
+  };
+}
+
+async function handlePlayInteract(x, y, { drag: isDrag = false } = {}) {
   if (!S.path || !S.page) return;
   const seq = ++S.previewSeq;
   const pathAtReq = S.path;
-  const rect = $('#screen').getBoundingClientRect();
-  const k = scaleK();
-  const x = Math.round((ev.clientX - rect.left) / k);
-  const y = Math.round((ev.clientY - rect.top) / k);
   try {
     const res = await api('POST', '/api/interact', {
       path: pathAtReq,
@@ -1057,6 +1070,7 @@ async function handlePlayClick(ev) {
       x,
       y,
       history: S.playHistory,
+      drag: isDrag,
     });
     if (seq !== S.previewSeq || S.path !== pathAtReq) return;
     if (res.page) S.page = res.page;
@@ -1073,10 +1087,12 @@ async function handlePlayClick(ev) {
     renderStateSim();
     renderLayers();
     renderFlow();
-    if (Array.isArray(res.triggered) && res.triggered.length) {
-      toast(`Triggered: ${res.triggered.join(' ; ')}`);
-    } else if (typeof res.triggered === 'string' && res.triggered) {
-      toast(`Triggered: ${res.triggered}`);
+    if (!isDrag) {
+      if (Array.isArray(res.triggered) && res.triggered.length) {
+        toast(`Triggered: ${res.triggered.join(' ; ')}`);
+      } else if (typeof res.triggered === 'string' && res.triggered) {
+        toast(`Triggered: ${res.triggered}`);
+      }
     }
     if (S.rtlSplit && secondaryLang()) {
       const q2 = new URLSearchParams({ path: pathAtReq, page: S.page, format: 'json', lang: secondaryLang() });
@@ -1195,10 +1211,32 @@ function collectGuideTargets(excludePath) {
 
 let drag = null;
 let resize = null;
+let playDrag = null;
+
+function flushPlayDrag() {
+  if (!playDrag || playDrag.inFlight || !playDrag.pending) return;
+  const pt = playDrag.pending;
+  playDrag.pending = null;
+  playDrag.inFlight = true;
+  playDrag.lastX = pt.x;
+  playDrag.lastY = pt.y;
+  handlePlayInteract(pt.x, pt.y, { drag: true }).finally(() => {
+    if (!playDrag) return;
+    playDrag.inFlight = false;
+    if (playDrag.pending) flushPlayDrag();
+  });
+}
 
 $('#overlay').addEventListener('pointerdown', (ev) => {
   if (S.playMode) {
-    handlePlayClick(ev);
+    const pt = playCoords(ev);
+    playDrag = { pointerId: ev.pointerId, lastX: pt.x, lastY: pt.y, inFlight: true, pending: null };
+    try { $('#overlay').setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+    handlePlayInteract(pt.x, pt.y, { drag: false }).finally(() => {
+      if (!playDrag) return;
+      playDrag.inFlight = false;
+      if (playDrag.pending) flushPlayDrag();
+    });
     return;
   }
   const h = ev.target.closest('.handle');
@@ -1242,6 +1280,14 @@ $('#overlay').addEventListener('pointerdown', (ev) => {
 });
 
 $('#overlay').addEventListener('pointermove', (ev) => {
+  if (S.playMode && playDrag) {
+    const pt = playCoords(ev);
+    if (Math.abs(pt.x - playDrag.lastX) >= 4 || Math.abs(pt.y - playDrag.lastY) >= 4) {
+      playDrag.pending = pt;
+      flushPlayDrag();
+    }
+    return;
+  }
   const k = scaleK();
   if (resize) {
     const dx = Math.round((ev.clientX - resize.x0) / k);
@@ -1287,6 +1333,7 @@ $('#overlay').addEventListener('pointermove', (ev) => {
 });
 
 $('#overlay').addEventListener('pointerup', () => {
+  if (playDrag) { playDrag = null; return; }
   if (resize) {
     const r = resize;
     resize = null;
@@ -1322,6 +1369,7 @@ $('#overlay').addEventListener('pointerup', () => {
 });
 
 $('#overlay').addEventListener('pointercancel', () => {
+  if (playDrag) { playDrag = null; return; }
   if (resize) { resize = null; renderOverlay(); }
   if (drag) { drag = null; clearGuides(); renderOverlay(); }
 });

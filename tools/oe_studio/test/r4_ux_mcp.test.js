@@ -236,6 +236,33 @@ test('S88 workspace: interact handles tap hit-testing, toggle, inc/dec/set, go/b
     assert.equal(rAct.lang, 'he');
     assert.equal(rAct.motion, 'intro');
     assert.deepEqual(rAct.triggered, ['inc:vol=15', 'dec:vol=5', 'set:vol=52', 'lang:he', 'play:intro', 'show:ask', 'close:ask']);
+
+    // Slider click & drag updates linked state-var; drag ignores switches/buttons
+    ws.setText('demo/demo.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="ctrl" version="1" start="main">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <state-var name="vol" type="int" v="20" min="0" max="100"/>
+    <state-var name="muted" type="bool" v="false"/>
+  </theme>
+  <page name="main" bg="#111">
+    <slider id="vol_sl" x="133" y="200" w="200" h="26" min="0" max="100" link="vol"/>
+    <switch id="mute_sw" x="200" y="280" w="66" h="36" link="muted"/>
+  </page>
+</oe-project>
+`);
+    const rSl = await ws.interact('demo/demo.xml', { page: 'main', x: 283, y: 213 });
+    assert.equal(rSl.hitId, 'vol_sl');
+    assert.equal(rSl.set.vol, 75);
+    assert.deepEqual(rSl.triggered, ['set:vol=75']);
+
+    const rSlDrag = await ws.interact('demo/demo.xml', { page: 'main', set: rSl.set, x: 183, y: 213, drag: true });
+    assert.equal(rSlDrag.hitId, 'vol_sl');
+    assert.equal(rSlDrag.set.vol, 25);
+
+    const rSwDrag = await ws.interact('demo/demo.xml', { page: 'main', set: rSlDrag.set, x: 233, y: 298, drag: true });
+    assert.equal(rSwDrag.hitId, null, 'dragging over a switch does not re-toggle it');
+    assert.equal(rSwDrag.set.muted, undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -843,7 +843,7 @@ export class Workspace extends EventEmitter {
    * Interactive play-mode step: hit-test (x, y) on the current page or run an explicit action
    * string, evaluate state/page/lang/motion effects, and return the live rendered PNG + state.
    */
-  async interact(rel, { page, lang, set = {}, x, y, action, history = [] } = {}) {
+  async interact(rel, { page, lang, set = {}, x, y, action, history = [], drag = false } = {}) {
     const { model } = this._model(rel);
     const curPage = page || model.start;
     const pageObj = model.pages.find((p) => p.name === curPage);
@@ -911,23 +911,85 @@ export class Workspace extends EventEmitter {
       pre = await this.preview(rel, { page: curPage, lang: curLang, set: nextSet });
       const byPos = new Map();
       const indexWidgets = (w) => {
-        if (w.line && w.col) byPos.set(`${w.line}:${w.col}`, w);
+        const key = (w.line && w.col) ? `${w.line}:${w.col}` : null;
+        if (key && !byPos.has(key)) byPos.set(key, w);
         for (const c of w.children || []) indexWidgets(c);
         for (const s of w.subs || []) {
-          if (s.line && s.col) byPos.set(`${s.line}:${s.col}`, s);
+          const sk = (s.line && s.col) ? `${s.line}:${s.col}` : null;
+          if (sk && !byPos.has(sk)) byPos.set(sk, s);
           for (const c of s.children || []) indexWidgets(c);
+        }
+        if (w.kind === 'use' && w.part && model.parts[w.part]?.build) {
+          indexWidgets(model.parts[w.part].build);
         }
       };
       for (const c of pageObj.children) indexWidgets(c);
       const hits = (pre.rects || []).filter((r) => !r.hidden && px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h);
       for (let i = hits.length - 1; i >= 0; i--) {
-        const w = byPos.get(`${hits[i].line}:${hits[i].col}`);
+        const r = hits[i];
+        const w = byPos.get(`${r.line}:${r.col}`);
         if (!w) continue;
-        const taps = (w.on || []).flatMap((o) => o.events?.tap || []);
-        const isToggleWidget = (w.kind === 'switch' || w.kind === 'checkbox') && w.link;
-        if (taps.length || isToggleWidget) {
+        const taps = drag ? [] : (w.on || []).flatMap((o) => o.events?.tap || []);
+        const changes = (w.on || []).flatMap((o) => o.events?.change || []);
+        const vDef = w.link && Object.hasOwn(model.vars, w.link) ? model.vars[w.link] : null;
+
+        if (w.kind === 'slider' && w.link && vDef) {
           hitId = w.attrs?.id || null;
-          if (isToggleWidget) actionsToRun.push({ k: 'toggle', var: w.link });
+          const min = w.attrs?.min ?? vDef.min ?? 0;
+          const max = w.attrs?.max ?? vDef.max ?? 100;
+          const frac = r.w >= r.h
+            ? Math.max(0, Math.min(1, (px - r.x) / Math.max(1, r.w)))
+            : Math.max(0, Math.min(1, 1 - (py - r.y) / Math.max(1, r.h)));
+          const val = Math.round(min + frac * (max - min));
+          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: val } });
+          actionsToRun.push(...changes, ...taps);
+          break;
+        }
+        if (w.kind === 'arc' && w.link && vDef && w.attrs?.editable !== false) {
+          hitId = w.attrs?.id || null;
+          const min = w.attrs?.min ?? vDef.min ?? 0;
+          const max = w.attrs?.max ?? vDef.max ?? 100;
+          const bgStart = Number(w.attrs?.['bg-start'] ?? 135);
+          const bgEnd = Number(w.attrs?.['bg-end'] ?? 45);
+          const sweep = (((bgEnd - bgStart) % 360) + 360) % 360 || 360;
+          const cx = r.x + r.w / 2;
+          const cy = r.y + r.h / 2;
+          const deg = ((Math.atan2(py - cy, px - cx) * 180) / Math.PI + 360) % 360;
+          const relDeg = ((deg - bgStart) % 360 + 360) % 360;
+          let frac;
+          if (relDeg <= sweep) frac = relDeg / sweep;
+          else frac = (relDeg - sweep) < (360 - relDeg) ? 1 : 0;
+          const val = Math.round(min + frac * (max - min));
+          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: val } });
+          actionsToRun.push(...changes, ...taps);
+          break;
+        }
+        if (drag) continue;
+        if ((w.kind === 'switch' || w.kind === 'checkbox') && w.link) {
+          hitId = w.attrs?.id || null;
+          actionsToRun.push({ k: 'toggle', var: w.link });
+          actionsToRun.push(...changes, ...taps);
+          break;
+        }
+        if ((w.kind === 'dropdown' || w.kind === 'roller') && w.link && vDef) {
+          hitId = w.attrs?.id || null;
+          const opts = typeof w.attrs?.options === 'string' ? w.attrs.options.split('|').filter((s) => s.length > 0) : [];
+          const count = Math.max(1, opts.length || ((vDef.max ?? 0) - (vDef.min ?? 0) + 1));
+          const cur = Number(env[w.link] ?? vDef.init) || 0;
+          const step = (w.kind === 'roller' && py < r.y + r.h / 2) ? -1 : 1;
+          const nextIdx = ((cur + step) % count + count) % count;
+          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: nextIdx } });
+          actionsToRun.push(...changes, ...taps);
+          break;
+        }
+        if (w.kind === 'spinbox' && w.link && vDef) {
+          hitId = w.attrs?.id || null;
+          actionsToRun.push({ k: px < r.x + r.w / 2 ? 'dec' : 'inc', var: w.link, step: 1 });
+          actionsToRun.push(...changes, ...taps);
+          break;
+        }
+        if (taps.length) {
+          hitId = w.attrs?.id || null;
           actionsToRun.push(...taps);
           break;
         }
