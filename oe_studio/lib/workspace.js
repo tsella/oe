@@ -437,7 +437,20 @@ export class Workspace extends EventEmitter {
     let d = this.docs.get(norm);
     if (!d) {
       const text = fs.readFileSync(abs, 'utf8');
-      d = { path: norm, abs, text, savedText: text, rev: 1, baseVersion: this.diskVersion(norm), undo: [], redo: [], dirty: false };
+      const baseVersion = this.diskVersion(norm);
+      d = {
+        path: norm,
+        abs,
+        text,
+        savedText: text,
+        rev: 1,
+        baseVersion,
+        undo: [],
+        redo: [],
+        curLabel: baseVersion ? `Opened v${baseVersion}` : 'Opened',
+        curTime: new Date().toISOString(),
+        dirty: false,
+      };
       this.docs.set(norm, d);
     }
     return d;
@@ -482,7 +495,12 @@ export class Workspace extends EventEmitter {
 
   state(d, { full = true } = {}) {
     const an = this.analysis(d);
-    const out = { path: d.path, rev: d.rev, version: d.baseVersion, dirty: d.dirty, canUndo: d.undo.length > 0, canRedo: d.redo.length > 0, diags: an.diags };
+    const actions = [
+      ...d.undo.map((u, i) => ({ index: i, label: u.label, time: u.time, current: false, future: false })),
+      { index: d.undo.length, label: d.curLabel || 'Current', time: d.curTime || null, current: true, future: false },
+      ...d.redo.slice().reverse().map((r, i) => ({ index: d.undo.length + 1 + i, label: r.label, time: r.time, current: false, future: true })),
+    ];
+    const out = { path: d.path, rev: d.rev, version: d.baseVersion, dirty: d.dirty, canUndo: d.undo.length > 0, canRedo: d.redo.length > 0, actions, diags: an.diags };
     if (full) {
       const fmtColor = (n) => `#${(n & 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
       const valuePaths = new Map();
@@ -614,12 +632,38 @@ export class Workspace extends EventEmitter {
 
   get(rel) { return this.state(this.doc(rel)); }
 
-  _commit(d, text, why) {
+  _describeOps(ops) {
+    if (!Array.isArray(ops) || !ops.length) return 'Edit';
+    if (ops.length === 1) {
+      const o = ops[0] || {};
+      if (o.op === 'set') return o.value === null || o.value === undefined ? `Remove ${o.attr}` : `Set ${o.attr}=${String(o.value).slice(0, 24)}`;
+      if (o.op === 'add') {
+        const tag = /^<\s*([A-Za-z_][\w-]*)/.exec(String(o.xml || '').trim())?.[1];
+        return tag ? `Add <${tag}>` : 'Add element';
+      }
+      if (o.op === 'remove') return 'Remove element';
+      if (o.op === 'move') return 'Move element';
+      if (o.op === 'text') return 'Edit XML source';
+      return `Edit (${o.op || 'op'})`;
+    }
+    const sets = ops.filter((o) => o?.op === 'set');
+    if (sets.length === ops.length) {
+      const attrs = [...new Set(sets.map((o) => o.attr))];
+      if (attrs.length <= 2) return `Set ${attrs.join(', ')}`;
+      return `Update ${ops.length} properties`;
+    }
+    if (ops.every((o) => o?.op === 'remove')) return `Remove ${ops.length} elements`;
+    return `Edit (${ops.length} changes)`;
+  }
+
+  _commit(d, text, why, label) {
     if (text === d.text) return;
-    d.undo.push(d.text);
+    d.undo.push({ text: d.text, label: d.curLabel || 'Edit', time: d.curTime || new Date().toISOString() });
     if (d.undo.length > UNDO_DEPTH) d.undo.shift();
     d.redo = [];
     d.text = text;
+    d.curLabel = label || (why === 'text' ? 'Edit XML source' : 'Edit');
+    d.curTime = new Date().toISOString();
     d.rev++;
     d.dirty = d.text !== d.savedText;
     this.emit('change', { path: d.path, rev: d.rev, why });
@@ -645,7 +689,7 @@ export class Workspace extends EventEmitter {
       if (e instanceof EditError) throw new StudioError(e.message, e.status);
       throw e;
     }
-    this._commit(d, serializeXml(root), 'edit');
+    this._commit(d, serializeXml(root), 'edit', this._describeOps(ops));
     return this.state(d);
   }
 
@@ -655,15 +699,18 @@ export class Workspace extends EventEmitter {
     if (Buffer.byteLength(text) > MAX_FILE) throw new StudioError('text is larger than 4 MB');
     const d = this.doc(rel);
     this._checkRev(d, rev);
-    this._commit(d, text, 'text');
+    this._commit(d, text, 'text', 'Edit XML source');
     return this.state(d);
   }
 
   undo(rel) {
     const d = this.doc(rel);
     if (!d.undo.length) throw new StudioError('nothing to undo', 409);
-    d.redo.push(d.text);
-    d.text = d.undo.pop();
+    d.redo.push({ text: d.text, label: d.curLabel, time: d.curTime });
+    const prev = d.undo.pop();
+    d.text = prev.text;
+    d.curLabel = prev.label;
+    d.curTime = prev.time;
     d.rev++;
     d.dirty = d.text !== d.savedText;
     this.emit('change', { path: d.path, rev: d.rev, why: 'undo' });
@@ -673,11 +720,40 @@ export class Workspace extends EventEmitter {
   redo(rel) {
     const d = this.doc(rel);
     if (!d.redo.length) throw new StudioError('nothing to redo', 409);
-    d.undo.push(d.text);
-    d.text = d.redo.pop();
+    d.undo.push({ text: d.text, label: d.curLabel, time: d.curTime });
+    const next = d.redo.pop();
+    d.text = next.text;
+    d.curLabel = next.label;
+    d.curTime = next.time;
     d.rev++;
     d.dirty = d.text !== d.savedText;
     this.emit('change', { path: d.path, rev: d.rev, why: 'redo' });
+    return this.state(d);
+  }
+
+  /** Jump directly to any index in the in-memory undo/redo action stack. */
+  jumpHistory(rel, index) {
+    const d = this.doc(rel);
+    const total = d.undo.length + 1 + d.redo.length;
+    const idx = Number(index);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= total) {
+      throw new StudioError(`history index must be 0..${total - 1}`, 400);
+    }
+    if (idx === d.undo.length) return this.state(d);
+    const stack = [
+      ...d.undo,
+      { text: d.text, label: d.curLabel, time: d.curTime },
+      ...d.redo.slice().reverse(),
+    ];
+    const target = stack[idx];
+    d.undo = stack.slice(0, idx);
+    d.text = target.text;
+    d.curLabel = target.label;
+    d.curTime = target.time;
+    d.redo = stack.slice(idx + 1).reverse();
+    d.rev++;
+    d.dirty = d.text !== d.savedText;
+    this.emit('change', { path: d.path, rev: d.rev, why: 'jump' });
     return this.state(d);
   }
 

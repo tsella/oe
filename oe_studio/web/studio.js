@@ -573,7 +573,9 @@ function apply(st, { forceProjectRefresh = false } = {}) {
     schedulePreview();
     renderFlow();
     if (S.activeDrawerTab === 'code') renderCode().catch(fail);
+    if (S.activeDrawerTab === 'history') renderHistory().catch(fail);
   }
+  renderActionHistory();
 }
 
 // ---------- top bar & stage bar ----------
@@ -2672,8 +2674,48 @@ function renderMotion() {
   );
 }
 
-// ---------- history ----------
+// ---------- history (Action Stack + Saved Versions) ----------
+function renderActionHistory() {
+  const ol = $('#action-history');
+  if (!ol || !S.doc) return;
+  const actions = S.doc.actions || [];
+  const upBtn = $('#hist-up');
+  const downBtn = $('#hist-down');
+  if (upBtn) upBtn.disabled = !S.doc.canUndo;
+  if (downBtn) downBtn.disabled = !S.doc.canRedo;
+  if (!actions.length) {
+    ol.replaceChildren(el('li', { class: 'none' }, 'No actions yet.'));
+    return;
+  }
+  ol.replaceChildren(...actions.map((a) => el('li', {
+    class: a.current ? 'current' : a.future ? 'future' : '',
+    tabindex: 0,
+    'aria-current': a.current ? 'step' : null,
+    title: a.time ? `${a.label} (${new Date(a.time).toLocaleTimeString()})` : a.label,
+    onclick: async () => {
+      if (a.current) return;
+      try {
+        apply(await api('POST', '/api/jump', { path: S.path, index: a.index }));
+      } catch (e) { fail(e); }
+    },
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.currentTarget.click(); }
+      else if (ev.key === 'ArrowUp' && S.doc.canUndo) { ev.preventDefault(); undo(); }
+      else if (ev.key === 'ArrowDown' && S.doc.canRedo) { ev.preventDefault(); redo(); }
+    },
+  },
+    el('span', { class: 'act-idx' }, `#${a.index}`),
+    el('span', { class: 'act-lbl' }, a.label),
+    a.current ? el('span', { class: 'act-tag' }, 'now') : null,
+  )));
+  ol.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
+}
+
+$('#hist-up')?.addEventListener('click', () => undo());
+$('#hist-down')?.addEventListener('click', () => redo());
+
 async function renderHistory() {
+  renderActionHistory();
   const { history } = await api('GET', `/api/history?path=${encodeURIComponent(S.path)}`);
   const ol = $('#history');
   if (!history.length) { ol.replaceChildren(el('li', {}, 'No saved versions yet.')); $('#diff').textContent = ''; return; }

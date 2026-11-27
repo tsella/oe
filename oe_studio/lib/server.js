@@ -82,6 +82,7 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     'POST /api/text': (q, b) => ws.setText(b.path, b.text, { rev: b.rev }),
     'POST /api/undo': (q, b) => ws.undo(b.path),
     'POST /api/redo': (q, b) => ws.redo(b.path),
+    'POST /api/jump': (q, b) => ws.jumpHistory(b.path, b.index),
     'POST /api/revert': (q, b) => ws.revert(b.path),
     'POST /api/save': (q, b) => ws.save(b.path, { message: b.message, baseVersion: b.baseVersion }),
     'GET /api/history': (q) => ({ history: ws.history(q.get('path')) }),

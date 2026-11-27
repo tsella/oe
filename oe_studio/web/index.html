@@ -177,7 +177,20 @@
       </div>
       <div id="pane-history" class="pane" role="tabpanel" data-pane="history" hidden>
         <div class="history">
-          <ol id="history"></ol>
+          <div class="history-col">
+            <div class="history-head">
+              <span class="eyebrow">Action Stack</span>
+              <div class="history-step-btns">
+                <button type="button" id="hist-up" class="ghost" title="Step back (Undo)">↑ Back</button>
+                <button type="button" id="hist-down" class="ghost" title="Step forward (Redo)">↓ Forward</button>
+              </div>
+            </div>
+            <ol id="action-history" class="action-history" aria-label="Action history stack"></ol>
+          </div>
+          <div class="history-col">
+            <div class="history-head"><span class="eyebrow">Saved Versions</span></div>
+            <ol id="history"></ol>
+          </div>
           <pre id="diff" class="diff"></pre>
         </div>
       </div>
