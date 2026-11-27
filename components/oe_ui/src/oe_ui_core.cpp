@@ -744,6 +744,7 @@ void oe_ui_set_event_cb(oe_ui_obj_t *obj, oe_ui_event_cb_t cb, void *user_data) 
 int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str) = NULL;
 const oe_ui_tile_ops_t *oe_ui_tile_ops = NULL;
 const oe_ui_grid_ops_t *oe_ui_grid_ops = NULL; // Set by oe_ui_grid.cpp (pay only if used)
+const oe_ui_p3_ops_t   *oe_ui_p3_ops   = NULL; // Set by oe_ui_p3.cpp (pay only if used)
 
 static inline bool is_grid(const oe_ui_obj_t *o) {
     return o->type == OE_UI_TYPE_BTNMATRIX || o->type == OE_UI_TYPE_SPINBOX || o->type == OE_UI_TYPE_TABLE;
@@ -1386,6 +1387,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                     oe_ui_invalidate_all(ctx);
                 } else if (obj->type == OE_UI_TYPE_PICKER && oe_ui_picker_ops) {
                     oe_ui_picker_ops->tap(ctx, obj, tp->y); // Tapped a row: snap to it
+                } else if (obj->type == OE_UI_TYPE_CALENDAR && oe_ui_p3_ops && oe_ui_p3_ops->tap) {
+                    oe_ui_p3_ops->tap(ctx, obj, tp->x, tp->y);
+                    if (!obj->in_use) goto release_done;
                 } else if (obj->type == OE_UI_TYPE_TEXT_INPUT) {
                     oe_ui_obj_t *kb = find_screen_keyboard(ctx->active_screen);
                     if (kb) oe_ui_keyboard_open(ctx, kb, obj);
@@ -1740,6 +1744,11 @@ bool oe_ui_tick_anims(oe_ui_ctx_t *ctx, int64_t now_us, float dt_s) {
             if (oe_ui_picker_ops && oe_ui_picker_ops->tick(ctx, o, dt_s)) any_active = true;
         } else if (o->type == OE_UI_TYPE_TILEVIEW) {
             if (oe_ui_tile_ops && oe_ui_tile_ops->tick(ctx, o, dt_s)) any_active = true;
+        } else if (o->type == OE_UI_TYPE_GIF) {
+            // Advances frames only while visible on the active screen (0 frames when hidden)
+            if (oe_ui_p3_ops && oe_ui_p3_ops->tick && obj_shows_pixels(ctx, o)) {
+                if (oe_ui_p3_ops->tick(ctx, o, now_us)) any_active = true;
+            }
         } else if (o->type == OE_UI_TYPE_SPINNER) {
             // Runs only while some of it is on screen: hidden, off the active screen, or scrolled
             // out of every clipping ancestor (a scroll viewport) costs 0 frames

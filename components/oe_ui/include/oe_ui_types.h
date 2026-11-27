@@ -50,6 +50,7 @@ extern "C" {
 #endif
 #define OE_UI_TEXT_MAX         64   // UTF-8 bytes (holds up to 31 Hebrew/Arabic/Cyrillic chars or 63 ASCII)
 #define OE_UI_CHART_MAX_PTS    32
+#define OE_UI_CHART_MAX_SERIES 4
 #define OE_UI_DROPDOWN_MAX_OPT 6
 #define OE_UI_DROPDOWN_OPT_LEN 20
 #define OE_UI_KB_MAX_COLS      11
@@ -138,7 +139,49 @@ typedef enum {
     OE_UI_TYPE_BTNMATRIX,   // Grid of text buttons from a map, one object (lv_buttonmatrix)
     OE_UI_TYPE_SPINBOX,     // Fixed-format number with a digit cursor (lv_spinbox)
     OE_UI_TYPE_TABLE,       // Rows x columns of text cells (lv_table)
+    OE_UI_TYPE_CALENDAR,    // Month grid calendar with navigation & highlighted dates (lv_calendar)
+    OE_UI_TYPE_QRCODE,      // Version 1-4 Byte-mode ECC-L QR code (lv_qrcode)
+    OE_UI_TYPE_SPANGROUP,   // Rich inline multi-style text spans (lv_spangroup)
+    OE_UI_TYPE_GIF,         // Animated GIF87a/GIF89a player (lv_gif)
 } oe_ui_type_t;
+
+// Multi-series chart types & PSRAM side-pool payload (series 0 lives inline; 1..3 in PSRAM pool)
+typedef enum {
+    OE_UI_CHART_BAR  = 0,
+    OE_UI_CHART_LINE = 1,
+} oe_ui_chart_type_t;
+
+typedef struct {
+    oe_ui_color_t color;
+    float         pts[OE_UI_CHART_MAX_PTS];
+    uint8_t       count;
+    uint8_t       head;
+    bool          used;
+} oe_ui_chart_series_t;
+
+typedef struct oe_ui_chart_ext_s {
+    const struct oe_ui_obj_s *owner;
+    oe_ui_chart_series_t      extra[OE_UI_CHART_MAX_SERIES - 1]; // Series 1..3
+} oe_ui_chart_ext_t;
+
+// Calendar date descriptor (matches LVGL 9 lv_calendar_date_t layout)
+typedef struct {
+    uint16_t year;
+    uint8_t  month; // 1..12
+    uint8_t  day;   // 1..31
+} oe_ui_cal_date_t;
+
+// Spangroup inline span descriptor (lives in PSRAM pool in oe_ui_p3.cpp)
+#define OE_UI_SPANGROUP_MAX_SPANS 8
+#define OE_UI_SPAN_TEXT_MAX       48
+typedef struct {
+    char                text[OE_UI_SPAN_TEXT_MAX];
+    oe_ui_color_t       color;
+    const oe_bm_font_t *font;
+    bool                has_color;
+    bool                underline;
+    bool                strikethrough;
+} oe_ui_span_t;
 
 // Picker motion (SM-16)
 // Button matrix per-button controls (LVGL 9 lv_buttonmatrix_ctrl_t values; bits 0-3 = width units)
@@ -581,13 +624,16 @@ typedef struct {
             float   scroll_vy;
             int16_t content_h;
         };
-        struct {                       // OE_UI_TYPE_CHART ring buffer
+        struct {                       // OE_UI_TYPE_CHART ring buffer (series 0 inline; 1..3 in PSRAM pool)
             float   chart_pts[OE_UI_CHART_MAX_PTS];
             uint8_t chart_count;
             uint8_t chart_head;
+            uint8_t chart_type;        // oe_ui_chart_type_t (BAR=0, LINE=1)
+            uint8_t chart_n_series;    // Count of series registered via oe_ui_chart_add_series
             float   chart_min;
             float   chart_max;
             float   chart_warn_val;
+            oe_ui_chart_ext_t *chart_ext;
         };
         struct {                       // OE_UI_TYPE_DROPDOWN (compact inline option table)
             char    dd_options[OE_UI_DROPDOWN_MAX_OPT][OE_UI_DROPDOWN_OPT_LEN];
@@ -683,6 +729,18 @@ typedef struct {
         };
         struct {                       // OE_UI_TYPE_TABLE
             struct oe_ui_table_ext_s *tb;   // Cells (pool)
+        };
+        struct {                       // OE_UI_TYPE_CALENDAR (PSRAM pool in oe_ui_p3.cpp)
+            struct oe_ui_cal_ext_s *cal;
+        };
+        struct {                       // OE_UI_TYPE_QRCODE (PSRAM pool in oe_ui_p3.cpp)
+            struct oe_ui_qr_ext_s *qr;
+        };
+        struct {                       // OE_UI_TYPE_SPANGROUP (PSRAM pool in oe_ui_p3.cpp)
+            struct oe_ui_span_ext_s *span;
+        };
+        struct {                       // OE_UI_TYPE_GIF (PSRAM pool in oe_ui_p3.cpp)
+            struct oe_ui_gif_ext_s *gif;
         };
         struct {                       // OE_UI_TYPE_IMGBTN: [state][left, mid, right]
             const oe_ui_img_dsc_t *ib_src[OE_UI_IMGBTN_NUM][3];

@@ -818,47 +818,102 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
             int gy_base = o->abs_y + o->h - pad;
             int gw = o->w - 2 * pad;
             int gh = o->h - 2 * pad;
-            if (gw > 8 && gh > 8 && o->data.chart_count > 0) {
+            // Gather all active series (0 = inline, 1..3 = PSRAM ext pool)
+            struct {
+                const float  *pts;
+                uint8_t       count;
+                uint8_t       head;
+                oe_ui_color_t color;
+                bool          is_s0;
+            } ser[OE_UI_CHART_MAX_SERIES];
+            int n_ser = 0;
+            if (o->data.chart_count > 0) {
+                ser[n_ser++] = { o->data.chart_pts, o->data.chart_count, o->data.chart_head,
+                                 o->style.accent_color, true };
+            }
+            const oe_ui_chart_ext_t *cext = o->data.chart_ext;
+            if (cext && cext->owner == o) {
+                for (int k = 0; k < OE_UI_CHART_MAX_SERIES - 1; k++) {
+                    const oe_ui_chart_series_t &cs = cext->extra[k];
+                    if (cs.used && cs.count > 0) {
+                        ser[n_ser++] = { cs.pts, cs.count, cs.head, cs.color, false };
+                    }
+                }
+            }
+            if (gw > 8 && gh > 8 && n_ser > 0) {
                 float span = o->data.chart_max - o->data.chart_min;
                 if (span < 1e-4f) span = 1.0f;
                 if (o->data.chart_warn_val >= o->data.chart_min && o->data.chart_warn_val <= o->data.chart_max) {
                     int wy = gy_base - (int)((o->data.chart_warn_val - o->data.chart_min) / span * (float)gh);
                     fill_span_clipped(s, gx0, gx0 + gw - 1, wy, oe_rgb565_be(185, 28, 28), &eff_clip);
                 }
-                int n = o->data.chart_count;
-                int slot_w = gw / OE_UI_CHART_MAX_PTS;
-                if (slot_w < 2) slot_w = 2;
-                int bar_w = (slot_w > 2) ? (slot_w - 2) : 1;
-                uint16_t ok_hi, ok_lo, warn_hi, warn_lo;
-                dither_pair_for(o->style.accent_color, &ok_hi, &ok_lo);
-                dither_pair_for(ctx->theme.danger, &warn_hi, &warn_lo);
-                uint16_t ok_be   = oe_rgb_to_be(to_rgb(o->style.accent_color));
-                uint16_t warn_be = oe_rgb_to_be(to_rgb(ctx->theme.danger));
-                bool use_d = (dither == OE_UI_DITHER_BAYER4 || dither == OE_UI_DITHER_BAYER4_GRAD);
 
-                int start_idx = (o->data.chart_head - n + OE_UI_CHART_MAX_PTS) % OE_UI_CHART_MAX_PTS;
-                for (int i = 0; i < n; i++) {
-                    float v = o->data.chart_pts[(start_idx + i) % OE_UI_CHART_MAX_PTS];
-                    float frac = (v - o->data.chart_min) / span;
-                    if (frac < 0.0f) frac = 0.0f;
-                    if (frac > 1.0f) frac = 1.0f;
-                    int bh = (int)(frac * (float)gh);
-                    if (bh < 2) bh = 2;
-                    int bx = gx0 + i * slot_w;
-                    bool is_warn = (v >= o->data.chart_warn_val);
-                    int y_top = gy_base - bh;
-                    for (int y = y_top; y <= gy_base; y++) {
-                        if (use_d) {
-                            int thr = (dither == OE_UI_DITHER_BAYER4_GRAD)
-                                          ? (15 - ((y - y_top) * 12) / max_i(1, bh))
-                                          : 10;
-                            fill_span_bayer_clipped(s, bx, bx + bar_w, y,
-                                                    is_warn ? warn_hi : ok_hi,
-                                                    is_warn ? warn_lo : ok_lo,
-                                                    thr, &eff_clip);
-                        } else {
-                            fill_span_clipped(s, bx, bx + bar_w, y,
-                                              is_warn ? warn_be : ok_be, &eff_clip);
+                if (o->data.chart_type == OE_UI_CHART_LINE) {
+                    // Multi-series anti-aliased line chart
+                    for (int si = 0; si < n_ser; si++) {
+                        int n = ser[si].count;
+                        int start_idx = (ser[si].head - n + OE_UI_CHART_MAX_PTS) % OE_UI_CHART_MAX_PTS;
+                        oe_rgb_t col = to_rgb(ser[si].color);
+                        float prev_x = 0.0f, prev_y = 0.0f;
+                        for (int i = 0; i < n; i++) {
+                            float v = ser[si].pts[(start_idx + i) % OE_UI_CHART_MAX_PTS];
+                            float frac = (v - o->data.chart_min) / span;
+                            if (frac < 0.0f) frac = 0.0f;
+                            if (frac > 1.0f) frac = 1.0f;
+                            float px = (float)gx0 + (float)i * (float)(gw - 1) / (float)(OE_UI_CHART_MAX_PTS - 1);
+                            float py = (float)gy_base - frac * (float)gh;
+                            if (i > 0) {
+                                oe_gfx_draw_line_aa_clipped(s, prev_x, prev_y, px, py, 2.0f, col, &eff_clip);
+                            } else if (n == 1) {
+                                oe_gfx_draw_line_aa_clipped(s, px, py, px + 1.0f, py, 2.0f, col, &eff_clip);
+                            }
+                            prev_x = px;
+                            prev_y = py;
+                        }
+                    }
+                } else {
+                    // Bar chart (100% backwards-compatible for 1 series; grouped side-by-side for 2..4)
+                    int slot_w = gw / OE_UI_CHART_MAX_PTS;
+                    if (slot_w < 2) slot_w = 2;
+                    int total_bar_w = (slot_w > 2) ? (slot_w - 2) : 1;
+                    int sub_w = (n_ser > 1) ? max_i(1, total_bar_w / n_ser) : total_bar_w;
+                    uint16_t warn_hi, warn_lo;
+                    dither_pair_for(ctx->theme.danger, &warn_hi, &warn_lo);
+                    uint16_t warn_be = oe_rgb_to_be(to_rgb(ctx->theme.danger));
+                    bool use_d = (dither == OE_UI_DITHER_BAYER4 || dither == OE_UI_DITHER_BAYER4_GRAD);
+
+                    for (int si = 0; si < n_ser; si++) {
+                        int n = ser[si].count;
+                        int start_idx = (ser[si].head - n + OE_UI_CHART_MAX_PTS) % OE_UI_CHART_MAX_PTS;
+                        uint16_t ok_hi, ok_lo;
+                        dither_pair_for(ser[si].color, &ok_hi, &ok_lo);
+                        uint16_t ok_be = oe_rgb_to_be(to_rgb(ser[si].color));
+                        int x_off = si * sub_w;
+
+                        for (int i = 0; i < n; i++) {
+                            float v = ser[si].pts[(start_idx + i) % OE_UI_CHART_MAX_PTS];
+                            float frac = (v - o->data.chart_min) / span;
+                            if (frac < 0.0f) frac = 0.0f;
+                            if (frac > 1.0f) frac = 1.0f;
+                            int bh = (int)(frac * (float)gh);
+                            if (bh < 2) bh = 2;
+                            int bx = gx0 + i * slot_w + x_off;
+                            bool is_warn = (ser[si].is_s0 && v >= o->data.chart_warn_val);
+                            int y_top = gy_base - bh;
+                            for (int y = y_top; y <= gy_base; y++) {
+                                if (use_d) {
+                                    int thr = (dither == OE_UI_DITHER_BAYER4_GRAD)
+                                                  ? (15 - ((y - y_top) * 12) / max_i(1, bh))
+                                                  : 10;
+                                    fill_span_bayer_clipped(s, bx, bx + sub_w, y,
+                                                            is_warn ? warn_hi : ok_hi,
+                                                            is_warn ? warn_lo : ok_lo,
+                                                            thr, &eff_clip);
+                                } else {
+                                    fill_span_clipped(s, bx, bx + sub_w, y,
+                                                      is_warn ? warn_be : ok_be, &eff_clip);
+                                }
+                            }
                         }
                     }
                 }
@@ -963,6 +1018,16 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                 draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius, o->style.bg_color,
                                   o->style.border_color, o->style.border_width > 0, dither, &eff_clip);
             if (oe_ui_grid_ops) oe_ui_grid_ops->paint(s, o, &eff_clip);
+            break;
+
+        case OE_UI_TYPE_CALENDAR:
+        case OE_UI_TYPE_QRCODE:
+        case OE_UI_TYPE_SPANGROUP:
+        case OE_UI_TYPE_GIF:
+            if (o->style.has_bg || o->style.border_width > 0)
+                draw_rrect_styled(s, o->abs_x, o->abs_y, o->w, o->h, o->style.radius, o->style.bg_color,
+                                  o->style.border_color, o->style.border_width > 0, dither, &eff_clip);
+            if (oe_ui_p3_ops && oe_ui_p3_ops->paint) oe_ui_p3_ops->paint(s, o, &eff_clip);
             break;
 
         case OE_UI_TYPE_TILEVIEW: // A container: optional background, tiles paint themselves

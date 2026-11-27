@@ -320,7 +320,55 @@ void oe_ui_arc_set_angles(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int16_t start_deg,
 void oe_ui_bar_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t val, bool animate);
 void oe_ui_roller_set_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, const char *text, int64_t now_us);
 void oe_ui_chart_push(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float val);
+int  oe_ui_chart_add_series(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_color_t color);
+void oe_ui_chart_push_series(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int series_idx, float val);
+void oe_ui_chart_set_type(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_chart_type_t type);
 void oe_ui_chart_set_warn(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float warn_val);
+
+// LVGL Pro parity Phase 2b: P3 widgets (oe_ui_p3.cpp, dead-code strippable via oe_ui_p3_ops)
+typedef struct {
+    void (*paint)(void *surface, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip);
+    void (*tap)(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y);
+    bool (*tick)(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int64_t now_us);
+} oe_ui_p3_ops_t;
+extern const oe_ui_p3_ops_t *oe_ui_p3_ops; // Set by oe_ui_p3.cpp on first P3 create
+
+// Calendar (lv_calendar)
+oe_ui_obj_t *oe_ui_calendar_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w, int16_t h);
+void oe_ui_calendar_set_today(oe_ui_ctx_t *ctx, oe_ui_obj_t *cal, uint16_t year, uint8_t month, uint8_t day);
+void oe_ui_calendar_set_shown(oe_ui_ctx_t *ctx, oe_ui_obj_t *cal, uint16_t year, uint8_t month);
+void oe_ui_calendar_set_highlighted(oe_ui_ctx_t *ctx, oe_ui_obj_t *cal, const oe_ui_cal_date_t *dates, uint16_t count);
+bool oe_ui_calendar_get_selected(const oe_ui_obj_t *cal, oe_ui_cal_date_t *out);
+void oe_ui_calendar_get_shown(const oe_ui_obj_t *cal, uint16_t *year, uint8_t *month);
+
+// QR Code (lv_qrcode) — Version 1-4 Byte-Mode ECC-L (up to 78 bytes)
+oe_ui_obj_t *oe_ui_qrcode_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size,
+                                 oe_ui_color_t dark, oe_ui_color_t light);
+void oe_ui_qrcode_set_size(oe_ui_ctx_t *ctx, oe_ui_obj_t *qr, int16_t size);
+void oe_ui_qrcode_set_colors(oe_ui_ctx_t *ctx, oe_ui_obj_t *qr, oe_ui_color_t dark, oe_ui_color_t light);
+void oe_ui_qrcode_set_dark_color(oe_ui_ctx_t *ctx, oe_ui_obj_t *qr, oe_ui_color_t dark);
+void oe_ui_qrcode_set_light_color(oe_ui_ctx_t *ctx, oe_ui_obj_t *qr, oe_ui_color_t light);
+bool oe_ui_qrcode_update(oe_ui_ctx_t *ctx, oe_ui_obj_t *qr, const void *data, uint32_t len);
+int  oe_ui_qrcode_get_module_count(const oe_ui_obj_t *qr);
+bool oe_ui_qrcode_get_module(const oe_ui_obj_t *qr, int x, int y);
+
+// Spangroup (lv_spangroup)
+oe_ui_obj_t  *oe_ui_spangroup_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w, int16_t h);
+oe_ui_span_t *oe_ui_spangroup_new_span(oe_ui_ctx_t *ctx, oe_ui_obj_t *sg);
+void          oe_ui_span_set_text(oe_ui_ctx_t *ctx, oe_ui_span_t *span, const char *text);
+void          oe_ui_span_set_color(oe_ui_ctx_t *ctx, oe_ui_span_t *span, oe_ui_color_t color);
+void          oe_ui_span_set_font(oe_ui_ctx_t *ctx, oe_ui_span_t *span, const oe_bm_font_t *font);
+void          oe_ui_span_set_decor(oe_ui_ctx_t *ctx, oe_ui_span_t *span, bool underline, bool strikethrough);
+void          oe_ui_spangroup_refr_mode(oe_ui_ctx_t *ctx, oe_ui_obj_t *sg);
+oe_ui_obj_t  *oe_ui_spangroup_owner_of(const oe_ui_span_t *span);
+
+// Animated GIF (lv_gif) — GIF87a / GIF89a up to 128x128 in PSRAM
+oe_ui_obj_t *oe_ui_gif_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
+bool         oe_ui_gif_set_src(oe_ui_ctx_t *ctx, oe_ui_obj_t *gif, const void *data, uint32_t len);
+void         oe_ui_gif_restart(oe_ui_ctx_t *ctx, oe_ui_obj_t *gif);
+void         oe_ui_gif_pause(oe_ui_ctx_t *ctx, oe_ui_obj_t *gif);
+void         oe_ui_gif_resume(oe_ui_ctx_t *ctx, oe_ui_obj_t *gif);
+uint32_t     oe_ui_gif_get_frame_count(const oe_ui_obj_t *gif);
 void oe_ui_toast_show(oe_ui_ctx_t *ctx, oe_ui_obj_t *toast, const char *msg, int64_t now_us, int64_t dur_ms);
 void oe_ui_modal_show(oe_ui_ctx_t *ctx, oe_ui_obj_t *modal, bool show);
 void oe_ui_dropdown_set_selected(oe_ui_ctx_t *ctx, oe_ui_obj_t *dd, uint8_t index);

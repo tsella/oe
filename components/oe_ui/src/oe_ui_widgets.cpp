@@ -4,6 +4,38 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(ESP_PLATFORM)
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
+
+// PSRAM pool for multi-series chart extra series (series 1..3; 0 B internal DRAM)
+static constexpr int kChartExtPool = 8;
+static EXT_RAM_BSS_ATTR oe_ui_chart_ext_t s_chart_ext_pool[kChartExtPool];
+
+static bool chart_ext_owned(const oe_ui_chart_ext_t *e) {
+    const oe_ui_obj_t *ow = e->owner;
+    return ow && ow->in_use && ow->type == OE_UI_TYPE_CHART && ow->data.chart_ext == e;
+}
+
+static oe_ui_chart_ext_t *chart_ext_get(oe_ui_obj_t *o, bool create) {
+    if (!o || o->type != OE_UI_TYPE_CHART) return NULL;
+    oe_ui_chart_ext_t *e = o->data.chart_ext;
+    if (e && e->owner == o) return e;
+    if (!create) return NULL;
+    for (int i = 0; i < kChartExtPool; i++) {
+        oe_ui_chart_ext_t *c = &s_chart_ext_pool[i];
+        if (chart_ext_owned(c)) continue;
+        memset(c, 0, sizeof(*c));
+        c->owner = o;
+        o->data.chart_ext = c;
+        return c;
+    }
+    return NULL;
+}
+
 static void safe_copy(char *dst, size_t dst_sz, const char *src) {
     if (!dst || dst_sz == 0) return;
     if (!src) { dst[0] = '\0'; return; }
@@ -194,9 +226,12 @@ oe_ui_obj_t *oe_ui_chart_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w
     ch->style.border_width = 1;
     ch->style.radius       = 14;
     ch->style.accent_color = ctx->theme.success;
-    ch->data.chart_min     = min_v;
-    ch->data.chart_max     = (max_v > min_v) ? max_v : (min_v + 1.0f);
+    ch->data.chart_min      = min_v;
+    ch->data.chart_max      = (max_v > min_v) ? max_v : (min_v + 1.0f);
     ch->data.chart_warn_val = ch->data.chart_max + 1.0f;
+    ch->data.chart_type     = OE_UI_CHART_BAR;
+    ch->data.chart_n_series = 0;
+    ch->data.chart_ext      = NULL;
     return ch;
 }
 
@@ -347,6 +382,52 @@ void oe_ui_chart_push(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float val) {
     obj->data.chart_pts[obj->data.chart_head] = val;
     obj->data.chart_head = (uint8_t)((obj->data.chart_head + 1) % OE_UI_CHART_MAX_PTS);
     if (obj->data.chart_count < OE_UI_CHART_MAX_PTS) obj->data.chart_count++;
+    oe_ui_invalidate(ctx, obj);
+}
+
+int oe_ui_chart_add_series(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_color_t color) {
+    if (!ctx || !obj || obj->type != OE_UI_TYPE_CHART) return -1;
+    if (obj->data.chart_n_series == 0) {
+        obj->style.accent_color = color;
+        obj->data.chart_n_series = 1;
+        oe_ui_invalidate(ctx, obj);
+        return 0;
+    }
+    if (obj->data.chart_n_series >= OE_UI_CHART_MAX_SERIES) return -1;
+    oe_ui_chart_ext_t *ext = chart_ext_get(obj, true);
+    if (!ext) return -1;
+    int idx = obj->data.chart_n_series;
+    oe_ui_chart_series_t *s = &ext->extra[idx - 1];
+    memset(s, 0, sizeof(*s));
+    s->color = color;
+    s->used  = true;
+    obj->data.chart_n_series = (uint8_t)(idx + 1);
+    oe_ui_invalidate(ctx, obj);
+    return idx;
+}
+
+void oe_ui_chart_push_series(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int series_idx, float val) {
+    if (!ctx || !obj || obj->type != OE_UI_TYPE_CHART) return;
+    if (series_idx == 0) {
+        oe_ui_chart_push(ctx, obj, val);
+        return;
+    }
+    if (series_idx < 1 || series_idx >= OE_UI_CHART_MAX_SERIES) return;
+    oe_ui_chart_ext_t *ext = chart_ext_get(obj, false);
+    if (!ext) return;
+    oe_ui_chart_series_t *s = &ext->extra[series_idx - 1];
+    if (!s->used) return;
+    s->pts[s->head] = val;
+    s->head = (uint8_t)((s->head + 1) % OE_UI_CHART_MAX_PTS);
+    if (s->count < OE_UI_CHART_MAX_PTS) s->count++;
+    oe_ui_invalidate(ctx, obj);
+}
+
+void oe_ui_chart_set_type(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_chart_type_t type) {
+    if (!ctx || !obj || obj->type != OE_UI_TYPE_CHART) return;
+    uint8_t t = (type == OE_UI_CHART_LINE) ? (uint8_t)OE_UI_CHART_LINE : (uint8_t)OE_UI_CHART_BAR;
+    if (obj->data.chart_type == t) return;
+    obj->data.chart_type = t;
     oe_ui_invalidate(ctx, obj);
 }
 
