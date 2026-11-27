@@ -199,6 +199,151 @@ function askPanelSize(cur) {
   }, { once: true }));
 }
 
+/** Offer to reflow widget layout when the panel resolution or form factor changes. Resolves to 'reflow' | 'keep' | null. */
+function askReflowChoice(prev, next) {
+  const d = $('#ask');
+  if (d.open) return Promise.resolve('keep');
+  $('#ask-title').textContent = 'Reflow UI for New Form Factor?';
+  const input = $('#ask-input');
+  input.hidden = true;
+  const extra = $('#ask-extra');
+  extra.hidden = false;
+  const okBtn = $('#ask-ok');
+  okBtn.textContent = 'Reflow UI';
+  okBtn.disabled = false;
+
+  const actions = d.querySelector('.ask-actions');
+  const keepBtn = el('button', { type: 'submit', value: 'keep', class: 'ghost', formnovalidate: true }, 'Canvas only');
+  if (actions && okBtn) actions.insertBefore(keepBtn, okBtn.nextSibling);
+
+  const shapeDesc = next.shape === 'round' ? 'round safe area' : 'rectangular canvas';
+  extra.replaceChildren(
+    el('div', { class: 'reflow-meta' }, `${prev.w}×${prev.h} ${prev.shape}  →  ${next.w}×${next.h} ${next.shape}`),
+    el('p', { class: 'reflow-msg' }, `Scale and reposition widgets across all pages to fit the new ${shapeDesc}? You can undo this in one step (⌘Z).`),
+  );
+
+  d.returnValue = '';
+  d.showModal();
+  return new Promise((resolve) => d.addEventListener('close', () => {
+    keepBtn.remove();
+    input.hidden = false;
+    extra.hidden = true;
+    extra.replaceChildren();
+    if (d.returnValue === 'ok') resolve('reflow');
+    else if (d.returnValue === 'keep') resolve('keep');
+    else resolve(null);
+  }, { once: true }));
+}
+
+/** Build structured edit ops to scale and clamp numeric widget geometry from prev panel to next panel. */
+function buildReflowOps(prev, next) {
+  const pw0 = Math.max(64, Number(prev.w) || 466);
+  const ph0 = Math.max(64, Number(prev.h) || 466);
+  const pw1 = Math.max(64, Number(next.w) || 466);
+  const ph1 = Math.max(64, Number(next.h) || 466);
+  const sx = pw1 / pw0;
+  const sy = ph1 / ph0;
+  const sMin = Math.min(sx, sy);
+  const isNum = (v) => v !== undefined && v !== null && /^-?\d+(?:\.\d+)?$/.test(String(v).trim());
+  const roundPx = (v, minV = 4) => Math.max(minV, Math.round(v));
+  const UNIFORM_KINDS = new Set(['arc', 'spinner', 'led', 'switch', 'checkbox', 'scale']);
+  const INTERACTIVE_MIN_H = new Set(['button', 'slider', 'switch', 'checkbox', 'dropdown', 'textarea', 'spinbox']);
+
+  const ops = [];
+  const pushSet = (nodePath, attr, val, cur) => {
+    const s = String(val);
+    if (String(cur) !== s) ops.push({ op: 'set', node: nodePath, attr, value: s });
+  };
+
+  const reflowNode = (n, parentInFlow, isTopLevel) => {
+    const a = n.attrs || {};
+    const hasW = isNum(a.w);
+    const hasH = isNum(a.h);
+    const hasX = isNum(a.x);
+    const hasY = isNum(a.y);
+    const oldW = hasW ? Number(a.w) : null;
+    const oldH = hasH ? Number(a.h) : null;
+    const oldX = hasX ? Number(a.x) : null;
+    const oldY = hasY ? Number(a.y) : null;
+    const uniform = UNIFORM_KINDS.has(n.name) || (hasW && hasH && oldW === oldH);
+
+    let newW = hasW ? roundPx(oldW * (uniform ? sMin : sx), 8) : null;
+    let newH = hasH ? roundPx(oldH * (uniform ? sMin : sy), INTERACTIVE_MIN_H.has(n.name) ? 18 : 8) : null;
+    let newX = (!parentInFlow && hasX) ? Math.round(oldX * sx) : null;
+    let newY = (!parentInFlow && hasY) ? Math.round(oldY * sy) : null;
+
+    if (isTopLevel) {
+      const estH = newH ?? 32;
+      if (next.shape === 'round') {
+        const cy = ph1 / 2;
+        const cx = pw1 / 2;
+        const R = Math.min(pw1, ph1) / 2;
+        const rSafe = R * 0.94;
+        if (newY !== null) {
+          const minY = Math.round(ph1 * 0.07);
+          const maxY = Math.max(minY, Math.round(ph1 * 0.93 - estH));
+          newY = Math.max(minY, Math.min(maxY, newY));
+        }
+        const yMid = newY !== null ? (newY + estH / 2) : cy;
+        const dy = Math.abs(yMid - cy);
+        const chord = dy < rSafe ? 2 * Math.sqrt(Math.max(0, rSafe * rSafe - dy * dy)) : rSafe * 0.5;
+        const maxChordW = Math.max(32, Math.floor(chord - 8));
+        if (newW !== null && newW > maxChordW) {
+          newW = maxChordW;
+          if (uniform && newH !== null) newH = Math.min(newH, newW);
+        }
+        if (newX !== null) {
+          const estW = newW ?? 60;
+          const minX = Math.round(cx - maxChordW / 2);
+          const maxX = Math.max(minX, Math.round(cx + maxChordW / 2 - estW));
+          newX = Math.max(minX, Math.min(maxX, newX));
+        }
+      } else {
+        const pad = 8;
+        const maxW = Math.max(32, pw1 - pad * 2);
+        const maxH = Math.max(24, ph1 - pad * 2);
+        if (newW !== null && newW > maxW) newW = maxW;
+        if (newH !== null && newH > maxH) newH = maxH;
+        if (newX !== null) {
+          const estW = newW ?? 60;
+          newX = Math.max(pad, Math.min(Math.max(pad, pw1 - pad - estW), newX));
+        }
+        if (newY !== null) {
+          newY = Math.max(pad, Math.min(Math.max(pad, ph1 - pad - estH), newY));
+        }
+      }
+    }
+
+    if (newW !== null) pushSet(n.path, 'w', newW, a.w);
+    if (newH !== null) pushSet(n.path, 'h', newH, a.h);
+    if (newX !== null) pushSet(n.path, 'x', newX, a.x);
+    if (newY !== null) pushSet(n.path, 'y', newY, a.y);
+    if (isNum(a.gap) && Number(a.gap) > 0) pushSet(n.path, 'gap', roundPx(Number(a.gap) * sMin, 2), a.gap);
+    if (isNum(a.pad) && Number(a.pad) > 0) pushSet(n.path, 'pad', roundPx(Number(a.pad) * sMin, 2), a.pad);
+
+    const childInFlow = Boolean(a.flow && a.flow !== 'none');
+    for (const c of n.children || []) {
+      if (S.schema?.widgets?.[c.name] || c.name === 'use' || c.name === 'build') {
+        reflowNode(c, childInFlow, false);
+      }
+    }
+  };
+
+  for (const n of S.nodes.values()) {
+    if (n.name === 'page') {
+      const pageInFlow = Boolean(n.attrs?.flow && n.attrs.flow !== 'none');
+      for (const c of n.children || []) {
+        if (S.schema?.widgets?.[c.name] || c.name === 'use') reflowNode(c, pageInFlow, !pageInFlow);
+      }
+    } else if (n.name === 'part-def') {
+      for (const c of n.children || []) {
+        if (c.name === 'build') reflowNode(c, false, true);
+      }
+    }
+  }
+  return ops;
+}
+
 /** Open the #ask modal dialog to pick a serial port and flash firmware via POST /api/flash. */
 async function openFlashDialog() {
   if (!S.path) return;
@@ -634,12 +779,24 @@ $('#board').addEventListener('change', async (ev) => {
     ({ w, h, shape } = b);
     board = b.id;
   }
+  const prev = panelOf();
+  const changedDims = prev.w !== w || prev.h !== h || prev.shape !== shape;
+  const hasWidgets = [...S.nodes.values()].some((n) => n.name === 'page' && (n.children || []).length > 0);
+  let doReflow = false;
+  if (changedDims && hasWidgets) {
+    const choice = await askReflowChoice(prev, { w, h, shape });
+    if (!choice) { renderCanvas(); return; }
+    doReflow = choice === 'reflow';
+  }
   const panel = [...S.nodes.values()].find((n) => n.name === 'panel' && n.parent?.name === 'oe-project');
   const attrs = { board, w, h, shape };
-  const ops = panel
+  const panelOps = panel
     ? Object.entries(attrs).map(([attr, value]) => ({ op: 'set', node: panel.path, attr, value }))
     : [{ op: 'add', parent: '', index: 0, xml: `<panel${board ? ` board="${board}"` : ''} w="${w}" h="${h}" shape="${shape}"/>` }];
-  if (await edit(ops)) toast(`Canvas: ${w}×${h} ${shape}${board ? ` (${board})` : ''}`);
+  const reflowOps = doReflow ? buildReflowOps(prev, { w, h, shape }) : [];
+  if (await edit([...panelOps, ...reflowOps])) {
+    toast(`Canvas: ${w}×${h} ${shape}${board ? ` (${board})` : ''}${doReflow ? ` · reflowed ${reflowOps.length} properties` : ''}`);
+  }
 });
 
 // ---------- layers tree ----------
