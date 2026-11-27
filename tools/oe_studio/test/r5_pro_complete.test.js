@@ -12,6 +12,10 @@ import { generate } from '../lib/gen.js';
 import { loadCheck } from '../lib/check.js';
 import { Workspace } from '../lib/workspace.js';
 import { createStudioServer } from '../lib/server.js';
+import { parseXml, XmlError } from '../lib/xml.js';
+import { fmtSpecs, parseExpr, evalExpr, ExprError } from '../lib/expr.js';
+import { parseLookAttr } from '../lib/schema.js';
+import { handle as mcpHandle } from '../lib/mcp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '../../..');
@@ -276,6 +280,122 @@ test('R4 P1 #4: flash() returns 409 when already flashing', async () => {
     );
   } finally {
     ws._flashing = false;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Security Bucket 3: fmt() width/precision caps are enforced cleanly', () => {
+  assert.throws(() => fmtSpecs('%999999999d'), (e) => e instanceof ExprError && /width/i.test(e.message));
+  assert.throws(() => fmtSpecs('%.101f'), (e) => e instanceof ExprError && /precision/i.test(e.message));
+  assert.throws(() => evalExpr(parseExpr("fmt('%999999999d', 1)")), (e) => e instanceof ExprError);
+  assert.throws(() => evalExpr(parseExpr("fmt('%.101f', 1.0)")), (e) => e instanceof ExprError);
+
+  const r1 = analyze(`<oe-project name="fmtcap"><page name="home"><label text="{fmt('%999999999d', 1)}"/></page></oe-project>`);
+  assert.ok(r1.diags.some((d) => d.level === 'error' && d.code === 'expr'));
+  const r2 = analyze(`<oe-project name="fmtcap"><page name="home"><label text="{fmt('%.101f', 1.0)}"/></page></oe-project>`);
+  assert.ok(r2.diags.some((d) => d.level === 'error' && d.code === 'expr'));
+});
+
+test('Security Bucket 3: prototype-chain names do not leak Object.prototype', async () => {
+  // &toString; entity
+  assert.throws(() => parseXml('<oe-project name="p"><page name="h"><label text="&toString;"/></page></oe-project>'), (e) => e instanceof XmlError && /unknown entity/i.test(e.message));
+
+  // toString.bg look attr
+  assert.equal(parseLookAttr('toString.bg'), null);
+  assert.equal(parseLookAttr('bg.constructor'), null);
+  assert.equal(parseLookAttr('valueOf'), null);
+
+  // go:home constructor & toString() expr
+  const r = analyze(`<oe-project name="proto2">
+    <page name="home">
+      <button text="{toString()}" toString.bg="#112233">
+        <on tap="go:home constructor"/>
+      </button>
+    </page>
+  </oe-project>`);
+  const errs = r.diags.filter((d) => d.level === 'error');
+  assert.ok(errs.some((d) => d.code === 'expr' && /unknown function 'toString'/i.test(d.msg)));
+  assert.ok(errs.some((d) => d.code === 'unknown-attr' && /toString\.bg/.test(d.msg)));
+  assert.ok(errs.some((d) => d.code === 'action' && /unknown animation 'constructor'/i.test(d.msg)));
+
+  // MCP schema tool with prototype property name
+  const mcpRes = await mcpHandle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'schema', arguments: { widget: 'toString' } } }, {});
+  assert.equal(mcpRes.result.isError, true);
+  assert.match(mcpRes.result.content[0].text, /no widget 'toString'/i);
+});
+
+test('Security Bucket 3: deeply nested XML (>128) is rejected without stack overflow', () => {
+  const depth = 140;
+  const deep = `${'<box>'.repeat(depth)}${'</box>'.repeat(depth)}`;
+  assert.throws(() => parseXml(deep), (e) => e instanceof XmlError && /depth/i.test(e.message));
+
+  const r = analyze(`<oe-project name="deep"><page name="home">${deep}</page></oe-project>`);
+  assert.equal(r.model, null);
+  assert.ok(r.diags.some((d) => d.level === 'error' && d.code === 'xml' && /depth/i.test(d.msg)));
+});
+
+test('Security Bucket 3: generate() rejects protected SKIP_DIRS segments and symlinked _events.c', () => {
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-b3-gen-'));
+  const wsDir = path.join(outer, 'ws');
+  fs.mkdirSync(wsDir, { recursive: true });
+  fs.writeFileSync(path.join(wsDir, 'app.xml'), '<oe-project name="app"><page name="home"><button text="Go"><on tap="call:on_go"/></button></page></oe-project>');
+  const outsideFile = path.join(outer, 'secret.txt');
+  fs.writeFileSync(outsideFile, 'SECRET');
+  const ws = new Workspace(wsDir);
+  try {
+    for (const badOut of ['.git/x', '.oe-studio/x', '.oe-history/x', 'node_modules/x', 'managed_components/x']) {
+      assert.throws(() => ws.generate('app.xml', { out: badOut }), (e) => e.status === 400, `out='${badOut}' must be rejected`);
+    }
+
+    // Symlinked _events.c must be rejected
+    const genDir = path.join(wsDir, 'gen');
+    fs.mkdirSync(genDir, { recursive: true });
+    fs.symlinkSync(outsideFile, path.join(genDir, 'app_events.c'));
+    assert.throws(() => ws.generate('app.xml'), (e) => e.status === 403 && /symlink/i.test(e.message));
+
+    // deleteProject refuses non-<oe-project> XML
+    fs.writeFileSync(path.join(wsDir, 'notproj.xml'), '<other-root/>');
+    assert.throws(() => ws.deleteProject('notproj.xml'), (e) => e.status === 400 && /not an oe-project/i.test(e.message));
+  } finally {
+    fs.rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test('Security Bucket 3: ?token= query auth restricted to GET /api/events only, SSE headers and CSP hardened', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-b3-srv-'));
+  fs.writeFileSync(path.join(dir, 'app.xml'), '<oe-project name="app"><page name="home"><label text="Hi"/></page></oe-project>');
+  const s = createStudioServer({ dir, port: 0, quiet: true });
+  const { port } = await s.listen();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    // ?token= on POST must be rejected (401)
+    const postTok = await fetch(`${base}/api/save?token=${encodeURIComponent(s.token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'app.xml' }),
+    });
+    assert.equal(postTok.status, 401);
+
+    // ?token= on non-events GET must be rejected (401)
+    const getTok = await fetch(`${base}/api/projects?token=${encodeURIComponent(s.token)}`);
+    assert.equal(getTok.status, 401);
+
+    // GET /api/events?token= works and includes security headers
+    const ctrl = new AbortController();
+    const sse = await fetch(`${base}/api/events?token=${encodeURIComponent(s.token)}`, { signal: ctrl.signal });
+    assert.equal(sse.status, 200);
+    assert.equal(sse.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(sse.headers.get('referrer-policy'), 'no-referrer');
+    ctrl.abort();
+
+    // Static page CSP includes base-uri 'none' and form-action 'self'
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    const csp = home.headers.get('content-security-policy') || '';
+    assert.match(csp, /base-uri 'none'/);
+    assert.match(csp, /form-action 'self'/);
+  } finally {
+    await s.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

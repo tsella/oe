@@ -47,6 +47,7 @@ export class StudioError extends Error {
 }
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.oe-history', '.oe-studio', 'gen', 'build', 'managed_components']);
+const FORBIDDEN_OUT_DIRS = new Set(['.git', '.oe-studio', '.oe-history', 'node_modules', 'managed_components']);
 const MAX_FILE = 4 * 1024 * 1024;
 const UNDO_DEPTH = 100;
 
@@ -114,7 +115,9 @@ export class Workspace extends EventEmitter {
         const t = fs.realpathSync(real);
         if (t !== this.root && !t.startsWith(this.root + path.sep)) throw new StudioError(`'${rel}' links outside the workspace`, 403);
       }
-      if (fs.statSync(real).size > MAX_FILE) throw new StudioError(`'${rel}' is larger than 4 MB`);
+      const rstat = fs.statSync(real);
+      if (!rstat.isFile()) throw new StudioError(`'${rel}' is not a regular file`);
+      if (rstat.size > MAX_FILE) throw new StudioError(`'${rel}' is larger than 4 MB`);
     } else if (mustExist) throw new StudioError(`no project '${rel}'`, 404);
     return { abs: real, rel: path.relative(this.root, real).split(path.sep).join('/') };
   }
@@ -145,13 +148,19 @@ export class Workspace extends EventEmitter {
 
   historyDir(rel) {
     const { abs } = this.file(rel, { mustExist: false });
-    return path.join(path.dirname(abs), '.oe-history', path.basename(abs, '.xml'));
+    const dir = path.join(path.dirname(abs), '.oe-history', path.basename(abs, '.xml'));
+    return this._ensureInsideRoot(dir, 'the history folder is outside the workspace');
   }
 
   historyIndex(rel) {
     const f = path.join(this.historyDir(rel), 'index.json');
     if (!fs.existsSync(f)) return [];
-    try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); return Array.isArray(v) ? v : []; } catch { return []; }
+    try {
+      const real = fs.realpathSync(f);
+      if (real !== this.root && !real.startsWith(this.root + path.sep)) return [];
+      const v = JSON.parse(fs.readFileSync(real, 'utf8'));
+      return Array.isArray(v) ? v : [];
+    } catch { return []; }
   }
 
   diskVersion(rel) {
@@ -268,7 +277,7 @@ export class Workspace extends EventEmitter {
           }
         }
       }
-      const lookUses = {};
+      const lookUses = Object.create(null);
       if (an.model) {
         const countWidget = (w) => {
           for (const ln of w.attrs?.look || []) lookUses[ln] = (lookUses[ln] || 0) + 1;
@@ -301,7 +310,7 @@ export class Workspace extends EventEmitter {
           part: p.part,
           prop: p.prop,
           state: p.state || null,
-          value: LOOK_PROPS[p.prop]?.type === 'color' && typeof p.value === 'number' ? fmtColor(p.value) : p.value,
+          value: Object.hasOwn(LOOK_PROPS, p.prop) && LOOK_PROPS[p.prop].type === 'color' && typeof p.value === 'number' ? fmtColor(p.value) : p.value,
         })),
         uses: lookUses[name] || 0,
         path: lookPaths.get(name) ?? null,
@@ -439,10 +448,12 @@ export class Workspace extends EventEmitter {
     const text = setRootVersion(d.text, n);
     const hdir = this.historyDir(d.path);
     fs.mkdirSync(hdir, { recursive: true });
-    fs.writeFileSync(path.join(hdir, `${n}.xml`), text);
+    const realHdir = fs.realpathSync(hdir);
+    if (realHdir !== this.root && !realHdir.startsWith(this.root + path.sep)) throw new StudioError('the history folder is outside the workspace', 403);
+    atomicWrite(path.join(realHdir, `${n}.xml`), text);
     const idx = this.historyIndex(d.path);
     idx.push({ n, time: new Date().toISOString(), message: String(message).slice(0, 500), bytes: Buffer.byteLength(text) });
-    atomicWrite(path.join(hdir, 'index.json'), `${JSON.stringify(idx, null, 1)}\n`);
+    atomicWrite(path.join(realHdir, 'index.json'), `${JSON.stringify(idx, null, 1)}\n`);
     atomicWrite(d.abs, text);
     if (text !== d.text) { d.text = text; d.rev++; }
     d.savedText = d.text;
@@ -465,6 +476,8 @@ export class Workspace extends EventEmitter {
   /** Safely delete an existing workspace .xml project file. */
   deleteProject(rel) {
     const { abs, rel: norm } = this.file(rel, { mustExist: true });
+    const head = fs.readFileSync(abs, 'utf8').slice(0, 8192);
+    if (!/<oe-project\b/.test(head)) throw new StudioError(`'${norm}' is not an oe-project file`, 400);
     fs.unlinkSync(abs);
     this.docs.delete(norm);
     this.emit('change', { path: norm, why: 'delete' });
@@ -484,7 +497,9 @@ export class Workspace extends EventEmitter {
     if (!Number.isInteger(k) || k < 1) throw new StudioError('a version is a positive integer, working or disk');
     const f = path.join(this.historyDir(rel), `${k}.xml`);
     if (!fs.existsSync(f)) throw new StudioError(`no version ${k}`, 404);
-    return fs.readFileSync(f, 'utf8');
+    const real = fs.realpathSync(f);
+    if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('version file is outside the workspace', 403);
+    return fs.readFileSync(real, 'utf8');
   }
 
   diff(rel, a, b) {
@@ -531,7 +546,9 @@ export class Workspace extends EventEmitter {
     const { d, model } = this._model(rel);
     let dir = path.join(path.dirname(d.abs), 'gen');
     if (out) {
-      if (typeof out !== 'string' || path.isAbsolute(out) || out.split(/[\\/]/).includes('..')) throw new StudioError('out is a relative directory inside the workspace');
+      if (typeof out !== 'string' || out.includes('\0') || path.isAbsolute(out)) throw new StudioError('out is a relative directory inside the workspace');
+      const segs = out.split(/[\\/]/);
+      if (segs.includes('..') || segs.some((p) => FORBIDDEN_OUT_DIRS.has(p))) throw new StudioError('out is a relative directory inside the workspace');
       dir = path.resolve(this.root, out);
       if (dir !== this.root && !dir.startsWith(this.root + path.sep)) throw new StudioError('out is outside the workspace', 403);
     }
@@ -543,7 +560,14 @@ export class Workspace extends EventEmitter {
     const written = [];
     for (const [name, text] of Object.entries(g.files)) { atomicWrite(path.join(real, name), text); written.push(name); }
     const ev = path.join(real, `${model.name}_events.c`);
-    const existing = fs.existsSync(ev) ? fs.readFileSync(ev, 'utf8') : null;
+    let existing = null;
+    if (fs.existsSync(ev)) {
+      const evSt = fs.lstatSync(ev);
+      if (evSt.isSymbolicLink()) throw new StudioError(`${model.name}_events.c cannot be a symlink`, 403);
+      const realEv = fs.realpathSync(ev);
+      if (realEv !== this.root && !realEv.startsWith(this.root + path.sep)) throw new StudioError(`${model.name}_events.c is outside the workspace`, 403);
+      existing = fs.readFileSync(realEv, 'utf8');
+    }
     if (g.stubs.length || existing !== null) {
       const next = eventsStubs(model.name, g.stubs, existing, g.eventParam);
       if (next !== existing) atomicWrite(ev, next);
@@ -570,7 +594,7 @@ export class Workspace extends EventEmitter {
     const curLang = lang || model.strings?.langs?.[0] || undefined;
 
     const fmtColor = (n) => `#${(n & 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
-    const env = {};
+    const env = Object.create(null);
     const nextSet = {};
     for (const [k, v] of Object.entries(model.vars)) {
       env[k] = v.init;
@@ -834,17 +858,29 @@ export class Workspace extends EventEmitter {
     const d = this.doc(rel);
     const { loadCheck, runCheck, findChecks } = await import('./check.js');
     const dir = path.join(path.dirname(d.abs), 'tests');
-    const files = fs.existsSync(dir) ? findChecks(dir) : [];
+    if (!fs.existsSync(dir)) return { checks: [], passed: true };
+    const realDir = fs.realpathSync(dir);
+    if (realDir !== this.root && !realDir.startsWith(this.root + path.sep)) {
+      throw new StudioError('the tests folder is outside the workspace', 403);
+    }
+    const files = findChecks(realDir);
     const out = [];
     for (const f of files) {
-      const head = fs.readFileSync(f, 'utf8').slice(0, 4096);
+      let realF;
+      try { realF = fs.realpathSync(f); } catch { continue; }
+      if (realF !== this.root && !realF.startsWith(this.root + path.sep)) {
+        throw new StudioError('test file is outside the workspace', 403);
+      }
+      const st = fs.statSync(realF);
+      if (!st.isFile() || st.size > MAX_FILE) continue;
+      const head = fs.readFileSync(realF, 'utf8').slice(0, 4096);
       const proj = /<oe-check\b[^>]*\bproject\s*=\s*"([^"]+)"/.exec(head)?.[1];
-      if (!proj || path.resolve(path.dirname(f), proj) !== d.abs) continue;
-      const { check, diags } = loadCheck(f, { project: { file: d.abs, text: d.text }, root: this.root });
-      const relf = path.relative(this.root, f).split(path.sep).join('/');
+      if (!proj || path.resolve(path.dirname(realF), proj) !== d.abs) continue;
+      const { check, diags } = loadCheck(realF, { project: { file: d.abs, text: d.text }, root: this.root });
+      const relf = path.relative(this.root, realF).split(path.sep).join('/');
       if (name && check?.name !== name) continue;
-      if (!check) { out.push({ name: path.basename(f), file: relf, passed: false, diags }); continue; }
-      const r = await runCheck(check, { update });
+      if (!check) { out.push({ name: path.basename(realF), file: relf, passed: false, diags }); continue; }
+      const r = await runCheck(check, { update, root: this.root });
       out.push({ ...r, file: relf, snapshots: r.snapshots.map((x) => ({ ...x, golden: x.golden && path.relative(this.root, x.golden), actual: x.actual && path.relative(this.root, x.actual), diff: x.diff && path.relative(this.root, x.diff) })) });
     }
     return { checks: out, passed: out.every((c) => c.passed) };
@@ -898,10 +934,13 @@ export class Workspace extends EventEmitter {
   /** A project asset's PNG bytes. */
   assetFile(rel, name) {
     const d = this.doc(rel);
-    const a = this.analysis(d).model?.assets?.[name];
+    const assets = this.analysis(d).model?.assets;
+    const a = assets && typeof name === 'string' && Object.hasOwn(assets, name) ? assets[name] : null;
     if (!a || !a.path) throw new StudioError(`no asset '${name}'`, 404);
     const real = fs.realpathSync(a.path);
     if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('the asset is outside the workspace', 403);
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > MAX_FILE) throw new StudioError('the asset is invalid or larger than 4 MB', 400);
     return fs.readFileSync(real);
   }
 
@@ -955,17 +994,23 @@ export class Workspace extends EventEmitter {
         };
         child.stdout.on('data', (c) => { stdout = append(stdout, c); });
         child.stderr.on('data', (c) => { stderr = append(stderr, c); });
+        let killTimer = null;
         const timer = setTimeout(() => {
           timedOut = true;
           try { process.kill(-child.pid, 'SIGTERM'); } catch { /* ignore */ }
+          killTimer = setTimeout(() => {
+            try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ignore */ }
+          }, 5000);
         }, 180_000);
         child.on('error', (e) => {
           clearTimeout(timer);
+          if (killTimer) clearTimeout(killTimer);
           if (e.code === 'ENOENT') reject(new StudioError(`failed to launch ${idf.bin}: ${e.message}`, 503));
           else resolve({ ok: false, port, generated, stdout, stderr: stderr || e.message || '' });
         });
         child.on('close', (code) => {
           clearTimeout(timer);
+          if (killTimer) clearTimeout(killTimer);
           if (code === 0 && !timedOut) resolve({ ok: true, port, generated, stdout, stderr });
           else resolve({ ok: false, port, generated, stdout, stderr: timedOut ? `${stderr}\nflash timed out after 180s`.trim() : stderr });
         });

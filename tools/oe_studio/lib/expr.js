@@ -17,12 +17,12 @@ export class ExprError extends Error {
   constructor(msg, pos) { super(msg); this.pos = pos; }
 }
 
-const FUNCS = {
+const FUNCS = Object.assign(Object.create(null), {
   fmt: { min: 1, max: 8 },
   abs: { min: 1, max: 1 },
   min: { min: 2, max: 2 },
   max: { min: 2, max: 2 },
-};
+});
 
 function lex(src) {
   const toks = [];
@@ -84,10 +84,10 @@ function lex(src) {
   return toks;
 }
 
-const BIN = {
+const BIN = Object.assign(Object.create(null), {
   '||': 2, '&&': 3, '==': 4, '!=': 4, '<': 5, '<=': 5, '>': 5, '>=': 5,
   '.': 6, '+': 7, '-': 7, '*': 8, '/': 8, '%': 8,
-};
+});
 
 /** Parse an expression (without the surrounding braces) into an AST. */
 export function parseExpr(src) {
@@ -107,7 +107,7 @@ export function parseExpr(src) {
     if (t.k === 'id') {
       if (t.v === 'true' || t.v === 'false') return { k: 'bool', v: t.v === 'true', pos: t.pos };
       if (peek().k === 'op' && peek().v === '(') {
-        if (!(t.v in FUNCS)) throw new ExprError(`unknown function '${t.v}'`, t.pos);
+        if (!Object.hasOwn(FUNCS, t.v)) throw new ExprError(`unknown function '${t.v}'`, t.pos);
         next();
         const args = [];
         if (!(peek().k === 'op' && peek().v === ')')) {
@@ -168,7 +168,7 @@ export function typeOf(ast, vars, used = new Set()) {
       case 'color': return 'color';
       case 'bool': return 'bool';
       case 'var': {
-        if (!(n.name in vars)) throw new ExprError(`unknown variable '${n.name}'`, n.pos);
+        if (!Object.hasOwn(vars, n.name)) throw new ExprError(`unknown variable '${n.name}'`, n.pos);
         used.add(n.name);
         return vars[n.name];
       }
@@ -241,6 +241,10 @@ export function fmtSpecs(pattern, pos = 0) {
   while ((m = re.exec(pattern))) {
     if (pattern.slice(last, m.index).includes('%')) throw new ExprError('stray % in fmt() pattern', pos);
     last = re.lastIndex;
+    const wd = m[2] !== undefined ? Number(m[2]) : 0;
+    const prec = m[3] !== undefined ? Number(m[3].slice(1)) : 0;
+    if (wd > 256) throw new ExprError('fmt() width must be at most 256', pos);
+    if (prec > 20) throw new ExprError('fmt() precision must be at most 20', pos);
     const c = m[4];
     if (c === '%') continue;
     if ('diuxX'.includes(c)) out.push('d');
@@ -270,7 +274,7 @@ export function evalExpr(ast, env = {}) {
   const go = (n) => {
     switch (n.k) {
       case 'num': case 'str': case 'bool': case 'color': return n.v;
-      case 'var': return env[n.name];
+      case 'var': return Object.hasOwn(env, n.name) ? env[n.name] : undefined;
       case 'un': return n.op === '-' ? -go(n.a) : !go(n.a);
       case 'tern': return go(n.c) ? go(n.a) : go(n.b);
       case 'bin': {
@@ -298,14 +302,17 @@ export function evalExpr(ast, env = {}) {
         let k = 1;
         return v[0].replace(/%([-+ 0#]*)(\d+)?(\.(\d+))?([a-zA-Z%])/g, (m, fl, wd, _p, prec, c) => {
           if (c === '%') return '%';
+          const w = wd ? Number(wd) : 0;
+          const p = prec === undefined ? 6 : Number(prec);
+          if (w > 256) throw new ExprError('fmt() width must be at most 256', n.pos);
+          if (prec !== undefined && p > 20) throw new ExprError('fmt() precision must be at most 20', n.pos);
           const x = v[k++];
           let s;
           if (c === 's') s = String(x);
-          else if (c === 'f') s = Number(x).toFixed(prec === undefined ? 6 : Number(prec));
+          else if (c === 'f') s = Number(x).toFixed(p);
           else if (c === 'x') s = (Number(x) >>> 0).toString(16);
           else if (c === 'X') s = (Number(x) >>> 0).toString(16).toUpperCase();
           else s = String(Math.trunc(Number(x)));
-          const w = wd ? Number(wd) : 0;
           if (s.length < w) s = fl.includes('-') ? s.padEnd(w) : s.padStart(w, fl.includes('0') && c !== 's' ? '0' : ' ');
           return s;
         });

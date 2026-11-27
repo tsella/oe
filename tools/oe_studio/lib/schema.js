@@ -208,9 +208,9 @@ export function parseLookAttr(name) {
   const bits = name.split('.');
   let part = 'main', state = null, prop = null;
   for (const b of bits) {
-    if (b in PARTS && prop === null && part === 'main' && bits.length > 1) { part = b; continue; }
-    if (b in STATES && prop !== null && state === null) { state = b; continue; }
-    if (b in LOOK_PROPS && prop === null) { prop = b; continue; }
+    if (Object.hasOwn(PARTS, b) && prop === null && part === 'main' && bits.length > 1) { part = b; continue; }
+    if (Object.hasOwn(STATES, b) && prop !== null && state === null) { state = b; continue; }
+    if (Object.hasOwn(LOOK_PROPS, b) && prop === null) { prop = b; continue; }
     return null;
   }
   return prop ? { prop, part, state } : null;

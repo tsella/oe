@@ -219,9 +219,10 @@ export async function handle(msg, ctx) {
           const { describe } = await import('./schema.js');
           const sc = describe();
           if (args.widget) {
-            const w = sc.widgets[args.widget] || sc.sub[args.widget];
+            const isWidget = Object.hasOwn(sc.widgets, args.widget);
+            const w = isWidget ? sc.widgets[args.widget] : (Object.hasOwn(sc.sub, args.widget) ? sc.sub[args.widget] : null);
             if (!w) throw new Error(`no widget '${args.widget}' (${Object.keys(sc.widgets).join(', ')})`);
-            return reply({ content: [{ type: 'text', text: JSON.stringify({ [args.widget]: w, common: sc.widgets[args.widget] ? sc.common : undefined }, null, 1) }] });
+            return reply({ content: [{ type: 'text', text: JSON.stringify({ [args.widget]: w, common: isWidget ? sc.common : undefined }, null, 1) }] });
           }
           const brief = { widgets: Object.fromEntries(Object.entries(sc.widgets).map(([k, v]) => [k, v.desc])), sub: Object.keys(sc.sub), look: Object.keys(sc.look), parts: sc.parts, states: sc.states, events: sc.events, anims: sc.anims, eases: sc.eases, fonts: sc.fonts };
           return reply({ content: [{ type: 'text', text: JSON.stringify(brief, null, 1) }] });

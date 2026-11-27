@@ -66,10 +66,22 @@ function hashRuntime(size) {
   return h.digest('hex').slice(0, 16);
 }
 
+let privateCacheDir = null;
+
 export function cacheDir() {
   const base = process.env.OE_STUDIO_CACHE || path.join(os.tmpdir(), `oe-studio-${os.userInfo().uid ?? 'u'}`);
-  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
-  return base;
+  try {
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(base);
+    const uidOk = typeof process.getuid !== 'function' || st.uid === process.getuid();
+    if (st.isDirectory() && !st.isSymbolicLink() && uidOk && (st.mode & 0o077) === 0) {
+      return base;
+    }
+  } catch { /* fall back to process-private cache dir */ }
+  if (!privateCacheDir) {
+    privateCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-studio-'));
+  }
+  return privateCacheDir;
 }
 
 const runtimePromises = new Map();
@@ -79,11 +91,11 @@ export function buildRuntime(w = 466, h = 466) {
   if (runtimePromises.has(key)) return runtimePromises.get(key);
   const SZ = sizeDefines(w, h);
   const runtimePromise = (async () => {
-    const dir = path.join(cacheDir(), `runtime-${hashRuntime(SZ)}`);
+    const base = cacheDir();
+    const dir = path.join(base, `runtime-${hashRuntime(SZ)}`);
     const stamp = path.join(dir, 'objects.json');
     if (fs.existsSync(stamp)) return JSON.parse(fs.readFileSync(stamp, 'utf8'));
-    const tmp = `${dir}.tmp-${process.pid}`;
-    fs.mkdirSync(tmp, { recursive: true });
+    const tmp = fs.mkdtempSync(path.join(base, 'rt-tmp-'));
     const jobs = [
       ...CXX_SOURCES.map((s) => [cxx(), ['-std=c++20', ...OPT, ...DEFINES, ...SZ, ...INCLUDES, '-c', P(s), '-o', path.join(tmp, `${path.basename(s)}.o`)]]),
       ...C_SOURCES.map((s) => [cc(), ['-std=c11', ...OPT, ...INCLUDES, '-c', P(s), '-o', path.join(tmp, `${path.basename(s)}.o`)]]),

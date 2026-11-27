@@ -17,6 +17,8 @@ import {
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MAX_FILE = 4 * 1024 * 1024;
+const MAX_INCLUDES = 64;
 // The generator's default target (docs/OE_NATIVE_TARGET.md)
 export const DEFAULT_TARGET = 'native';
 const C_KEYWORDS = new Set(('auto break case char const continue default do double else enum extern float for goto if inline int long ' +
@@ -79,7 +81,12 @@ export function analyze(src, opts = {}) {
     if (want === 'string' && t === 'color') { error(a, 'expr-type', `${a.name}: a colour cannot be shown as text`); return null; }
     if (want === 'color' && t !== 'color') { error(a, 'expr-type', `${a.name}: expression is ${t}, a colour is needed`); return null; }
     if (want !== 'color' && want !== 'string' && t === 'color') { error(a, 'expr-type', `${a.name}: expression is a colour`); return null; }
-    if (isConst(ast)) return { k: 'const', v: evalExpr(ast), type: t };
+    if (isConst(ast)) {
+      try { return { k: 'const', v: evalExpr(ast), type: t }; } catch (e) {
+        error(a, 'expr', `${a.name}: ${e.message}`);
+        return null;
+      }
+    }
     return { k: 'expr', ast, type: t, src: text, used: [...used] };
   };
 
@@ -252,7 +259,7 @@ export function analyze(src, opts = {}) {
     const lookOut = [];
     for (const a of node.attrs) {
       if (a.name.startsWith('xmlns')) continue;
-      const spec = specs[a.name];
+      const spec = Object.hasOwn(specs, a.name) ? specs[a.name] : null;
       if (spec) {
         const r = checkValue(node, a, spec, ctx);
         if (r !== undefined) out[a.name] = r;
@@ -277,7 +284,7 @@ export function analyze(src, opts = {}) {
       }
       const known = [...Object.keys(specs), ...(look ? Object.keys(LOOK_PROPS) : [])];
       const near = known.find((k) => k.replace(/-/g, '') === a.name.replace(/[-_]/g, '').toLowerCase());
-      const own = node.name in WIDGETS ? Object.keys(specs).filter((k) => !(k in COMMON)) : Object.keys(specs);
+      const own = Object.hasOwn(WIDGETS, node.name) ? Object.keys(specs).filter((k) => !Object.hasOwn(COMMON, k)) : Object.keys(specs);
       const validList = own.length ? own : Object.keys(specs).length ? Object.keys(specs) : (look ? Object.keys(LOOK_PROPS) : []);
       const validHint = validList.length ? `valid: ${validList.slice(0, 8).join(', ')}${validList.length > 8 ? ', …' : ''}` : '';
       const hint = near
@@ -285,7 +292,7 @@ export function analyze(src, opts = {}) {
         : validHint ? ` (${validHint})` : '';
       error(a, 'unknown-attr', `<${node.name}> has no attribute '${a.name}'${hint}`);
     }
-    for (const [k, s] of Object.entries(specs)) if (s.required && !(k in out) && !node.attrs.some((x) => x.name === k)) error(node, 'missing-attr', `<${node.name}> needs '${k}'`);
+    for (const [k, s] of Object.entries(specs)) if (s.required && !Object.hasOwn(out, k) && !node.attrs.some((x) => x.name === k)) error(node, 'missing-attr', `<${node.name}> needs '${k}'`);
     return { a: out, look: lookOut };
   };
 
@@ -298,7 +305,7 @@ export function analyze(src, opts = {}) {
       if ((m = /^call:([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) { out.push({ k: 'call', fn: m[1] }); continue; }
       if ((m = /^go:([A-Za-z_][A-Za-z0-9_]*)(?:\s+([a-z-]+))?(?:\s+(\d+))?$/.exec(raw))) {
         const anim = m[2] || 'none';
-        if (!(anim in SCREEN_ANIMS)) { bad(`unknown animation '${anim}' (${Object.keys(SCREEN_ANIMS).join(', ')})`); continue; }
+        if (!Object.hasOwn(SCREEN_ANIMS, anim)) { bad(`unknown animation '${anim}' (${Object.keys(SCREEN_ANIMS).join(', ')})`); continue; }
         const ms = m[3] ? Number(m[3]) : anim === 'none' ? 0 : 300;
         if (ms > 10000) { bad('at most 10000 ms'); continue; }
         refs.push({ node, a, kind: 'page', id: m[1] });
@@ -374,6 +381,7 @@ export function analyze(src, opts = {}) {
     while (repo !== path.dirname(repo) && !fs.existsSync(path.join(repo, '.git'))) repo = path.dirname(repo);
     if (!fs.existsSync(path.join(repo, '.git'))) repo = pdir;
     base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : repo;
+    let totalIncludes = 0;
     const expand = (parent, depth, seen) => {
       for (let i = 0; i < parent.children.length; i++) {
         const inc = parent.children[i];
@@ -389,6 +397,10 @@ export function analyze(src, opts = {}) {
         if (real !== base && !real.startsWith(base + path.sep)) { drop(`'${f}' is outside ${base === pdir ? "the project's folder" : base === repo && base !== rootReal ? 'the repository' : base}`); continue; }
         if (seen.has(real)) { drop(`'${f}' includes itself`); continue; }
         if (depth > 4) { drop('includes nest at most 4 deep'); continue; }
+        if (++totalIncludes > MAX_INCLUDES) { drop(`too many includes (at most ${MAX_INCLUDES})`); continue; }
+        let st;
+        try { st = fs.statSync(real); } catch { drop(`'${f}' not found`); continue; }
+        if (!st.isFile() || st.size > MAX_FILE) { drop(`'${f}' is not a regular file or exceeds 4 MB`); continue; }
         let sub;
         try { sub = parseXml(fs.readFileSync(real, 'utf8')); } catch (e) {
           if (e instanceof XmlError) { diags.push({ level: 'error', file: real, line: e.line, col: e.col, code: 'xml', msg: e.bare }); parent.children.splice(i, 1); i--; continue; }
@@ -568,9 +580,9 @@ export function analyze(src, opts = {}) {
 
   const checkWidget = (node, parentKind, scope) => {
     const isUse = node.name === 'use';
-    const spec = WIDGETS[node.name];
+    const spec = Object.hasOwn(WIDGETS, node.name) ? WIDGETS[node.name] : null;
     if (!spec && !isUse) {
-      const sub = SUB[node.name];
+      const sub = Object.hasOwn(SUB, node.name) ? SUB[node.name] : null;
       if (sub) error(node, 'misplaced', `<${node.name}> belongs inside ${sub.parents === '*' ? 'a widget' : sub.parents.map((p) => `<${p}>`).join(' or ')}`);
       else error(node, 'unknown-element', `unknown widget <${node.name}> (${widgetNames.join(', ')}, use)`);
       return null;
@@ -695,7 +707,7 @@ export function analyze(src, opts = {}) {
   for (const pd of kids.filter((k) => k.name === 'part-def')) {
     const { a } = checkAttrs(pd, PROJECT['part-def'].attrs);
     if (!a.name || !defineOnce(model.parts, a.name, pd, 'part')) continue;
-    if (a.name in WIDGETS) error(pd, 'duplicate', `'${a.name}' is a built-in widget`);
+    if (Object.hasOwn(WIDGETS, a.name)) error(pd, 'duplicate', `'${a.name}' is a built-in widget`);
     const part = { name: a.name, inputs: Object.create(null), flavors: Object.create(null), build: null, hole: false, line: pd.line };
     const builds = [];
     for (const ch of elements(pd)) {
@@ -829,7 +841,7 @@ function lintRound(model, warn) {
   const walk = (w, parentBox, parentFlow) => {
     const r = rectOf(w, parentBox, parentFlow);
     if (r) {
-      const interactive = WIDGETS[w.kind]?.interactive;
+      const interactive = Object.hasOwn(WIDGETS, w.kind) ? WIDGETS[w.kind].interactive : false;
       // Treat the widget as a pill: test points on each corner's rounding (r = half the short side)
       const k = Math.min(r.w, r.h) / 2 * (1 - Math.SQRT1_2);
       const pts = [[r.x + k, r.y + k], [r.x + r.w - k, r.y + k], [r.x + k, r.y + r.h - k], [r.x + r.w - k, r.y + r.h - k]];
@@ -876,7 +888,7 @@ function lintGlyphs(model, warn) {
   };
   const visit = (w) => {
     const f = fontOf(w);
-    if (f && FONT_GLYPHS[f] && (w.kind === 'label' || w.kind === 'button')) {
+    if (f && Object.hasOwn(FONT_GLYPHS, f) && (w.kind === 'label' || w.kind === 'button')) {
       const bad = new Set();
       for (const s of texts(w.attrs.text)) for (const ch of s) if (!FONT_GLYPHS[f].includes(ch)) bad.add(ch);
       if (bad.size) warn(w, 'font-glyphs', `the ${f} px font only draws ${FONT_GLYPHS[f]}; ${[...bad].map((c) => (c === ' ' ? 'space' : `'${c}'`)).join(', ')} will not show (use a font up to 28 px for text)`);

@@ -85,7 +85,7 @@ test('S40 workspace: paths stay inside the workspace', () => {
 test('S41 api: auth, host and origin checks', async () => {
   assert.equal((await api('GET', '/api/projects', null, { auth: false })).status, 401);
   assert.equal((await api('GET', '/api/projects', null, { auth: false, headers: { Authorization: 'Bearer nope' } })).status, 401);
-  assert.equal((await api('GET', `/api/projects?token=${token}`, null, { auth: false })).status, 200);
+  assert.equal((await api('GET', `/api/projects?token=${token}`, null, { auth: false })).status, 401);
   assert.equal((await api('GET', '/api/projects', null, { headers: { Origin: 'http://evil.example' } })).status, 403);
   const port = new URL(base).port;
   const viaHost = await new Promise((resolve) => {

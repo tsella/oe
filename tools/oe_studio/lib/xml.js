@@ -8,7 +8,8 @@
 
 const NAME_START = /[A-Za-z_À-￿]/;
 const NAME_CHAR = /[A-Za-z0-9_.\-·À-￿]/;
-const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+const ENTITIES = Object.assign(Object.create(null), { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" });
+const MAX_DEPTH = 128;
 
 export class XmlError extends Error {
   constructor(msg, line, col) {
@@ -52,7 +53,7 @@ export function parseXml(src) {
       if (!Number.isInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) err(`bad character reference &${ent};`, l, c);
       return String.fromCodePoint(cp);
     }
-    if (!(ent in ENTITIES)) err(`unknown entity &${ent};`, l, c);
+    if (!Object.hasOwn(ENTITIES, ent)) err(`unknown entity &${ent};`, l, c);
     return ENTITIES[ent];
   });
 
@@ -67,7 +68,8 @@ export function parseXml(src) {
     return { type: 'comment', text, line: l, col: c };
   };
 
-  const parseElement = () => {
+  const parseElement = (depth = 0) => {
+    if (depth > MAX_DEPTH) err(`XML nesting exceeds maximum depth of ${MAX_DEPTH}`);
     const l = line, c = col;
     adv(); // <
     const name = readName();
@@ -127,7 +129,7 @@ export function parseXml(src) {
         continue;
       }
       if (peek('<?') || peek('<!')) err('processing instructions and declarations are not allowed here');
-      if (src[i] === '<') { children.push(parseElement()); continue; }
+      if (src[i] === '<') { children.push(parseElement(depth + 1)); continue; }
       const tl = line, tc = col, s = i;
       while (i < src.length && src[i] !== '<') {
         if (peek(']]>')) err("']]>' in text");

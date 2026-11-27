@@ -17,6 +17,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(here, '..', 'web');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const MAX_BODY = 4 * 1024 * 1024;
+const MAX_SSE_CLIENTS = 32;
 
 export function createStudioServer({ dir, port = 4466, token = crypto.randomBytes(18).toString('base64url'), quiet = false } = {}) {
   const ws = dir instanceof Workspace ? dir : new Workspace(dir);
@@ -103,10 +104,15 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (url.pathname.startsWith('/api/')) {
         const auth = req.headers.authorization || '';
-        const given = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token') || '';
+        const isEvents = req.method === 'GET' && url.pathname === '/api/events';
+        const given = auth.startsWith('Bearer ') ? auth.slice(7) : (isEvents ? url.searchParams.get('token') || '' : '');
         if (!safeEq(given, token)) { send(res, 401, { error: 'missing or wrong token' }); return; }
-        if (req.method === 'GET' && url.pathname === '/api/events') {
-          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+        if (isEvents) {
+          if (clients.size >= MAX_SSE_CLIENTS) { send(res, 429, { error: 'too many event stream clients' }); return; }
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive',
+            'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+          });
           const ping = setInterval(() => writeClient(res, ': ping\n\n'), 25000);
           clients.set(res, ping);
           req.on('close', () => dropClient(res));
@@ -148,14 +154,14 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       const ext = path.extname(f);
       res.writeHead(200, {
         'Content-Type': Object.hasOwn(MIME, ext) ? MIME[ext] : 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         'Referrer-Policy': 'no-referrer',
       });
       fs.createReadStream(f).pipe(res);
     } catch (e) {
       const status = e.status || 500;
-      if (status === 500 && !quiet) process.stderr.write(`oe-studio: ${e.stack || e}\n`);
-      const body = { error: status === 500 ? `internal error: ${e.message}` : e.message };
+      if (status === 500 && !quiet) process.stderr.write(`oe-studio: ${e.stack || e.message || e}\n`);
+      const body = { error: status === 500 ? 'Internal server error' : e.message };
       for (const k of ['rev', 'version', 'diags']) if (e[k] !== undefined) body[k] = e[k];
       if (!res.headersSent) send(res, status, body);
       else res.end();

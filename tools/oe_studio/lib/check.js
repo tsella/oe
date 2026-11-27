@@ -232,17 +232,44 @@ export function compareRgba(a, b, w, h, threshold = 8) {
 }
 
 /**
- * Run a loaded check. opts: { update (rewrite goldens), outDir (failure artifacts), target (override the project's) }.
+ * Run a loaded check. opts: { update (rewrite goldens), outDir (failure artifacts), target (override the project's), root (workspace confinement) }.
  * Returns { name, file, passed, results: [{ line, col, op, ok, msg }], snapshots: [...] }.
  */
-export async function runCheck(check, { update = false, outDir, target } = {}) {
+export async function runCheck(check, { update = false, outDir, target, root } = {}) {
+  const realRoot = root ? fs.realpathSync(root) : null;
+  const ensureInsideRoot = (p, label) => {
+    if (!realRoot) return p;
+    let anc = path.resolve(p);
+    const missing = [];
+    while (!fs.existsSync(anc)) {
+      const parent = path.dirname(anc);
+      if (parent === anc) break;
+      missing.unshift(path.basename(anc));
+      anc = parent;
+    }
+    const realAnc = fs.realpathSync(anc);
+    if (realAnc !== realRoot && !realAnc.startsWith(realRoot + path.sep)) {
+      throw new Error(`${label} is outside the workspace`);
+    }
+    const resolved = path.join(realAnc, ...missing);
+    if (fs.existsSync(resolved)) {
+      const st = fs.lstatSync(resolved);
+      if (st.isSymbolicLink()) {
+        const t = fs.realpathSync(resolved);
+        if (t !== realRoot && !t.startsWith(realRoot + path.sep)) {
+          throw new Error(`${label} links outside the workspace`);
+        }
+      }
+    }
+    return resolved;
+  };
+  const projDir = path.dirname(check.projectFile);
+  const goldenDir = ensureInsideRoot(path.join(projDir, 'tests', 'golden', check.name), 'golden directory');
+  const artDir = ensureInsideRoot(outDir || path.join(projDir, 'tests', '.out', check.name), 'artifact directory');
   const { exe } = await buildApp(check.model, { target });
   const r = runner(exe);
   const results = [];
   const snapshots = [];
-  const projDir = path.dirname(check.projectFile);
-  const goldenDir = path.join(projDir, 'tests', 'golden', check.name);
-  const artDir = outDir || path.join(projDir, 'tests', '.out', check.name);
   const round = check.model.panel.shape === 'round';
   const fail = (s, msg) => results.push({ line: s.line, col: s.col, op: s.op, ok: false, msg });
   const pass = (s, msg = '') => results.push({ line: s.line, col: s.col, op: s.op, ok: true, msg });
@@ -251,9 +278,13 @@ export async function runCheck(check, { update = false, outDir, target } = {}) {
     const f = await r.cmd(`find ${t.line} ${t.col}`);
     return f;
   };
-  const tmpFrame = path.join(artDir, '.frame.rgb');
+  const tmpFrame = ensureInsideRoot(path.join(artDir, '.frame.rgb'), 'temporary frame');
   try {
     fs.mkdirSync(artDir, { recursive: true });
+    if (realRoot) {
+      const realArt = fs.realpathSync(artDir);
+      if (realArt !== realRoot && !realArt.startsWith(realRoot + path.sep)) throw new Error('artifact directory is outside the workspace');
+    }
     if (check.lang) await r.cmd(`lang ${check.lang}`);
     if (check.page) await r.cmd(`go ${check.model.pages.findIndex((p) => p.name === check.page)}`);
     await r.cmd('wait 1500'); // Like a preview: load-time motions finish before the first step
@@ -316,10 +347,12 @@ export async function runCheck(check, { update = false, outDir, target } = {}) {
           const { w: W, h: H } = check.model.panel;
           const rgba = rgb565ToRgba(raw, W, H, round);
           const png = encodePng(W, H, rgba);
-          const gold = path.join(goldenDir, `${s.name}.png`);
+          const gold = ensureInsideRoot(path.join(goldenDir, `${s.name}.png`), 'golden snapshot');
           const rel = path.relative(process.cwd(), gold);
           if (update || !fs.existsSync(gold)) {
             fs.mkdirSync(goldenDir, { recursive: true });
+            ensureInsideRoot(goldenDir, 'golden directory');
+            ensureInsideRoot(gold, 'golden snapshot');
             fs.writeFileSync(gold, png);
             snapshots.push({ name: s.name, golden: gold, written: true });
             pass(s, `${update ? 'updated' : 'created'} ${rel}`);
@@ -333,7 +366,8 @@ export async function runCheck(check, { update = false, outDir, target } = {}) {
             snapshots.push({ name: s.name, golden: gold, fraction: c.fraction });
             pass(s, `${pct}% of pixels differ (≤ ${(s.tolerance * 100).toFixed(3)}%)`);
           } else {
-            const act = path.join(artDir, `${s.name}.actual.png`), dif = path.join(artDir, `${s.name}.diff.png`);
+            const act = ensureInsideRoot(path.join(artDir, `${s.name}.actual.png`), 'actual snapshot');
+            const dif = ensureInsideRoot(path.join(artDir, `${s.name}.diff.png`), 'diff snapshot');
             fs.writeFileSync(act, png);
             fs.writeFileSync(dif, c.diffPng);
             snapshots.push({ name: s.name, golden: gold, fraction: c.fraction, actual: act, diff: dif });

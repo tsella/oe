@@ -142,6 +142,7 @@ if (cmd === 'validate') {
     const lock = lockFile(studio.ws.root);
     fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
     fs.writeFileSync(lock, `${JSON.stringify({ url: `http://127.0.0.1:${p}`, token: studio.token, pid: process.pid })}\n`, { mode: 0o600 });
+    fs.chmodSync(lock, 0o600);
     const cleanup = () => { try { if (JSON.parse(fs.readFileSync(lock, 'utf8')).pid === process.pid) fs.unlinkSync(lock); } catch { /* gone */ } };
     process.on('exit', cleanup);
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(0); });
