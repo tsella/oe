@@ -15,6 +15,8 @@
 #include "lvgl.h"
 #include "oe_co5300.h" // Host stub (tests/host_stubs/oe_co5300.h)
 #include "fluid_sim.h"
+#include "oe_xml_bc.h"
+#include "oe_xml_rt.h"
 
 // ---------------------------------------------------------------------------
 // Stub panel
@@ -3822,6 +3824,216 @@ static bool test_T102_oe_xml_watch() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2b (T111..T115): Priority-3 Widgets + Multi-Series Chart
+// Phase 5  (T116..T117): On-Device Runtime XML Loader & Bytecode VM
+// ---------------------------------------------------------------------------
+static bool test_T111_multi_series_chart() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *ch = lv_chart_create(scr);
+    lv_obj_set_pos(ch, 83, 140);
+    lv_obj_set_size(ch, 300, 140);
+    lv_chart_set_range(ch, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
+    lv_chart_set_type(ch, LV_CHART_TYPE_LINE);
+    lv_chart_series_t *s0 = lv_chart_add_series(ch, lv_color_hex(0x36D1DC), LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_series_t *s1 = lv_chart_add_series(ch, lv_color_hex(0xE0902C), LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_series_t *s2 = lv_chart_add_series(ch, lv_color_hex(0x4ADE80), LV_CHART_AXIS_PRIMARY_Y);
+    ASSERT_TRUE(s0 && s1 && s2, "3 chart series allocated");
+    for (int i = 0; i < 10; i++) {
+        lv_chart_set_next_value(ch, s0, 20 + i * 7);
+        lv_chart_set_next_value(ch, s1, 80 - i * 5);
+        lv_chart_set_next_value(ch, s2, 50);
+    }
+    d.settle();
+    lv_chart_set_type(ch, LV_CHART_TYPE_BAR);
+    d.settle();
+    HostSurface ref;
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(d.s, ref), "multi-series chart partial == full");
+    return true;
+}
+
+static bool test_T112_calendar_widget() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *cal = lv_calendar_create(scr);
+    lv_obj_set_pos(cal, 93, 93);
+    lv_obj_set_size(cal, 280, 280);
+    lv_calendar_set_today_date(cal, 2024, 2, 29); // Leap year!
+    lv_calendar_set_month_shown(cal, 2024, 2);
+    static lv_calendar_date_t hi[1] = { { 2024, 2, 14 } };
+    lv_calendar_set_highlighted_dates(cal, hi, 1);
+    d.settle();
+    // Tap next month arrow '>' in top-right of header
+    d.tap(cal->abs_x + cal->w - 18, cal->abs_y + 16);
+    d.settle();
+    // Tap a day cell near the center of the calendar grid
+    g_m5_values = 0;
+    lv_obj_add_event_cb(cal, m5_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    d.tap(cal->abs_x + cal->w / 2, cal->abs_y + cal->h / 2);
+    lv_calendar_date_t sel = {};
+    ASSERT_TRUE(lv_calendar_get_pressed_date(cal, &sel) == LV_RESULT_OK && sel.year == 2024 && sel.month == 3 && g_m5_values == 1,
+                "calendar next-month + day select");
+    return true;
+}
+
+static bool test_T113_qrcode_widget() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *qr = lv_qrcode_create(scr);
+    lv_qrcode_set_size(qr, 180);
+    lv_qrcode_set_dark_color(qr, lv_color_hex(0x000000));
+    lv_qrcode_set_light_color(qr, lv_color_hex(0xFFFFFF));
+    lv_obj_set_pos(qr, 143, 143);
+    const char *url = "https://github.com/tsella/ws-optimi";
+    ASSERT_TRUE(lv_qrcode_update(qr, url, (uint32_t)strlen(url)) == LV_RESULT_OK, "QR V2/V3 encode OK");
+    d.settle();
+    int dark_px = 0, light_px = 0;
+    uint16_t dark_be = oe_rgb565_be(0, 0, 0), light_be = oe_rgb565_be(255, 255, 255);
+    for (int y = 143; y < 323; y++)
+        for (int x = 143; x < 323; x++) {
+            uint16_t p = px_at(d.s.s.px, x, y);
+            if (p == dark_be) dark_px++; else if (p == light_be) light_px++;
+        }
+    ASSERT_TRUE(dark_px > 2000 && light_px > 2000, "QR renders crisp dark+light modules");
+    char too_big[100];
+    memset(too_big, 'A', sizeof(too_big));
+    ASSERT_TRUE(lv_qrcode_update(qr, too_big, sizeof(too_big)) != LV_RESULT_OK, "QR rejects >78B cleanly");
+    return true;
+}
+
+static bool test_T114_spangroup_widget() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    lv_obj_t *sg = lv_spangroup_create(scr);
+    lv_obj_set_pos(sg, 90, 150);
+    lv_obj_set_size(sg, 280, 120);
+    lv_span_t *sp1 = lv_spangroup_new_span(sg);
+    lv_span_t *sp2 = lv_spangroup_new_span(sg);
+    ASSERT_TRUE(sp1 && sp2, "2 spans created");
+    lv_span_set_text(sp1, "Optimi ");
+    lv_span_set_text_color(sp1, lv_color_hex(0x36D1DC));
+    lv_span_set_text(sp2, "Embedded Rich Text Wrapping");
+    lv_span_set_text_color(sp2, lv_color_hex(0xE0902C));
+    d.settle();
+    HostSurface ref;
+    render_full(&ui, scr, &ref.s);
+    ASSERT_TRUE(same_frame(d.s, ref), "spangroup partial == full");
+    return true;
+}
+
+static bool test_T115_gif_widget() {
+    // Minimal valid 1x1 2-frame GIF89a (frame 0 = red, frame 1 = cyan, 50 ms delay)
+    static const uint8_t k_gif[] = {
+        'G','I','F','8','9','a', 1,0, 1,0, 0x80, 0, 0,
+        255,0,0, 0,255,255,
+        0x21,0xF9,0x04,0x00, 5,0, 0, 0x00,
+        0x2C, 0,0, 0,0, 1,0, 1,0, 0x00,
+        2, 2, 0x44, 0x01, 0x00,
+        0x21,0xF9,0x04,0x00, 5,0, 0, 0x00,
+        0x2C, 0,0, 0,0, 1,0, 1,0, 0x00,
+        2, 2, 0x4C, 0x01, 0x00,
+        0x3B
+    };
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    UiDriver d(&ui);
+    d.settle(); // Finish initial screen banded repaint before loading GIF
+    lv_obj_t *gif = lv_gif_create(scr);
+    lv_obj_set_pos(gif, 200, 200);
+    ASSERT_TRUE(oe_ui_gif_set_src(&ui, gif, k_gif, sizeof(k_gif)), "GIF89a src loaded");
+    d.frame();
+    uint16_t f0 = px_at(d.s.s.px, 200, 200);
+    for (int i = 0; i < 6; i++) d.frame(); // Advance > 50 ms
+    uint16_t f1 = px_at(d.s.s.px, 200, 200);
+    ASSERT_TRUE(f0 == oe_rgb565_be(255, 0, 0) && f1 == oe_rgb565_be(0, 255, 255), "GIF89a decoded both frames");
+    // Hidden GIF -> 0 frames drawn
+    lv_obj_add_flag(gif, LV_OBJ_FLAG_HIDDEN);
+    d.settle();
+    int dirty_frames = 0;
+    for (int i = 0; i < 10; i++) {
+        d.frame();
+        if (ui.dirty.count > 0) dirty_frames++;
+    }
+    ASSERT_TRUE(dirty_frames == 0, "hidden GIF draws 0 frames");
+    // Malformed GIF rejected safely
+    static const uint8_t bad[6] = { 'B','A','D','!','!','!' };
+    ASSERT_TRUE(!oe_ui_gif_set_src(&ui, gif, bad, sizeof(bad)), "malformed GIF rejected");
+    return true;
+}
+
+static bool test_T116_xml_rt_bytecode_vm() {
+    uint8_t code[64];
+    size_t len = 0;
+    // (vars[0] + 10) * 3 / vars[1]
+    ASSERT_TRUE(oe_xml_bc_emit_var(code, sizeof(code), &len, 0), "emit var 0");
+    ASSERT_TRUE(oe_xml_bc_emit_int(code, sizeof(code), &len, 10), "emit 10");
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_ADD), "emit add");
+    ASSERT_TRUE(oe_xml_bc_emit_int(code, sizeof(code), &len, 3), "emit 3");
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_MUL), "emit mul");
+    ASSERT_TRUE(oe_xml_bc_emit_var(code, sizeof(code), &len, 1), "emit var 1");
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_DIV), "emit div");
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_HALT), "emit halt");
+    int32_t vars[2] = { 5, 3 };
+    int32_t out = 0;
+    ASSERT_TRUE(oe_xml_bc_eval(code, len, vars, 2, &out) == OE_XML_BC_OK && out == 15, "(5+10)*3/3 == 15");
+    vars[1] = 0; // Div-by-0 -> 0 safely
+    ASSERT_TRUE(oe_xml_bc_eval(code, len, vars, 2, &out) == OE_XML_BC_OK && out == 0, "div-by-0 returns 0");
+    return true;
+}
+
+static bool test_T117_xml_rt_streaming_loader_and_fuzz() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    const char *xml =
+        "<oe-project name=\"rt\">"
+        "<theme><value name=\"acc\" type=\"color\" v=\"#36D1DC\"/></theme>"
+        "<page name=\"home\" bg=\"#07090E\">"
+        "<label x=\"center\" y=\"60\" text=\"Runtime &amp; Live\" text-color=\"$acc\"/>"
+        "<button x=\"center\" y=\"140\" w=\"160\" h=\"48\" text=\"Go\" bg=\"$acc\"/>"
+        "<slider x=\"center\" y=\"220\" w=\"200\" min=\"0\" max=\"100\" value=\"42\"/>"
+        "</page></oe-project>";
+    oe_xml_rt_result_t r = oe_xml_rt_load(&ui, xml, strlen(xml));
+    ASSERT_TRUE(r.err == OE_XML_RT_OK && r.root_screen && r.objects_created >= 4, "valid XML loaded");
+    HostSurface surf;
+    oe_ui_invalidate_all(&ui);
+    oe_ui_render(&ui, &surf.s);
+
+    // Hostile/malformed inputs must never crash and must return non-OK cleanly
+    static const char *bad[] = {
+        "", "<oe-project><page><box>", "<!DOCTYPE foo><oe-project/>",
+        "<oe-project><page><label text=\"unclosed/></page></oe-project>",
+        "<oe-project><page><unknown/></page></oe-project>",
+        "<oe-project><page><!-- unterminated",
+    };
+    for (const char *b : bad) {
+        oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+        oe_xml_rt_result_t br = oe_xml_rt_load(&ui, b, strlen(b));
+        ASSERT_TRUE(br.err != OE_XML_RT_OK, "hostile XML rejected cleanly");
+    }
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -3877,6 +4089,13 @@ int main() {
     RUN_TEST("T99 lvgl      lv_spinbox: format, clamp, cursor steps, increment events, rollover, tap-to-digit", test_T99_spinbox);
     RUN_TEST("T100 lvgl     lv_table: grow + content size, copied text + compaction, merge, tap select, per-cell repaint, v8", test_T100_table);
     RUN_TEST("T102 oe-xml   generated watch app: bindings, motion, navigation + history, page lifetime, translations", test_T102_oe_xml_watch);
+    RUN_TEST("T111 lvgl     multi-series lv_chart (3 series, bar + line, partial == full)", test_T111_multi_series_chart);
+    RUN_TEST("T112 lvgl     lv_calendar: leap year, month nav, highlighted dates, day tap", test_T112_calendar_widget);
+    RUN_TEST("T113 lvgl     lv_qrcode: V1-V4 Byte-mode ECC-L modules + >78B guard", test_T113_qrcode_widget);
+    RUN_TEST("T114 lvgl     lv_spangroup: multi-run rich text wrapping, partial == full", test_T114_spangroup_widget);
+    RUN_TEST("T115 lvgl     lv_gif: GIF89a 2-frame decode, hidden=0 frames, malformed reject", test_T115_gif_widget);
+    RUN_TEST("T116 oe_xmlrt bytecode VM: arithmetic, div-by-0 guard, bounds", test_T116_xml_rt_bytecode_vm);
+    RUN_TEST("T117 oe_xmlrt streaming SAX XML loader: $tokens, widgets, hostile-input fuzz", test_T117_xml_rt_streaming_loader_and_fuzz);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

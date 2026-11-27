@@ -81,13 +81,14 @@ for img_c in "$ROOT_DIR/tests/assets/lvgl_v8_images.c" "$ROOT_DIR/tests/assets/l
 done
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -pthread \
   -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
-  -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 \
+  -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 -DOE_XML_RUNTIME=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
   -I"$ROOT_DIR/components/oe_gfx/include" \
   -I"$ROOT_DIR/components/oe_ui/include" \
   -I"$ROOT_DIR/components/oe_lvgl_compat/include" \
+  -I"$ROOT_DIR/components/oe_xml_rt/include" \
   -I"$ROOT_DIR/main/demos" \
   "$ROOT_DIR/components/oe_gfx/src/oe_gfx.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
@@ -106,17 +107,20 @@ done
   "$ROOT_DIR/components/oe_ui/src/oe_ui_msgbox.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_menu.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_tabview.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_p3.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_display.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_list.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_msgbox.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_menu.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_tabview.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_p3.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_styles.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_grad.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_subjects.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_anim.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_translation.cpp" \
+  "$ROOT_DIR/components/oe_xml_rt/src/oe_xml_rt.cpp" \
   "$ROOT_DIR/tests/test_render.cpp" \
   "$FONTS_OBJ" "${IMG_OBJS[@]}" \
   -o "$RENDER_BIN"
