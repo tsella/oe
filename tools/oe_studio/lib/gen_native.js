@@ -42,8 +42,6 @@ const TALIGN = { auto: 'OE_UI_TEXT_AUTO', left: 'OE_UI_TEXT_LEFT', center: 'OE_U
 const GRAD_DIR = { none: 'OE_UI_GRAD_DIR_NONE', ver: 'OE_UI_GRAD_DIR_VER', hor: 'OE_UI_GRAD_DIR_HOR' };
 const KB_LANGS = { en: 'OE_UI_KB_EN', he: 'OE_UI_KB_HE', ar: 'OE_UI_KB_AR', es: 'OE_UI_KB_ES', ru: 'OE_UI_KB_RU' };
 const CTYPE = { int: 'int32_t', float: 'float', bool: 'bool', color: 'oe_ui_color_t', string: 'const char *' };
-// Widgets built from oe_ui_compose (milestone N4); until then they need the LVGL target
-const COMPOSITE = new Set(['list', 'tabview', 'menu']);
 
 const rgb = (n) => `{ 0x${((n >> 16) & 255).toString(16).padStart(2, '0')}, 0x${((n >> 8) & 255).toString(16).padStart(2, '0')}, 0x${(n & 255).toString(16).padStart(2, '0')} }`;
 
@@ -409,7 +407,8 @@ export function generateNative(model) {
       case 'stop': out.push(`${P}_stop_${act.motion}();`); break;
       case 'lang': out.push(`${P}_set_language(${cstr(act.lang)});`); break;
       case 'raw': out.push(...act.lines); break;
-      case 'show': case 'close': fail('message boxes');
+      case 'show': out.push(`${P}_show_${act.msgbox}();`); break;
+      case 'close': out.push(`${P}_close_${act.msgbox}();`); break;
     }
     if (!pre.length) return out.map((s) => `${indent}${s}`).join('\n');
     return `${indent}{\n${[...pre, ...out].map((s) => `${indent}    ${s}`).join('\n')}\n${indent}}`;
@@ -483,6 +482,9 @@ export function generateNative(model) {
     buttonmatrix: (p) => `oe_ui_btnmatrix_create(ctx, ${p})`,
     spinbox: (p) => `oe_ui_spinbox_create(ctx, ${p})`,
     table: (p) => `oe_ui_table_create(ctx, ${p})`,
+    list: (p) => `oe_ui_list_create(ctx, ${p})`,
+    tabview: (p) => `oe_ui_tabview_create(ctx, ${p})`,
+    menu: (p) => `oe_ui_menu_create(ctx, ${p})`,
   };
 
   /** Emit a widget; returns its C variable. */
@@ -490,7 +492,6 @@ export function generateNative(model) {
     const o = newObj();
     const a = w.attrs;
     stats.objects++;
-    if (COMPOSITE.has(w.kind)) fail(`<${w.kind}>`);
     if (w.kind === 'use') {
       const part = model.parts[w.part];
       const args = Object.entries(part.inputs).map(([k, inp]) => {
@@ -651,6 +652,70 @@ export function generateNative(model) {
           if (s.attrs.push !== undefined) bind(o, s.attrs.push, (oo, v) => `oe_ui_chart_push(ctx, ${oo}, (float)(int32_t)(${v}));`);
         }
         break;
+      case 'list':
+        for (const s of w.subs) {
+          if (s.kind === 'list-text') { lines.push(`(void)oe_ui_list_add_text(ctx, ${o}, ${cstr(s.attrs.text)});`); stats.objects++; } else {
+            const b = `${o}_b${s.line}_${s.col}`;
+            lines.push(`oe_ui_obj_t *${b} = oe_ui_list_add_button(ctx, ${o}, NULL, ${cstr(s.attrs.text)});`, src(b, s));
+            stats.objects += 2;
+            if (s.attrs.id) keepId(s.attrs.id, b, local);
+            attachEvents(b, s.on);
+          }
+        }
+        break;
+      case 'tabview':
+        if (a.bar === 'bottom') lines.push(`oe_ui_tabview_set_bar_bottom(ctx, ${o}, true);`);
+        if (a['bar-size'] !== undefined) lines.push(`oe_ui_tabview_set_bar_size(ctx, ${o}, ${a['bar-size']});`);
+        w.subs.forEach((s, i) => {
+          const t = `${o}_p${i}`;
+          lines.push(`oe_ui_obj_t *${t} = oe_ui_tabview_add_tab(ctx, ${o}, ${cstr(s.attrs.title)});`, src(t, s));
+          stats.objects += 2;
+          emitContainerBody(t, s, local);
+        });
+        break;
+      case 'menu': {
+        const pages = {};
+        const pageSubs = w.subs.filter((x) => x.kind === 'menu-page');
+        pageSubs.forEach((pg, i) => {
+          const pv = `${o}_p${i}`;
+          pages[pg.attrs.id] = pv;
+          lines.push(`oe_ui_obj_t *${pv} = oe_ui_menu_page_create(ctx, ${o}, ${pg.attrs.title !== undefined ? cstr(pg.attrs.title) : 'NULL'});`, src(pv, pg));
+          stats.objects++;
+          keepId(pg.attrs.id, pv, local);
+        });
+        let k = 0;
+        const items = (parentVar, list) => {
+          for (const it of list) {
+            if (it.kind === 'menu-separator') { lines.push(`(void)oe_ui_menu_separator_create(ctx, ${parentVar});`); stats.objects++; continue; }
+            const v = `${o}_i${k++}`;
+            lines.push(`oe_ui_obj_t *${v} = ${it.kind === 'menu-section' ? 'oe_ui_menu_section_create' : 'oe_ui_menu_cont_create'}(ctx, ${parentVar});`, src(v, it));
+            stats.objects++;
+            if (it.attrs.id) keepId(it.attrs.id, v, local);
+            let extra = [];
+            if (it.kind === 'menu-item') {
+              if (it.attrs.text !== undefined) {
+                const l = `${v}_l`;
+                lines.push(`oe_ui_obj_t *${l} = oe_ui_prop_label_create(ctx, ${v});`);
+                setText(l, it.attrs.text);
+                stats.objects++;
+              }
+              if (it.attrs.page && !it.on.length) post.push(`oe_ui_menu_set_load_page(ctx, ${v}, ${pages[it.attrs.page]});`);
+              else if (it.attrs.page) {
+                // Its own handler opens the page too (a part's local page is not reachable from it)
+                if (local) fail('a menu item with both page= and <on> inside a part');
+                lines.push(`oe_ui_prop_add_flags(ctx, ${v}, OE_UI_FLAG_CLICKABLE);`);
+                extra = [{ events: { tap: [{ k: 'raw', lines: [`oe_ui_menu_load_page(${P}_ctx, ${U}.${it.attrs.page});`] }] } }];
+              } else if (it.on.length) lines.push(`oe_ui_prop_add_flags(ctx, ${v}, OE_UI_FLAG_CLICKABLE);`); // A menu container is not clickable by itself
+            }
+            emitContainerBody(v, it, local, extra);
+            items(v, it.subs);
+          }
+        };
+        pageSubs.forEach((pg, i) => { emitContainerBody(pages[pg.attrs.id], pg, local); items(`${o}_p${i}`, pg.subs); });
+        if (a['root-back']) lines.push(`oe_ui_menu_set_root_back(ctx, ${o}, true);`);
+        post.push(`oe_ui_menu_set_page(ctx, ${o}, ${pages[a.root]});`);
+        break;
+      }
       case 'table':
         (a.cols || []).forEach((cw, i) => lines.push(`oe_ui_table_set_col_width(ctx, ${o}, ${i}, ${cw});`));
         for (const s of w.subs) {
@@ -681,11 +746,11 @@ export function generateNative(model) {
     for (const ch of w.children) emitWidget(ch, into, local);
     return o;
   };
-  const emitContainerBody = (t, s, local) => {
+  const emitContainerBody = (t, s, local, extra = []) => {
     if (s.hole) lines.push(`if (hole) *hole = ${t};`);
     applyLooks(t, { attrs: {}, look: s.look || [] });
     applyFlex(t, s.attrs);
-    attachEvents(t, s.on);
+    attachEvents(t, [...s.on, ...extra]);
     for (const ch of s.children) emitWidget(ch, t, local);
   };
 
@@ -739,7 +804,6 @@ export function generateNative(model) {
   const partBinds = (pname, depth = 0) => (depth > 32 ? 0 : partCount[pname] ? partCount[pname].own + partCount[pname].uses.reduce((n, u) => n + partBinds(u, depth + 1), 0) : 0);
 
   // ---------------- pages ----------------
-  if (Object.keys(model.msgboxes).length) fail('message boxes');
   const pageFns = [];
   const forgetFns = [];
   const pageIds = {};
@@ -767,6 +831,55 @@ export function generateNative(model) {
     forgetFns.push(`static void ${P}_page_${pg.name}_forget(void)\n{\n${stops.join('\n')}${stops.length ? '\n' : ''}${ids.map((id) => `    ${U}.${id} = NULL;`).join('\n')}${ids.length ? '\n' : ''}}`);
     stats.objects++;
   }
+  // ---------------- message boxes (modal over the current page; closed when it changes) ----------------
+  const msgboxFns = [];
+  const mbNames = Object.keys(model.msgboxes);
+  for (const [name, mb] of Object.entries(model.msgboxes)) {
+    beginFn();
+    const H = `${P}_mb_${name}`;
+    lines.push(`oe_ui_obj_t *mb = oe_ui_msgbox_create(ctx, NULL);`, 'if (!mb) return;', `${H} = mb;`, src('mb', mb));
+    const part = (kind, t) => {
+      if (t === undefined) return;
+      const a = textArg(t);
+      if (a.lit !== undefined) { lines.push(`(void)oe_ui_msgbox_add_${kind}(ctx, mb, ${cstr(a.lit)});`); return; }
+      const v = `mb_${kind}`;
+      lines.push(`oe_ui_obj_t *${v} = oe_ui_msgbox_add_${kind}(ctx, mb, "");`);
+      setText(v, t); // @string follows the language; {expr} stays bound
+    };
+    part('title', mb.title);
+    part('text', mb.text);
+    mb.buttons.forEach((b, i) => {
+      const v = `mb_b${i}`;
+      const a = textArg(b.text);
+      let txt;
+      if (a.lit !== undefined) txt = cstr(a.lit);
+      else if (a.tag !== undefined) txt = `${P}_tr(${trIdx(a.tag)})`; // Button text is resolved when the box is shown
+      else {
+        const pre = [];
+        txt = exprC(a.expr.ast, pre).c;
+        lines.push(...pre);
+      }
+      lines.push(`oe_ui_obj_t *${v} = oe_ui_msgbox_add_footer_button(ctx, mb, ${txt});`, src(v, b));
+      attachEvents(v, b.on);
+    });
+    poolBinds += fnBinds;
+    msgboxFns.push(`static oe_ui_obj_t *${H};
+void ${P}_show_${name}(void)
+{
+    oe_ui_ctx_t *const ctx = ${P}_ctx;
+    if (${H} || !ctx) return;
+${bodyText([...lines, ...post]).map((l) => `    ${l}`).join('\n')}
+}
+void ${P}_close_${name}(void)
+{
+    if (!${H}) return;
+    oe_ui_msgbox_close(${P}_ctx, ${H});
+    ${H} = NULL;
+}`);
+    fwd.add(`void ${P}_show_${name}(void);`);
+    fwd.add(`void ${P}_close_${name}(void);`);
+  }
+
   // Every page may exist at once (kept pages, or both sides of a transition); parts get one
   // spare instance each for app code that creates them by hand
   poolBinds += Object.keys(partCount).reduce((n, p) => n + partBinds(p), 0);
@@ -870,7 +983,7 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) (void)oe_ui_anim_stop(
   const h = [];
   h.push(`// Generated by oe-studio from ${P}.xml (oe dialect v1, native oe_ui target). Do not edit: regenerate instead.`);
   h.push('// Needs oe_ui (and oe_gfx). Frame loop: <name>_frame() per tick; it returns false when idle.');
-  h.push(`#ifndef ${PU}_GEN_H`, `#define ${PU}_GEN_H`, '', '#include "oe_ui.h"', '#include "oe_ui_props.h"', '', '#ifdef __cplusplus', 'extern "C" {', '#endif', '');
+  h.push(`#ifndef ${PU}_GEN_H`, `#define ${PU}_GEN_H`, '', '#include "oe_ui.h"', '#include "oe_ui_props.h"', '#include "oe_ui_compose.h"', '', '#ifdef __cplusplus', 'extern "C" {', '#endif', '');
   h.push('typedef enum {', ...pages.map((p) => `    ${PU}_PAGE_${p.toUpperCase()},`), `    ${PU}_PAGE__COUNT`, `} ${P}_page_t;`, '');
   h.push('typedef struct {', ...(allIds.length ? allIds.map((id) => `    oe_ui_obj_t *${id};`) : ['    oe_ui_obj_t *unused_;']), `} ${P}_ui_t;`, `extern ${P}_ui_t ${U};`, '');
   for (const [name] of Object.entries(model.assets)) h.push(`extern const oe_ui_img_dsc_t ${P}_img_${name};`);
@@ -892,6 +1005,7 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) (void)oe_ui_anim_stop(
     if (v.type !== 'string') h.push(`void ${P}_set_${k}_async(${CTYPE[v.type]} v);`);
   }
   for (const m of Object.keys(model.motions)) h.push(`void ${P}_play_${m}(void);`, `void ${P}_stop_${m}(void);`);
+  for (const m of mbNames) h.push(`/** Show / close the message box ${m} (modal over the current page). */`, `void ${P}_show_${m}(void);`, `void ${P}_close_${m}(void);`);
   for (const [pname, part] of Object.entries(model.parts)) if (part.build) h.push(`${part.hole ? '/** hole (may be NULL) receives the container that holds the children of a <use>. */\n' : ''}oe_ui_obj_t *${P}_part_${pname}_create(${['oe_ui_obj_t *parent', ...partParams(part)].join(', ')});`);
   if (stubs.size) h.push('', '/* Event callbacks named by call: actions. Define them in your code (oe-studio writes stubs once). */', ...[...stubs].sort().map((f) => `void ${f}(const oe_ui_event_t *e);`));
   const hTail = ['', '#ifdef __cplusplus', '}', '#endif', '', `#endif // ${PU}_GEN_H`, ''];
@@ -975,7 +1089,7 @@ static void ${P}_on(oe_ui_obj_t *o, oe_ui_event_cb_t fn) { if (o) oe_ui_set_even
         if (${P}_binds[i].o == obj || ${P}_binds[i].ud == obj) memset(&${P}_binds[i], 0, sizeof ${P}_binds[i]);
     }
 ${pvPools.map(({ name }) => `    for (i = 0; i < sizeof ${name} / sizeof ${name}[0]; i++) if (${name}[i].o == obj) ${name}[i].o = NULL;\n`).join('')}
-    if (${P}_watch) ${P}_watch(obj);
+${mbNames.map((n) => `    if (obj == ${P}_mb_${n}) ${P}_mb_${n} = NULL;\n`).join('')}    if (${P}_watch) ${P}_watch(obj);
 }
 
 /* A state change re-runs the object's look cascade (objects with .pressed / .checked / ... looks) */
@@ -1031,7 +1145,7 @@ oe_ui_obj_t *${P}_page(${P}_page_t page)
 static void ${P}_load(${P}_page_t page, oe_ui_scr_anim_t anim, uint32_t ms)
 {
     const int from = ${P}_cur;
-    oe_ui_obj_t *scr = ${P}_page(page);
+${mbNames.map((n) => `    ${P}_close_${n}(); // A message box belongs to the page it was shown on\n`).join('')}    oe_ui_obj_t *scr = ${P}_page(page);
     bool del = false;
     if (!scr) return;
     if (from >= 0 && from != (int)page && !${P}_page_keep[from]) {
@@ -1174,6 +1288,7 @@ const char *${P}_language(void) { return ${P}_tr_langs[${P}_lang]; }` : '';
   if (execFns.size) body.push(...execFns.values(), '');
   if (pathFns.length) body.push(...pathFns.map((s) => `${s}\n`));
   body.push(...motionFns.map((s) => `${s}\n`));
+  body.push(...msgboxFns.map((s) => `${s}\n`));
   body.push(...cascFns.map((s) => `${s}\n`));
   body.push(...bindFns.map((b) => `${b.text}\n`));
   body.push(...notifyFns.map((s) => `${s}\n`));

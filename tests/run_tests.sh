@@ -98,6 +98,10 @@ done
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grid.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_list.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_msgbox.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_menu.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_tabview.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_compat.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_display.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_list.cpp" \
@@ -116,16 +120,20 @@ done
 "$RENDER_BIN"
 
 # ---------------------------------------------------------------------------
-# Native app suite (oe-studio native target, T103): generated oe_ui C linked against oe_ui and
+# Native app suite (oe-studio native target, T103..T105): generated oe_ui C linked against oe_ui and
 # oe_gfx only — no oe_lvgl_compat source is in this program.
 # ---------------------------------------------------------------------------
 NATIVE_BIN="${OUT_BIN}_native"
-NATIVE_GEN_OBJ="${OUT_BIN}_native_watch_gen.o"
-"$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c -DOE_UI_GRADIENTS=1 \
-  -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_co5300/include" \
-  -I"$ROOT_DIR/components/oe_cst9217/include" -I"$ROOT_DIR/components/oe_gfx/include" \
-  -I"$ROOT_DIR/components/oe_ui/include" \
-  "$ROOT_DIR/examples/oe_xml/watch/gen_native/watch_gen.c" -o "$NATIVE_GEN_OBJ"
+NATIVE_GEN_OBJS=()
+for gen_c in "$ROOT_DIR/examples/oe_xml/watch/gen_native/watch_gen.c" "$ROOT_DIR/examples/oe_xml/fitness/gen_native/fitness_gen.c"; do
+  gen_o="${OUT_BIN}_native_$(basename "$gen_c" .c).o"
+  "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c -DOE_UI_GRADIENTS=1 \
+    -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_co5300/include" \
+    -I"$ROOT_DIR/components/oe_cst9217/include" -I"$ROOT_DIR/components/oe_gfx/include" \
+    -I"$ROOT_DIR/components/oe_ui/include" \
+    "$gen_c" -o "$gen_o"
+  NATIVE_GEN_OBJS+=("$gen_o")
+done
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -DOE_UI_GRADIENTS=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
@@ -145,8 +153,12 @@ NATIVE_GEN_OBJ="${OUT_BIN}_native_watch_gen.o"
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grid.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_list.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_msgbox.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_menu.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_tabview.cpp" \
   "$ROOT_DIR/tests/test_native_app.cpp" \
-  "$FONTS_OBJ" "$NATIVE_GEN_OBJ" \
+  "$FONTS_OBJ" "${NATIVE_GEN_OBJS[@]}" \
   -o "$NATIVE_BIN"
 
 "$NATIVE_BIN"

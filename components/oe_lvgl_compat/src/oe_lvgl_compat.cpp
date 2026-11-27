@@ -5,6 +5,7 @@
 #include <string.h>
 
 static oe_ui_ctx_t *s_lv_ctx = NULL;
+static const oe_ui_compose_ops_t *lv_compose_ops(void);
 
 #if !defined(OE_LVGL_EXT_MULTI_CB) || !OE_LVGL_EXT_MULTI_CB
 typedef struct {
@@ -18,6 +19,7 @@ EXT_RAM_BSS_ATTR static lv_cb_slot_t s_lv_cbs[OE_UI_MAX_OBJECTS];
 
 typedef struct {
     oe_lvgl_internal_cb_t cb;
+    oe_ui_compose_cb_t    ccb; // Composite part handler (oe_ui_compose), gets OE_UI_EV_* codes
     void                 *arg;
 } lv_internal_slot_t;
 EXT_RAM_BSS_ATTR static lv_internal_slot_t s_lv_internal[OE_UI_MAX_OBJECTS];
@@ -40,6 +42,7 @@ static void lv_on_obj_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx) {
     if (idx >= OE_UI_MAX_OBJECTS) return;
     for (auto l : s_del_listeners) if (l) l(obj);
     s_lv_internal[idx].cb  = NULL;
+    s_lv_internal[idx].ccb = NULL;
     s_lv_internal[idx].arg = NULL;
 #if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
     oe_lvgl_multicb_clear_idx(idx);
@@ -101,6 +104,7 @@ void oe_lvgl_bind_ctx(oe_ui_ctx_t *ctx) {
         ctx->on_delete_ctx = NULL;
         ctx->on_frame      = lv_on_frame;
         ctx->on_frame_ctx  = NULL;
+        ctx->compose_ops   = lv_compose_ops();
 #if defined(OE_LVGL_EXT_SUBJECTS) && OE_LVGL_EXT_SUBJECTS
         ctx->on_value_change     = lv_on_value_change;
         ctx->on_value_change_ctx = NULL;
@@ -169,13 +173,14 @@ static void lv_event_trampoline(const oe_ui_event_t *ev) {
 }
 #endif
 
-void oe_lvgl_set_internal_cb(lv_obj_t *obj, oe_lvgl_internal_cb_t cb, void *arg) {
+static void set_internal(lv_obj_t *obj, oe_lvgl_internal_cb_t cb, oe_ui_compose_cb_t ccb, void *arg) {
     if (!obj || !s_lv_ctx) return;
     ptrdiff_t idx = obj - s_lv_ctx->pool;
     if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
     s_lv_internal[idx].cb  = cb;
+    s_lv_internal[idx].ccb = ccb;
     s_lv_internal[idx].arg = arg;
-    if (cb && !obj->on_event) { // Route this object's events through the dispatcher
+    if ((cb || ccb) && !obj->on_event) { // Route this object's events through the dispatcher
 #if defined(OE_LVGL_EXT_MULTI_CB) && OE_LVGL_EXT_MULTI_CB
         oe_ui_set_event_cb(obj, oe_lvgl_multicb_dispatch, NULL);
 #else
@@ -184,12 +189,31 @@ void oe_lvgl_set_internal_cb(lv_obj_t *obj, oe_lvgl_internal_cb_t cb, void *arg)
     }
 }
 
+void oe_lvgl_set_internal_cb(lv_obj_t *obj, oe_lvgl_internal_cb_t cb, void *arg) { set_internal(obj, cb, NULL, arg); }
+
+// oe_ui_compose (lv_list / lv_msgbox / lv_menu / lv_tabview) on the shim's context: part handlers
+// are internal callbacks (app callbacks on the same object still run), and reports are LVGL
+// events with lv_event_get_target() = the part
+static void lv_compose_set_cb(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_compose_cb_t cb, void *arg) {
+    (void)ctx;
+    set_internal(obj, NULL, cb, arg);
+}
+static void lv_compose_emit(oe_ui_ctx_t *ctx, oe_ui_obj_t *owner, oe_ui_obj_t *target, oe_ui_event_code_t code) {
+    (void)ctx;
+    oe_lvgl_send_event_from(owner, target, oe_lvgl_map_event(code), NULL);
+}
+static const oe_ui_compose_ops_t *lv_compose_ops(void) {
+    static const oe_ui_compose_ops_t ops = { lv_compose_set_cb, lv_compose_emit };
+    return &ops;
+}
+
 void oe_lvgl_run_internal_cb(lv_obj_t *obj, lv_event_code_t code) {
     if (!obj || !s_lv_ctx || !obj->in_use) return;
     ptrdiff_t idx = obj - s_lv_ctx->pool;
     if (idx < 0 || idx >= OE_UI_MAX_OBJECTS) return;
     lv_internal_slot_t sl = s_lv_internal[idx];
     if (sl.cb) sl.cb(obj, code, sl.arg);
+    else if (sl.ccb) sl.ccb(obj, oe_lvgl_unmap_event(code), sl.arg);
 }
 
 void lv_obj_add_event_cb(lv_obj_t *obj, lv_event_cb_t cb, lv_event_code_t filter, void *user_data) {

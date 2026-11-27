@@ -5,6 +5,7 @@
 
 #include "oe_ui.h"
 #include "oe_ui_props.h"
+#include "oe_ui_compose.h"
 
 #ifdef __cplusplus
 extern "C" {

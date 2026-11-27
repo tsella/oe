@@ -10,6 +10,7 @@ idf_component_register(
         "src/oe_ui_scale.cpp"
         "src/oe_ui_scale_pool.cpp"
         "src/oe_ui_picker.cpp" "src/oe_ui_tile.cpp" "src/oe_ui_grid.cpp"
+        "src/oe_ui_list.cpp" "src/oe_ui_msgbox.cpp" "src/oe_ui_menu.cpp" "src/oe_ui_tabview.cpp"
     INCLUDE_DIRS "include"
     REQUIRES oe_gfx oe_co5300 oe_cst9217
 )

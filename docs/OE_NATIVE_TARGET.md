@@ -41,12 +41,12 @@ The LVGL target stays for projects that build against real LVGL or mix generated
 | N1 | Target switch, shared API shape, runner hooks for both targets | LVGL output unchanged (goldens identical); `target` validated | Done: LVGL output byte-identical; `oe_ui_props` shared by the shim and native output |
 | N2 | Native core: widgets, geometry, looks incl. state looks, events, navigation, motions | Watch example native: checks pass with the same goldens | Done: watch checks 0.000% off the shared goldens (S78); native = LVGL pixels on every page and language (S79) |
 | N3 | Native state store and bindings (incl. cross-task sets), translations | Host test like T102 for the native build; 0-frame idle | Done: `T103` (no shim linked); idle frames push nothing |
-| N4 | `oe_ui_compose`: list, message box, menu, tabview natively | Fitness example native: checks pass | Next (the native generator refuses these with a pointer to `target="lvgl"`, S76) |
+| N4 | `oe_ui_compose`: list, message box, menu, tabview natively | Fitness example native: checks pass | Done: the shim's four composites moved into `oe_ui` (`oe_ui_compose.h`) and the shim wraps them; fitness checks 0.000% off the goldens natively; `T104`, `T105` |
 | N5 | Board: the XML app as its own carousel demo on its own context; frame-time parity; footprint comparison of both targets | `b` sweep 0 slow; docs; release | |
 
 Goldens are shared between targets: the same XML must render the same pixels either way (a native-vs-LVGL pixel diff over every example page is part of the S-suite).
 
-## 4. Native Output As Built (N2–N3)
+## 4. Native Output As Built (N2–N4)
 
 `tools/oe_studio/lib/gen_native.js`; the expression compiler, helpers and preview hooks are shared with the LVGL target (`lib/gen_common.js`), so an expression compiles to the same C on both. Statements are emitted in the LVGL target's order, so both build the same object tree.
 
@@ -60,3 +60,4 @@ Goldens are shared between targets: the same XML must render the same pixels eit
 | Translations | `<name>_tr_text[tag][lang]`; tagged labels and table cells are bindings on the language; keyboards switch to the language's layout. RTL text follows `oe_ui`'s BiDi. |
 | Motions | One `oe_ui_anim_start_ex` per step: its timeline offset is the delay, the start value is applied at play time (a timeline at progress 0), and `reverse` runs each step backwards from the end (where an LVGL timeline started at progress 0 would finish at once). Bezier easing is a 33-entry Q15 table. |
 | Navigation | `oe_ui_screen_load_anim` with the app's back surface; the frame function swaps front and back when a transition completes, as `lv_timer_handler` does. |
+| Composites | `oe_ui_list_*`, `oe_ui_msgbox_*`, `oe_ui_menu_*`, `oe_ui_tabview_*` (`oe_ui_compose.h`): one implementation for both targets. Their internal parts carry the composite's handlers and they report to the app on the owner's `on_event` (the part as event target). `ctx->compose_ops` lets the shim route both through its LVGL event tables instead (internal callbacks beside app callbacks, `lv_event_get_target()` = the part). Their state pools are released by a core delete listener (`oe_ui_add_delete_listener`). A menu item with both `page=` and its own `<on>` opens the page from its handler (`oe_ui_menu_load_page`). A message box handle is cleared when the box is deleted, and a page change closes it. |

@@ -852,6 +852,9 @@ struct oe_ui_ctx_s {
     void               *on_frame_ctx;
     oe_ui_value_hook_t  on_value_change;
     void               *on_value_change_ctx;
+    // How composite widgets (oe_ui_compose.h) hook their parts and report to the app; NULL =
+    // directly through on_event (oe_lvgl_compat installs its own for LVGL event semantics)
+    const struct oe_ui_compose_ops_s *compose_ops;
 
     // Frame clock of the latest oe_ui_step_and_render() / oe_ui_tick_anims() call, so code that
     // starts animations from event callbacks uses the same time base as the frame loop

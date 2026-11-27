@@ -53,7 +53,7 @@ jobs:
       - name: UI checks against the committed golden images
         run: node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml
       - name: The same checks and goldens on the native target
-        run: node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml/watch --target native
+        run: node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml --target native
       - name: Upload UI check differences
         if: failure()
         uses: actions/upload-artifact@v4

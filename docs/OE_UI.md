@@ -52,6 +52,21 @@
 | **Table** | `oe_ui_table_create()` | `lv_table` | Rows x columns of copied text cells sized to their content, merged cells, grid lines, tap-to-select; one object for the whole table. |
 | **Toast & Modal** | `oe_ui_toast_create()` / `oe_ui_modal_create()` | toast / `lv_msgbox` | Auto-dismissing timed toast pill + dimmed-backdrop modal dialog that traps background pointer hits (`INV-U5`). |
 
+### Composites (`oe_ui_compose.h`)
+
+Built from the primitives above; `oe_lvgl_compat`'s `lv_list` / `lv_msgbox` / `lv_menu` / `lv_tabview` wrap them and oe-studio's native output calls them, so both draw the same pixels. Each reports to the app on its own `on_event` (the part it happened on is the event target); its internal parts carry its handlers.
+
+| Composite | Constructor | LVGL Equivalent | Highlights |
+| :--- | :--- | :--- | :--- |
+| **List** | `oe_ui_list_create()` | `lv_list` | Scroll of muted text rows and full-width button rows with an optional image icon. |
+| **Message Box** | `oe_ui_msgbox_create()` | `lv_msgbox` | Modal over the active screen (or a card in a parent): title and header buttons, word-wrapped text, footer buttons; sizes itself and stays centred; close button; `close_async`. |
+| **Menu** | `oe_ui_menu_create()` | `lv_menu` | Header with a back button and the page title over one visible page; pages, sections that fit their rows, separators, page links, an 8-deep history, optional back button on the root page. |
+| **Tab View** | `oe_ui_tabview_create()` | `lv_tabview` | Tab bar (top or bottom) over swipeable pages; a tap or swipe reports `VALUE_CHANGED`. |
+
+### LVGL-style properties (`oe_ui_props.h`)
+
+`oe_ui_prop_*` set style properties by part (`OE_UI_PART_*`) and state, sizes with `OE_UI_COORD_PCT()`, anchored alignment, flex, flags and states, and widget settings, with the rules `oe_lvgl_compat` uses for `lv_obj_set_style_*` (a slider's background is its track, a roller's `SELECTED` part is its band, ...). Code generated for the native target uses them, so it matches the shim pixel for pixel.
+
 ---
 
 ## 3. Dithering & Multi-Family Font APIs

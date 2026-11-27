@@ -1,4 +1,4 @@
-// Native oe_ui target (docs/OE_NATIVE_TARGET.md, N2/N3): S74–S79.
+// Native oe_ui target (docs/OE_NATIVE_TARGET.md, N2–N4): S74–S79.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -43,16 +43,21 @@ function compile(files) {
   return out;
 }
 
+const EXAMPLES = ['watch/watch.xml', 'fitness/fitness.xml'];
+
 test('S74 native: committed example output is current and deterministic', () => {
-  const file = path.join(ROOT, 'examples/oe_xml/watch/watch.xml');
-  const src = fs.readFileSync(file, 'utf8');
-  const a = native(src, path.dirname(file));
-  assert.deepEqual(a.files, native(src, path.dirname(file)).files, 'same XML → same bytes');
-  for (const [name, text] of Object.entries(a.files)) {
-    const committed = fs.readFileSync(path.join(path.dirname(file), 'gen_native', name), 'utf8');
-    assert.equal(committed, text, `examples/oe_xml/watch/gen_native/${name} is stale: run oe-studio generate examples/oe_xml/watch/watch.xml --target native --out examples/oe_xml/watch/gen_native`);
+  for (const ex of EXAMPLES) {
+    const file = path.join(ROOT, 'examples/oe_xml', ex);
+    const src = fs.readFileSync(file, 'utf8');
+    const a = native(src, path.dirname(file));
+    assert.deepEqual(a.files, native(src, path.dirname(file)).files, 'same XML → same bytes');
+    for (const [name, text] of Object.entries(a.files)) {
+      const committed = fs.readFileSync(path.join(path.dirname(file), 'gen_native', name), 'utf8');
+      const dir = `examples/oe_xml/${path.dirname(ex)}`;
+      assert.equal(committed, text, `${dir}/gen_native/${name} is stale: run oe-studio generate examples/oe_xml/${ex} --target native --out ${dir}/gen_native`);
+      assert.doesNotMatch(text, /\blv_|lvgl/, `no LVGL API in ${name}`);
+    }
   }
-  assert.doesNotMatch(a.files['watch_gen.c'] + a.files['watch_gen.h'], /\blv_|lvgl/, 'no LVGL API in native output');
 });
 
 test('S75 native: every widget, look, binding, motion and action compiles without the shim', { skip }, () => {
@@ -73,6 +78,7 @@ test('S75 native: every widget, look, binding, motion and action compiles withou
       <asset name="op" file="opaque.png"/><asset name="al" file="alpha.png"/>
     </theme>
     <strings langs="en he"><s id="hello" en="Hello" he="שלום"/></strings>
+    <msgbox name="bx" title="@hello" text="{s}"><msgbox-button text="@hello"><on tap="close:bx"/></msgbox-button><msgbox-button text="{'n' . i}"><on tap="set:i=0; close:bx"/></msgbox-button></msgbox>
     <motion name="m1" repeat="forever"><step target="sl" prop="value" from="0" to="9" ms="300" ease="bezier(0.2,0.8,0.2,1)"/><step target="lb" prop="x" from="0" to="40" ms="200" delay="100"/></motion>
     <motion name="m2" reverse="true"><step target="ar" prop="w" from="10" to="90" ms="100"/></motion>
     <part-def name="chip"><input name="t" type="string" default="x"/><input name="n" type="int" default="3"/><input name="k" type="color" default="#fff"/><input name="on" type="bool"/>
@@ -100,7 +106,12 @@ test('S75 native: every widget, look, binding, motion and action compiles withou
       <box w="100%" h="content" flow="column">
       <scale mode="round-outer" min="0" max="10" ticks="11" major-every="5" labels="true" angle-range="270" rotation="{i}">
         <section from="0" to="3" color="#0f0" width="4"/><needle id="nd" value="{i}" length="60" color="#fff" width="3"/></scale>
+      <list><list-text text="Head"/><list-button id="lbtn" text="Row"><on tap="inc:i"/></list-button></list>
       <tileview><tile col="0" row="0" dir="right" flow="row"><label text="t0"/></tile><tile col="1" row="0" dir="left"><label text="t1"/></tile></tileview>
+      <tabview bar="bottom" bar-size="40"><tab title="A" bg="#222"><label text="a"/></tab><tab title="B"><label text="b"/><on change="inc:i"/></tab></tabview>
+      <menu id="mn" root="mp" root-back="true"><menu-page id="mp" title="Main"><menu-section><menu-item id="mi1" text="@hello" page="mq"/>
+        <menu-item text="{s}" page="mq"><on tap="toggle:b"/></menu-item></menu-section><menu-separator/><menu-item text="Box"><on tap="show:bx"/></menu-item></menu-page>
+        <menu-page id="mq" title="Sub"><menu-item text="x"><switch link="b"/></menu-item></menu-page></menu>
       <buttonmatrix one-checked="true"><row><key text="1" w="2" ctrl="checkable checked"/><key text="2"/></row><row><key text="3" ctrl="click-trig no-repeat hidden disabled"/></row><on change="inc:i"/></buttonmatrix>
       <spinbox digits="5" dec-at="2" min="-100" max="100" step="10" value="{i}" rollover="true" link="i"/>
       <chart min="0" max="20"><series color="#E0902C" values="1,2,3" push="{i}"/></chart>
@@ -127,14 +138,22 @@ test('S75 native: every widget, look, binding, motion and action compiles withou
   assert.match(c, /\(o->state & OE_UI_STATE_DISABLED\) == OE_UI_STATE_DISABLED/, 'state looks are guarded');
   assert.match(c, /__atomic_exchange_n\(&ks_af_i, 0, __ATOMIC_ACQUIRE\)/, 'async sets drain in the frame hook');
   assert.match(r.files['ks_gen.h'], /void my_cb\(const oe_ui_event_t \*e\);/);
+  assert.match(c, /oe_ui_menu_set_load_page\(ctx, o\d+_i\d+, o\d+_p1\);/, 'a plain page link uses the menu link');
+  assert.match(c, /oe_ui_menu_load_page\(ks_ctx, ks_ui\.mq\);/, 'an item with its own handler opens the page from it');
+  assert.match(c, /oe_ui_tabview_set_bar_bottom\(ctx, o\d+, true\);/);
+  assert.match(c, /if \(obj == ks_mb_bx\) ks_mb_bx = NULL;/, 'a deleted message box clears its handle');
+  assert.match(c, /ks_close_bx\(\); \/\/ A message box belongs to the page/);
 });
 
-test('S76 native: unsupported features (until N4) fail with a pointer to the LVGL target', () => {
-  for (const body of ['<list><list-text text="a"/></list>', '<tabview><tab title="A"/></tabview>']) {
-    const m = load(`<oe-project name="t"><page name="p">${body}</page></oe-project>`);
-    assert.throws(() => generate(m, { target: 'native' }), /target="lvgl"/);
-    assert.doesNotThrow(() => generate(m, { target: 'lvgl' }));
-  }
+test('S76 native: composites are oe_ui_compose calls in the LVGL target\'s order', () => {
+  const xml = `<oe-project name="t"><page name="p"><list><list-text text="a"/><list-button id="b1" text="B"/></list>
+    <tabview><tab title="A"><label text="x"/></tab></tabview></page></oe-project>`;
+  const m = load(xml);
+  const nat = generate(m, { target: 'native' }).files['t_gen.c'];
+  const lv = generate(m, { target: 'lvgl' }).files['t_gen.c'];
+  const calls = (c, re) => [...c.matchAll(re)].map((x) => x[1]);
+  assert.deepEqual(calls(nat, /oe_ui_(list_create|list_add_text|list_add_button|tabview_create|tabview_add_tab)\(/g),
+    calls(lv, /lv_(list_create|list_add_text|list_add_button|tabview_create|tabview_add_tab)\(/g), 'same composite calls, same order');
 });
 
 test('S77 native: shared cascades, look sites survive event handlers, bound looks re-run the cascade', () => {
@@ -150,8 +169,8 @@ test('S77 native: shared cascades, look sites survive event handlers, bound look
   assert.match(c, new RegExp(`static void t_b_\\d+\\(oe_ui_obj_t \\*o, oe_ui_obj_t \\*ud\\)\\n\\{\\n    oe_ui_ctx_t \\*const ctx = t_ctx;\\n    ${casc[1]}\\(o\\);`), 'a var change re-runs the cascade');
 });
 
-test('S78 native: watch checks pass against the shared goldens', { skip }, async () => {
-  for (const f of findChecks(path.join(ROOT, 'examples/oe_xml/watch'))) {
+test('S78 native: every example check passes against the shared goldens', { skip }, async () => {
+  for (const f of findChecks(path.join(ROOT, 'examples/oe_xml'))) {
     const { check } = loadCheck(f);
     const r = await runCheck(check, { target: 'native', outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'oe-s78-')) });
     assert.ok(r.passed, `${check.name}: ${r.results.filter((x) => !x.ok).map((x) => `${x.line}: ${x.msg}`).join('; ')}`);
@@ -159,7 +178,7 @@ test('S78 native: watch checks pass against the shared goldens', { skip }, async
 });
 
 test('S79 native and LVGL render the same pixels on every page and language', { skip }, async () => {
-  for (const ex of ['watch/watch.xml']) {
+  for (const ex of EXAMPLES) {
     const file = path.join(ROOT, 'examples/oe_xml', ex);
     const model = load(fs.readFileSync(file, 'utf8'), path.dirname(file));
     for (const page of model.pages.map((p) => p.name)) {

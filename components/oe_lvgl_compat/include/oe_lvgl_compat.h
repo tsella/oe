@@ -9,6 +9,7 @@
 
 #include "oe_ui.h"
 #include "oe_ui_props.h" // The LVGL property rules, shared with oe-studio native output
+#include "oe_ui_compose.h" // lv_list / lv_msgbox / lv_menu / lv_tabview are built on it
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
 #endif
@@ -188,6 +189,23 @@ static inline lv_event_code_t oe_lvgl_map_event(oe_ui_event_code_t c) {
         case OE_UI_EV_SCREEN_LOADED:       return LV_EVENT_SCREEN_LOADED;
         case OE_UI_EV_SCREEN_UNLOADED:     return LV_EVENT_SCREEN_UNLOADED;
         default:                           return LV_EVENT_ALL;
+    }
+}
+
+// LVGL event code -> oe_ui (0xFF for codes oe_ui does not raise)
+static inline oe_ui_event_code_t oe_lvgl_unmap_event(lv_event_code_t c) {
+    switch (c) {
+        case LV_EVENT_PRESSED:             return OE_UI_EV_PRESSED;
+        case LV_EVENT_RELEASED:            return OE_UI_EV_RELEASED;
+        case LV_EVENT_CLICKED:             return OE_UI_EV_CLICKED;
+        case LV_EVENT_LONG_PRESSED:        return OE_UI_EV_LONG_PRESSED;
+        case LV_EVENT_VALUE_CHANGED:       return OE_UI_EV_VALUE_CHANGED;
+        case LV_EVENT_SCROLL:              return OE_UI_EV_SCROLL;
+        case LV_EVENT_SCREEN_UNLOAD_START: return OE_UI_EV_SCREEN_UNLOAD_START;
+        case LV_EVENT_SCREEN_LOAD_START:   return OE_UI_EV_SCREEN_LOAD_START;
+        case LV_EVENT_SCREEN_LOADED:       return OE_UI_EV_SCREEN_LOADED;
+        case LV_EVENT_SCREEN_UNLOADED:     return OE_UI_EV_SCREEN_UNLOADED;
+        default:                           return (oe_ui_event_code_t)0xFF;
     }
 }
 

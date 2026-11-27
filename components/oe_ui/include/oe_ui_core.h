@@ -22,6 +22,9 @@ void oe_ui_set_default_font(oe_ui_ctx_t *ctx, const oe_bm_font_t *font);
 // Object pool & hierarchy management
 oe_ui_obj_t *oe_ui_obj_alloc(oe_ui_ctx_t *ctx, oe_ui_type_t type, oe_ui_obj_t *parent);
 void         oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj);
+// Run fn(obj) for every object deleted in any context (children first, before ctx->on_delete):
+// for components that keep state keyed by an object. Up to 8; adding one twice is a no-op.
+bool         oe_ui_add_delete_listener(void (*fn)(oe_ui_obj_t *obj));
 void         oe_ui_screen_load(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen);
 // Internal (oe_ui_screen.cpp): load `screen` without cancelling ctx->scr_trans
 void         oe_ui_screen_load_raw(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen);

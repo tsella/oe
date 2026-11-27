@@ -6,11 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-* **`oe-studio` native target (N1–N3 of [`OE_NATIVE_TARGET.md`](docs/OE_NATIVE_TARGET.md))**: `generate --target native` writes C that calls `oe_ui` directly, with no LVGL shim. It has direct bindings (a setter updates the widgets that read the var), atomic `*_async` sets with a wake hook, look cascades that follow LVGL's state precedence, translations as string tables, and motions as `oe_ui` animations. API: `<name>_init(ctx, front, back)` and `<name>_frame(tp, now_us)`, plus the same page, var, motion and language functions as the LVGL target. The watch example renders the same pixels on both targets (shared goldens, S78–S79). `--target` also works on `preview` and `test`. Lists, message boxes, menus and tab views still need the LVGL target (N4). S74–S79.
+* **`oe-studio` native target (N1–N4 of [`OE_NATIVE_TARGET.md`](docs/OE_NATIVE_TARGET.md))**: `generate --target native` writes C that calls `oe_ui` directly, with no LVGL shim. It has direct bindings (a setter updates the widgets that read the var), atomic `*_async` sets with a wake hook, look cascades that follow LVGL's state precedence, translations as string tables, and motions as `oe_ui` animations. API: `<name>_init(ctx, front, back)` and `<name>_frame(tp, now_us)`, plus the same page, var, motion and language functions as the LVGL target. Both examples render the same pixels on both targets (shared goldens, S78–S79), lists, message boxes, menus and tab views included. `--target` also works on `preview` and `test`. S74–S79.
 * **`oe_ui_props` widget settings** (`oe_ui_prop_range`, `_dropdown_options`, `_placeholder`, `_accent_color`, `_scale_needle`, `_spinbox_rollover`, `_btnmatrix_one_checked`): logic that was inline in the shim, now shared by the shim and the native output.
-* **Host native app suite** (`T103`): the native watch app linked against `oe_ui` and `oe_gfx` only. Host suites: 49 + 53 + 1.
+* **`oe_ui_compose`** (`oe_ui_compose.h`): list, message box, menu and tab view as native `oe_ui` widgets, the shim's implementations moved into `oe_ui`. `lv_list` / `lv_msgbox` / `lv_menu` / `lv_tabview` are now thin wrappers (unchanged behaviour: `T94`–`T97`), and the native target uses them directly, so the fitness example runs natively with the same goldens (N4). Also `oe_ui_add_delete_listener` (core, for components with per-object state) and `ctx->compose_ops`.
+* **Host native app suite** (`T103`–`T105`): the native watch and fitness apps linked against `oe_ui` and `oe_gfx` only, and `oe_ui_compose` on the native path. Host suites: 49 + 53 + 3.
 
 ### Changed
+* The `oe_lvgl_compat` composites cost 7.1 KB in `oe_ui` plus 0.4 KB of wrappers (6.3 KB in the shim before).
 * The generators share one expression compiler and helper set (`tools/oe_studio/lib/gen_common.js`); LVGL output is byte-identical.
 
 ---

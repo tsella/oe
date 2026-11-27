@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdint.h>
 
+// Global delete listeners (oe_ui_add_delete_listener): component state keyed by an object
+static void (*s_delete_listeners[8])(oe_ui_obj_t *obj);
+
 static constexpr int16_t DRAG_THRESH_PX     = 10;
 static constexpr int64_t LONG_PRESS_US      = 550000LL;
 static constexpr int64_t DOUBLE_CLICK_US    = 360000LL;
@@ -596,8 +599,18 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
     }
     oe_ui_screen_trans_forget(ctx, obj); // SM-14: a deleted screen never stays in a transition
     if (ctx->active_screen == obj) ctx->active_screen = NULL;
+    for (auto fn : s_delete_listeners) if (fn) fn(obj);
     if (ctx->on_delete) ctx->on_delete(obj, (uint16_t)(obj - ctx->pool), ctx->on_delete_ctx);
     obj->in_use = false;
+}
+
+bool oe_ui_add_delete_listener(void (*fn)(oe_ui_obj_t *obj)) {
+    if (!fn) return false;
+    for (auto &l : s_delete_listeners) {
+        if (l == fn) return true;
+        if (!l) { l = fn; return true; }
+    }
+    return false;
 }
 
 void oe_ui_screen_load_raw(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
