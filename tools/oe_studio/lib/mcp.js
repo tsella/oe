@@ -26,7 +26,9 @@ const NODE = {
 export const TOOLS = [
   { name: 'list_projects', description: 'List the oe XML projects in the workspace with their saved version and whether they have unsaved changes.', inputSchema: S({}) },
   { name: 'create_project', description: 'Create a project from a minimal template (one page) and save it as version 1.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'C identifier for the generated code (default: from the file name)' } }, ['path']) },
+  { name: 'delete_project', description: 'Delete an existing oe XML project file from the workspace.', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'get_project', description: 'Read a project: its XML text, revision, saved version, pages, state vars, languages and diagnostics. Read this before editing.', inputSchema: S({ path: PATH }, ['path']) },
+  { name: 'inspect_tree', description: 'Compact design-system summary (tokens, looks, parts, motions, strings, vars, pages, diagnostics) and element outline without raw XML.', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'dialect_reference', description: 'The oe XML dialect reference (docs/OE_XML.md): elements, attributes, looks, bindings, expressions, events, motions, parts and translations.', inputSchema: S({}) },
   { name: 'schema', description: 'Machine-readable schema. With widget, only that widget (attributes, types, children); without, the list of widgets, look properties, events and animations.', inputSchema: S({ widget: { type: 'string' } }) },
   {
@@ -44,12 +46,30 @@ export const TOOLS = [
   { name: 'validate', description: 'Diagnostics of the working copy (errors and warnings with line:col).', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'add_image', description: 'Add a PNG image to the project (saved as assets/<name>.png and declared as <asset>), then place it with an <image src="name"> element via edit.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'C identifier' }, data: { type: 'string', description: 'The PNG file, base64-encoded' }, replace: { type: 'boolean' } }, ['path', 'name', 'data']) },
   { name: 'boards', description: 'Boards a project can target (panel size and shape). Set one with edit: {op:"set", node:"<panel path>", attr:"board", value:id} plus w, h, shape.', inputSchema: S({}) },
+  { name: 'list_tests', description: 'List UI check files (tests/*.check.xml) for a project with their XML source.', inputSchema: S({ path: PATH }, ['path']) },
+  { name: 'write_test', description: 'Validate and write a UI check file to tests/<name>.check.xml next to the project.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Check filename stem (1–60 chars: letters, digits, _ or -)' }, xml: { type: 'string', description: 'Complete <oe-check> XML document' } }, ['path', 'name', 'xml']) },
   { name: 'run_tests', description: 'Run the project\'s UI checks (tests/*.check.xml: taps, drags, expected vars / text / values / pages, golden snapshots) against the working copy. update rewrites golden images. Returns each step that failed with its line:col and what was found.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Only the check with this name' }, update: { type: 'boolean' } }, ['path']) },
   { name: 'generate', description: 'Write the generated LVGL 9 C (<name>_gen.c/.h and _events.c stubs) to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' } }, ['path']) },
+  { name: 'export_code', description: 'Return the generated C/H files and stats in memory without writing to disk.', inputSchema: S({ path: PATH }, ['path']) },
   {
     name: 'preview',
     description: 'Render a page with the real renderer (as the board draws it) and return the PNG plus each object\'s rectangle mapped to the XML line:col that made it. Use it to check your edits.',
-    inputSchema: S({ path: PATH, page: { type: 'string' }, lang: { type: 'string' }, set: { type: 'object', description: 'State var overrides, e.g. {"volume": 80}' }, rects: { type: 'boolean', description: 'Include object rectangles (default true)' } }, ['path']),
+    inputSchema: S({ path: PATH, page: { type: 'string' }, lang: { type: 'string' }, ms: { type: 'integer', description: 'Timeline scrub timestamp in ms (0–60000) for <motion>' }, set: { type: 'object', description: 'State var overrides, e.g. {"volume": 80}' }, rects: { type: 'boolean', description: 'Include object rectangles (default true)' } }, ['path']),
+  },
+  {
+    name: 'interact',
+    description: 'Simulate tapping (x, y) on a page or running an action (toggle:var, inc:var, dec:var, set:var=expr, go:page, back, lang:code, show:box, close:box, play:motion), returning the live rendered PNG and updated state.',
+    inputSchema: S({
+      path: PATH,
+      page: { type: 'string' },
+      lang: { type: 'string' },
+      set: { type: 'object', description: 'Current state var overrides' },
+      x: { type: 'number', description: 'Tap X coordinate in panel pixels' },
+      y: { type: 'number', description: 'Tap Y coordinate in panel pixels' },
+      action: { type: 'string', description: 'Explicit action string to run (e.g. "toggle:dnd" or "go:settings")' },
+      history: { type: 'array', items: { type: 'string' }, description: 'Navigation history stack for back' },
+      rects: { type: 'boolean', description: 'Include object rectangles (default true)' },
+    }, ['path']),
   },
 ];
 
@@ -59,7 +79,13 @@ function localBackend(ws) {
     kind: 'local',
     list_projects: () => ({ projects: ws.list() }),
     create_project: (a) => ws.create(a.path, { name: a.name }),
+    delete_project: (a) => ws.deleteProject(a.path),
     get_project: (a) => ws.get(a.path),
+    inspect_tree: (a) => {
+      const { text, ...rest } = ws.get(a.path);
+      void text;
+      return rest;
+    },
     edit: (a) => ws.edit(a.path, a.ops, { rev: a.rev }),
     set_text: (a) => ws.setText(a.path, a.text, { rev: a.rev }),
     undo: (a) => ws.undo(a.path),
@@ -70,13 +96,17 @@ function localBackend(ws) {
     restore: (a) => ws.restore(a.path, a.n),
     validate: (a) => ({ diags: ws.validate(a.path) }),
     generate: (a) => ws.generate(a.path, { out: a.out }),
+    export_code: (a) => ws.exportFiles(a.path),
+    list_tests: (a) => ws.listTests(a.path),
+    write_test: (a) => ws.writeTest(a.path, { name: a.name, xml: a.xml }),
     run_tests: (a) => ws.test(a.path, { update: !!a.update, name: a.name }),
     add_image: (a) => ws.addAsset(a.path, { name: a.name, data: a.data, replace: !!a.replace }),
     boards: async () => ({ boards: (await import('./boards.js')).BOARDS }),
     preview: async (a) => {
-      const r = await ws.preview(a.path, { page: a.page, lang: a.lang, set: a.set || {} });
+      const r = await ws.preview(a.path, { page: a.page, lang: a.lang, ms: a.ms, set: a.set || {} });
       return { png: r.png.toString('base64'), page: r.page, pool: r.pool, rects: r.rects };
     },
+    interact: (a) => ws.interact(a.path, { page: a.page, lang: a.lang, set: a.set, x: a.x, y: a.y, action: a.action, history: a.history }),
   };
 }
 
@@ -99,7 +129,13 @@ function httpBackend(url, token, { onDisconnect } = {}) {
     kind: 'server', url,
     list_projects: () => call('GET', '/api/projects'),
     create_project: (a) => call('POST', '/api/projects', a),
+    delete_project: (a) => call('POST', '/api/delete', a),
     get_project: (a) => call('GET', `/api/project?${q({ path: a.path })}`),
+    inspect_tree: async (a) => {
+      const { text, ...rest } = await call('GET', `/api/project?${q({ path: a.path })}`);
+      void text;
+      return rest;
+    },
     edit: (a) => call('POST', '/api/edit', a),
     set_text: (a) => call('POST', '/api/text', a),
     undo: (a) => call('POST', '/api/undo', a),
@@ -110,14 +146,18 @@ function httpBackend(url, token, { onDisconnect } = {}) {
     restore: (a) => call('POST', '/api/restore', a),
     validate: (a) => call('GET', `/api/validate?${q({ path: a.path })}`),
     generate: (a) => call('POST', '/api/generate', a),
+    export_code: (a) => call('GET', `/api/export?${q({ path: a.path })}`),
+    list_tests: (a) => call('GET', `/api/tests?${q({ path: a.path })}`),
+    write_test: (a) => call('POST', '/api/tests', a),
     run_tests: (a) => call('POST', '/api/test', a),
     add_image: (a) => call('POST', '/api/assets', a),
     boards: () => call('GET', '/api/boards'),
     preview: (a) => {
-      const p = { path: a.path, page: a.page, lang: a.lang, format: 'json' };
+      const p = { path: a.path, page: a.page, lang: a.lang, ms: a.ms, format: 'json' };
       for (const [k, v] of Object.entries(a.set || {})) p[`set.${k}`] = v;
       return call('GET', `/api/preview?${q(p)}`);
     },
+    interact: (a) => call('POST', '/api/interact', a),
   };
 }
 
@@ -183,11 +223,12 @@ export async function handle(msg, ctx) {
         }
         const be = await ctx.backend();
         const r = await be[name](args);
-        if (name === 'preview') {
+        if (name === 'preview' || name === 'interact') {
           const { png, ...meta } = r;
           if (args.rects === false) delete meta.rects;
           return reply({ content: [{ type: 'image', data: png, mimeType: 'image/png' }, { type: 'text', text: JSON.stringify(meta) }] });
         }
+        if (name === 'inspect_tree') return reply({ content: [{ type: 'text', text: JSON.stringify(r, null, 1) }] });
         return reply({ content: [{ type: 'text', text: JSON.stringify(summarize(r), null, 1) }] });
       } catch (e) {
         const extra = e.data?.diags || e.diags;

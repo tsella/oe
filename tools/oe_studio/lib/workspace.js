@@ -10,13 +10,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { parseXml, serializeXml, XmlError } from './xml.js';
+import { parseXml, serializeXml, XmlError, elements, attr } from './xml.js';
 import { analyze } from './analyze.js';
 import { generate, eventsStubs } from './gen.js';
 import { apply, outline, EditError } from './edit.js';
 import { unifiedDiff } from './diff.js';
-import { describe } from './schema.js';
+import { describe, LOOK_PROPS } from './schema.js';
 import { decodePng } from './png.js';
+import { parseExpr, evalExpr } from './expr.js';
+import { loadCheck } from './check.js';
 
 export class StudioError extends Error {
   constructor(msg, status = 400, extra = {}) { super(msg); this.status = status; Object.assign(this, extra); }
@@ -141,7 +143,7 @@ export class Workspace extends EventEmitter {
     let d = this.docs.get(norm);
     if (!d) {
       const text = fs.readFileSync(abs, 'utf8');
-      d = { path: norm, abs, text, rev: 1, baseVersion: this.diskVersion(norm), undo: [], redo: [], dirty: false };
+      d = { path: norm, abs, text, savedText: text, rev: 1, baseVersion: this.diskVersion(norm), undo: [], redo: [], dirty: false };
       this.docs.set(norm, d);
     }
     return d;
@@ -155,10 +157,101 @@ export class Workspace extends EventEmitter {
     return d._an;
   }
 
+  _scanTests(d) {
+    const dir = path.join(path.dirname(d.abs), 'tests');
+    if (!fs.existsSync(dir)) return [];
+    let realDir;
+    try { realDir = fs.realpathSync(dir); } catch { return []; }
+    if (realDir !== this.root && !realDir.startsWith(this.root + path.sep)) return [];
+    let ents;
+    try { ents = fs.readdirSync(realDir, { withFileTypes: true }); } catch { return []; }
+    const out = [];
+    for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!e.name.endsWith('.check.xml')) continue;
+      const f = path.join(realDir, e.name);
+      let real;
+      try { real = fs.realpathSync(f); } catch { continue; }
+      if (real !== this.root && !real.startsWith(this.root + path.sep)) continue;
+      let st;
+      try { st = fs.statSync(real); } catch { continue; }
+      if (!st.isFile() || st.size > MAX_FILE) continue;
+      let text;
+      try { text = fs.readFileSync(real, 'utf8'); } catch { continue; }
+      const proj = /<oe-check\b[^>]*\bproject\s*=\s*"([^"]+)"/.exec(text.slice(0, 4096))?.[1];
+      if (proj && path.resolve(path.dirname(real), proj) !== d.abs) continue;
+      const name = /<oe-check\b[^>]*\bname\s*=\s*"([^"]+)"/.exec(text.slice(0, 4096))?.[1] || path.basename(e.name, '.check.xml');
+      const file = path.relative(this.root, real).split(path.sep).join('/');
+      out.push({ name, file, text });
+    }
+    return out;
+  }
+
   state(d, { full = true } = {}) {
     const an = this.analysis(d);
     const out = { path: d.path, rev: d.rev, version: d.baseVersion, dirty: d.dirty, canUndo: d.undo.length > 0, canRedo: d.redo.length > 0, diags: an.diags };
     if (full) {
+      const fmtColor = (n) => `#${(n & 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
+      const valuePaths = new Map();
+      const lookPaths = new Map();
+      const partPaths = new Map();
+      const motionPaths = new Map();
+      const stringPaths = new Map();
+      const tokens = [];
+      if (an.root) {
+        const topEls = elements(an.root);
+        for (let i = 0; i < topEls.length; i++) {
+          const el = topEls[i];
+          const p = String(i);
+          if (el.name === 'theme') {
+            const kids = elements(el);
+            for (let j = 0; j < kids.length; j++) {
+              const c = kids[j];
+              const cp = `${p}/${j}`;
+              const nm = attr(c, 'name');
+              if (c.name === 'value' && nm) {
+                valuePaths.set(nm, cp);
+                const mv = an.model?.values?.[nm];
+                const type = mv?.type ?? attr(c, 'type') ?? 'string';
+                let value = mv ? (mv.type === 'color' ? fmtColor(mv.v) : mv.v) : (attr(c, 'v') ?? '');
+                if (!mv && type === 'color' && typeof value === 'string') {
+                  const m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(value);
+                  if (m) value = fmtColor(parseInt(m[1].length === 3 ? m[1].split('').map((x) => x + x).join('') : m[1], 16));
+                }
+                tokens.push({ name: nm, type, value, path: cp });
+              } else if (c.name === 'look' && nm) {
+                lookPaths.set(nm, cp);
+              }
+            }
+          } else if (el.name === 'part-def') {
+            const nm = attr(el, 'name');
+            if (nm) partPaths.set(nm, p);
+          } else if (el.name === 'motion') {
+            const nm = attr(el, 'name');
+            if (nm) motionPaths.set(nm, p);
+          } else if (el.name === 'strings') {
+            const kids = elements(el);
+            for (let j = 0; j < kids.length; j++) {
+              const c = kids[j];
+              if (c.name === 's') {
+                const sid = attr(c, 'id');
+                if (sid) stringPaths.set(sid, `${p}/${j}`);
+              }
+            }
+          }
+        }
+      }
+      const lookUses = {};
+      if (an.model) {
+        const countWidget = (w) => {
+          for (const ln of w.attrs?.look || []) lookUses[ln] = (lookUses[ln] || 0) + 1;
+          for (const c of w.children || []) countWidget(c);
+          for (const s of w.subs || []) for (const c of s.children || []) countWidget(c);
+        };
+        for (const pg of an.model.pages) {
+          for (const ln of pg.attrs?.look || []) lookUses[ln] = (lookUses[ln] || 0) + 1;
+          for (const c of pg.children || []) countWidget(c);
+        }
+      }
       out.text = d.text;
       out.outline = an.root ? outline(an.root) : null;
       out.pages = an.model ? an.model.pages.map((p) => p.name) : [];
@@ -166,13 +259,61 @@ export class Workspace extends EventEmitter {
       out.vars = an.model ? Object.fromEntries(Object.entries(an.model.vars).map(([k, v]) => [k, {
         name: k,
         type: v.type,
-        init: v.type === 'color' ? `#${v.init.toString(16).toUpperCase().padStart(6, '0')}` : v.init,
+        init: v.type === 'color' ? fmtColor(v.init) : v.init,
         ...(v.min !== undefined ? { min: v.min } : {}),
         ...(v.max !== undefined ? { max: v.max } : {}),
       }])) : {};
       out.langs = an.model?.strings?.langs || [];
       out.panel = an.model?.panel || null;
       out.assets = an.model ? Object.entries(an.model.assets).map(([name, a]) => ({ name, file: a.file })) : [];
+      out.tokens = tokens;
+      out.looks = an.model ? Object.entries(an.model.looks).map(([name, lk]) => ({
+        name,
+        props: lk.props.map((p) => ({
+          part: p.part,
+          prop: p.prop,
+          state: p.state || null,
+          value: LOOK_PROPS[p.prop]?.type === 'color' && typeof p.value === 'number' ? fmtColor(p.value) : p.value,
+        })),
+        uses: lookUses[name] || 0,
+        path: lookPaths.get(name) ?? null,
+      })) : [];
+      out.parts = an.model ? Object.entries(an.model.parts).map(([name, pt]) => ({
+        name,
+        inputs: Object.entries(pt.inputs).map(([iname, inp]) => ({
+          name: iname,
+          type: inp.type,
+          def: inp.type === 'color' && typeof inp.default === 'number' ? fmtColor(inp.default) : inp.default,
+        })),
+        flavors: Object.keys(pt.flavors),
+        hasHole: !!pt.hole,
+        path: partPaths.get(name) ?? null,
+      })) : [];
+      out.motions = an.model ? Object.entries(an.model.motions).map(([name, m]) => ({
+        name,
+        repeat: m.repeat,
+        reverse: !!m.reverse,
+        totalMs: m.steps.reduce((acc, s) => Math.max(acc, (s.delay || 0) + (s.ms || 0)), 0),
+        steps: m.steps.map((s) => ({
+          target: s.target,
+          prop: s.prop,
+          from: s.from,
+          to: s.to,
+          ms: s.ms,
+          delay: s.delay,
+          ease: s.ease,
+        })),
+        path: motionPaths.get(name) ?? null,
+      })) : [];
+      out.strings = an.model?.strings ? {
+        langs: an.model.strings.langs,
+        rows: Object.entries(an.model.strings.table).map(([id, vals]) => ({
+          id,
+          vals: { ...vals },
+          path: stringPaths.get(id) ?? null,
+        })),
+      } : null;
+      out.tests = this._scanTests(d).map(({ name, file }) => ({ name, file }));
     }
     return out;
   }
@@ -186,7 +327,7 @@ export class Workspace extends EventEmitter {
     d.redo = [];
     d.text = text;
     d.rev++;
-    d.dirty = true;
+    d.dirty = d.text !== d.savedText;
     this.emit('change', { path: d.path, rev: d.rev, why });
   }
 
@@ -230,7 +371,7 @@ export class Workspace extends EventEmitter {
     d.redo.push(d.text);
     d.text = d.undo.pop();
     d.rev++;
-    d.dirty = true;
+    d.dirty = d.text !== d.savedText;
     this.emit('change', { path: d.path, rev: d.rev, why: 'undo' });
     return this.state(d);
   }
@@ -241,7 +382,7 @@ export class Workspace extends EventEmitter {
     d.undo.push(d.text);
     d.text = d.redo.pop();
     d.rev++;
-    d.dirty = true;
+    d.dirty = d.text !== d.savedText;
     this.emit('change', { path: d.path, rev: d.rev, why: 'redo' });
     return this.state(d);
   }
@@ -276,6 +417,7 @@ export class Workspace extends EventEmitter {
     atomicWrite(path.join(hdir, 'index.json'), `${JSON.stringify(idx, null, 1)}\n`);
     atomicWrite(d.abs, text);
     if (text !== d.text) { d.text = text; d.rev++; }
+    d.savedText = d.text;
     d.baseVersion = n;
     d.dirty = false;
     this.emit('change', { path: d.path, rev: d.rev, why: 'save', version: n });
@@ -290,6 +432,15 @@ export class Workspace extends EventEmitter {
     fs.mkdirSync(path.dirname(f.abs), { recursive: true });
     fs.writeFileSync(f.abs, TEMPLATE(nm), { flag: 'wx' });
     return this.save(f.rel, { message: 'created', baseVersion: 0 });
+  }
+
+  /** Safely delete an existing workspace .xml project file. */
+  deleteProject(rel) {
+    const { abs, rel: norm } = this.file(rel, { mustExist: true });
+    fs.unlinkSync(abs);
+    this.docs.delete(norm);
+    this.emit('change', { path: norm, why: 'delete' });
+    return { deleted: norm };
   }
 
   history(rel) {
@@ -377,6 +528,268 @@ export class Workspace extends EventEmitter {
     const { model } = this._model(rel);
     const { preview } = await import('./preview.js');
     return preview(model, opts);
+  }
+
+  /**
+   * Interactive play-mode step: hit-test (x, y) on the current page or run an explicit action
+   * string, evaluate state/page/lang/motion effects, and return the live rendered PNG + state.
+   */
+  async interact(rel, { page, lang, set = {}, x, y, action, history = [] } = {}) {
+    const { model } = this._model(rel);
+    const curPage = page || model.start;
+    const pageObj = model.pages.find((p) => p.name === curPage);
+    if (!pageObj) throw new StudioError(`no page '${curPage}'`, 400);
+    const curLang = lang || model.strings?.langs?.[0] || undefined;
+
+    const fmtColor = (n) => `#${(n & 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
+    const env = {};
+    const nextSet = {};
+    for (const [k, v] of Object.entries(model.vars)) {
+      env[k] = v.init;
+      if (set && Object.hasOwn(set, k)) {
+        const raw = set[k];
+        if (v.type === 'bool') {
+          const b = raw === true || raw === 'true' || raw === 1 || raw === '1';
+          env[k] = b;
+          nextSet[k] = b;
+        } else if (v.type === 'int') {
+          const n = Math.trunc(Number(raw));
+          env[k] = Number.isNaN(n) ? v.init : n;
+          nextSet[k] = env[k];
+        } else if (v.type === 'float') {
+          const n = Number(raw);
+          env[k] = Number.isNaN(n) ? v.init : n;
+          nextSet[k] = env[k];
+        } else if (v.type === 'color') {
+          const n = typeof raw === 'string' ? parseInt(raw.replace(/^#/, ''), 16) : Number(raw);
+          env[k] = Number.isNaN(n) ? v.init : (n & 0xffffff);
+          nextSet[k] = fmtColor(env[k]);
+        } else {
+          env[k] = String(raw);
+          nextSet[k] = env[k];
+        }
+      }
+    }
+
+    let nextPage = curPage;
+    let nextLang = curLang;
+    const nextHistory = Array.isArray(history) ? history.filter((h) => typeof h === 'string') : [];
+    const triggered = [];
+    let hitId = null;
+    let motion = null;
+    let nextMs;
+
+    const actionsToRun = [];
+    if (typeof action === 'string' && action.trim()) {
+      for (const raw of action.split(';').map((s) => s.trim()).filter(Boolean)) {
+        let m;
+        if ((m = /^toggle:([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) actionsToRun.push({ k: 'toggle', var: m[1] });
+        else if ((m = /^(inc|dec):([A-Za-z_][A-Za-z0-9_]*)(?:=(-?\d+(?:\.\d+)?))?$/.exec(raw))) actionsToRun.push({ k: m[1], var: m[2], step: m[3] ? Number(m[3]) : 1 });
+        else if ((m = /^set:([A-Za-z_][A-Za-z0-9_]*)=(.+)$/.exec(raw))) actionsToRun.push({ k: 'set', var: m[1], exprSrc: m[2].trim() });
+        else if ((m = /^go:([A-Za-z_][A-Za-z0-9_]*)(?:\s+[a-z-]+)?(?:\s+\d+)?$/.exec(raw))) actionsToRun.push({ k: 'go', page: m[1] });
+        else if (raw === 'back') actionsToRun.push({ k: 'back' });
+        else if ((m = /^lang:([A-Za-z][A-Za-z0-9-]*)$/.exec(raw))) actionsToRun.push({ k: 'lang', lang: m[1] });
+        else if ((m = /^(show|close):([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) actionsToRun.push({ k: m[1], msgbox: m[2] });
+        else if ((m = /^(play|stop):([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) actionsToRun.push({ k: m[1], motion: m[2] });
+        else if ((m = /^call:([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) actionsToRun.push({ k: 'call', fn: m[1] });
+        else throw new StudioError(`unknown action '${raw}'`, 400);
+      }
+    } else if (x !== undefined && y !== undefined) {
+      const px = Number(x);
+      const py = Number(y);
+      if (Number.isNaN(px) || Number.isNaN(py)) throw new StudioError('x and y must be numbers', 400);
+      const pre = await this.preview(rel, { page: curPage, lang: curLang, set: nextSet });
+      const byPos = new Map();
+      const indexWidgets = (w) => {
+        if (w.line && w.col) byPos.set(`${w.line}:${w.col}`, w);
+        for (const c of w.children || []) indexWidgets(c);
+        for (const s of w.subs || []) {
+          if (s.line && s.col) byPos.set(`${s.line}:${s.col}`, s);
+          for (const c of s.children || []) indexWidgets(c);
+        }
+      };
+      for (const c of pageObj.children) indexWidgets(c);
+      const hits = (pre.rects || []).filter((r) => !r.hidden && px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h);
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const w = byPos.get(`${hits[i].line}:${hits[i].col}`);
+        if (!w) continue;
+        const taps = (w.on || []).flatMap((o) => o.events?.tap || []);
+        const isToggleWidget = (w.kind === 'switch' || w.kind === 'checkbox') && w.link;
+        if (taps.length || isToggleWidget) {
+          hitId = w.attrs?.id || null;
+          if (isToggleWidget) actionsToRun.push({ k: 'toggle', var: w.link });
+          actionsToRun.push(...taps);
+          break;
+        }
+      }
+    }
+
+    const clampVar = (v, val) => {
+      let out = v.type === 'int' ? Math.trunc(val) : val;
+      if (v.min !== undefined && out < v.min) out = v.min;
+      if (v.max !== undefined && out > v.max) out = v.max;
+      return out;
+    };
+
+    for (const act of actionsToRun) {
+      switch (act.k) {
+        case 'toggle': {
+          if (!Object.hasOwn(model.vars, act.var)) break;
+          const v = model.vars[act.var];
+          if (v.type === 'bool') {
+            env[act.var] = !env[act.var];
+            nextSet[act.var] = env[act.var];
+          } else if (v.type === 'int') {
+            env[act.var] = env[act.var] ? 0 : 1;
+            nextSet[act.var] = env[act.var];
+          }
+          triggered.push(`toggle:${act.var}`);
+          break;
+        }
+        case 'inc': case 'dec': {
+          if (!Object.hasOwn(model.vars, act.var)) break;
+          const v = model.vars[act.var];
+          const step = act.step ?? 1;
+          const val = clampVar(v, Number(env[act.var] ?? v.init) + (act.k === 'inc' ? step : -step));
+          env[act.var] = val;
+          nextSet[act.var] = val;
+          triggered.push(`${act.k}:${act.var}${step !== 1 ? `=${step}` : ''}`);
+          break;
+        }
+        case 'set': {
+          if (!Object.hasOwn(model.vars, act.var)) break;
+          const v = model.vars[act.var];
+          let val;
+          if (act.value) {
+            val = act.value.k === 'const' ? act.value.v : evalExpr(act.value.ast, env);
+          } else if (act.exprSrc !== undefined) {
+            let rhs = act.exprSrc;
+            if (rhs.startsWith('{') && rhs.endsWith('}')) rhs = rhs.slice(1, -1);
+            try { val = evalExpr(parseExpr(rhs), env); } catch (e) { throw new StudioError(`set:${act.var}: ${e.message}`, 400); }
+          }
+          if (v.type === 'bool') {
+            env[act.var] = Boolean(val);
+            nextSet[act.var] = env[act.var];
+          } else if (v.type === 'int' || v.type === 'float') {
+            env[act.var] = clampVar(v, Number(val));
+            nextSet[act.var] = env[act.var];
+          } else if (v.type === 'color') {
+            const n = typeof val === 'string' ? parseInt(val.replace(/^#/, ''), 16) : Number(val);
+            env[act.var] = n & 0xffffff;
+            nextSet[act.var] = fmtColor(env[act.var]);
+          } else {
+            env[act.var] = String(val);
+            nextSet[act.var] = env[act.var];
+          }
+          triggered.push(`set:${act.var}=${nextSet[act.var]}`);
+          break;
+        }
+        case 'go': {
+          if (model.pages.some((p) => p.name === act.page)) {
+            if (act.page !== nextPage) nextHistory.push(nextPage);
+            nextPage = act.page;
+            triggered.push(`go:${act.page}`);
+          }
+          break;
+        }
+        case 'back': {
+          if (nextHistory.length) {
+            nextPage = nextHistory.pop();
+            triggered.push('back');
+          }
+          break;
+        }
+        case 'lang': {
+          if (model.strings?.langs?.includes(act.lang)) {
+            nextLang = act.lang;
+            triggered.push(`lang:${act.lang}`);
+          }
+          break;
+        }
+        case 'show': case 'close': {
+          triggered.push(`${act.k}:${act.msgbox}`);
+          break;
+        }
+        case 'play': {
+          if (Object.hasOwn(model.motions, act.motion)) {
+            motion = act.motion;
+            nextMs = model.motions[act.motion].steps.reduce((acc, s) => Math.max(acc, (s.delay || 0) + (s.ms || 0)), 0);
+            triggered.push(`play:${act.motion}`);
+          }
+          break;
+        }
+        case 'stop': {
+          triggered.push(`stop:${act.motion}`);
+          break;
+        }
+        case 'call': {
+          triggered.push(`call:${act.fn}`);
+          break;
+        }
+      }
+    }
+
+    const r = await this.preview(rel, { page: nextPage, lang: nextLang, set: nextSet, ms: nextMs });
+    return {
+      page: nextPage,
+      lang: nextLang ?? null,
+      set: nextSet,
+      history: nextHistory,
+      triggered,
+      hitId,
+      motion,
+      png: r.png.toString('base64'),
+      w: r.w,
+      h: r.h,
+      pool: r.pool,
+      rects: r.rects,
+    };
+  }
+
+  /** List UI check files (<projectDir>/tests/*.check.xml) with their XML text. */
+  listTests(rel) {
+    const d = this.doc(rel);
+    return { tests: this._scanTests(d) };
+  }
+
+  /** Validate and write <projectDir>/tests/<name>.check.xml atomically. */
+  writeTest(rel, { name, xml } = {}) {
+    const d = this.doc(rel);
+    if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,60}$/.test(name)) {
+      throw new StudioError('test name must be 1–60 characters (letters, digits, _ or -)');
+    }
+    if (typeof xml !== 'string' || !xml.trim()) throw new StudioError('xml is required');
+    if (Buffer.byteLength(xml) > MAX_FILE) throw new StudioError('xml is larger than 4 MB');
+    try { parseXml(xml); } catch (e) {
+      if (e instanceof XmlError) throw new StudioError(`xml: ${e.message}`);
+      throw e;
+    }
+    const testsDir = this._ensureInsideRoot(path.join(path.dirname(d.abs), 'tests'), 'the tests folder is outside the workspace');
+    fs.mkdirSync(testsDir, { recursive: true });
+    const realDir = fs.realpathSync(testsDir);
+    if (realDir !== this.root && !realDir.startsWith(this.root + path.sep)) {
+      throw new StudioError('the tests folder is outside the workspace', 403);
+    }
+    const targetFile = path.join(realDir, `${name}.check.xml`);
+    const tmp = `${targetFile}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, xml);
+    let checkRes;
+    try {
+      checkRes = loadCheck(tmp, { project: { file: d.abs, text: d.text }, root: this.root });
+      if (!checkRes.check) {
+        throw new StudioError('invalid test check', 422, { diags: checkRes.diags });
+      }
+      fs.renameSync(tmp, targetFile);
+    } catch (e) {
+      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+    this.emit('change', { path: d.path, rev: d.rev, why: 'test' });
+    return {
+      name,
+      file: path.relative(this.root, targetFile).split(path.sep).join('/'),
+      diags: checkRes.diags,
+    };
   }
 
   /**

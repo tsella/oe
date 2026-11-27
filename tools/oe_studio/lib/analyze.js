@@ -270,7 +270,13 @@ export function analyze(src, opts = {}) {
       }
       const known = [...Object.keys(specs), ...(look ? Object.keys(LOOK_PROPS) : [])];
       const near = known.find((k) => k.replace(/-/g, '') === a.name.replace(/[-_]/g, '').toLowerCase());
-      error(a, 'unknown-attr', `<${node.name}> has no attribute '${a.name}'${near ? ` (did you mean '${near}'?)` : ''}`);
+      const own = node.name in WIDGETS ? Object.keys(specs).filter((k) => !(k in COMMON)) : Object.keys(specs);
+      const validList = own.length ? own : Object.keys(specs).length ? Object.keys(specs) : (look ? Object.keys(LOOK_PROPS) : []);
+      const validHint = validList.length ? `valid: ${validList.slice(0, 8).join(', ')}${validList.length > 8 ? ', …' : ''}` : '';
+      const hint = near
+        ? ` (did you mean '${near}'?${validHint ? `; ${validHint}` : ''})`
+        : validHint ? ` (${validHint})` : '';
+      error(a, 'unknown-attr', `<${node.name}> has no attribute '${a.name}'${hint}`);
     }
     for (const [k, s] of Object.entries(specs)) if (s.required && !(k in out) && !node.attrs.some((x) => x.name === k)) error(node, 'missing-attr', `<${node.name}> needs '${k}'`);
     return { a: out, look: lookOut };
