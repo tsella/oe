@@ -143,6 +143,62 @@ function ask(title, { value = '', placeholder = '', ok = 'OK' } = {}) {
   return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'ok' ? input.value : null), { once: true }));
 }
 
+/** Ask for custom panel dimensions (width px, height px) and form factor (round / rectangle). */
+function askPanelSize(cur) {
+  const d = $('#ask');
+  if (d.open) return Promise.resolve(null);
+  $('#ask-title').textContent = 'Custom Canvas';
+  const input = $('#ask-input');
+  input.hidden = true;
+  const extra = $('#ask-extra');
+  extra.hidden = false;
+  const okBtn = $('#ask-ok');
+  okBtn.textContent = 'Use this canvas';
+  okBtn.disabled = false;
+
+  let shape = cur.shape === 'rect' ? 'rect' : 'round';
+  const wIn = el('input', { type: 'number', id: 'panel-w', min: 64, max: 1024, step: 2, value: String(cur.w), 'aria-label': 'Width in pixels' });
+  const hIn = el('input', { type: 'number', id: 'panel-h', min: 64, max: 1024, step: 2, value: String(cur.h), 'aria-label': 'Height in pixels' });
+  const btnRound = el('button', { type: 'button', class: 'seg-btn', 'aria-pressed': String(shape === 'round') }, 'Round');
+  const btnRect = el('button', { type: 'button', class: 'seg-btn', 'aria-pressed': String(shape === 'rect') }, 'Rectangle');
+
+  const syncShape = (next) => {
+    shape = next;
+    btnRound.setAttribute('aria-pressed', String(shape === 'round'));
+    btnRect.setAttribute('aria-pressed', String(shape === 'rect'));
+    if (shape === 'round') {
+      hIn.value = wIn.value;
+      hIn.disabled = true;
+    } else {
+      hIn.disabled = false;
+    }
+  };
+  btnRound.addEventListener('click', () => syncShape('round'));
+  btnRect.addEventListener('click', () => syncShape('rect'));
+  wIn.addEventListener('input', () => { if (shape === 'round') hIn.value = wIn.value; });
+  syncShape(shape);
+
+  const dimsRow = el('div', { class: 'panel-dims' },
+    el('label', { class: 'panel-field' }, el('span', { class: 'panel-lbl' }, 'Width (px)'), wIn),
+    el('label', { class: 'panel-field' }, el('span', { class: 'panel-lbl' }, 'Height (px)'), hIn),
+  );
+  const shapeRow = el('div', { class: 'panel-field' },
+    el('span', { class: 'panel-lbl' }, 'Form factor'),
+    el('div', { class: 'panel-seg', role: 'group', 'aria-label': 'Form factor' }, btnRound, btnRect),
+  );
+  extra.replaceChildren(dimsRow, shapeRow);
+
+  d.returnValue = '';
+  d.showModal();
+  wIn.select();
+  return new Promise((resolve) => d.addEventListener('close', () => {
+    if (d.returnValue !== 'ok') { resolve(null); return; }
+    const w = Math.round(Number(wIn.value));
+    const h = shape === 'round' ? w : Math.round(Number(hIn.value));
+    resolve({ w, h, shape });
+  }, { once: true }));
+}
+
 /** Open the #ask modal dialog to pick a serial port and flash firmware via POST /api/flash. */
 async function openFlashDialog() {
   if (!S.path) return;
@@ -534,10 +590,14 @@ $('#board').addEventListener('change', async (ev) => {
   let w, h, shape, board = null;
   const v = ev.target.value;
   if (v === 'custom') {
-    const ans = await ask('Panel size and shape, for example 320x240 rect or 240 round', { value: `${panelOf().w}x${panelOf().h} ${panelOf().shape}`, ok: 'Use this canvas' });
-    const m = ans && /^\s*(\d+)\s*(?:[x×]\s*(\d+))?\s*(round|rect)\s*$/i.exec(ans);
-    if (!m) { if (ans !== null) toast('Write WxH round|rect, for example 320x240 rect', true); renderCanvas(); return; }
-    w = Number(m[1]); h = Number(m[2] || m[1]); shape = m[3].toLowerCase();
+    const ans = await askPanelSize(panelOf());
+    if (!ans) { renderCanvas(); return; }
+    if (!Number.isFinite(ans.w) || !Number.isFinite(ans.h) || ans.w < 64 || ans.h < 64 || ans.w > 1024 || ans.h > 1024) {
+      toast('Width and height must be between 64 and 1024 px', true);
+      renderCanvas();
+      return;
+    }
+    ({ w, h, shape } = ans);
   } else if (v.startsWith('custom:')) { renderCanvas(); return; } else {
     const b = S.boards.find((x) => x.id === v);
     ({ w, h, shape } = b);

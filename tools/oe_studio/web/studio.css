@@ -1166,8 +1166,40 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .ask::backdrop { background: rgba(15, 18, 24, .48); }
 .ask label { display: grid; gap: 6px; }
 .ask input { padding: 7px 9px; border: 1px solid var(--rule); border-radius: 5px; background: var(--sheet); }
-.ask-extra { display: grid; gap: 8px; margin-top: 8px; }
+.ask-extra { display: grid; gap: 10px; margin-top: 8px; }
 .ask-extra[hidden] { display: none; }
+.panel-dims { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.panel-field { display: grid; gap: 5px; }
+.panel-lbl { font: 700 10.5px var(--label); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.panel-field input[type="number"] {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: 13px var(--mono);
+}
+.panel-field input[type="number"]:disabled { opacity: .55; cursor: not-allowed; }
+.panel-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.panel-seg .seg-btn {
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: 600 12.5px var(--body);
+  cursor: pointer;
+}
+.panel-seg .seg-btn[aria-pressed="true"] {
+  background: var(--kapton-soft);
+  border-color: var(--kapton);
+  color: var(--kapton-ink);
+}
 .flash-row { display: flex; gap: 6px; align-items: center; }
 .flash-select {
   flex: 1;
