@@ -24,6 +24,7 @@ idf_component_register(
         "demos/demo_rgb_cube.cpp"
         "demos/demo_glsl_clock.cpp"
         "demos/demo_xml_fitness.cpp"
+        "demos/demo_hw_diag.cpp"
         # Phase 3: a screen designed in oe XML (oe-studio generate examples/oe_xml/watch/watch.xml)
         "../examples/oe_xml/watch/gen/watch_gen.c"
         # Native target (N5): standalone carousel demo on its own oe_ui_ctx_t (zero oe_lvgl_compat)

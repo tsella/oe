@@ -26,8 +26,9 @@ extern const oe_demo_t g_demo_dot_cube;
 extern const oe_demo_t g_demo_rgb_cube;
 extern const oe_demo_t g_demo_glsl_clock;
 extern const oe_demo_t g_demo_xml_fitness;
+extern const oe_demo_t g_demo_hw_diag;
 
-#define OE_DEMO_COUNT 20
+#define OE_DEMO_COUNT 21
 
 // Hands-free test hook: scroll oe-ui-kit to its Easing Lab card and play it (serial 'l')
 void demo_ui_kit_play_easing_lab(void);

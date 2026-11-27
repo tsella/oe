@@ -27,6 +27,7 @@ const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
     &g_demo_rgb_cube,
     &g_demo_glsl_clock,
     &g_demo_xml_fitness,
+    &g_demo_hw_diag,
 };
 
 void demo_helpers_init(void) {

@@ -360,6 +360,8 @@ extern "C" void app_main(void) {
             start_transition(18, (18 >= s_cur_idx) ? +1 : -1, &sys);
         } else if (cmd == '\\' && 19 < OE_DEMO_COUNT) {
             start_transition(19, (19 >= s_cur_idx) ? +1 : -1, &sys);
+        } else if (cmd == ']' && 20 < OE_DEMO_COUNT) {
+            start_transition(20, (20 >= s_cur_idx) ? +1 : -1, &sys);
         } else if (cmd == 's' || cmd == 'S') {
             oe_pwr_profile_t nxt = (oe_pwr_profile_t)(((int)oe_power_get_profile() + 1) % 3);
             oe_power_set_profile(nxt);
