@@ -10,12 +10,11 @@
 <body>
   <header class="bar">
     <div class="brand">oe&nbsp;studio</div>
-    <label class="pick">
+    <label class="pick proj-pick">
       <span class="eyebrow">Project</span>
       <select id="project" aria-label="Project"></select>
     </label>
     <button type="button" id="new-project" class="ghost" title="Create a project">New</button>
-    <nav id="pages" class="pages" aria-label="Pages"></nav>
     <div class="spacer"></div>
     <label class="pick">
       <span class="eyebrow">Board</span>
@@ -44,6 +43,7 @@
       <div class="tabs rail-tabs" role="tablist" aria-label="Workspace panels">
         <button type="button" role="tab" data-rail-tab="layers" aria-selected="true" aria-controls="rail-layers" tabindex="0">Layers</button>
         <button type="button" role="tab" data-rail-tab="widgets" aria-selected="false" aria-controls="rail-widgets" tabindex="-1">Widgets</button>
+        <button type="button" role="tab" data-rail-tab="tokens" aria-selected="false" aria-controls="rail-tokens" tabindex="-1">Tokens</button>
         <button type="button" role="tab" data-rail-tab="assets" aria-selected="false" aria-controls="rail-assets" tabindex="-1">Assets</button>
       </div>
       <div class="rail-body">
@@ -54,6 +54,9 @@
           <input id="palette-filter" class="search-input" type="search" placeholder="Filter widgets…" aria-label="Filter widgets">
           <div id="palette"></div>
         </div>
+        <div id="rail-tokens" class="rail-pane" role="tabpanel" data-rail-pane="tokens" hidden>
+          <div id="tokens-panel" class="tokens-panel"></div>
+        </div>
         <div id="rail-assets" class="rail-pane" role="tabpanel" data-rail-pane="assets" hidden>
           <label class="upload ghost">Add PNG…<input id="upload" type="file" accept="image/png" hidden></label>
           <div id="images" class="images"></div>
@@ -63,11 +66,18 @@
 
     <section class="stage" aria-label="Screen">
       <div class="stage-bar" role="toolbar" aria-label="Canvas controls">
+        <nav id="pages" class="pages" aria-label="Pages"></nav>
+        <div class="stage-sep" aria-hidden="true"></div>
+        <div class="mode-group" role="group" aria-label="Canvas interaction mode">
+          <button type="button" id="mode-edit" class="mode-btn" aria-pressed="true" title="Edit layout, drag & resize widgets">Edit</button>
+          <button type="button" id="mode-play" class="mode-btn" aria-pressed="false" title="Interactive prototype mode: click widgets to trigger actions">Play</button>
+        </div>
         <span id="target-badge" class="target-badge" data-target="native" title="Code generation target">native</span>
         <label class="safe-toggle" title="Show 82% safe-area guide ring for round AMOLED panels">
           <input id="safe-area-on" type="checkbox">
           <span>Safe area</span>
         </label>
+        <button type="button" id="rtl-split" class="ghost rtl-btn" aria-pressed="false" hidden title="Compare primary and secondary/RTL language side by side">RTL Split</button>
         <div class="spacer"></div>
         <div class="zoom-group" role="group" aria-label="Canvas zoom">
           <button type="button" class="ghost zoom-btn" data-zoom="0.5" aria-pressed="false">50%</button>
@@ -78,19 +88,36 @@
           <button type="button" class="ghost zoom-btn" data-zoom="fit" aria-pressed="false">Fit</button>
         </div>
       </div>
-      <div class="stage-viewport" id="stage-viewport">
-        <div class="device-wrap">
-          <div class="device">
-            <div class="bezel">
-              <img id="screen" alt="Rendered page" draggable="false">
-              <div id="grid" class="grid" hidden></div>
-              <div id="safe-area" class="safe-area" hidden></div>
-              <div id="overlay" class="overlay"></div>
+      <div class="stage-viewport stage-scroll" id="stage-viewport">
+        <div class="stage-canvases">
+          <div class="bezel-col">
+            <div id="primary-lang-tag" class="split-lang-tag" hidden></div>
+            <div class="bezel-slot" id="bezel-slot">
+              <div class="bezel" id="bezel">
+                <img id="screen" alt="Rendered page" draggable="false">
+                <div id="grid" class="grid" hidden></div>
+                <div id="safe-area" class="safe-area" hidden></div>
+                <div id="overlay" class="overlay"></div>
+              </div>
+            </div>
+          </div>
+          <div class="bezel-col" id="split-col" hidden>
+            <div id="split-lang-tag" class="split-lang-tag"></div>
+            <div class="bezel-slot" id="bezel-split-slot">
+              <div class="bezel bezel-split" id="bezel-split">
+                <img id="screen-split" alt="Secondary language rendered page" draggable="false">
+              </div>
             </div>
           </div>
         </div>
-        <div id="stage-status" class="stage-status" aria-live="polite"></div>
-        <p class="hint">Click a widget to select · Drag or arrow keys to nudge (Shift: 10 px / 2× grid) · Delete removes · Drag PNG from Assets.</p>
+        <div class="status-row">
+          <div id="stage-status" class="stage-status" aria-live="polite"></div>
+          <div id="pool-meter" class="pool-meter" hidden title="Runtime widget pool budget">
+            <div class="pool-track"><div id="pool-fill" class="pool-fill"></div></div>
+            <span id="pool-label" class="pool-label"></span>
+          </div>
+        </div>
+        <p id="stage-hint" class="hint">Click to select · Shift-click multi-select · Drag or resize handles · Arrow keys nudge · Delete removes · Drag PNG from Assets.</p>
       </div>
     </section>
 
@@ -113,6 +140,9 @@
     <div class="tabs drawer-tabs" role="tablist" aria-label="Workspace drawer">
       <button type="button" role="tab" data-tab="flow" aria-selected="true" aria-controls="pane-flow" tabindex="0">Flow</button>
       <button type="button" role="tab" data-tab="source" aria-selected="false" aria-controls="pane-source" tabindex="-1">Source</button>
+      <button type="button" role="tab" data-tab="code" aria-selected="false" aria-controls="pane-code" tabindex="-1">Code</button>
+      <button type="button" role="tab" data-tab="strings" aria-selected="false" aria-controls="pane-strings" tabindex="-1">Strings</button>
+      <button type="button" role="tab" data-tab="motion" aria-selected="false" aria-controls="pane-motion" tabindex="-1">Motion</button>
       <button type="button" role="tab" data-tab="history" aria-selected="false" aria-controls="pane-history" tabindex="-1">History</button>
       <button type="button" role="tab" data-tab="problems" aria-selected="false" aria-controls="pane-problems" tabindex="-1">Problems <span id="problem-count" class="count"></span></button>
       <button type="button" role="tab" data-tab="checks" aria-selected="false" aria-controls="pane-checks" tabindex="-1">Checks <span id="checks-count" class="count"></span></button>
@@ -124,6 +154,21 @@
       </div>
       <div id="pane-source" class="pane" role="tabpanel" data-pane="source" hidden>
         <textarea id="source" spellcheck="false" aria-label="XML source"></textarea>
+      </div>
+      <div id="pane-code" class="pane" role="tabpanel" data-pane="code" hidden>
+        <div class="code-toolbar">
+          <div id="code-files" class="code-files" role="group" aria-label="Generated files"></div>
+          <div id="code-stats" class="code-stats"></div>
+          <div class="spacer"></div>
+          <button type="button" id="code-copy" class="ghost">Copy</button>
+        </div>
+        <pre id="code-pre" class="code-view"><code></code></pre>
+      </div>
+      <div id="pane-strings" class="pane" role="tabpanel" data-pane="strings" hidden>
+        <div id="strings-wrap" tabindex="0" role="region" aria-label="Localization strings" class="table-wrapper"></div>
+      </div>
+      <div id="pane-motion" class="pane" role="tabpanel" data-pane="motion" hidden>
+        <div id="motion-panel" class="motion-panel"></div>
       </div>
       <div id="pane-history" class="pane" role="tabpanel" data-pane="history" hidden>
         <div class="history">
@@ -137,6 +182,8 @@
       <div id="pane-checks" class="pane" role="tabpanel" data-pane="checks" hidden>
         <div class="checks-bar">
           <button type="button" id="run-checks" class="primary">Run Checks</button>
+          <button type="button" id="update-goldens" class="ghost" title="Update golden reference snapshots">Update Goldens</button>
+          <div id="checks-summary" class="checks-summary"></div>
           <span id="checks-status" class="checks-status" aria-live="polite">Run golden UI checks against the current working copy.</span>
         </div>
         <div id="checks-list" class="checks-list"></div>

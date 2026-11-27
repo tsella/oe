@@ -48,6 +48,7 @@ const S = {
   gridSize: Number(store.get('oe-grid-size', '8')),
   safeArea: store.get('oe-safe-area', '0') === '1',
   zoom: store.get('oe-zoom', '1'),
+  zoomNum: 1,
   simVars: {},
   schema: null,
   path: null,
@@ -55,6 +56,17 @@ const S = {
   page: null,
   lang: '',
   sel: null,
+  selMulti: new Set(),
+  playMode: false,
+  playHistory: [],
+  rtlSplit: false,
+  motionName: null,
+  motionMs: null,
+  motionPlaying: false,
+  motionTimer: null,
+  codeFile: null,
+  exportCache: null,
+  activeDrawerTab: 'flow',
   rects: [],
   nodes: new Map(),
   byLC: new Map(),
@@ -142,11 +154,16 @@ const pageOf = (n) => { while (n && n.name !== 'page') n = n.parent; return n; }
 const inPartDef = (n) => { for (let p = n; p; p = p.parent) if (p.name === 'part-def') return true; return false; };
 const CONTAINERS = new Set(['page', 'box', 'button', 'tile', 'tab']);
 
+function stopMotionPlayback() {
+  if (S.motionTimer) { clearInterval(S.motionTimer); S.motionTimer = null; }
+  S.motionPlaying = false;
+}
+
 // ---------- loading ----------
 async function loadProjects(selectPath) {
   const { projects } = await api('GET', '/api/projects');
   const sel = $('#project');
-  sel.replaceChildren(...projects.map((p) => el('option', { value: p.path }, `${p.path}${p.dirty ? ' •' : ''}`)));
+  sel.replaceChildren(...projects.map((p) => el('option', { value: p.path, title: p.path }, p.path)));
   if (!projects.length) { $('#stage-status').textContent = 'No projects here yet. Create one with New.'; return; }
   const want = selectPath || sessionStorage.getItem('oe-path') || projects[0].path;
   sel.value = projects.some((p) => p.path === want) ? want : projects[0].path;
@@ -155,80 +172,169 @@ async function loadProjects(selectPath) {
 
 async function openProject(path) {
   clearTimeout(renderBar.src);
+  clearTimeout(schedulePreview.t);
+  stopMotionPlayback();
   clearImgCache();
   S.path = path;
+  S.page = null;
+  S.lang = '';
   S.sel = null;
+  S.selMulti.clear();
   S.simVars = {};
+  S.playMode = false;
+  S.playHistory = [];
+  S.rtlSplit = false;
+  S.motionName = null;
+  S.motionMs = null;
+  S.exportCache = null;
+  S.codeFile = null;
+  S.rects = [];
   S.thumbs.clear();
+  $('#screen').removeAttribute('src');
+  $('#screen-split')?.removeAttribute('src');
+  $('#overlay').replaceChildren();
   sessionStorage.setItem('oe-path', path);
   const st = await api('GET', `/api/project?path=${encodeURIComponent(path)}`);
-  S.page = st.pages.includes(S.page) ? S.page : st.pages[0] || null;
-  apply(st);
+  S.page = st.pages[0] || null;
+  apply(st, { forceProjectRefresh: true });
 }
 
-function apply(st) {
+function apply(st, { forceProjectRefresh = false } = {}) {
   const prevRev = S.doc?.rev;
   S.doc = st;
   indexOutline(st.outline);
-  if (S.page && !st.pages.includes(S.page)) S.page = st.pages[0] || null;
+  if (!S.page || !st.pages.includes(S.page)) S.page = st.pages[0] || null;
   if (S.sel && !S.nodes.has(S.sel)) S.sel = null;
+  for (const p of [...S.selMulti]) if (!S.nodes.has(p)) S.selMulti.delete(p);
+  if (S.sel && !S.selMulti.size) S.selMulti.add(S.sel);
+  const changed = forceProjectRefresh || prevRev !== st.rev;
+  if (changed) S.exportCache = null;
+
   renderBar();
   renderCanvas();
   renderLayers();
+  renderTokens();
   renderImages();
   renderInspector();
   renderStateSim();
+  renderStrings();
+  renderMotion();
   renderProblems();
   if (document.activeElement !== $('#source')) $('#source').value = st.text;
-  if (prevRev !== st.rev) { S.thumbs.clear(); schedulePreview(); renderFlow(); }
+  if (changed) {
+    S.thumbs.clear();
+    schedulePreview();
+    renderFlow();
+    if (S.activeDrawerTab === 'code') renderCode().catch(fail);
+  }
 }
 
-// ---------- top bar ----------
+// ---------- top bar & stage bar ----------
+function secondaryLang() {
+  const langs = S.doc?.langs || [];
+  if (langs.length < 2) return null;
+  const cur = S.lang || langs[0];
+  const rtlPref = langs.find((l) => l !== cur && /^(he|ar|fa|ur)\b/i.test(l));
+  return rtlPref || langs.find((l) => l !== cur) || null;
+}
+
 function renderBar() {
   const d = S.doc;
+  if (!d) return;
   $('#pages').replaceChildren(...d.pages.map((p) => el('button', {
     type: 'button',
     'aria-current': p === S.page ? 'page' : null,
-    onclick: () => { S.page = p; S.sel = null; renderBar(); renderLayers(); renderInspector(); schedulePreview(); renderFlow(); },
+    onclick: () => {
+      S.page = p;
+      S.sel = null;
+      S.selMulti.clear();
+      S.playHistory = [];
+      renderBar();
+      renderLayers();
+      renderInspector();
+      schedulePreview();
+      renderFlow();
+    },
   }, p)));
   const lang = $('#lang');
   lang.replaceChildren(el('option', { value: '' }, d.langs[0] || '—'), ...d.langs.slice(1).map((l) => el('option', { value: l }, l)));
   lang.value = d.langs.includes(S.lang) && S.lang !== d.langs[0] ? S.lang : '';
   $('#undo').disabled = !d.canUndo;
   $('#redo').disabled = !d.canRedo;
-  const opt = [...$('#project').options].find((o) => o.value === S.path);
-  if (opt) opt.textContent = `${S.path}${d.dirty ? ' •' : ''}`;
   const v = $('#version');
   v.textContent = `v${d.version} · rev ${d.rev}`;
-  v.classList.toggle('dirty', d.dirty);
+  v.classList.toggle('dirty', Boolean(d.dirty));
   const errs = d.diags.filter((x) => x.level === 'error').length;
   $('#problem-count').textContent = d.diags.length ? String(d.diags.length) : '';
   $('#export').disabled = errs > 0;
-  // Target badge from <oe-project target="...">
+
+  // Target badge from state.target or <oe-project target="...">
   const root = S.nodes.get('');
-  const target = root?.attrs?.target === 'lvgl' ? 'lvgl' : 'native';
+  const target = (d.target || root?.attrs?.target) === 'lvgl' ? 'lvgl' : 'native';
   const badge = $('#target-badge');
   if (badge) {
     badge.textContent = target;
     badge.dataset.target = target;
     badge.title = target === 'lvgl' ? 'LVGL 9 compatibility target' : 'Native oe_ui target';
   }
+
+  // Edit / Play segmented toggle
+  $('#mode-edit')?.setAttribute('aria-pressed', S.playMode ? 'false' : 'true');
+  $('#mode-play')?.setAttribute('aria-pressed', S.playMode ? 'true' : 'false');
+  $('#bezel')?.classList.toggle('play-mode', S.playMode);
+  const hint = $('#stage-hint');
+  if (hint) {
+    hint.textContent = S.playMode
+      ? 'Play mode active · Click widgets on the screen to trigger interactive actions and transitions.'
+      : 'Click to select · Shift-click multi-select · Drag or resize handles · Arrow keys nudge · Delete removes · Drag PNG from Assets.';
+  }
+
+  // RTL Split button visibility
+  const rtlBtn = $('#rtl-split');
+  const sec = secondaryLang();
+  if (rtlBtn) {
+    if (!sec) S.rtlSplit = false;
+    rtlBtn.hidden = !sec;
+    rtlBtn.setAttribute('aria-pressed', S.rtlSplit ? 'true' : 'false');
+    if (sec) rtlBtn.textContent = `Split (${sec.toUpperCase()})`;
+  }
+  const splitCol = $('#split-col');
+  const primTag = $('#primary-lang-tag');
+  const splitTag = $('#split-lang-tag');
+  if (splitCol) splitCol.hidden = !(S.rtlSplit && sec);
+  if (primTag) {
+    primTag.hidden = !(S.rtlSplit && sec);
+    primTag.textContent = (S.lang || d.langs[0] || 'default').toUpperCase();
+  }
+  if (splitTag && sec) {
+    const isRtl = /^(he|ar|fa|ur)\b/i.test(sec);
+    splitTag.textContent = isRtl ? `${sec.toUpperCase()} · RTL` : sec.toUpperCase();
+  }
 }
 
 // ---------- board canvas, grid, safe-area & zoom ----------
 const panelOf = () => S.doc?.panel || { w: 466, h: 466, shape: 'round', board: null };
-const scaleK = () => $('#screen').getBoundingClientRect().width / panelOf().w || 1;
+const scaleK = () => S.zoomNum || ($('#screen').getBoundingClientRect().width / panelOf().w) || 1;
 
 function applyZoom() {
   const p = panelOf();
   let z = Number(S.zoom);
   if (S.zoom === 'fit' || Number.isNaN(z) || z <= 0) {
     const vp = $('#stage-viewport');
-    const vw = vp ? vp.clientWidth - 52 : p.w + 24;
-    const vh = vp ? vp.clientHeight - 96 : p.h + 24;
-    z = Math.min(1.5, Math.max(0.35, Math.min(vw / (p.w + 24), vh / (p.h + 24))));
+    const cols = S.rtlSplit && secondaryLang() ? 2 : 1;
+    const vw = vp ? Math.max(180, (vp.clientWidth - 48 - (cols > 1 ? 24 : 0)) / cols) : p.w + 24;
+    const vh = vp ? Math.max(180, vp.clientHeight - 108) : p.h + 24;
+    z = Math.min(1.5, Math.max(0.35, Math.min((vw - 24) / p.w, (vh - 24) / p.h)));
   }
+  S.zoomNum = z;
   document.documentElement.style.setProperty('--zoom', String(z));
+  const sw = `${Math.round(p.w * z)}px`;
+  const sh = `${Math.round(p.h * z)}px`;
+  for (const slot of [$('#bezel-slot'), $('#bezel-split-slot')]) {
+    if (!slot) continue;
+    slot.style.width = sw;
+    slot.style.height = sh;
+  }
   for (const b of document.querySelectorAll('.zoom-btn')) {
     b.setAttribute('aria-pressed', b.dataset.zoom === String(S.zoom) ? 'true' : 'false');
   }
@@ -242,7 +348,7 @@ function renderCanvas() {
   st.setProperty('--pwn', String(Math.max(p.w, p.h)));
   st.setProperty('--pr', p.shape === 'round' ? '50%' : '18px');
   st.setProperty('--grid', `${S.gridSize}px`);
-  $('#grid').hidden = !S.grid;
+  $('#grid').hidden = !S.grid || S.playMode;
   $('#grid-on').checked = S.grid;
   $('#grid-size').value = String(S.gridSize);
 
@@ -254,7 +360,7 @@ function renderCanvas() {
     safeInput.closest('.safe-toggle')?.classList.toggle('disabled', !isRound);
   }
   const safeEl = $('#safe-area');
-  if (safeEl) safeEl.hidden = !(S.safeArea && isRound);
+  if (safeEl) safeEl.hidden = !(S.safeArea && isRound) || S.playMode;
 
   applyZoom();
 
@@ -276,6 +382,28 @@ $('#safe-area-on')?.addEventListener('change', (ev) => { S.safeArea = ev.target.
 for (const b of document.querySelectorAll('.zoom-btn')) {
   b.addEventListener('click', () => { S.zoom = b.dataset.zoom; store.set('oe-zoom', S.zoom); applyZoom(); });
 }
+$('#mode-edit')?.addEventListener('click', () => {
+  if (!S.playMode) return;
+  S.playMode = false;
+  S.playHistory = [];
+  renderBar();
+  renderCanvas();
+  renderOverlay();
+});
+$('#mode-play')?.addEventListener('click', () => {
+  if (S.playMode) return;
+  S.playMode = true;
+  S.playHistory = [];
+  renderBar();
+  renderCanvas();
+  renderOverlay();
+});
+$('#rtl-split')?.addEventListener('click', () => {
+  S.rtlSplit = !S.rtlSplit;
+  renderBar();
+  applyZoom();
+  if (S.rtlSplit) schedulePreview();
+});
 if ($('#stage-viewport')) {
   new ResizeObserver(() => { if (S.zoom === 'fit') applyZoom(); }).observe($('#stage-viewport'));
 }
@@ -312,9 +440,9 @@ function renderLayers() {
   }
   const rows = [];
   const walk = (n, depth) => {
-    const isSel = n.path === S.sel;
+    const isSel = S.selMulti.has(n.path) || n.path === S.sel;
     const idLabel = n.attrs.id ? `#${n.attrs.id}` : (n.name === 'page' ? n.attrs.name : '');
-    const meta = n.attrs.text ? `"${n.attrs.text.slice(0, 18)}"` : (n.attrs.src || '');
+    const meta = n.attrs.text ? `"${n.attrs.text.slice(0, 18)}"` : (n.attrs.src || n.attrs.part || '');
     const btn = el('button', {
       type: 'button',
       class: 'layer-row',
@@ -322,7 +450,7 @@ function renderLayers() {
       'aria-selected': isSel ? 'true' : 'false',
       'data-path': n.path,
       style: `--depth: ${depth}`,
-      onclick: () => select(n.path),
+      onclick: (ev) => select(n.path, { additive: ev.shiftKey }),
     },
       el('span', { class: 'layer-tag' }, n.name),
       idLabel ? el('span', { class: 'layer-id' }, idLabel) : null,
@@ -333,6 +461,166 @@ function renderLayers() {
   };
   walk(page, 0);
   tree.replaceChildren(...rows);
+}
+
+// ---------- Design System Panel (Tokens, Looks, Components) ----------
+function collectTokens() {
+  if (Array.isArray(S.doc?.tokens) && S.doc.tokens.length) return S.doc.tokens;
+  const out = [];
+  for (const n of S.nodes.values()) {
+    if (n.name === 'value' && n.attrs.name) {
+      const value = n.attrs.v ?? n.attrs.value ?? '';
+      const type = n.attrs.type || (String(value).trim().startsWith('#') ? 'color' : 'string');
+      out.push({ name: n.attrs.name, type, value, path: n.path });
+    }
+  }
+  return out;
+}
+
+function collectLooks() {
+  if (Array.isArray(S.doc?.looks) && S.doc.looks.length) return S.doc.looks;
+  const usesMap = new Map();
+  for (const n of S.nodes.values()) {
+    if (n.attrs.look) {
+      for (const l of n.attrs.look.split(/\s+/)) usesMap.set(l, (usesMap.get(l) || 0) + 1);
+    }
+  }
+  const out = [];
+  for (const n of S.nodes.values()) {
+    if (n.name === 'look' && n.attrs.name) {
+      const props = { ...n.attrs };
+      delete props.name;
+      out.push({ name: n.attrs.name, props, uses: usesMap.get(n.attrs.name) || 0, path: n.path });
+    }
+  }
+  return out;
+}
+
+function collectParts() {
+  if (Array.isArray(S.doc?.parts) && S.doc.parts.length) return S.doc.parts;
+  const out = [];
+  for (const n of S.nodes.values()) {
+    if (n.name === 'part-def' && n.attrs.name) {
+      const inputs = (n.children || []).filter((c) => c.name === 'input').map((c) => ({ name: c.attrs.name, type: c.attrs.type || 'string', def: c.attrs.default ?? '' }));
+      const flavors = (n.children || []).filter((c) => c.name === 'flavor').map((c) => c.attrs.name).filter(Boolean);
+      const hasHole = (function findHole(x) { return x.name === 'hole' || (x.children || []).some(findHole); })(n);
+      out.push({ name: n.attrs.name, inputs, flavors, hasHole, path: n.path });
+    }
+  }
+  return out;
+}
+
+function renderTokens() {
+  const host = $('#tokens-panel');
+  if (!host || !S.doc) return;
+  const tokens = collectTokens();
+  const looks = collectLooks();
+  const parts = collectParts();
+
+  const sections = [];
+
+  // 1. Design Tokens
+  const tokCards = tokens.length ? tokens.map((t) => {
+    const node = t.path ? S.nodes.get(t.path) : null;
+    const attrKey = node && 'value' in node.attrs && !('v' in node.attrs) ? 'value' : 'v';
+    const valStr = String(t.value ?? '');
+    const isCol = t.type === 'color' || /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(valStr.trim());
+    const txt = el('input', { type: 'text', class: 'ds-input', value: valStr, 'aria-label': `Token ${t.name}` });
+    txt.addEventListener('change', () => {
+      if (t.path && txt.value !== valStr) edit([{ op: 'set', node: t.path, attr: attrKey, value: txt.value }]);
+    });
+    let ctrl = txt;
+    if (isCol && isExactHexColor(valStr)) {
+      const sw = el('input', { type: 'color', value: toHex6(valStr), 'aria-label': `${t.name} color` });
+      sw.addEventListener('change', () => {
+        txt.value = sw.value;
+        if (t.path) edit([{ op: 'set', node: t.path, attr: attrKey, value: sw.value }]);
+      });
+      ctrl = el('div', { class: 'color-field' }, sw, txt);
+    }
+    return el('div', { class: 'ds-card' },
+      el('div', { class: 'ds-row' },
+        el('span', { class: 'ds-name', title: `$${t.name}` }, `$${t.name}`),
+        el('span', { class: 'sim-type', style: 'margin-left:auto' }, t.type || 'value'),
+      ),
+      ctrl,
+    );
+  }) : [el('div', { class: 'layers-empty' }, 'No <value> tokens defined.')];
+
+  sections.push(el('section', { class: 'ds-section' },
+    el('div', { class: 'ds-head' }, el('h3', { class: 'eyebrow' }, 'Design Tokens'), el('span', { class: 'ds-count' }, String(tokens.length))),
+    ...tokCards,
+  ));
+
+  // 2. Looks
+  const lookCards = looks.length ? looks.map((lk) => {
+    const rawProps = lk.props || [];
+    const propEntries = Array.isArray(rawProps)
+      ? rawProps.map((p) => {
+          const k = [p.part && p.part !== 'main' ? p.part : null, p.prop, p.state && p.state !== 'default' ? p.state : null].filter(Boolean).join('.');
+          const v = typeof p.val === 'number' && /color|bg/.test(p.prop) ? `#${p.val.toString(16).toUpperCase().padStart(6, '0')}` : String(p.val ?? '');
+          return [k, v];
+        })
+      : Object.entries(rawProps);
+    return el('div', {
+      class: `ds-card${lk.path ? ' clickable' : ''}`,
+      onclick: () => { if (lk.path) select(lk.path); },
+    },
+      el('div', { class: 'ds-row' },
+        el('span', { class: 'ds-name' }, lk.name),
+        el('span', { class: 'chip accent', style: 'margin-left:auto' }, `${lk.uses ?? 0}×`),
+      ),
+      propEntries.length ? el('div', { class: 'ds-chips' }, propEntries.slice(0, 8).map(([k, v]) => el('span', { class: 'chip' }, `${k}:${v}`))) : null,
+    );
+  }) : [el('div', { class: 'layers-empty' }, 'No <look> styles defined.')];
+
+  sections.push(el('section', { class: 'ds-section' },
+    el('div', { class: 'ds-head' }, el('h3', { class: 'eyebrow' }, 'Looks'), el('span', { class: 'ds-count' }, String(looks.length))),
+    ...lookCards,
+  ));
+
+  // 3. Components (<part-def>)
+  const partCards = parts.length ? parts.map((pt) => {
+    const chips = [
+      ...(pt.flavors || []).map((f) => el('span', { class: 'chip' }, f)),
+      ...(pt.hasHole ? [el('span', { class: 'chip blue' }, '<hole/>')] : []),
+      ...(pt.inputs || []).slice(0, 4).map((i) => el('span', { class: 'chip' }, `$${i.name}`)),
+    ];
+    return el('div', { class: 'ds-card' },
+      el('div', { class: 'ds-row' },
+        el('span', { class: 'ds-name', title: pt.name }, pt.name),
+        el('button', {
+          type: 'button',
+          class: 'ghost ds-insert',
+          onclick: () => insertPart(pt),
+        }, 'Insert'),
+      ),
+      chips.length ? el('div', { class: 'ds-chips' }, chips) : null,
+    );
+  }) : [el('div', { class: 'layers-empty' }, 'No <part-def> components defined.')];
+
+  sections.push(el('section', { class: 'ds-section' },
+    el('div', { class: 'ds-head' }, el('h3', { class: 'eyebrow' }, 'Components'), el('span', { class: 'ds-count' }, String(parts.length))),
+    ...partCards,
+  ));
+
+  host.replaceChildren(...sections);
+}
+
+async function insertPart(part) {
+  if (!S.page) { toast('Add a page first', true); return; }
+  let parent = pageNode(S.page);
+  if (!parent) { toast('No active page', true); return; }
+  const sel = S.sel && S.nodes.get(S.sel);
+  if (sel && CONTAINERS.has(sel.name) && pageOf(sel)?.attrs.name === S.page) parent = sel;
+  const geo = parent.attrs.flow && parent.attrs.flow !== 'none' ? '' : ' x="center" y="center"';
+  const xml = `<use part="${part.name}"${geo}/>`;
+  const st = await edit([{ op: 'add', parent: parent.path, xml }]);
+  if (st) {
+    const p = S.nodes.get(parent.path);
+    if (p && p.children.length) select(p.children[p.children.length - 1].path);
+    toast(`Inserted <use part="${part.name}"/>`);
+  }
 }
 
 // ---------- images (with safe Blob URL lifecycle) ----------
@@ -404,10 +692,11 @@ $('#upload').addEventListener('change', async (ev) => {
 });
 
 const ov = $('#overlay');
-ov.addEventListener('dragover', (ev) => { if (ev.dataTransfer.types.includes('application/x-oe-asset')) { ev.preventDefault(); ov.classList.add('drop'); } });
+ov.addEventListener('dragover', (ev) => { if (!S.playMode && ev.dataTransfer.types.includes('application/x-oe-asset')) { ev.preventDefault(); ov.classList.add('drop'); } });
 ov.addEventListener('dragleave', () => ov.classList.remove('drop'));
 ov.addEventListener('drop', (ev) => {
   ov.classList.remove('drop');
+  if (S.playMode) return;
   const raw = ev.dataTransfer.getData('application/x-oe-asset');
   if (!raw) return;
   ev.preventDefault();
@@ -475,31 +764,66 @@ async function edit(ops) {
 }
 async function refresh() { apply(await api('GET', `/api/project?path=${encodeURIComponent(S.path)}`)); }
 
-// ---------- preview ----------
-function schedulePreview() {
-  clearTimeout(schedulePreview.t);
-  schedulePreview.t = setTimeout(renderPreview, 120);
+// ---------- pool budget meter ----------
+function updatePoolMeter(pool) {
+  const meter = $('#pool-meter');
+  const fill = $('#pool-fill');
+  const label = $('#pool-label');
+  if (!meter || !fill || !label) return;
+  if (!pool || !pool.max) { meter.hidden = true; return; }
+  meter.hidden = false;
+  const pct = Math.min(100, Math.round((pool.used / pool.max) * 100));
+  fill.style.width = `${pct}%`;
+  fill.className = `pool-fill${pct > 85 ? ' crit' : pct >= 65 ? ' warn' : ''}`;
+  label.textContent = `${pool.used}/${pool.max} (${pct}%)`;
+  meter.title = `Widget pool budget: ${pool.used} of ${pool.max} objects (${pct}%)`;
 }
+
+// ---------- preview (with motion ms & RTL split) ----------
+function schedulePreview(delay = 120) {
+  clearTimeout(schedulePreview.t);
+  schedulePreview.t = setTimeout(renderPreview, delay);
+}
+
 async function renderPreview() {
   if (!S.path || !S.page) return;
   const seq = ++S.previewSeq;
   const status = $('#stage-status');
   const errs = S.doc.diags.filter((d) => d.level === 'error');
-  if (errs.length) { status.textContent = `Fix ${errs.length} error${errs.length > 1 ? 's' : ''} to see the screen (Problems tab)`; status.className = 'stage-status fault'; return; }
+  if (errs.length) {
+    status.textContent = `Fix ${errs.length} error${errs.length > 1 ? 's' : ''} to see the screen (Problems tab)`;
+    status.className = 'stage-status fault';
+    updatePoolMeter(null);
+    return;
+  }
   status.textContent = 'Rendering…';
   status.className = 'stage-status';
   try {
     const q = new URLSearchParams({ path: S.path, page: S.page, format: 'json' });
     if (S.lang) q.set('lang', S.lang);
+    if (S.motionMs !== null && S.motionMs !== undefined) q.set('ms', String(S.motionMs));
     for (const [k, v] of Object.entries(S.simVars)) q.set(`set.${k}`, String(v));
-    const r = await api('GET', `/api/preview?${q}`);
+
+    const sec = S.rtlSplit ? secondaryLang() : null;
+    const reqs = [api('GET', `/api/preview?${q}`)];
+    if (sec) {
+      const q2 = new URLSearchParams({ path: S.path, page: S.page, format: 'json', lang: sec });
+      if (S.motionMs !== null && S.motionMs !== undefined) q2.set('ms', String(S.motionMs));
+      for (const [k, v] of Object.entries(S.simVars)) q2.set(`set.${k}`, String(v));
+      reqs.push(api('GET', `/api/preview?${q2}`).catch(() => null));
+    }
+
+    const [r, r2] = await Promise.all(reqs);
     if (seq !== S.previewSeq) return;
     $('#screen').src = `data:image/png;base64,${r.png}`;
-    S.rects = r.rects;
-    if (!Object.keys(S.simVars).length) S.thumbs.set(`${S.page}|${S.lang}`, r.png);
+    if (r2 && $('#screen-split')) $('#screen-split').src = `data:image/png;base64,${r2.png}`;
+    S.rects = r.rects || [];
+    if (!Object.keys(S.simVars).length && S.motionMs === null) S.thumbs.set(`${S.page}|${S.lang}`, r.png);
     const simCount = Object.keys(S.simVars).length;
-    status.textContent = `${r.page} · ${r.rects.length} objects · pool ${r.pool.used}/${r.pool.max}${simCount ? ` · ${simCount} simulated` : ''}${r.pool.full ? ' · POOL FULL: widgets are missing' : ''}`;
-    status.className = r.pool.full ? 'stage-status fault' : 'stage-status';
+    const msTag = S.motionMs !== null ? ` · t=${S.motionMs}ms` : '';
+    status.textContent = `${r.page} · ${S.rects.length} objects${msTag}${simCount ? ` · ${simCount} simulated` : ''}${r.pool?.full ? ' · POOL FULL' : ''}`;
+    status.className = r.pool?.full ? 'stage-status fault' : 'stage-status';
+    updatePoolMeter(r.pool);
     renderOverlay();
     renderFlow();
   } catch (e) {
@@ -509,31 +833,110 @@ async function renderPreview() {
   }
 }
 
+// ---------- Interactive Play mode ----------
+async function handlePlayClick(ev) {
+  if (!S.path || !S.page) return;
+  const rect = $('#screen').getBoundingClientRect();
+  const k = scaleK();
+  const x = Math.round((ev.clientX - rect.left) / k);
+  const y = Math.round((ev.clientY - rect.top) / k);
+  try {
+    const res = await api('POST', '/api/interact', {
+      path: S.path,
+      page: S.page,
+      lang: S.lang || undefined,
+      set: S.simVars,
+      x,
+      y,
+      history: S.playHistory,
+    });
+    if (res.page) S.page = res.page;
+    if (res.lang !== undefined) S.lang = res.lang === S.doc?.langs?.[0] ? '' : (res.lang || '');
+    if (res.set && typeof res.set === 'object') S.simVars = { ...res.set };
+    if (Array.isArray(res.history)) S.playHistory = res.history;
+    if (res.png) $('#screen').src = `data:image/png;base64,${res.png}`;
+    if (Array.isArray(res.rects)) S.rects = res.rects;
+    updatePoolMeter(res.pool);
+    const status = $('#stage-status');
+    status.textContent = `Play · ${S.page} · (${x}, ${y})${res.hitId ? ` · #${res.hitId}` : ''}`;
+    status.className = res.pool?.full ? 'stage-status fault' : 'stage-status';
+    renderBar();
+    renderStateSim();
+    renderLayers();
+    renderFlow();
+    if (Array.isArray(res.triggered) && res.triggered.length) {
+      toast(`Triggered: ${res.triggered.join(' ; ')}`);
+    } else if (typeof res.triggered === 'string' && res.triggered) {
+      toast(`Triggered: ${res.triggered}`);
+    }
+    if (S.rtlSplit && secondaryLang()) {
+      const q2 = new URLSearchParams({ path: S.path, page: S.page, format: 'json', lang: secondaryLang() });
+      for (const [kk, vv] of Object.entries(S.simVars)) q2.set(`set.${kk}`, String(vv));
+      api('GET', `/api/preview?${q2}`).then((r2) => {
+        if (r2?.png && $('#screen-split')) $('#screen-split').src = `data:image/png;base64,${r2.png}`;
+      }).catch(() => {});
+    }
+  } catch (e) {
+    fail(e);
+  }
+}
+
+// ---------- Overlay, 8-point resize handles & smart guides ----------
+const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+
 function renderOverlay() {
   const ovEl = $('#overlay');
+  if (S.playMode) {
+    ovEl.replaceChildren();
+    return;
+  }
   const boxes = [];
   // Smallest last, so nested widgets sit on top of their containers
   const rects = S.rects.filter((r) => r.type !== 'screen' && !r.hidden).sort((a, b) => b.w * b.h - a.w * a.h);
   const seen = new Set();
+  const multi = S.selMulti.size > 1;
   for (const r of rects) {
     const n = S.byLC.get(`${r.line}:${r.col}`);
     if (!n || seen.has(n.path) || inPartDef(n)) continue;
     seen.add(n.path);
-    const b = el('div', { class: `box${n.path === S.sel ? ' sel' : ''}`, 'data-path': n.path, 'data-tag': n.attrs.id || n.name });
+    const isSel = S.selMulti.has(n.path) || n.path === S.sel;
+    const b = el('div', {
+      class: `box${isSel ? ' sel' : ''}${isSel && multi ? ' multi' : ''}`,
+      'data-path': n.path,
+      'data-tag': n.attrs.id || n.name,
+    });
     Object.assign(b.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+    if (isSel && !multi && n.path === S.sel) {
+      for (const h of HANDLES) b.append(el('div', { class: `handle h-${h}`, 'data-handle': h }));
+    }
     boxes.push(b);
   }
   ovEl.replaceChildren(...boxes);
 }
+
 const rectOf = (path) => {
   const n = S.nodes.get(path);
   return n && S.rects.find((r) => r.line === n.line && r.col === n.col);
 };
 
-// ---------- selection, drag, keys ----------
-function select(path) {
-  S.sel = path;
-  const n = path && S.nodes.get(path);
+// ---------- selection, drag, resize, smart guides, keys ----------
+function select(path, { additive = false } = {}) {
+  if (!path) {
+    S.sel = null;
+    S.selMulti.clear();
+  } else if (additive) {
+    if (S.selMulti.has(path)) {
+      S.selMulti.delete(path);
+      S.sel = S.selMulti.size ? [...S.selMulti][S.selMulti.size - 1] : null;
+    } else {
+      S.selMulti.add(path);
+      S.sel = path;
+    }
+  } else {
+    S.sel = path;
+    S.selMulti = new Set([path]);
+  }
+  const n = S.sel && S.nodes.get(S.sel);
   if (n) {
     const p = pageOf(n);
     if (p && p.attrs.name !== S.page) { S.page = p.attrs.name; renderBar(); schedulePreview(); }
@@ -541,32 +944,167 @@ function select(path) {
   renderOverlay();
   renderLayers();
   renderInspector();
-  const row = path && $('#layers')?.querySelector(`.layer-row[data-path="${CSS.escape(path)}"]`);
+  const row = S.sel && $('#layers')?.querySelector(`.layer-row[data-path="${CSS.escape(S.sel)}"]`);
   row?.scrollIntoView({ block: 'nearest' });
 }
 
+function clearGuides() {
+  for (const g of $('#overlay').querySelectorAll('.guide-v, .guide-h')) g.remove();
+}
+
+function showGuides(xs, ys) {
+  clearGuides();
+  const ovEl = $('#overlay');
+  for (const x of xs) {
+    const g = el('div', { class: 'guide-v' });
+    g.style.left = `${x}px`;
+    ovEl.append(g);
+  }
+  for (const y of ys) {
+    const g = el('div', { class: 'guide-h' });
+    g.style.top = `${y}px`;
+    ovEl.append(g);
+  }
+}
+
+function collectGuideTargets(excludePath) {
+  const p = panelOf();
+  const vx = [p.w / 2];
+  const hy = [p.h / 2];
+  for (const b of $('#overlay').querySelectorAll('.box')) {
+    if (b.dataset.path === excludePath) continue;
+    const x = parseFloat(b.style.left), y = parseFloat(b.style.top);
+    const w = parseFloat(b.style.width), h = parseFloat(b.style.height);
+    if (Number.isNaN(x) || Number.isNaN(y)) continue;
+    vx.push(x, x + w / 2, x + w);
+    hy.push(y, y + h / 2, y + h);
+  }
+  return { vx, hy };
+}
+
 let drag = null;
+let resize = null;
+
 $('#overlay').addEventListener('pointerdown', (ev) => {
+  if (S.playMode) {
+    handlePlayClick(ev);
+    return;
+  }
+  const h = ev.target.closest('.handle');
+  if (h) {
+    const b = h.closest('.box');
+    if (!b) return;
+    ev.stopPropagation();
+    resize = {
+      path: b.dataset.path,
+      dir: h.dataset.handle,
+      x0: ev.clientX,
+      y0: ev.clientY,
+      box: b,
+      left: parseFloat(b.style.left),
+      top: parseFloat(b.style.top),
+      width: parseFloat(b.style.width),
+      height: parseFloat(b.style.height),
+    };
+    h.setPointerCapture(ev.pointerId);
+    return;
+  }
   const b = ev.target.closest('.box');
   if (!b) { select(null); return; }
   const path = b.dataset.path;
-  if (path !== S.sel) { select(path); return; }
-  drag = { path, x0: ev.clientX, y0: ev.clientY, box: b, left: parseFloat(b.style.left), top: parseFloat(b.style.top) };
+  if (ev.shiftKey) { select(path, { additive: true }); return; }
+  if (path !== S.sel || S.selMulti.size > 1) { select(path); return; }
+  drag = {
+    path,
+    x0: ev.clientX,
+    y0: ev.clientY,
+    box: b,
+    left: parseFloat(b.style.left),
+    top: parseFloat(b.style.top),
+    width: parseFloat(b.style.width),
+    height: parseFloat(b.style.height),
+    guides: collectGuideTargets(path),
+    snappedDx: 0,
+    snappedDy: 0,
+  };
   b.setPointerCapture(ev.pointerId);
 });
+
 $('#overlay').addEventListener('pointermove', (ev) => {
-  if (!drag) return;
   const k = scaleK();
-  drag.box.style.left = `${drag.left + (ev.clientX - drag.x0) / k}px`;
-  drag.box.style.top = `${drag.top + (ev.clientY - drag.y0) / k}px`;
+  if (resize) {
+    const dx = Math.round((ev.clientX - resize.x0) / k);
+    const dy = Math.round((ev.clientY - resize.y0) / k);
+    let { left, top, width, height } = resize;
+    if (resize.dir.includes('e')) width = Math.max(8, resize.width + dx);
+    if (resize.dir.includes('s')) height = Math.max(8, resize.height + dy);
+    if (resize.dir.includes('w')) {
+      const nw = Math.max(8, resize.width - dx);
+      left = resize.left + (resize.width - nw);
+      width = nw;
+    }
+    if (resize.dir.includes('n')) {
+      const nh = Math.max(8, resize.height - dy);
+      top = resize.top + (resize.height - nh);
+      height = nh;
+    }
+    Object.assign(resize.box.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    resize.cur = { left, top, width, height };
+    return;
+  }
+  if (!drag) return;
+  let nx = drag.left + (ev.clientX - drag.x0) / k;
+  let ny = drag.top + (ev.clientY - drag.y0) / k;
+  const hitV = [];
+  const hitH = [];
+  const TOL = 4;
+  // Snap X (left, center, right)
+  for (const offset of [0, drag.width / 2, drag.width]) {
+    const best = drag.guides.vx.find((g) => Math.abs((nx + offset) - g) <= TOL);
+    if (best !== undefined) { nx = best - offset; hitV.push(best); break; }
+  }
+  // Snap Y (top, center, bottom)
+  for (const offset of [0, drag.height / 2, drag.height]) {
+    const best = drag.guides.hy.find((g) => Math.abs((ny + offset) - g) <= TOL);
+    if (best !== undefined) { ny = best - offset; hitH.push(best); break; }
+  }
+  drag.box.style.left = `${nx}px`;
+  drag.box.style.top = `${ny}px`;
+  drag.snappedDx = Math.round(nx - drag.left);
+  drag.snappedDy = Math.round(ny - drag.top);
+  showGuides(hitV, hitH);
 });
-$('#overlay').addEventListener('pointerup', (ev) => {
+
+$('#overlay').addEventListener('pointerup', () => {
+  if (resize) {
+    const r = resize;
+    resize = null;
+    if (!r.cur) return;
+    const n = S.nodes.get(r.path);
+    if (!n) return;
+    const ops = [];
+    const newW = snap(Math.round(r.cur.width));
+    const newH = snap(Math.round(r.cur.height));
+    if (newW !== Math.round(r.width)) ops.push({ op: 'set', node: r.path, attr: 'w', value: newW });
+    if (newH !== Math.round(r.height)) ops.push({ op: 'set', node: r.path, attr: 'h', value: newH });
+    const dx = Math.round(r.cur.left - r.left);
+    const dy = Math.round(r.cur.top - r.top);
+    if (dx && n.attrs.x !== 'center') {
+      const curX = n.attrs.x === undefined ? Math.round(r.left) : Number(n.attrs.x);
+      if (!Number.isNaN(curX)) ops.push({ op: 'set', node: r.path, attr: 'x', value: snap(curX + dx) });
+    }
+    if (dy && n.attrs.y !== 'center') {
+      const curY = n.attrs.y === undefined ? Math.round(r.top) : Number(n.attrs.y);
+      if (!Number.isNaN(curY)) ops.push({ op: 'set', node: r.path, attr: 'y', value: snap(curY + dy) });
+    }
+    if (ops.length) edit(ops); else renderOverlay();
+    return;
+  }
   if (!drag) return;
-  const k = scaleK();
-  const dx = Math.round((ev.clientX - drag.x0) / k), dy = Math.round((ev.clientY - drag.y0) / k);
-  const path = drag.path;
+  clearGuides();
+  const { path, snappedDx, snappedDy } = drag;
   drag = null;
-  if (dx || dy) moveBy(path, dx, dy);
+  if (snappedDx || snappedDy) moveBy(path, snappedDx, snappedDy);
 });
 
 function moveBy(path, dx, dy) {
@@ -594,28 +1132,40 @@ document.addEventListener('keydown', (ev) => {
   if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); save(); return; }
   if (typing) return;
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); (ev.shiftKey ? redo : undo)(); return; }
-  if (!S.sel) return;
+  if (S.playMode) return;
+  if (!S.sel && !S.selMulti.size) return;
   const step = S.grid ? S.gridSize * (ev.shiftKey ? 2 : 1) : ev.shiftKey ? 10 : 1;
   const k = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
-  if (k) { ev.preventDefault(); moveBy(S.sel, k[0], k[1]); return; }
+  if (k && S.sel) { ev.preventDefault(); moveBy(S.sel, k[0], k[1]); return; }
   if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); removeSel(); }
   if (ev.key === 'Escape') select(null);
 });
 
 async function removeSel() {
-  const n = S.sel && S.nodes.get(S.sel);
-  if (!n || n.name === 'oe-project') return;
+  const paths = S.selMulti.size ? [...S.selMulti] : (S.sel ? [S.sel] : []);
+  const removable = paths.filter((p) => {
+    const n = S.nodes.get(p);
+    return n && n.name !== 'oe-project';
+  });
+  if (!removable.length) return;
+  // Remove deepest / highest-index paths first so earlier sibling paths stay valid
+  removable.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   S.sel = null;
-  await edit([{ op: 'remove', node: n.path }]);
+  S.selMulti.clear();
+  await edit(removable.map((node) => ({ op: 'remove', node })));
 }
 
-// ---------- inspector (with Quick Align + Color Swatches) ----------
+// ---------- inspector (with Quick Align, Color Swatches & expr/$tok pills, Multi-Select) ----------
 const COLOR_ATTRS = new Set(['bg', 'bg2', 'bg-grad', 'color', 'border', 'border-color', 'track', 'fill', 'text-color', 'line-color', 'arc-color', 'image-recolor']);
+function isExactHexColor(v) {
+  const s = String(v || '').trim();
+  return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s);
+}
 function isColorAttr(k, v) {
   const base = k.split('.').find((b) => S.schema?.look?.[b]) || k;
   if (S.schema?.look?.[base]?.type === 'color') return true;
   if (typeof v === 'string' && v.trim().startsWith('#')) return true;
-  if (k === 'border') return false; // numeric border width unless value starts with '#'
+  if (k === 'border') return false;
   return COLOR_ATTRS.has(k);
 }
 function toHex6(v) {
@@ -626,23 +1176,27 @@ function toHex6(v) {
   return '#000000';
 }
 
-function quickAlign(n, where) {
-  const r = rectOf(n.path);
-  const pr = n.parent && n.parent.name !== 'page' ? rectOf(n.parent.path) : null;
-  const pw = pr ? pr.w : panelOf().w;
-  const ph = pr ? pr.h : panelOf().h;
-  const w = r ? r.w : Number(n.attrs.w) || 0;
-  const h = r ? r.h : Number(n.attrs.h) || 0;
-  const map = {
-    left: { attr: 'x', value: '0' },
-    centerH: { attr: 'x', value: 'center' },
-    right: { attr: 'x', value: String(Math.max(0, Math.round(pw - w))) },
-    top: { attr: 'y', value: '0' },
-    centerV: { attr: 'y', value: 'center' },
-    bottom: { attr: 'y', value: String(Math.max(0, Math.round(ph - h))) },
-  };
-  const op = map[where];
-  if (op) edit([{ op: 'set', node: n.path, attr: op.attr, value: op.value }]);
+function quickAlignOps(nodes, where) {
+  const ops = [];
+  for (const n of nodes) {
+    const r = rectOf(n.path);
+    const pr = n.parent && n.parent.name !== 'page' ? rectOf(n.parent.path) : null;
+    const pw = pr ? pr.w : panelOf().w;
+    const ph = pr ? pr.h : panelOf().h;
+    const w = r ? r.w : Number(n.attrs.w) || 0;
+    const h = r ? r.h : Number(n.attrs.h) || 0;
+    const map = {
+      left: { attr: 'x', value: '0' },
+      centerH: { attr: 'x', value: 'center' },
+      right: { attr: 'x', value: String(Math.max(0, Math.round(pw - w))) },
+      top: { attr: 'y', value: '0' },
+      centerV: { attr: 'y', value: 'center' },
+      bottom: { attr: 'y', value: String(Math.max(0, Math.round(ph - h))) },
+    };
+    const op = map[where];
+    if (op) ops.push({ op: 'set', node: n.path, attr: op.attr, value: op.value });
+  }
+  return ops;
 }
 
 function attrNames(n) {
@@ -654,8 +1208,35 @@ function attrNames(n) {
   return [...names];
 }
 
+function makeAlignBar(nodes) {
+  const go = (where) => { const ops = quickAlignOps(nodes, where); if (ops.length) edit(ops); };
+  return el('div', { class: 'align-bar', role: 'group', 'aria-label': 'Quick align' },
+    el('button', { type: 'button', title: 'Align left (x=0)', onclick: () => go('left') }, '⇤ L'),
+    el('button', { type: 'button', title: 'Align center horizontally (x=center)', onclick: () => go('centerH') }, '↔ C'),
+    el('button', { type: 'button', title: 'Align right', onclick: () => go('right') }, 'R ⇥'),
+    el('button', { type: 'button', title: 'Align top (y=0)', onclick: () => go('top') }, '⤒ T'),
+    el('button', { type: 'button', title: 'Align middle vertically (y=center)', onclick: () => go('centerV') }, '↕ M'),
+    el('button', { type: 'button', title: 'Align bottom', onclick: () => go('bottom') }, 'B ⤓'),
+  );
+}
+
 function renderInspector() {
   const box = $('#inspector');
+  if (S.selMulti.size > 1) {
+    box.className = '';
+    const nodes = [...S.selMulti].map((p) => S.nodes.get(p)).filter(Boolean);
+    box.replaceChildren(
+      el('div', { class: 'node-head' }, el('div', { class: 'node-title' }, `${nodes.length} widgets selected`)),
+      el('div', { class: 'node-sub' }, nodes.map((n) => n.attrs.id || `<${n.name}>`).join(', ')),
+      el('div', { class: 'node-actions' },
+        el('button', { type: 'button', class: 'ghost danger', onclick: removeSel }, `Delete ${nodes.length}`),
+        el('button', { type: 'button', class: 'ghost', onclick: () => select(null) }, 'Clear'),
+      ),
+      makeAlignBar(nodes),
+    );
+    return;
+  }
+
   const n = S.sel && S.nodes.get(S.sel);
   if (!n) {
     box.className = 'empty';
@@ -666,14 +1247,7 @@ function renderInspector() {
   const desc = S.schema.widgets[n.name]?.desc || (S.schema.sub[n.name] && `inside <${S.schema.sub[n.name].parents}>`) || '';
   const isWidget = Boolean(S.schema.widgets[n.name]);
   const inFlow = Boolean(n.parent && n.parent.attrs.flow && n.parent.attrs.flow !== 'none');
-  const alignBar = (isWidget && !inFlow) ? el('div', { class: 'align-bar', role: 'group', 'aria-label': 'Quick align' },
-    el('button', { type: 'button', title: 'Align left (x=0)', onclick: () => quickAlign(n, 'left') }, '⇤ L'),
-    el('button', { type: 'button', title: 'Align center horizontally (x=center)', onclick: () => quickAlign(n, 'centerH') }, '↔ C'),
-    el('button', { type: 'button', title: 'Align right', onclick: () => quickAlign(n, 'right') }, 'R ⇥'),
-    el('button', { type: 'button', title: 'Align top (y=0)', onclick: () => quickAlign(n, 'top') }, '⤒ T'),
-    el('button', { type: 'button', title: 'Align middle vertically (y=center)', onclick: () => quickAlign(n, 'centerV') }, '↕ M'),
-    el('button', { type: 'button', title: 'Align bottom', onclick: () => quickAlign(n, 'bottom') }, 'B ⤓'),
-  ) : null;
+  const alignBar = (isWidget && !inFlow) ? makeAlignBar([n]) : null;
 
   const rows = Object.entries(n.attrs).map(([k, v]) => {
     const input = el('input', { type: 'text', value: v, 'aria-label': k });
@@ -682,12 +1256,19 @@ function renderInspector() {
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); });
     let field = input;
     if (isColorAttr(k, v)) {
-      const swatch = el('input', { type: 'color', value: toHex6(v), 'aria-label': `${k} color picker` });
-      swatch.addEventListener('change', () => {
-        input.value = swatch.value;
-        edit([{ op: 'set', node: n.path, attr: k, value: swatch.value }]);
-      });
-      field = el('div', { class: 'color-field' }, swatch, input);
+      const trimmed = String(v || '').trim();
+      if (isExactHexColor(trimmed)) {
+        const swatch = el('input', { type: 'color', value: toHex6(trimmed), 'aria-label': `${k} color picker` });
+        swatch.addEventListener('change', () => {
+          input.value = swatch.value;
+          edit([{ op: 'set', node: n.path, attr: k, value: swatch.value }]);
+        });
+        field = el('div', { class: 'color-field' }, swatch, input);
+      } else if (trimmed.startsWith('$')) {
+        field = el('div', { class: 'color-field' }, el('span', { class: 'token-pill tok', title: 'Design token reference' }, '$tok'), input);
+      } else if (trimmed.includes('{')) {
+        field = el('div', { class: 'color-field' }, el('span', { class: 'token-pill', title: 'Dynamic expression' }, 'expr'), input);
+      }
     }
     return [
       el('label', { title: k }, k),
@@ -709,16 +1290,17 @@ function renderInspector() {
     return hit && hit.path === n.path;
   });
   box.replaceChildren(...[
-    el('div', { class: 'node-title' }, n.attrs.id || n.attrs.name || `<${n.name}>`),
+    el('div', { class: 'node-head' }, el('div', { class: 'node-title' }, n.attrs.id || n.attrs.name || `<${n.name}>`)),
     el('div', { class: 'node-sub' }, `<${n.name}> · line ${n.line}${desc ? ` · ${desc}` : ''}`),
+    el('div', { class: 'node-actions' },
+      n.parent ? el('button', { type: 'button', class: 'ghost', onclick: () => select(n.parent.path) }, 'Select parent') : null,
+      n.name !== 'oe-project' ? el('button', { type: 'button', class: 'ghost danger', onclick: removeSel }, 'Delete') : null,
+    ),
     alignBar,
     el('div', { class: 'attrs' }, rows.flat()),
     el('div', { class: 'add-attr' }, add, el('button', { type: 'button', class: 'ghost', onclick: addGo }, 'Add')),
     el('datalist', { id: listId }, attrNames(n).filter((a) => !(a in n.attrs)).map((a) => el('option', { value: `${a}=` }))),
     diags.length ? el('ul', { class: 'node-diags' }, diags.map((d) => el('li', {}, `${d.level}: ${d.msg}`))) : null,
-    el('div', { class: 'node-actions' },
-      n.name !== 'oe-project' ? el('button', { type: 'button', class: 'ghost', onclick: removeSel }, 'Delete') : null,
-      n.parent ? el('button', { type: 'button', class: 'ghost', onclick: () => select(n.parent.path) }, 'Select parent') : null),
   ].filter(Boolean));
 }
 
@@ -736,8 +1318,20 @@ function collectStateVars() {
       });
     }
   }
-  for (const [name, type] of Object.entries(S.doc?.vars || {})) {
-    if (!byName.has(name)) byName.set(name, { name, type, def: '', min: 0, max: 100 });
+  for (const [name, info] of Object.entries(S.doc?.vars || {})) {
+    if (!byName.has(name)) {
+      if (info && typeof info === 'object') {
+        byName.set(name, {
+          name,
+          type: info.type || 'int',
+          def: info.init ?? '',
+          min: info.min !== undefined ? Number(info.min) : 0,
+          max: info.max !== undefined ? Number(info.max) : 100,
+        });
+      } else {
+        byName.set(name, { name, type: String(info || 'int'), def: '', min: 0, max: 100 });
+      }
+    }
   }
   return [...byName.values()];
 }
@@ -787,7 +1381,7 @@ function renderStateSim() {
       txt.addEventListener('change', () => setVal(txt.value));
       ctrl = el('div', { class: 'sim-ctrl color-field' }, picker, txt);
     } else {
-      const txt = el('input', { type: 'text', value: String(cur), placeholder: v.def || 'value', 'aria-label': v.name });
+      const txt = el('input', { type: 'text', value: String(cur), placeholder: String(v.def || 'value'), 'aria-label': v.name });
       txt.addEventListener('change', () => setVal(txt.value));
       ctrl = el('div', { class: 'sim-ctrl' }, txt);
     }
@@ -824,14 +1418,21 @@ function flowEdges() {
 async function thumb(page) {
   const key = `${page}|${S.lang}`;
   if (S.thumbs.has(key)) return S.thumbs.get(key);
-  const q = new URLSearchParams({ path: S.path, page, format: 'json', ms: '300' });
+  const pathAtReq = S.path;
+  const q = new URLSearchParams({ path: pathAtReq, page, format: 'json', ms: '300' });
   if (S.lang) q.set('lang', S.lang);
-  try { const r = await api('GET', `/api/preview?${q}`); S.thumbs.set(key, r.png); return r.png; } catch { return null; }
+  try {
+    const r = await api('GET', `/api/preview?${q}`);
+    if (S.path !== pathAtReq) return null;
+    S.thumbs.set(key, r.png);
+    return r.png;
+  } catch { return null; }
 }
 function renderFlow() {
   const g = $('#flow');
   if (!S.doc) return;
   const pages = S.doc.pages;
+  if (!pages.length) { g.replaceChildren(); return; }
   const W = g.clientWidth || 800, H = Math.max(g.clientHeight || 180, 160);
   g.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const R = Math.min(48, H / 2 - 26);
@@ -860,6 +1461,7 @@ function renderFlow() {
   const marker = svg('marker', { id: 'arrow', viewBox: '0 0 8 8', refX: 6, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto' });
   marker.append(svg('path', { d: 'M0,0 L8,4 L0,8 z', fill: 'var(--kapton)' }));
   kids[0].append(marker);
+  const pathAtRender = S.path;
   for (const p of pages) {
     const { x, y } = pos[p];
     const gN = svg('g', { class: `node${p === S.page ? ' cur' : ''}`, 'data-page': p, transform: `translate(${x},${y})`, tabindex: 0, role: 'button', 'aria-label': `Page ${p}` });
@@ -873,7 +1475,7 @@ function renderFlow() {
     label.textContent = p;
     gN.append(label);
     kids.push(gN);
-    thumb(p).then((png) => { if (png) img.setAttribute('href', `data:image/png;base64,${png}`); });
+    thumb(p).then((png) => { if (png && S.path === pathAtRender) img.setAttribute('href', `data:image/png;base64,${png}`); });
   }
   g.replaceChildren(...kids);
 }
@@ -904,7 +1506,7 @@ $('#flow').addEventListener('pointerup', async (ev) => {
   link = null;
   const target = document.elementsFromPoint(ev.clientX, ev.clientY).map((e) => e.closest && e.closest('.node')).find(Boolean);
   const to = target?.dataset.page;
-  if (!moved || !to || to === from) { S.page = from; S.sel = null; renderBar(); renderLayers(); renderInspector(); schedulePreview(); renderFlow(); return; }
+  if (!moved || !to || to === from) { S.page = from; S.sel = null; S.selMulti.clear(); renderBar(); renderLayers(); renderInspector(); schedulePreview(); renderFlow(); return; }
   const idx = S.doc.pages.indexOf(from), tdx = S.doc.pages.indexOf(to);
   const anim = tdx > idx ? 'move-left' : 'move-right';
   const sel = S.sel && S.nodes.get(S.sel);
@@ -931,6 +1533,255 @@ $('#source').addEventListener('input', () => {
     }
   }, 450);
 });
+
+// ---------- Live Codegen Preview ----------
+async function renderCode() {
+  if (!S.path) return;
+  const filesBox = $('#code-files');
+  const statsBox = $('#code-stats');
+  const codeEl = $('#code-pre code');
+  if (!filesBox || !codeEl) return;
+  if (!S.exportCache) {
+    codeEl.textContent = 'Generating C code preview…';
+    try {
+      S.exportCache = await api('GET', `/api/export?path=${encodeURIComponent(S.path)}`);
+    } catch (e) {
+      codeEl.textContent = `Codegen unavailable: ${e.message}`;
+      filesBox.replaceChildren();
+      statsBox.replaceChildren();
+      return;
+    }
+  }
+  const files = S.exportCache?.files || {};
+  const names = Object.keys(files);
+  if (!names.length) {
+    codeEl.textContent = 'No generated files.';
+    filesBox.replaceChildren();
+    statsBox.replaceChildren();
+    return;
+  }
+  if (!S.codeFile || !files[S.codeFile]) S.codeFile = names[0];
+  filesBox.replaceChildren(...names.map((nm) => el('button', {
+    type: 'button',
+    class: 'code-file-btn',
+    'aria-pressed': nm === S.codeFile ? 'true' : 'false',
+    onclick: () => { S.codeFile = nm; renderCode(); },
+  }, nm)));
+
+  const st = S.exportCache.stats || {};
+  const chips = [];
+  if (st.target) chips.push(el('span', { class: 'chip blue' }, `target:${st.target}`));
+  if (st.pages !== undefined) chips.push(el('span', { class: 'chip' }, `${st.pages} pages`));
+  if (st.observers !== undefined) chips.push(el('span', { class: 'chip' }, `${st.observers} observers`));
+  const text = files[S.codeFile] || '';
+  chips.push(el('span', { class: 'chip' }, `${text.split('\n').length} lines`));
+  statsBox.replaceChildren(...chips);
+  codeEl.textContent = text;
+}
+
+$('#code-copy')?.addEventListener('click', async () => {
+  const txt = S.exportCache?.files?.[S.codeFile] || '';
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast(`Copied ${S.codeFile} to clipboard`);
+  } catch {
+    toast('Clipboard copy failed', true);
+  }
+});
+
+// ---------- Localization Matrix (Strings tab) ----------
+function collectStrings() {
+  if (S.doc?.strings && Array.isArray(S.doc.strings.langs) && Array.isArray(S.doc.strings.rows)) {
+    return S.doc.strings;
+  }
+  const langs = [...(S.doc?.langs || [])];
+  const rows = [];
+  for (const n of S.nodes.values()) {
+    if ((n.name === 'str' || n.name === 'string') && (n.attrs.id || n.attrs.key)) {
+      const id = n.attrs.id || n.attrs.key;
+      const vals = {};
+      for (const [k, v] of Object.entries(n.attrs)) {
+        if (k === 'id' || k === 'key') continue;
+        vals[k] = v;
+        if (!langs.includes(k)) langs.push(k);
+      }
+      rows.push({ id, vals, path: n.path });
+    }
+  }
+  return rows.length || langs.length ? { langs, rows } : null;
+}
+
+function renderStrings() {
+  const wrap = $('#strings-wrap');
+  if (!wrap) return;
+  const data = collectStrings();
+  if (!data || !data.rows.length) {
+    wrap.replaceChildren(el('div', { class: 'layers-empty' }, 'No <strings> localization table in this project.'));
+    return;
+  }
+  const langs = data.langs.length ? data.langs : ['en'];
+  const thead = el('thead', {},
+    el('tr', {},
+      el('th', { scope: 'col' }, 'String ID'),
+      ...langs.map((l) => el('th', { scope: 'col' }, l.toUpperCase())),
+    ),
+  );
+  const tbody = el('tbody', {},
+    ...data.rows.map((row) => el('tr', {},
+      el('th', { scope: 'row' }, row.id),
+      ...langs.map((l) => {
+        const cur = row.vals?.[l] ?? '';
+        const inp = el('input', {
+          type: 'text',
+          class: 'str-cell-in',
+          dir: 'auto',
+          value: cur,
+          'aria-label': `${row.id} (${l})`,
+        });
+        inp.addEventListener('change', () => {
+          if (row.path && inp.value !== cur) {
+            edit([{ op: 'set', node: row.path, attr: l, value: inp.value }]);
+          }
+        });
+        return el('td', { 'data-lang': l }, inp);
+      }),
+    )),
+  );
+  wrap.replaceChildren(el('table', { class: 'str-table' }, thead, tbody));
+}
+
+// ---------- Motion Timeline Scrubber ----------
+function collectMotions() {
+  if (Array.isArray(S.doc?.motions) && S.doc.motions.length) return S.doc.motions;
+  const out = [];
+  for (const n of S.nodes.values()) {
+    if (n.name === 'motion' && n.attrs.name) {
+      const steps = (n.children || []).filter((c) => c.name === 'step').map((c) => ({
+        target: c.attrs.target || '',
+        prop: c.attrs.prop || '',
+        from: c.attrs.from ?? '',
+        to: c.attrs.to ?? '',
+        ms: Number(c.attrs.ms) || 300,
+        delay: Number(c.attrs.delay) || 0,
+        ease: c.attrs.ease || 'linear',
+      }));
+      const totalMs = Math.max(1, ...steps.map((s) => (s.delay || 0) + (s.ms || 0)));
+      out.push({ name: n.attrs.name, repeat: n.attrs.repeat, reverse: n.attrs.reverse, totalMs, steps, path: n.path });
+    }
+  }
+  return out;
+}
+
+function renderMotion() {
+  const host = $('#motion-panel');
+  if (!host) return;
+  const motions = collectMotions();
+  if (!motions.length) {
+    stopMotionPlayback();
+    host.replaceChildren(el('div', { class: 'layers-empty' }, 'No <motion> timelines defined in this project.'));
+    return;
+  }
+  if (!S.motionName || !motions.some((m) => m.name === S.motionName)) S.motionName = motions[0].name;
+  const cur = motions.find((m) => m.name === S.motionName) || motions[0];
+  const total = Math.max(1, cur.totalMs || 300);
+  const tNow = S.motionMs === null ? 0 : Math.min(total, Math.max(0, S.motionMs));
+
+  const sel = el('select', { 'aria-label': 'Select motion' }, ...motions.map((m) => el('option', { value: m.name }, `${m.name} (${m.totalMs}ms)`)));
+  sel.value = cur.name;
+  sel.addEventListener('change', () => {
+    stopMotionPlayback();
+    S.motionName = sel.value;
+    S.motionMs = 0;
+    renderMotion();
+    schedulePreview(40);
+  });
+
+  const playBtn = el('button', {
+    type: 'button',
+    class: S.motionPlaying ? 'primary' : 'ghost',
+    onclick: () => {
+      if (S.motionPlaying) {
+        stopMotionPlayback();
+        renderMotion();
+        return;
+      }
+      S.motionPlaying = true;
+      if (S.motionMs === null || S.motionMs >= total) S.motionMs = 0;
+      const stepMs = Math.max(40, Math.round(total / 15));
+      renderMotion();
+      S.motionTimer = setInterval(() => {
+        S.motionMs = (S.motionMs ?? 0) + stepMs;
+        if (S.motionMs > total) {
+          if (cur.repeat && cur.repeat !== '0' && cur.repeat !== 'false') {
+            S.motionMs = 0;
+          } else {
+            S.motionMs = total;
+            stopMotionPlayback();
+          }
+        }
+        renderMotion();
+        schedulePreview(10);
+      }, 140);
+    },
+  }, S.motionPlaying ? '⏸ Pause' : '▶ Play');
+
+  const resetBtn = el('button', {
+    type: 'button',
+    class: 'ghost',
+    onclick: () => {
+      stopMotionPlayback();
+      S.motionMs = null;
+      renderMotion();
+      schedulePreview(20);
+    },
+  }, 'Live');
+
+  const scrubber = el('input', {
+    type: 'range',
+    class: 'motion-scrubber',
+    min: '0',
+    max: String(total),
+    step: '10',
+    value: String(tNow),
+    'aria-label': 'Motion timestamp scrubber',
+  });
+  const timeLabel = el('span', { class: 'motion-time' }, S.motionMs === null ? `live / ${total}ms` : `${tNow} / ${total}ms`);
+  scrubber.addEventListener('input', () => {
+    stopMotionPlayback();
+    S.motionMs = Number(scrubber.value);
+    timeLabel.textContent = `${S.motionMs} / ${total}ms`;
+    for (const ph of host.querySelectorAll('.motion-playhead')) ph.style.left = `${(S.motionMs / total) * 100}%`;
+    schedulePreview(60);
+  });
+
+  const badges = [];
+  if (cur.repeat) badges.push(el('span', { class: 'chip accent' }, `repeat:${cur.repeat}`));
+  if (cur.reverse) badges.push(el('span', { class: 'chip blue' }, 'reverse'));
+
+  const pct = (tNow / total) * 100;
+  const tracks = (cur.steps || []).map((st) => {
+    const leftPct = Math.min(100, ((st.delay || 0) / total) * 100);
+    const widthPct = Math.max(4, Math.min(100 - leftPct, ((st.ms || 0) / total) * 100));
+    const bar = el('div', {
+      class: 'motion-step-bar',
+      title: `${st.target}.${st.prop}: ${st.from} → ${st.to} (${st.ms}ms, delay ${st.delay || 0}ms, ${st.ease || 'linear'})`,
+    }, `${st.from}→${st.to} · ${st.ease || 'linear'}`);
+    bar.style.left = `${leftPct}%`;
+    bar.style.width = `${widthPct}%`;
+    const playhead = el('div', { class: 'motion-playhead' });
+    playhead.style.left = `${pct}%`;
+    return el('div', { class: 'motion-track' },
+      el('div', { class: 'motion-label', title: `${st.target}.${st.prop}` }, `${st.target || '*'}.${st.prop}`),
+      el('div', { class: 'motion-lane' }, bar, playhead),
+    );
+  });
+
+  host.replaceChildren(
+    el('div', { class: 'motion-bar' }, sel, playBtn, resetBtn, scrubber, timeLabel, ...badges),
+    el('div', { class: 'motion-tracks' }, tracks.length ? tracks : [el('div', { class: 'layers-empty' }, 'No <step> entries in this motion.')]),
+  );
+}
 
 // ---------- history ----------
 async function renderHistory() {
@@ -963,18 +1814,22 @@ function renderProblems() {
   }, el('code', {}, `${d.line}:${d.col}`), d.msg)));
 }
 
-// ---------- checks ----------
-async function runChecks() {
+// ---------- checks (Run Checks + Update Goldens) ----------
+async function runChecks({ update = false } = {}) {
   if (!S.path) return;
-  const btn = $('#run-checks');
+  const runBtn = $('#run-checks');
+  const updBtn = $('#update-goldens');
   const status = $('#checks-status');
+  const summary = $('#checks-summary');
   const list = $('#checks-list');
   const count = $('#checks-count');
-  btn.disabled = true;
-  status.textContent = 'Running golden checks…';
+  runBtn.disabled = true;
+  if (updBtn) updBtn.disabled = true;
+  status.textContent = update ? 'Updating golden snapshots…' : 'Running golden checks…';
   status.className = 'checks-status';
+  summary?.replaceChildren();
   try {
-    const res = await api('POST', '/api/test', { path: S.path });
+    const res = await api('POST', '/api/test', { path: S.path, update });
     const checks = res.checks || [];
     if (!checks.length) {
       status.textContent = 'No *.check.xml files found in tests/ for this project.';
@@ -984,8 +1839,15 @@ async function runChecks() {
     }
     const passed = checks.filter((c) => c.passed).length;
     const failed = checks.length - passed;
-    status.textContent = `${passed}/${checks.length} checks passed`;
+    status.textContent = update ? `Updated goldens · ${passed}/${checks.length} passed` : `${passed}/${checks.length} checks passed`;
     status.className = failed ? 'checks-status fault' : 'checks-status';
+    if (summary) {
+      summary.replaceChildren(...[
+        el('span', { class: 'pill pass' }, `${passed} passed`),
+        failed ? el('span', { class: 'pill fail' }, `${failed} failed`) : null,
+        update ? el('span', { class: 'pill info' }, 'goldens updated') : null,
+      ].filter(Boolean));
+    }
     if (count) {
       count.textContent = failed ? String(failed) : '✓';
       count.className = failed ? 'count' : 'count ok';
@@ -993,8 +1855,13 @@ async function runChecks() {
     list.replaceChildren(...checks.map((c) => {
       const steps = [];
       for (const d of c.diags || []) steps.push(el('li', {}, el('span', { class: 'bad' }, 'ERR'), `${d.line || 0}:${d.col || 0} ${d.msg}`));
-      for (const r of c.results || []) steps.push(el('li', {}, el('span', { class: r.ok ? 'ok' : 'bad' }, r.ok ? 'PASS' : 'FAIL'), `${r.op || 'step'}${r.msg ? ` · ${r.msg}` : ''}`));
-      const card = el('details', { class: 'check-card', open: !c.passed },
+      for (const r of c.results || []) {
+        const snapPill = r.op === 'snapshot'
+          ? el('span', { class: `pill ${r.ok ? (update ? 'info' : 'pass') : 'fail'}` }, update ? 'updated' : r.ok ? 'matched' : 'diff')
+          : null;
+        steps.push(el('li', {}, el('span', { class: r.ok ? 'ok' : 'bad' }, r.ok ? 'PASS' : 'FAIL'), snapPill, `${r.op || 'step'}${r.msg ? ` · ${r.msg}` : ''}`));
+      }
+      return el('details', { class: 'check-card', open: !c.passed },
         el('summary', { class: 'check-head' },
           el('span', { class: `pill ${c.passed ? 'pass' : 'fail'}` }, c.passed ? 'Pass' : 'Fail'),
           el('span', { class: 'check-name' }, c.name),
@@ -1002,17 +1869,18 @@ async function runChecks() {
         ),
         steps.length ? el('ul', { class: 'check-steps' }, steps) : null,
       );
-      return card;
     }));
   } catch (e) {
     status.textContent = e.status === 404 ? 'Checks endpoint (/api/test) is not available on this server.' : e.message;
     status.className = 'checks-status fault';
     list.replaceChildren();
   } finally {
-    btn.disabled = false;
+    runBtn.disabled = false;
+    if (updBtn) updBtn.disabled = false;
   }
 }
-$('#run-checks')?.addEventListener('click', runChecks);
+$('#run-checks')?.addEventListener('click', () => runChecks({ update: false }));
+$('#update-goldens')?.addEventListener('click', () => runChecks({ update: true }));
 
 // ---------- accessible tabs (with arrow-key navigation) ----------
 function wireTablist(tablist, onActivate) {
@@ -1051,8 +1919,10 @@ wireTablist($('.rail-tabs'), (t) => {
 
 wireTablist($('.drawer-tabs'), (t) => {
   const key = t.dataset.tab;
+  S.activeDrawerTab = key;
   for (const p of document.querySelectorAll('.pane')) p.hidden = p.dataset.pane !== key;
   if (key === 'history') renderHistory().catch(fail);
+  if (key === 'code') renderCode().catch(fail);
   if (key === 'flow') renderFlow();
 });
 
@@ -1079,7 +1949,7 @@ $('#export').addEventListener('click', async () => {
   try { const r = await api('POST', '/api/generate', { path: S.path }); toast(`Exported ${r.files.join(', ')} to ${r.dir}/`); } catch (e) { fail(e); }
 });
 $('#project').addEventListener('change', (ev) => openProject(ev.target.value).catch(fail));
-$('#lang').addEventListener('change', (ev) => { S.lang = ev.target.value; S.thumbs.clear(); schedulePreview(); renderFlow(); });
+$('#lang').addEventListener('change', (ev) => { S.lang = ev.target.value; S.thumbs.clear(); renderBar(); schedulePreview(); renderFlow(); });
 $('#new-project').addEventListener('click', async () => {
   const p = await ask('New project file (inside the workspace)', { value: 'app/app.xml', ok: 'Create project' });
   if (!p) return;
