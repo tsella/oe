@@ -35,6 +35,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body {
   display: grid;
@@ -562,6 +563,10 @@ button, select, input, textarea { font: inherit; color: inherit; }
   image-rendering: pixelated;
   user-select: none;
   display: block;
+}
+#screen:not([src]),
+#screen-split:not([src]) {
+  visibility: hidden;
 }
 .grid {
   position: absolute;
