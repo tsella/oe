@@ -5,6 +5,7 @@
 
 #include "demo_registry.h"
 #include "oe_co5300.h"
+#include "esp_attr.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -23,8 +24,8 @@ static constexpr int MAX_SEGMENTS  = NUM_ARCS * (ARC_STEPS - 1);
 typedef struct { float x, y, z; bool is_land; } globe_pt_t;
 typedef struct { float x, y, z; } vec3_t;
 
-static globe_pt_t s_pts[NUM_GLOBE_PTS];
-static vec3_t     s_arcs[NUM_ARCS][ARC_STEPS];
+static EXT_RAM_BSS_ATTR globe_pt_t s_pts[NUM_GLOBE_PTS];
+static EXT_RAM_BSS_ATTR vec3_t     s_arcs[NUM_ARCS][ARC_STEPS];
 static bool       s_built = false;
 
 static float s_yaw          = 0.0f;

@@ -253,10 +253,17 @@ void oe_i2c_unlock(void) {
 
 void oe_pmic_read_status(oe_pmic_status_t *out) {
     if (!out) return;
-    // Code Review P0-5: Retain last known-good PMIC reading on transient I2C contention
-    // instead of fabricating usb_plugged=true / 85%.
+    // Code Review P0-5 + P2: Copy cached s_last_pmic under oe_i2c_lock() so callers never
+    // observe a torn struct or fabricated usb_plugged=true / 85%.
+    if (!oe_i2c_lock(30)) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
     *out = s_last_pmic;
-    if (!s_axp_dev || !oe_i2c_lock(30)) return;
+    if (!s_axp_dev) {
+        oe_i2c_unlock();
+        return;
+    }
     uint8_t st0 = 0, st1 = 0, soc = 0;
     if (read_regs(s_axp_dev, 0x00, &st0, 1) == ESP_OK &&
         read_regs(s_axp_dev, 0x01, &st1, 1) == ESP_OK &&
@@ -283,8 +290,15 @@ void oe_pmic_read_status(oe_pmic_status_t *out) {
 
 void oe_pmic_read_telemetry(oe_pmic_telemetry_t *out) {
     if (!out) return;
+    if (!oe_i2c_lock(30)) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
     *out = s_last_telemetry;
-    if (!s_axp_dev || !oe_i2c_lock(30)) return;
+    if (!s_axp_dev) {
+        oe_i2c_unlock();
+        return;
+    }
 
     uint8_t st0 = 0, st1 = 0, soc = 0;
     uint8_t adc[10] = {0}; // 0x34..0x3D: VBAT, TS, VBUS, VSYS, TDIE
@@ -474,7 +488,12 @@ esp_err_t oe_rtc_poll_irq(bool *alarm_fired, bool *timer_fired) {
         bool af = (ctrl2 & 0x40u) != 0u;
         bool tf = (ctrl2 & 0x08u) != 0u;
         if (af || tf) {
-            write_reg(s_rtc_dev, 0x01, (uint8_t)(ctrl2 & ~(0x40u | 0x08u)));
+            // PCF85063A AF (bit 6) and TF (bit 3) are write-0-to-clear: keep unobserved bits as 1
+            // so an interrupt arriving between read and write is never lost.
+            uint8_t next = (uint8_t)(ctrl2 | 0x40u | 0x08u);
+            if (af) next &= (uint8_t)~0x40u;
+            if (tf) next &= (uint8_t)~0x08u;
+            write_reg(s_rtc_dev, 0x01, next);
         }
         if (alarm_fired) *alarm_fired = af;
         if (timer_fired) *timer_fired = tf;

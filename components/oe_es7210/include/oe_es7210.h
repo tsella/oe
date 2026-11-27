@@ -25,6 +25,8 @@ typedef struct {
     { OE_MIC_MODE_AEC_TDM_4CH, (OE_MIC_CH1_MASK | OE_MIC_CH2_MASK | OE_MIC_CH3_MASK), 24.0f }
 
 // Async capture callback invoked on the Core 0 capture worker with each 16 ms PCM chunk.
+// IMPORTANT: Runs on a PSRAM-backed task stack — callbacks MUST NOT invoke SPI flash or NVS
+// APIs (e.g. nvs_*, esp_flash_*, SPIFFS/FAT on flash), which disable the PSRAM cache.
 typedef void (*oe_es7210_capture_cb_t)(const int16_t *pcm,
                                        size_t frames,
                                        int channels,

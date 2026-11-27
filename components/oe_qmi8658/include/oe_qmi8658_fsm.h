@@ -57,6 +57,7 @@ typedef struct {
 
     // Tap / Double-tap state
     uint8_t  tap_state;           // oe_imu_tap_state_t
+    bool     tap_cooldown_active;
     uint32_t tap_t0_ms;
     uint32_t tap_quiet_ms;
     uint32_t tap_t1_ms;
@@ -64,6 +65,7 @@ typedef struct {
 
     // Shake detector state
     uint8_t  shake_hits;
+    bool     shake_cooldown_active;
     uint32_t shake_window_start_ms;
     uint32_t shake_last_hit_ms;
     uint32_t shake_cooldown_until_ms;
@@ -74,11 +76,13 @@ static inline void oe_imu_gesture_fsm_init(oe_imu_gesture_fsm_t *f) {
     f->raise_state             = OE_IMU_RAISE_UNKNOWN;
     f->raise_hold_start_ms     = 0u;
     f->tap_state               = OE_IMU_TAP_IDLE;
+    f->tap_cooldown_active     = false;
     f->tap_t0_ms               = 0u;
     f->tap_quiet_ms            = 0u;
     f->tap_t1_ms               = 0u;
     f->tap_cooldown_until_ms   = 0u;
     f->shake_hits              = 0u;
+    f->shake_cooldown_active   = false;
     f->shake_window_start_ms   = 0u;
     f->shake_last_hit_ms       = 0u;
     f->shake_cooldown_until_ms = 0u;
@@ -96,7 +100,10 @@ static inline oe_imu_gesture_t oe_imu_gesture_fsm_step(oe_imu_gesture_fsm_t *f,
 
     // ---- A. Shake Detector (3+ high-G impulses within 600 ms, >= 50 ms apart) ----
     bool shake_fired = false;
-    if ((int32_t)(now_ms - f->shake_cooldown_until_ms) >= 0) {
+    if (f->shake_cooldown_active && (int32_t)(now_ms - f->shake_cooldown_until_ms) >= 0) {
+        f->shake_cooldown_active = false;
+    }
+    if (!f->shake_cooldown_active) {
         if (f->shake_hits > 0u && (uint32_t)(now_ms - f->shake_window_start_ms) > 600u) {
             f->shake_hits = 0u;
         }
@@ -111,9 +118,11 @@ static inline oe_imu_gesture_t oe_imu_gesture_fsm_step(oe_imu_gesture_fsm_t *f,
                 if (f->shake_hits >= 3u) {
                     f->shake_hits              = 0u;
                     f->shake_cooldown_until_ms = now_ms + 500u;
+                    f->shake_cooldown_active   = true;
                     // Suppress stray tap events caused by shaking
                     f->tap_state               = OE_IMU_TAP_IDLE;
                     f->tap_cooldown_until_ms   = now_ms + 300u;
+                    f->tap_cooldown_active     = true;
                     shake_fired                = true;
                 }
             }
@@ -122,7 +131,10 @@ static inline oe_imu_gesture_t oe_imu_gesture_fsm_step(oe_imu_gesture_fsm_t *f,
 
     // ---- B. Single / Double Tap Detector (peak > 1.8g, quiet window, 2nd tap <= 350 ms) ----
     oe_imu_gesture_t tap_ev = OE_IMU_GESTURE_NONE;
-    if (!shake_fired && (int32_t)(now_ms - f->tap_cooldown_until_ms) >= 0) {
+    if (f->tap_cooldown_active && (int32_t)(now_ms - f->tap_cooldown_until_ms) >= 0) {
+        f->tap_cooldown_active = false;
+    }
+    if (!shake_fired && !f->tap_cooldown_active) {
         switch (f->tap_state) {
             case OE_IMU_TAP_IDLE:
                 if (mag > 1.8f) {
@@ -146,6 +158,7 @@ static inline oe_imu_gesture_t oe_imu_gesture_fsm_step(oe_imu_gesture_fsm_t *f,
                     tap_ev                   = OE_IMU_GESTURE_SINGLE_TAP;
                     f->tap_state             = OE_IMU_TAP_IDLE;
                     f->tap_cooldown_until_ms = now_ms + 150u;
+                    f->tap_cooldown_active   = true;
                 } else if ((uint32_t)(now_ms - f->tap_quiet_ms) >= 40u && mag > 1.8f) {
                     f->tap_t1_ms = now_ms;
                     f->tap_state = OE_IMU_TAP_SECOND_PEAK;
@@ -159,6 +172,7 @@ static inline oe_imu_gesture_t oe_imu_gesture_fsm_step(oe_imu_gesture_fsm_t *f,
                     tap_ev                   = OE_IMU_GESTURE_DOUBLE_TAP;
                     f->tap_state             = OE_IMU_TAP_IDLE;
                     f->tap_cooldown_until_ms = now_ms + 250u;
+                    f->tap_cooldown_active   = true;
                 }
                 break;
 

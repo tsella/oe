@@ -8,8 +8,12 @@
 
 static const char *TAG = "oe_ext_io";
 
-static bool              s_uart_init = false;
-static SemaphoreHandle_t s_mutex     = nullptr;
+static bool              s_uart_init      = false;
+static StaticSemaphore_t s_mutex_buf;
+static SemaphoreHandle_t s_mutex          = nullptr;
+static StaticSemaphore_t s_uart_mutex_buf;
+static SemaphoreHandle_t s_uart_mutex     = nullptr;
+static portMUX_TYPE      s_mutex_init_mux = portMUX_INITIALIZER_UNLOCKED;
 
 typedef struct {
     int            gpio;
@@ -25,17 +29,36 @@ static ext_pwm_slot_t s_pwm_slots[3] = {
     { OE_EXT_GPIO_18, LEDC_TIMER_3, LEDC_CHANNEL_3, false },
 };
 
-static bool ext_lock(void) {
-    if (!s_mutex) {
-        s_mutex = xSemaphoreCreateMutex();
-        if (!s_mutex) return false;
+static void ensure_mutexes(void) {
+    if (!s_mutex || !s_uart_mutex) {
+        portENTER_CRITICAL(&s_mutex_init_mux);
+        if (!s_mutex)      s_mutex      = xSemaphoreCreateMutexStatic(&s_mutex_buf);
+        if (!s_uart_mutex) s_uart_mutex = xSemaphoreCreateMutexStatic(&s_uart_mutex_buf);
+        portEXIT_CRITICAL(&s_mutex_init_mux);
     }
+}
+
+static bool ext_lock(void) {
+    ensure_mutexes();
+    if (!s_mutex) return false;
     return xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE;
 }
 
 static void ext_unlock(void) {
     if (s_mutex) {
         xSemaphoreGive(s_mutex);
+    }
+}
+
+static bool uart_lock(void) {
+    ensure_mutexes();
+    if (!s_uart_mutex) return false;
+    return xSemaphoreTake(s_uart_mutex, portMAX_DELAY) == pdTRUE;
+}
+
+static void uart_unlock(void) {
+    if (s_uart_mutex) {
+        xSemaphoreGive(s_uart_mutex);
     }
 }
 
@@ -76,9 +99,9 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     if (rx_buf_size < 256) rx_buf_size = 256;
     if (tx_buf_size < 0) tx_buf_size = 0;
 
-    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    if (!uart_lock()) return ESP_ERR_NO_MEM;
     if (s_uart_init) {
-        ext_unlock();
+        uart_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -93,7 +116,7 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     esp_err_t err = uart_driver_install(OE_EXT_UART_PORT, rx_buf_size, tx_buf_size, 0, nullptr, 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
-        ext_unlock();
+        uart_unlock();
         return err;
     }
 
@@ -105,38 +128,42 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     if (err != ESP_OK) {
         uart_driver_delete(OE_EXT_UART_PORT);
         ESP_LOGE(TAG, "UART0 config/pin failed: %s", esp_err_to_name(err));
-        ext_unlock();
+        uart_unlock();
         return err;
     }
 
     s_uart_init = true;
     ESP_LOGI(TAG, "UART0 initialized on TX=%d RX=%d @ %d bps",
              (int)OE_EXT_UART_TX_GPIO, (int)OE_EXT_UART_RX_GPIO, baud_rate);
-    ext_unlock();
+    uart_unlock();
     return ESP_OK;
 }
 
 int oe_ext_uart_write(const void *data, size_t len) {
     if (!data || len == 0) return 0;
-    if (!s_uart_init) return -1;
-    return uart_write_bytes(OE_EXT_UART_PORT, data, len);
+    if (!uart_lock()) return -1;
+    int n = s_uart_init ? uart_write_bytes(OE_EXT_UART_PORT, data, len) : -1;
+    uart_unlock();
+    return n;
 }
 
 int oe_ext_uart_read(void *dst, size_t max_len, uint32_t timeout_ms) {
     if (!dst || max_len == 0) return 0;
-    if (!s_uart_init) return -1;
-    return uart_read_bytes(OE_EXT_UART_PORT, dst, max_len, pdMS_TO_TICKS(timeout_ms));
+    if (!uart_lock()) return -1;
+    int n = s_uart_init ? uart_read_bytes(OE_EXT_UART_PORT, dst, max_len, pdMS_TO_TICKS(timeout_ms)) : -1;
+    uart_unlock();
+    return n;
 }
 
 esp_err_t oe_ext_uart_deinit(void) {
-    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    if (!uart_lock()) return ESP_ERR_NO_MEM;
     if (!s_uart_init) {
-        ext_unlock();
+        uart_unlock();
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = uart_driver_delete(OE_EXT_UART_PORT);
     s_uart_init   = false;
-    ext_unlock();
+    uart_unlock();
     return err;
 }
 
@@ -174,6 +201,9 @@ esp_err_t oe_ext_gpio_config_out(int gpio, int initial_level) {
     if (!ext_lock()) return ESP_ERR_NO_MEM;
     stop_pwm_slot_locked(gpio);
 
+    // Pre-load output latch before enabling the output driver to prevent a startup glitch
+    (void)gpio_set_level((gpio_num_t)gpio, initial_level ? 1 : 0);
+
     gpio_config_t cfg = {};
     cfg.pin_bit_mask  = (1ULL << (uint32_t)gpio);
     cfg.mode          = GPIO_MODE_OUTPUT;
@@ -182,9 +212,6 @@ esp_err_t oe_ext_gpio_config_out(int gpio, int initial_level) {
     cfg.intr_type     = GPIO_INTR_DISABLE;
 
     esp_err_t err = gpio_config(&cfg);
-    if (err == ESP_OK) {
-        err = gpio_set_level((gpio_num_t)gpio, initial_level ? 1 : 0);
-    }
     ext_unlock();
     return err;
 }

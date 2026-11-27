@@ -26,6 +26,7 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+#include "freertos/task.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -48,7 +49,8 @@ static bool                 s_mic_capturing = false;
 static int                  s_mic_gain_idx  = 2; // 24 dB
 static const float          k_mic_gains[4]  = { 0.0f, 12.0f, 24.0f, 33.0f };
 static bool                 s_ble_inited    = false;
-static bool                 s_ble_adv       = false;
+static EXT_RAM_BSS_ATTR int16_t s_beep_pcm[1600];
+static bool                 s_beep_ready    = false;
 
 // Thread-safe Wi-Fi scan handoff from Wi-Fi task -> main UI loop
 static portMUX_TYPE s_scan_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -202,7 +204,19 @@ static void cb_sys_rtc(const oe_ui_event_t *ev) {
 
 static void cb_chime(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
-    esp_err_t err = oe_es8311_play_chime(72);
+    if (!s_beep_ready) {
+        // Synthesize a non-blocking 100 ms two-tone chime (880 Hz -> 1320 Hz @ 16 kHz)
+        constexpr float kTwoPi = 6.2831853f;
+        for (int i = 0; i < 1600; ++i) {
+            float freq = (i < 800) ? 880.0f : 1320.0f;
+            float local = (i < 800) ? (float)i : (float)(i - 800);
+            float env = 1.0f - (local / 800.0f);
+            float s = sinf(kTwoPi * freq * ((float)i / 16000.0f)) * env * 18000.0f;
+            s_beep_pcm[i] = (int16_t)s;
+        }
+        s_beep_ready = true;
+    }
+    esp_err_t err = oe_es8311_async_pcm(s_beep_pcm, 1600, 72);
     const char *msg = (err == ESP_OK) ? "Speaker chime OK!" : "Audio busy/err";
     if ((int)(intptr_t)ev->user_data == 0) {
         snprintf(s_sys_msg, sizeof(s_sys_msg), "%s", msg);
@@ -219,11 +233,17 @@ static void cb_imu_fifo(const oe_ui_event_t *ev) {
     if (err != ESP_OK) {
         snprintf(s_imu_msg, sizeof(s_imu_msg), "FIFO err: %s", esp_err_to_name(err));
     } else {
+        // Allow ~6 samples to accumulate at 250 Hz before draining FIFO
+        vTaskDelay(pdMS_TO_TICKS(25));
         oe_imu_raw_sample_t buf[16];
         size_t got = 0;
-        oe_qmi8658_fifo_read(buf, 16, &got);
+        esp_err_t rerr = oe_qmi8658_fifo_read(buf, 16, &got);
         oe_qmi8658_fifo_disable();
-        snprintf(s_imu_msg, sizeof(s_imu_msg), "FIFO OK (%u smp)", (unsigned)got);
+        if (rerr != ESP_OK) {
+            snprintf(s_imu_msg, sizeof(s_imu_msg), "FIFO rd: %s", esp_err_to_name(rerr));
+        } else {
+            snprintf(s_imu_msg, sizeof(s_imu_msg), "FIFO OK (%u smp)", (unsigned)got);
+        }
     }
     set_lbl(s_imu_status, s_imu_msg);
 }
@@ -246,7 +266,7 @@ static void cb_mic_toggle(const oe_ui_event_t *ev) {
             set_lbl(s_aud_status, s_aud_msg);
             return;
         }
-        oe_es7210_set_gain_db(0x07, k_mic_gains[s_mic_gain_idx]);
+        oe_es7210_set_gain_db(OE_MIC_CH1_MASK | OE_MIC_CH2_MASK, k_mic_gains[s_mic_gain_idx]);
         s_mic_inited = true;
     }
     if (!s_mic_capturing) {
@@ -274,7 +294,7 @@ static void cb_mic_gain(const oe_ui_event_t *ev) {
     snprintf(gbuf, sizeof(gbuf), "%d dB", (int)k_mic_gains[s_mic_gain_idx]);
     set_lbl(s_aud_gain_btn, gbuf);
     if (s_mic_inited) {
-        oe_es7210_set_gain_db(0x07, k_mic_gains[s_mic_gain_idx]);
+        oe_es7210_set_gain_db(OE_MIC_CH1_MASK | OE_MIC_CH2_MASK, k_mic_gains[s_mic_gain_idx]);
     }
     snprintf(s_aud_msg, sizeof(s_aud_msg), "Mic gain -> %d dB", (int)k_mic_gains[s_mic_gain_idx]);
     set_lbl(s_aud_status, s_aud_msg);
@@ -341,14 +361,20 @@ static void cb_ble_toggle(const oe_ui_event_t *ev) {
         }
         s_ble_inited = true;
     }
-    if (!s_ble_adv) {
-        esp_err_t err = oe_ble_start_advertising();
-        s_ble_adv = (err == ESP_OK);
-        snprintf(s_io_msg, sizeof(s_io_msg), "BLE ADV: %s", esp_err_to_name(err));
+    oe_ble_state_t st = oe_ble_get_state();
+    if (st == OE_BLE_ST_CONNECTED) {
+        esp_err_t err = oe_ble_disconnect();
+        snprintf(s_io_msg, sizeof(s_io_msg), "BLE disc: %s", esp_err_to_name(err));
+    } else if (st == OE_BLE_ST_ADVERTISING) {
+        esp_err_t err = oe_ble_stop_advertising();
+        if (err == ESP_OK) {
+            snprintf(s_io_msg, sizeof(s_io_msg), "BLE ADV stopped");
+        } else {
+            snprintf(s_io_msg, sizeof(s_io_msg), "BLE stop: %s", esp_err_to_name(err));
+        }
     } else {
-        oe_ble_stop_advertising();
-        s_ble_adv = false;
-        snprintf(s_io_msg, sizeof(s_io_msg), "BLE ADV stopped");
+        esp_err_t err = oe_ble_start_advertising();
+        snprintf(s_io_msg, sizeof(s_io_msg), "BLE ADV: %s", esp_err_to_name(err));
     }
     set_lbl(s_io_status, s_io_msg);
 }
@@ -549,7 +575,7 @@ static void poll_active_tab(int64_t now_us) {
         oe_imu_sample_t imu = {};
         bool ok = oe_qmi8658_read(&imu);
         float temp_c = 0.0f;
-        bool tok = oe_qmi8658_read_temp_c(&temp_c);
+        bool tok = (oe_qmi8658_read_temp_c(&temp_c) == ESP_OK);
         if (ok) {
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_x, (int32_t)(imu.ax * 100.0f), false);
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_y, (int32_t)(imu.ay * 100.0f), false);

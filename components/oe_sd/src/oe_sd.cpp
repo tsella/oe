@@ -18,16 +18,22 @@
 
 static const char *TAG = "oe_sd";
 
-static oe_sd_fsm_t       s_fsm          = {};
-static bool              s_fsm_ready    = false;
-static sdmmc_card_t     *s_card         = nullptr;
-static oe_sd_bus_mode_t  s_bus_mode     = OE_SD_BUS_NONE;
-static bool              s_spi_bus_init = false;
-static SemaphoreHandle_t s_mutex        = nullptr;
+static oe_sd_fsm_t       s_fsm            = {};
+static bool              s_fsm_ready      = false;
+static sdmmc_card_t     *s_card           = nullptr;
+static oe_sd_bus_mode_t  s_bus_mode       = OE_SD_BUS_NONE;
+static bool              s_spi_bus_init   = false;
+static StaticSemaphore_t s_mutex_buf;
+static SemaphoreHandle_t s_mutex          = nullptr;
+static portMUX_TYPE      s_mutex_init_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static bool sd_lock(void) {
     if (!s_mutex) {
-        s_mutex = xSemaphoreCreateMutex();
+        portENTER_CRITICAL(&s_mutex_init_mux);
+        if (!s_mutex) {
+            s_mutex = xSemaphoreCreateMutexStatic(&s_mutex_buf);
+        }
+        portEXIT_CRITICAL(&s_mutex_init_mux);
         if (!s_mutex) return false;
     }
     return xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE;
@@ -47,7 +53,9 @@ static bool board_has_sd_slot(void) {
 static void ensure_fsm_initialized_locked(void) {
     if (!s_fsm_ready) {
         oe_sd_fsm_init(&s_fsm, board_has_sd_slot());
-        s_fsm_ready = true;
+        if (oe_i2c_get_bus() != nullptr) {
+            s_fsm_ready = true;
+        }
     }
 }
 
@@ -445,9 +453,9 @@ esp_err_t oe_sd_recover(void) {
 }
 
 const oe_sd_fsm_t *oe_sd_get_fsm(void) {
-    if (!s_fsm_ready) {
-        oe_sd_fsm_init(&s_fsm, board_has_sd_slot());
-        s_fsm_ready = true;
+    if (sd_lock()) {
+        ensure_fsm_initialized_locked();
+        sd_unlock();
     }
     return &s_fsm;
 }

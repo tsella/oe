@@ -1,5 +1,6 @@
 #include "oe_wifi.h"
 #include "oe_i2c_bus.h"
+#include "sdkconfig.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -166,7 +167,11 @@ static void execute_actions(const oe_wifi_step_result_t &res) {
         if (esp_sntp_enabled()) esp_sntp_restart();
     }
     if (res.actions & OE_WIFI_ACT_SPAWN_MANUAL_SCAN) {
-        if (xTaskCreate(wifi_manual_scan_task, "oe_wifi_scan", 8192, NULL, 4, NULL) != pdPASS) {
+        if (xTaskCreate(wifi_manual_scan_task, "oe_wifi_scan", 4096, NULL, 4, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "Failed to spawn oe_wifi_scan task (out of DRAM)");
+            if (s_on_scan_done) {
+                s_on_scan_done("", 0, s_user_ctx);
+            }
             oe_wifi_ev_params_t p = {};
             xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
             p.has_ssid = (s_active_cred.ssid[0] != '\0');
@@ -176,7 +181,8 @@ static void execute_actions(const oe_wifi_step_result_t &res) {
         }
     }
     if (res.actions & OE_WIFI_ACT_SPAWN_ROAM_SCAN) {
-        if (xTaskCreate(wifi_roam_scan_task, "oe_wifi_roam", 6144, NULL, 4, NULL) != pdPASS) {
+        if (xTaskCreate(wifi_roam_scan_task, "oe_wifi_roam", 4096, NULL, 4, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "Failed to spawn oe_wifi_roam task (out of DRAM)");
             oe_wifi_ev_params_t p = {};
             xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
             p.has_ssid = (s_active_cred.ssid[0] != '\0');
@@ -242,7 +248,12 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data) {
     (void)arg;
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
+#ifdef CONFIG_ESP_COEX_SW_COEXIST_ENABLE
+        // SW Wi-Fi/BLE coexistence requires modem sleep; WIFI_PS_NONE breaks coex & scanning
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+#else
         esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
         esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
         esp_wifi_set_max_tx_power(52); // 13 dBm clean linear TX
 
@@ -317,14 +328,24 @@ static void wifi_manual_scan_task(void *arg) {
     wifi_scan_config_t scan_cfg = {};
     scan_cfg.show_hidden = false;
     scan_cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
-    scan_cfg.scan_time.active.min = 80;
-    scan_cfg.scan_time.active.max = 200;
+    scan_cfg.scan_time.active.min = 100;
+    scan_cfg.scan_time.active.max = 300;
 
     esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
-    if (err == ESP_ERR_WIFI_STATE) {
-        esp_wifi_disconnect();
-        vTaskDelay(pdMS_TO_TICKS(150));
+    if (err == ESP_ERR_WIFI_NOT_STARTED) {
+        ESP_LOGW(TAG, "Manual scan: Wi-Fi not started yet; starting radio and retrying");
+        (void)esp_wifi_start();
+        vTaskDelay(pdMS_TO_TICKS(200));
         err = esp_wifi_scan_start(&scan_cfg, true);
+    }
+    if (err == ESP_ERR_WIFI_STATE) {
+        ESP_LOGW(TAG, "Manual scan: Wi-Fi busy connecting (ESP_ERR_WIFI_STATE); disconnecting and retrying");
+        (void)esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        err = esp_wifi_scan_start(&scan_cfg, true);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_wifi_scan_start failed: %s", esp_err_to_name(err));
     }
 
     char *opts = (char *)calloc(1, 1024);
@@ -332,20 +353,30 @@ static void wifi_manual_scan_task(void *arg) {
 
     if (err == ESP_OK && opts) {
         uint16_t ap_count = 0;
-        esp_wifi_scan_get_ap_num(&ap_count);
+        esp_err_t nerr = esp_wifi_scan_get_ap_num(&ap_count);
+        if (nerr != ESP_OK) {
+            ESP_LOGW(TAG, "esp_wifi_scan_get_ap_num failed: %s", esp_err_to_name(nerr));
+            ap_count = 0;
+        }
         if (ap_count > 30) ap_count = 30;
         wifi_ap_record_t *ap_list = (wifi_ap_record_t *)calloc(ap_count > 0 ? ap_count : 1, sizeof(wifi_ap_record_t));
         if (ap_list && ap_count > 0) {
-            esp_wifi_scan_get_ap_records(&ap_count, ap_list);
-            for (int i = 0; i < ap_count; i++) {
-                const char *ssid = (const char *)ap_list[i].ssid;
-                if (ssid[0] == '\0' || ssid_list_contains(opts, ssid)) continue;
-                if (opts[0] != '\0') strlcat(opts, "\n", 1024);
-                strlcat(opts, ssid, 1024);
-                unique_count++;
+            esp_err_t rerr = esp_wifi_scan_get_ap_records(&ap_count, ap_list);
+            if (rerr == ESP_OK) {
+                for (int i = 0; i < ap_count; i++) {
+                    const char *ssid = (const char *)ap_list[i].ssid;
+                    if (ssid[0] == '\0' || ssid_list_contains(opts, ssid)) continue;
+                    if (opts[0] != '\0') strlcat(opts, "\n", 1024);
+                    strlcat(opts, ssid, 1024);
+                    unique_count++;
+                }
+            } else {
+                ESP_LOGW(TAG, "esp_wifi_scan_get_ap_records failed: %s", esp_err_to_name(rerr));
             }
         }
         free(ap_list);
+        ESP_LOGI(TAG, "Manual Wi-Fi scan complete: ap_count=%u unique=%d",
+                 (unsigned)ap_count, unique_count);
     }
 
     if (s_on_scan_done) {
@@ -373,13 +404,18 @@ static void wifi_roam_scan_task(void *arg) {
     wifi_scan_config_t scan_cfg = {};
     scan_cfg.show_hidden = false;
     scan_cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
-    scan_cfg.scan_time.active.min = 60;
-    scan_cfg.scan_time.active.max = 160;
+    scan_cfg.scan_time.active.min = 80;
+    scan_cfg.scan_time.active.max = 200;
 
     esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    if (err == ESP_ERR_WIFI_NOT_STARTED) {
+        (void)esp_wifi_start();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        err = esp_wifi_scan_start(&scan_cfg, true);
+    }
     if (err == ESP_ERR_WIFI_STATE) {
-        esp_wifi_disconnect();
-        vTaskDelay(pdMS_TO_TICKS(120));
+        (void)esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(200));
         err = esp_wifi_scan_start(&scan_cfg, true);
     }
 
@@ -389,26 +425,26 @@ static void wifi_roam_scan_task(void *arg) {
 
     if (err == ESP_OK) {
         uint16_t ap_count = 0;
-        esp_wifi_scan_get_ap_num(&ap_count);
-        if (ap_count > 30) ap_count = 30;
-        wifi_ap_record_t *ap_list = (wifi_ap_record_t *)calloc(ap_count > 0 ? ap_count : 1, sizeof(wifi_ap_record_t));
-        if (ap_list && ap_count > 0) {
-            esp_wifi_scan_get_ap_records(&ap_count, ap_list);
-            xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-            for (int i = 0; i < ap_count; i++) {
-                const char *ssid = (const char *)ap_list[i].ssid;
-                if (ssid[0] == '\0' || ap_list[i].authmode < WIFI_AUTH_WPA2_PSK) continue;
-                char pass_buf[65] = "";
-                if (find_known_pass_locked(ssid, pass_buf, sizeof(pass_buf))) {
-                    strlcpy(matched_ssid, ssid, sizeof(matched_ssid));
-                    strlcpy(matched_pass, pass_buf, sizeof(matched_pass));
-                    matched_rssi = ap_list[i].rssi;
-                    break;
+        if (esp_wifi_scan_get_ap_num(&ap_count) == ESP_OK) {
+            if (ap_count > 30) ap_count = 30;
+            wifi_ap_record_t *ap_list = (wifi_ap_record_t *)calloc(ap_count > 0 ? ap_count : 1, sizeof(wifi_ap_record_t));
+            if (ap_list && ap_count > 0 && esp_wifi_scan_get_ap_records(&ap_count, ap_list) == ESP_OK) {
+                xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+                for (int i = 0; i < ap_count; i++) {
+                    const char *ssid = (const char *)ap_list[i].ssid;
+                    if (ssid[0] == '\0' || ap_list[i].authmode < WIFI_AUTH_WPA2_PSK) continue;
+                    char pass_buf[65] = "";
+                    if (find_known_pass_locked(ssid, pass_buf, sizeof(pass_buf))) {
+                        strlcpy(matched_ssid, ssid, sizeof(matched_ssid));
+                        strlcpy(matched_pass, pass_buf, sizeof(matched_pass));
+                        matched_rssi = ap_list[i].rssi;
+                        break;
+                    }
                 }
+                xSemaphoreGive(s_wifi_mutex);
             }
-            xSemaphoreGive(s_wifi_mutex);
+            free(ap_list);
         }
-        free(ap_list);
     }
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);

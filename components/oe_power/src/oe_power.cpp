@@ -2,8 +2,11 @@
 #include "oe_co5300.h"
 #include "oe_qmi8658.h"
 #include "oe_i2c_bus.h"
+#include "oe_es7210.h"
+#include "oe_ble.h"
 
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
@@ -280,38 +283,66 @@ void oe_power_enter_deep_sleep(const oe_deep_sleep_cfg_t *cfg) {
     // Put display to sleep first
     oe_co5300_set_sleep(true);
 
-    // Put IMU into low-power WoM or full standby (<15 uA)
-    if (c.enable_imu_wom) {
-        uint16_t thr = c.wom_threshold_mg ? c.wom_threshold_mg : 120u;
-        oe_qmi8658_enable_wom(thr, 2u);
-    } else {
-        oe_qmi8658_set_active(false);
+    // Stop active audio capture and BLE radio before deep sleep (P0-8)
+    if (oe_es7210_get_state() != OE_MIC_ST_UNINIT) {
+        (void)oe_es7210_set_standby(true);
     }
+    if (oe_ble_get_state() != OE_BLE_ST_UNINIT) {
+        (void)oe_ble_sleep(true);
+    }
+
+    // QMI_INT1 has no RTC GPIO wake path on Waveshare 1.75 / 1.75C; always enter <15uA standby
+    if (c.enable_imu_wom) {
+        ESP_LOGW(TAG, "QMI8658 WoM ignored for deep sleep (no RTC GPIO path for QMI_INT1); entering IMU standby");
+    }
+    oe_qmi8658_set_active(false);
 
     // Clear any prior wake configuration and arm requested ESP32-S3 RTC wake sources
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
 
+    const oe_board_info_t *bi = oe_board_get_info();
+    const bool pwr_gpio_valid = (bi && !bi->has_tca9554);
+
     uint64_t ext1_low_mask = 0;
     if (c.wake_on_boot)  ext1_low_mask |= (1ULL << WAKE_BOOT_GPIO);
     if (c.wake_on_touch) ext1_low_mask |= (1ULL << WAKE_TP_INT_GPIO);
+
+    const bool arm_pwr   = c.wake_on_pwr && pwr_gpio_valid;
+    const bool arm_timer = (c.timer_wake_s > 0u);
+
+    // Guarantee at least one valid wake source on this board variant (fallback to BOOT button)
+    if (ext1_low_mask == 0 && !arm_pwr && !arm_timer) {
+        ESP_LOGW(TAG, "No valid deep-sleep wake source armed for this board; falling back to BOOT (GPIO 0)");
+        c.wake_on_boot = true;
+        ext1_low_mask |= (1ULL << WAKE_BOOT_GPIO);
+    }
+
     if (ext1_low_mask != 0) {
+        if (ext1_low_mask & (1ULL << WAKE_BOOT_GPIO)) {
+            rtc_gpio_pullup_en(WAKE_BOOT_GPIO);
+            rtc_gpio_pulldown_dis(WAKE_BOOT_GPIO);
+        }
+        if (ext1_low_mask & (1ULL << WAKE_TP_INT_GPIO)) {
+            rtc_gpio_pullup_en(WAKE_TP_INT_GPIO);
+            rtc_gpio_pulldown_dis(WAKE_TP_INT_GPIO);
+        }
         esp_sleep_enable_ext1_wakeup_io(ext1_low_mask, ESP_EXT1_WAKEUP_ANY_LOW);
     }
 
     // On -1.75C, PWR button is direct Active-High on RTC GPIO 3 (arm via EXT0 alongside EXT1)
-    if (c.wake_on_pwr) {
-        const oe_board_info_t *bi = oe_board_get_info();
-        if (bi && !bi->has_tca9554) {
-            esp_sleep_enable_ext0_wakeup(WAKE_PWR_GPIO, 1);
-        }
+    if (arm_pwr) {
+        rtc_gpio_pulldown_en(WAKE_PWR_GPIO);
+        rtc_gpio_pullup_dis(WAKE_PWR_GPIO);
+        esp_sleep_enable_ext0_wakeup(WAKE_PWR_GPIO, 1);
     }
 
-    if (c.timer_wake_s > 0u) {
+    if (arm_timer) {
         esp_sleep_enable_timer_wakeup((uint64_t)c.timer_wake_s * 1000000ULL);
     }
 
-    ESP_LOGI(TAG, "Entering Deep Sleep (boot=%d touch=%d pwr=%d wom=%d/%umg timer=%lus)",
-             (int)c.wake_on_boot, (int)c.wake_on_touch, (int)c.wake_on_pwr,
-             (int)c.enable_imu_wom, (unsigned)c.wom_threshold_mg, (unsigned long)c.timer_wake_s);
+    ESP_LOGI(TAG, "Entering Deep Sleep (boot=%d touch=%d pwr=%d timer=%lus)",
+             (int)((ext1_low_mask & (1ULL << WAKE_BOOT_GPIO)) != 0),
+             (int)((ext1_low_mask & (1ULL << WAKE_TP_INT_GPIO)) != 0),
+             (int)arm_pwr, (unsigned long)c.timer_wake_s);
     esp_deep_sleep_start();
 }

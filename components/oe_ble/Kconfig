@@ -26,7 +26,7 @@ menu "Optimi Embedded (oe_ble) Bluetooth 5.0 LE Driver"
     config OE_BLE_HOST_TASK_STACK_SIZE
         int "NimBLE host task stack size (bytes, pinned to Core 0)"
         range 3072 16384
-        default 4096
+        default 6144
 
     config OE_BLE_HOST_TASK_PRIO
         int "NimBLE host task FreeRTOS priority"

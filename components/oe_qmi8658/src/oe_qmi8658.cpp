@@ -3,7 +3,8 @@
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
-#include "esp_rom_sys.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include <math.h>
 #include <string.h>
@@ -40,13 +41,14 @@ static constexpr float ACCEL_SCALE_G   = 1.0f / 8192.0f;
 static constexpr float GYRO_SCALE_RADS = (3.14159265f / 180.0f) / 64.0f;
 
 static i2c_master_dev_handle_t s_dev = NULL;
-static bool  s_present   = false;
-static bool  s_active    = true;
-static float s_filt_ax   = 0.0f;
-static float s_filt_ay   = 0.0f;
-static float s_filt_az   = 1.0f;
-static bool  s_has_filt  = false;
-static bool  s_probed    = false; // Code Review P1-9: set only once a probe completed (present or absent)
+static bool  s_present     = false;
+static bool  s_active      = true;
+static bool  s_wom_enabled = false;
+static float s_filt_ax     = 0.0f;
+static float s_filt_ay     = 0.0f;
+static float s_filt_az     = 1.0f;
+static bool  s_has_filt    = false;
+static bool  s_probed      = false; // Code Review P1-9: set only once a probe completed (present or absent)
 
 static esp_err_t write_reg(uint8_t reg, uint8_t val) {
     uint8_t buf[2] = { reg, val };
@@ -62,11 +64,19 @@ static esp_err_t ctrl9_exec(uint8_t cmd) {
     esp_err_t err = write_reg(REG_CTRL9, cmd);
     if (err != ESP_OK) return err;
     uint8_t st = 0;
-    for (int i = 0; i < 20; ++i) {
-        esp_rom_delay_us(500);
+    bool done = false;
+    for (int i = 0; i < 15; ++i) {
+        vTaskDelay(1);
         err = read_regs(REG_STATUSINT, &st, 1);
         if (err != ESP_OK) return err;
-        if (st & 0x80u) break;
+        if (st & 0x80u) {
+            done = true;
+            break;
+        }
+    }
+    if (!done) {
+        (void)write_reg(REG_CTRL9, CTRL9_CMD_NOP);
+        return ESP_ERR_TIMEOUT;
     }
     return write_reg(REG_CTRL9, CTRL9_CMD_NOP);
 }
@@ -122,7 +132,7 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
     // Soft reset, then configure auto-increment + ±4g @ 250 Hz + ±512 dps @ 250 Hz + LPF
     write_reg(REG_RESET, 0xB0);
     oe_i2c_unlock();
-    esp_rom_delay_us(15000);
+    vTaskDelay(pdMS_TO_TICKS(15));
 
     if (!oe_i2c_lock(50)) {
         detach();
@@ -141,8 +151,9 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
         if (out_present) *out_present = false;
         return err;
     }
-    s_probed = true;
-    s_active = true;
+    s_probed      = true;
+    s_active      = true;
+    s_wom_enabled = false;
 
     s_present  = true;
     s_has_filt = false;
@@ -225,11 +236,24 @@ bool oe_qmi8658_is_active(void) {
 }
 
 void oe_qmi8658_set_active(bool active) {
-    if (!s_present || !s_dev || s_active == active) return;
-    if (!oe_i2c_lock(20)) return;  // State unchanged -> oe_power_tick() retries next tick
-    esp_err_t err = write_reg(REG_CTRL7, active ? 0x03 : 0x00);
+    if (!s_present || !s_dev) return;
+    if (s_active == active && !s_wom_enabled) return;
+    if (!oe_i2c_lock(50)) return;  // State unchanged -> oe_power_tick() retries next tick
+    esp_err_t err = ESP_OK;
+    if (s_wom_enabled) {
+        // Clear WoM state and restore ±4g @ 250 Hz before entering ACTIVE or full STANDBY
+        err = write_reg(REG_CTRL7, 0x00u);
+        if (err == ESP_OK) err = write_reg(REG_CAL1_L, 0x00u);
+        if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0x00u);
+        if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_WOM);
+        if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x15u);
+        if (err == ESP_OK && active) err = write_reg(REG_CTRL7, 0x03u);
+    } else {
+        err = write_reg(REG_CTRL7, active ? 0x03 : 0x00);
+    }
     oe_i2c_unlock();
-    if (err != ESP_OK) return;     // Code Review P1-9: only commit s_active once the chip accepted it
+    if (err != ESP_OK) return;     // Code Review P1-9: only commit state once the chip accepted it
+    s_wom_enabled = false;
     s_active = active;
     if (active) s_has_filt = false;
     ESP_LOGI(TAG, "QMI8658 IMU -> %s", active ? "ACTIVE (250Hz)" : "STANDBY (<15uA)");
@@ -266,7 +290,8 @@ esp_err_t oe_qmi8658_enable_wom(uint16_t threshold_mg, uint8_t blanking_samples)
     oe_i2c_unlock();
 
     if (err == ESP_OK) {
-        s_active = false;
+        s_active      = false;
+        s_wom_enabled = true;
         ESP_LOGI(TAG, "QMI8658 WoM enabled (thr=%u mg, blank=%u)", thr, (unsigned)(blanking_samples & 0x3Fu));
     }
     return err;
@@ -285,8 +310,9 @@ esp_err_t oe_qmi8658_disable_wom(void) {
     oe_i2c_unlock();
 
     if (err == ESP_OK) {
-        s_active   = true;
-        s_has_filt = false;
+        s_active      = true;
+        s_wom_enabled = false;
+        s_has_filt    = false;
         ESP_LOGI(TAG, "QMI8658 WoM disabled -> ACTIVE (250Hz)");
     }
     return err;

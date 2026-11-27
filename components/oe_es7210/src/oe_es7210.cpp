@@ -139,6 +139,10 @@ esp_err_t oe_es7210_init(void) {
 
 esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
     if (!cfg) return ESP_ERR_INVALID_ARG;
+    if (cfg->mode == OE_MIC_MODE_AEC_TDM_4CH) {
+        ESP_LOGW(TAG, "OE_MIC_MODE_AEC_TDM_4CH is not supported on shared 2-slot STD I2S_NUM_0");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     if (s_fsm.state != OE_MIC_ST_UNINIT) {
         return ESP_OK; // Idempotent
     }
@@ -453,15 +457,18 @@ static void capture_worker(void *arg) {
         }
 
         s_fsm.frames_captured += (uint32_t)frames;
-        oe_mic_meter_t snap;
+        oe_mic_meter_t         snap;
+        oe_es7210_capture_cb_t cb  = NULL;
+        void                  *ctx = NULL;
         portENTER_CRITICAL(&s_meter_mux);
         oe_mic_meter_process(&s_meter, s_capture_buf, frames, channels);
         snap = s_meter;
+        cb   = s_cap_cb;
+        ctx  = s_cap_ctx;
         portEXIT_CRITICAL(&s_meter_mux);
 
-        oe_es7210_capture_cb_t cb = s_cap_cb;
         if (cb) {
-            cb(s_capture_buf, frames, channels, &snap, s_cap_ctx);
+            cb(s_capture_buf, frames, channels, &snap, ctx);
         }
     }
 
@@ -474,9 +481,11 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
     if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
     if (s_cap_task) {
-        // Already running: update callback atomically
+        // Already running: update callback atomically under s_meter_mux
+        portENTER_CRITICAL(&s_meter_mux);
         s_cap_cb  = cb;
         s_cap_ctx = ctx;
+        portEXIT_CRITICAL(&s_meter_mux);
         xSemaphoreGive(s_mic_mutex);
         return ESP_OK;
     }
@@ -493,8 +502,10 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
         return ret;
     }
 
+    portENTER_CRITICAL(&s_meter_mux);
     s_cap_cb  = cb;
     s_cap_ctx = ctx;
+    portEXIT_CRITICAL(&s_meter_mux);
     // Clear any stale token before launching
     xSemaphoreTake(s_cap_done_sem, 0);
     s_cap_run.store(true, std::memory_order_release);
@@ -503,6 +514,10 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         s_cap_run.store(false, std::memory_order_release);
         s_cap_task = NULL;
+        portENTER_CRITICAL(&s_meter_mux);
+        s_cap_cb  = NULL;
+        s_cap_ctx = NULL;
+        portEXIT_CRITICAL(&s_meter_mux);
         hw_enable_rx(false);
         xSemaphoreGive(s_mic_mutex);
         return ESP_ERR_NO_MEM;
@@ -518,11 +533,17 @@ esp_err_t oe_es7210_stop_capture(void) {
 
     if (s_cap_task) {
         s_cap_run.store(false, std::memory_order_release);
-        // Wait for capture_worker to exit its 50 ms i2s_channel_read loop
-        xSemaphoreTake(s_cap_done_sem, pdMS_TO_TICKS(500));
+        // Wait for capture_worker to exit its 50 ms i2s_channel_read loop (P0-9)
+        if (xSemaphoreTake(s_cap_done_sem, pdMS_TO_TICKS(500)) != pdTRUE) {
+            ESP_LOGE(TAG, "capture_worker did not exit within 500 ms; leaving RX active");
+            xSemaphoreGive(s_mic_mutex);
+            return ESP_ERR_TIMEOUT;
+        }
         s_cap_task = NULL;
-        s_cap_cb   = NULL;
-        s_cap_ctx  = NULL;
+        portENTER_CRITICAL(&s_meter_mux);
+        s_cap_cb  = NULL;
+        s_cap_ctx = NULL;
+        portEXIT_CRITICAL(&s_meter_mux);
     }
 
     esp_err_t ret = hw_enable_rx(false);

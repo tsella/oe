@@ -3,7 +3,9 @@
 
 #if defined(CONFIG_BT_ENABLED) && defined(CONFIG_BT_NIMBLE_ENABLED)
 
+#include <limits.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_bt.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -25,7 +27,7 @@ static const char *TAG = "oe_ble";
 #endif
 
 #ifndef CONFIG_OE_BLE_HOST_TASK_STACK_SIZE
-#define CONFIG_OE_BLE_HOST_TASK_STACK_SIZE 4096
+#define CONFIG_OE_BLE_HOST_TASK_STACK_SIZE 6144
 #endif
 
 #ifndef CONFIG_OE_BLE_HOST_TASK_PRIO
@@ -73,6 +75,11 @@ struct BleDriverState {
 
 BleDriverState s_ble;
 
+// Static PSRAM scratch buffers for GATT access callbacks on the single-threaded oe_ble_host task
+// (keeps 2 x OE_BLE_MTU_MAX off the internal DRAM task stack — P0-6).
+EXT_RAM_BSS_ATTR static uint8_t s_ble_tx_scratch[OE_BLE_MTU_MAX];
+EXT_RAM_BSS_ATTR static uint8_t s_ble_rx_scratch[OE_BLE_MTU_MAX];
+
 static esp_power_level_t dbm_to_esp_pwr_lvl(int8_t dbm) {
     if (dbm <= -23) return ESP_PWR_LVL_N24;
     if (dbm <= -20) return ESP_PWR_LVL_N21;
@@ -107,9 +114,12 @@ static esp_err_t hw_start_adv(const oe_ble_link_params_t &lp, const char *name, 
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.tx_pwr_lvl_is_present = 1;
     fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
+    // 31-byte ADV PDU budget: flags(3) + tx_pwr(3) + uuid16(4) + name_hdr(2) = 12B overhead -> max 19B name
+    const size_t raw_name_len = strlen(name);
+    const bool   name_trunc   = (raw_name_len > 19u);
     fields.name = reinterpret_cast<const uint8_t *>(name);
-    fields.name_len = static_cast<uint8_t>(strlen(name));
-    fields.name_is_complete = 1;
+    fields.name_len = static_cast<uint8_t>(name_trunc ? 19u : raw_name_len);
+    fields.name_is_complete = name_trunc ? 0 : 1;
     fields.uuids16 = const_cast<ble_uuid16_t *>(&k_uuid_bas_svc);
     fields.num_uuids16 = 1;
     fields.uuids16_is_complete = 0;
@@ -190,15 +200,15 @@ static int gatt_optimi_tx_access(uint16_t conn_handle, uint16_t attr_handle,
     (void)attr_handle;
     (void)arg;
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        uint8_t  snap[OE_BLE_MTU_MAX];
         uint16_t len = 0u;
         if (s_ble.lock && xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             len = s_ble.last_tx_len;
-            if (len > 0u) memcpy(snap, s_ble.last_tx_buf, len);
+            if (len > OE_BLE_MTU_MAX) len = OE_BLE_MTU_MAX;
+            if (len > 0u) memcpy(s_ble_tx_scratch, s_ble.last_tx_buf, len);
             xSemaphoreGive(s_ble.lock);
         }
         if (len > 0u) {
-            int rc = os_mbuf_append(ctxt->om, snap, len);
+            int rc = os_mbuf_append(ctxt->om, s_ble_tx_scratch, len);
             return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
         }
         return 0;
@@ -216,10 +226,9 @@ static int gatt_optimi_rx_access(uint16_t conn_handle, uint16_t attr_handle,
         if (om_len > OE_BLE_MTU_MAX) {
             return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
         }
-        uint8_t  buf[OE_BLE_MTU_MAX];
         uint16_t copied = 0u;
         if (om_len > 0u) {
-            int rc = ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &copied);
+            int rc = ble_hs_mbuf_to_flat(ctxt->om, s_ble_rx_scratch, sizeof(s_ble_rx_scratch), &copied);
             if (rc != 0) {
                 return BLE_ATT_ERR_UNLIKELY;
             }
@@ -234,7 +243,7 @@ static int gatt_optimi_rx_access(uint16_t conn_handle, uint16_t attr_handle,
             xSemaphoreGive(s_ble.lock);
         }
         if (cb) {
-            cb(buf, copied, ctx);
+            cb(s_ble_rx_scratch, copied, ctx);
         }
         return 0;
     }
@@ -452,6 +461,15 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
             return 0;
         }
 
+        case BLE_GAP_EVENT_NOTIFY_TX: {
+            if (event->notify_tx.status == 0 &&
+                s_ble.lock && xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+                oe_ble_fsm_set_congested(&s_ble.fsm, false);
+                xSemaphoreGive(s_ble.lock);
+            }
+            return 0;
+        }
+
         case BLE_GAP_EVENT_DISC_COMPLETE: {
             if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
                 (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_SCAN_COMPLETE, nullptr);
@@ -588,7 +606,11 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     }
     (void)ble_svc_gap_device_name_set(s_ble.device_name);
 
-    // Strictly pin NimBLE host task to Core 0 (never Core 1!)
+    // Drain any stale tokens from a prior init/deinit cycle before spawning oe_ble_host (P0-7)
+    while (xSemaphoreTake(s_ble.sync_sem, 0) == pdTRUE) {}
+    while (xSemaphoreTake(s_ble.host_done_sem, 0) == pdTRUE) {}
+
+    // Strictly pin NimBLE host task to Core 0 on internal DRAM stack (NimBLE uses NVS/flash)
     BaseType_t ok = xTaskCreatePinnedToCore(
         oe_ble_host_task,
         "oe_ble_host",
@@ -606,7 +628,10 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     if (xSemaphoreTake(s_ble.sync_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
         ESP_LOGE(TAG, "Timed out waiting for NimBLE host sync");
         (void)nimble_port_stop();
-        (void)xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(1000));
+        if (xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(1500)) != pdTRUE) {
+            ESP_LOGE(TAG, "oe_ble_host did not exit after sync timeout; skipping nimble_port_deinit()");
+            return ESP_ERR_TIMEOUT;
+        }
         s_ble.host_task = nullptr;
         (void)nimble_port_deinit();
         return ESP_ERR_TIMEOUT;
@@ -637,7 +662,10 @@ esp_err_t oe_ble_deinit(void) {
 
     int rc = nimble_port_stop();
     if (rc == 0 && s_ble.host_done_sem) {
-        (void)xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(1500));
+        if (xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(1500)) != pdTRUE) {
+            ESP_LOGE(TAG, "Timed out waiting for oe_ble_host to exit; skipping nimble_port_deinit()");
+            return ESP_ERR_TIMEOUT;
+        }
     }
     s_ble.host_task   = nullptr;
     s_ble.synced      = false;
@@ -720,7 +748,12 @@ esp_err_t oe_ble_start_scan(uint32_t duration_ms, bool active) {
     dp.itvl              = 0;
     dp.window            = 0;
 
-    const int32_t dur = (duration_ms == 0u) ? BLE_HS_FOREVER : static_cast<int32_t>(duration_ms);
+    int32_t dur = BLE_HS_FOREVER;
+    if (duration_ms != 0u) {
+        dur = (duration_ms >= static_cast<uint32_t>(INT32_MAX))
+                  ? (INT32_MAX - 1)
+                  : static_cast<int32_t>(duration_ms);
+    }
     int rc = ble_gap_disc(addr_type, dur, &dp, oe_ble_gap_event, nullptr);
     if (rc != 0) {
         ESP_LOGE(TAG, "ble_gap_disc failed: %d", rc);
@@ -778,6 +811,9 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
         xSemaphoreGive(s_ble.lock);
         return ESP_ERR_INVALID_SIZE;
     }
+    // Reserve rate-limit slot under lock before sending to eliminate TOCTOU race
+    s_ble.fsm.last_notify_us = now_us;
+    s_ble.fsm.has_notified   = true;
     // Cache latest snapshot for GATT Read (zero heap allocation)
     memcpy(s_ble.last_tx_buf, data, len);
     s_ble.last_tx_len = static_cast<uint16_t>(len);
@@ -787,6 +823,7 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
     struct os_mbuf *om = ble_hs_mbuf_from_flat(data, static_cast<uint16_t>(len));
     if (!om) {
         if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+            oe_ble_fsm_set_congested(&s_ble.fsm, true);
             oe_ble_fsm_record_tx(&s_ble.fsm, now_us, len, false);
             xSemaphoreGive(s_ble.lock);
         }
@@ -795,6 +832,11 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
 
     int rc = ble_gatts_notify_custom(conn_hdl, val_hdl, om);
     if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+        if (rc == BLE_HS_ENOMEM) {
+            oe_ble_fsm_set_congested(&s_ble.fsm, true);
+        } else if (rc == 0) {
+            oe_ble_fsm_set_congested(&s_ble.fsm, false);
+        }
         oe_ble_fsm_record_tx(&s_ble.fsm, now_us, len, rc == 0);
         xSemaphoreGive(s_ble.lock);
     }
@@ -850,7 +892,14 @@ esp_err_t oe_ble_set_power_profile(oe_ble_pwr_profile_t profile) {
     }
     if (res.actions & OE_BLE_ACT_RESTART_ADV) {
         (void)ble_gap_adv_stop();
-        return hw_start_adv(lp, name, addr_type);
+        esp_err_t err = hw_start_adv(lp, name, addr_type);
+        if (err != ESP_OK) {
+            if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
+                xSemaphoreGive(s_ble.lock);
+            }
+        }
+        return err;
     }
     return ESP_OK;
 }
@@ -937,7 +986,14 @@ esp_err_t oe_ble_sleep(bool enter) {
         (void)ble_gap_terminate(conn_hdl, BLE_ERR_REM_USER_CONN_TERM);
     }
     if (res.actions & OE_BLE_ACT_START_ADV) {
-        return hw_start_adv(lp, name, addr_type);
+        esp_err_t err = hw_start_adv(lp, name, addr_type);
+        if (err != ESP_OK) {
+            if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
+                xSemaphoreGive(s_ble.lock);
+            }
+        }
+        return err;
     }
     return ESP_OK;
 }
