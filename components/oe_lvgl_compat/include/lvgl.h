@@ -20,19 +20,10 @@ typedef enum {
 #endif
 
 // Multi-series chart (up to OE_UI_CHART_MAX_SERIES = 4 series, BAR / LINE)
-typedef enum {
-    LV_CHART_TYPE_NONE    = 0,
-    LV_CHART_TYPE_LINE    = 1,
-    LV_CHART_TYPE_BAR     = 2,
-    LV_CHART_TYPE_SCATTER = 3,
-} lv_chart_type_t;
-
+// lv_chart_type_t, lv_chart_set_type, lv_chart_add_series, lv_chart_set_next_value
+// are provided uniformly by oe_lvgl_compat.h; keep the oe_lv_chart_* symbols exported.
 lv_chart_series_t *oe_lv_chart_add_series(lv_obj_t *o, lv_color_t color, lv_chart_axis_t axis);
 void               oe_lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, int32_t v);
-void               lv_chart_set_type(lv_obj_t *o, lv_chart_type_t type);
-
-#define lv_chart_add_series     oe_lv_chart_add_series
-#define lv_chart_set_next_value oe_lv_chart_set_next_value
 
 // Calendar (lv_calendar)
 typedef oe_ui_cal_date_t lv_calendar_date_t;

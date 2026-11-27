@@ -20,11 +20,20 @@ static bool chart_ext_owned(const oe_ui_chart_ext_t *e) {
     return ow && ow->in_use && ow->type == OE_UI_TYPE_CHART && ow->data.chart_ext == e;
 }
 
+static void chart_ext_on_delete(oe_ui_obj_t *o) {
+    if (!o || o->type != OE_UI_TYPE_CHART) return;
+    if (o->data.chart_ext && o->data.chart_ext->owner == o) {
+        o->data.chart_ext->owner = NULL;
+        o->data.chart_ext = NULL;
+    }
+}
+
 static oe_ui_chart_ext_t *chart_ext_get(oe_ui_obj_t *o, bool create) {
-    if (!o || o->type != OE_UI_TYPE_CHART) return NULL;
+    if (!o || !o->in_use || o->type != OE_UI_TYPE_CHART) return NULL;
     oe_ui_chart_ext_t *e = o->data.chart_ext;
     if (e && e->owner == o) return e;
     if (!create) return NULL;
+    oe_ui_add_delete_listener(chart_ext_on_delete);
     for (int i = 0; i < kChartExtPool; i++) {
         oe_ui_chart_ext_t *c = &s_chart_ext_pool[i];
         if (chart_ext_owned(c)) continue;

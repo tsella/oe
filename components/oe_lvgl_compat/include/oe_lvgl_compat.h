@@ -595,8 +595,16 @@ static inline void lv_keyboard_set_textarea(lv_obj_t *kb, lv_obj_t *ta) {
     else    oe_ui_keyboard_close(ctx, kb);
 }
 
-// Chart (compact single-series mapping)
+// Chart (multi-series mapping: up to OE_UI_CHART_MAX_SERIES = 4 series, BAR / LINE)
 typedef int lv_chart_series_t;
+typedef enum {
+    LV_CHART_TYPE_NONE    = 0,
+    LV_CHART_TYPE_LINE    = 1,
+    LV_CHART_TYPE_BAR     = 2,
+    LV_CHART_TYPE_SCATTER = 3,
+} lv_chart_type_t;
+typedef enum { LV_CHART_AXIS_PRIMARY_Y = 0x00, LV_CHART_AXIS_SECONDARY_Y = 0x01, LV_CHART_AXIS_PRIMARY_X = 0x02, LV_CHART_AXIS_SECONDARY_X = 0x04 } lv_chart_axis_t;
+
 static inline lv_obj_t *lv_chart_create(lv_obj_t *parent) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     return ctx ? oe_ui_chart_create(ctx, parent, 260, 80, 0.0f, 100.0f) : NULL;
@@ -605,22 +613,21 @@ static inline void lv_chart_set_range(lv_obj_t *o, int axis, int32_t min_v, int3
     (void)axis;
     if (o && o->type == OE_UI_TYPE_CHART) oe_ui_prop_range(oe_lvgl_get_ctx(), o, min_v, max_v);
 }
-// LVGL 9 series API. The oe_ui chart draws one line: a series sets its colour and every series
-// feeds that line (several series per chart are a documented gap).
-typedef enum { LV_CHART_AXIS_PRIMARY_Y = 0x00, LV_CHART_AXIS_SECONDARY_Y = 0x01, LV_CHART_AXIS_PRIMARY_X = 0x02, LV_CHART_AXIS_SECONDARY_X = 0x04 } lv_chart_axis_t;
+void lv_chart_set_type(lv_obj_t *o, lv_chart_type_t type);
 static inline lv_chart_series_t *lv_chart_add_series(lv_obj_t *o, lv_color_t color, lv_chart_axis_t axis) {
-    static lv_chart_series_t s_series = 0; // Any non-NULL handle: lv_chart_set_next_value ignores it
+    static const lv_chart_series_t s_handles[OE_UI_CHART_MAX_SERIES] = { 0, 1, 2, 3 };
     (void)axis;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (!ctx || !o || o->type != OE_UI_TYPE_CHART) return NULL;
-    o->style.accent_color = color;
-    oe_ui_invalidate(ctx, o);
-    return &s_series;
+    int idx = oe_ui_chart_add_series(ctx, o, color);
+    if (idx < 0 || idx >= OE_UI_CHART_MAX_SERIES) return NULL;
+    return (lv_chart_series_t *)(uintptr_t)&s_handles[idx];
 }
 static inline void lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, int32_t v) {
-    (void)ser;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o) oe_ui_chart_push(ctx, o, (float)v);
+    if (!ctx || !o || o->type != OE_UI_TYPE_CHART) return;
+    int idx = ser ? *ser : 0;
+    oe_ui_chart_push_series(ctx, o, idx, (float)v);
 }
 
 // ----------------------------------------------------------------------------

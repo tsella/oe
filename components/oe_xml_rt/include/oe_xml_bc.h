@@ -285,7 +285,7 @@ static inline bool oe_xml_bc_emit_op(uint8_t *buf, size_t cap, size_t *pos, oe_x
 }
 
 static inline bool oe_xml_bc_emit_int(uint8_t *buf, size_t cap, size_t *pos, int32_t val) {
-    if (!buf || !pos || cap - *pos < 5u) return false;
+    if (!buf || !pos || *pos > cap || cap - *pos < 5u) return false;
     uint32_t u = (uint32_t)val;
     buf[(*pos)++] = (uint8_t)OE_BC_PUSH_INT;
     buf[(*pos)++] = (uint8_t)(u & 0xFFu);
@@ -296,7 +296,7 @@ static inline bool oe_xml_bc_emit_int(uint8_t *buf, size_t cap, size_t *pos, int
 }
 
 static inline bool oe_xml_bc_emit_var(uint8_t *buf, size_t cap, size_t *pos, uint8_t var_idx) {
-    if (!buf || !pos || cap - *pos < 2u) return false;
+    if (!buf || !pos || *pos > cap || cap - *pos < 2u) return false;
     buf[(*pos)++] = (uint8_t)OE_BC_LOAD_VAR;
     buf[(*pos)++] = var_idx;
     return true;

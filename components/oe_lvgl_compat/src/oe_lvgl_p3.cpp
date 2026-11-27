@@ -3,7 +3,7 @@
 
 // ---- Multi-series Chart ----
 
-static lv_chart_series_t s_chart_series_handles[OE_UI_CHART_MAX_SERIES] = { 0, 1, 2, 3 };
+static const lv_chart_series_t s_chart_series_handles[OE_UI_CHART_MAX_SERIES] = { 0, 1, 2, 3 };
 
 lv_chart_series_t *oe_lv_chart_add_series(lv_obj_t *o, lv_color_t color, lv_chart_axis_t axis) {
     (void)axis;
@@ -11,7 +11,7 @@ lv_chart_series_t *oe_lv_chart_add_series(lv_obj_t *o, lv_color_t color, lv_char
     if (!ctx || !o || o->type != OE_UI_TYPE_CHART) return NULL;
     int idx = oe_ui_chart_add_series(ctx, o, color);
     if (idx < 0 || idx >= OE_UI_CHART_MAX_SERIES) return NULL;
-    return &s_chart_series_handles[idx];
+    return const_cast<lv_chart_series_t *>(&s_chart_series_handles[idx]);
 }
 
 void oe_lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, int32_t v) {

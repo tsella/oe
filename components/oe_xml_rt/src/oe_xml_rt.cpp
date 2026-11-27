@@ -5,6 +5,13 @@
 #include <limits.h>
 #include <string.h>
 
+#if defined(ESP_PLATFORM)
+#include "esp_attr.h"
+#endif
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
+#endif
+
 // ============================================================================
 // Streaming SAX-style `oe` XML Loader — Zero malloc, Zero DOM
 // ============================================================================
@@ -87,6 +94,14 @@ struct Parser {
     uint16_t        err_line;
     uint16_t        err_col;
 };
+
+// Scratch workspace in PSRAM (eliminates ~6.1 KB stack frame in oe_xml_rt_load_page/parse_document)
+struct XmlRtScratch {
+    Parser parser;
+    AttrKV attrs[kMaxAttrsPerEl];
+};
+
+EXT_RAM_BSS_ATTR XmlRtScratch s_scratch;
 
 static inline uint16_t clamp_u16(uint32_t v) {
     return (v > 65535u) ? (uint16_t)65535u : (uint16_t)v;
@@ -190,7 +205,8 @@ static bool starts_with(const Parser *p, const char *lit) {
     return memcmp(p->buf + p->pos, lit, n) == 0;
 }
 
-static bool append_utf8(char *dst, size_t cap, size_t *out_len, uint32_t cp) {
+static bool append_utf8(char *dst, size_t cap, size_t *out_len, uint32_t cp, bool *overflow = nullptr) {
+    if (overflow) *overflow = false;
     uint8_t tmp[4];
     size_t  n = 0;
     if (cp == 0u || (cp >= 0xD800u && cp <= 0xDFFFu) || cp > 0x10FFFFu) {
@@ -215,10 +231,12 @@ static bool append_utf8(char *dst, size_t cap, size_t *out_len, uint32_t cp) {
         tmp[3] = (uint8_t)(0x80u | (cp & 0x3Fu));
         n      = 4;
     }
-    if (*out_len + n < cap) {
-        memcpy(dst + *out_len, tmp, n);
-        *out_len += n;
+    if (*out_len + n >= cap) {
+        if (overflow) *overflow = true;
+        return false;
     }
+    memcpy(dst + *out_len, tmp, n);
+    *out_len += n;
     return true;
 }
 
@@ -288,20 +306,41 @@ static bool parse_entity(Parser *p, char *dst, size_t cap, size_t *out_len,
                 cp = cp * 10u + (uint32_t)(c - '0');
             }
         }
-        if (!append_utf8(dst, cap, out_len, cp)) {
-            set_err(p, OE_XML_RT_ERR_BAD_ENTITY, amp_line, amp_col);
+        bool ov = false;
+        if (!append_utf8(dst, cap, out_len, cp, &ov)) {
+            set_err(p, ov ? OE_XML_RT_ERR_BAD_VALUE : OE_XML_RT_ERR_BAD_ENTITY, amp_line, amp_col);
             return false;
         }
     } else if (elen == 3u && memcmp(ent, "amp", 3) == 0) {
-        append_utf8(dst, cap, out_len, '&');
+        bool ov = false;
+        if (!append_utf8(dst, cap, out_len, '&', &ov)) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, amp_line, amp_col);
+            return false;
+        }
     } else if (elen == 2u && memcmp(ent, "lt", 2) == 0) {
-        append_utf8(dst, cap, out_len, '<');
+        bool ov = false;
+        if (!append_utf8(dst, cap, out_len, '<', &ov)) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, amp_line, amp_col);
+            return false;
+        }
     } else if (elen == 2u && memcmp(ent, "gt", 2) == 0) {
-        append_utf8(dst, cap, out_len, '>');
+        bool ov = false;
+        if (!append_utf8(dst, cap, out_len, '>', &ov)) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, amp_line, amp_col);
+            return false;
+        }
     } else if (elen == 4u && memcmp(ent, "quot", 4) == 0) {
-        append_utf8(dst, cap, out_len, '"');
+        bool ov = false;
+        if (!append_utf8(dst, cap, out_len, '"', &ov)) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, amp_line, amp_col);
+            return false;
+        }
     } else if (elen == 4u && memcmp(ent, "apos", 4) == 0) {
-        append_utf8(dst, cap, out_len, '\'');
+        bool ov = false;
+        if (!append_utf8(dst, cap, out_len, '\'', &ov)) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, amp_line, amp_col);
+            return false;
+        }
     } else {
         set_err(p, OE_XML_RT_ERR_BAD_ENTITY, amp_line, amp_col);
         return false;
@@ -325,9 +364,11 @@ static bool parse_name(Parser *p, char *out, size_t cap) {
     }
     size_t n = 0;
     while (p->pos < p->len && is_name_char(p->buf[p->pos])) {
-        if (n + 1u < cap) {
-            out[n++] = p->buf[p->pos];
+        if (n + 1u >= cap) {
+            set_err_here(p, OE_XML_RT_ERR_BAD_VALUE);
+            return false;
         }
+        out[n++] = p->buf[p->pos];
         p->pos++;
         p->col++;
     }
@@ -378,10 +419,12 @@ static bool parse_attr_value(Parser *p, char *out, size_t cap) {
             set_err_here(p, OE_XML_RT_ERR_BAD_UTF8);
             return false;
         }
-        if (out_len + clen < cap) {
-            memcpy(out + out_len, p->buf + p->pos, clen);
-            out_len += clen;
+        if (out_len + clen >= cap) {
+            set_err_here(p, OE_XML_RT_ERR_BAD_VALUE);
+            return false;
         }
+        memcpy(out + out_len, p->buf + p->pos, clen);
+        out_len += clen;
         p->pos += clen;
         if (c == '\n') {
             p->line++;
@@ -778,6 +821,8 @@ static bool apply_common_attrs(Parser *p, oe_ui_obj_t *obj, oe_ui_obj_t *parent,
 
     // 4. Styling attributes
     bool style_dirty = false;
+    bool has_explicit_bg_opa = false;
+    int32_t explicit_bg_opa = 255;
     for (uint8_t i = 0; i < count; ++i) {
         const AttrKV *a = &attrs[i];
         if (strcmp(a->name, "bg") == 0) {
@@ -789,7 +834,9 @@ static bool apply_common_attrs(Parser *p, oe_ui_obj_t *obj, oe_ui_obj_t *parent,
                 return false;
             }
             obj->style.bg_color = c;
-            obj->style.has_bg   = true;
+            if (!has_explicit_bg_opa || explicit_bg_opa > 0) {
+                obj->style.has_bg = true;
+            }
             style_dirty = true;
         } else if (strcmp(a->name, "bg-opa") == 0) {
             bool ok = true;
@@ -799,8 +846,10 @@ static bool apply_common_attrs(Parser *p, oe_ui_obj_t *obj, oe_ui_obj_t *parent,
                 set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
                 return false;
             }
-            obj->style.opacity = (uint8_t)opa;
-            obj->style.has_bg  = (opa > 0);
+            obj->style.opacity  = (uint8_t)opa;
+            obj->style.has_bg   = (opa > 0);
+            has_explicit_bg_opa = true;
+            explicit_bg_opa     = opa;
             style_dirty = true;
         } else if (strcmp(a->name, "text-color") == 0) {
             bool ok = true;
@@ -1172,7 +1221,17 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                             bool has_ms = false, has_sw = false;
                             if (!get_int_attr(p, attrs, attr_count, "ms", 1000, &ms, &has_ms)) return false;
                             if (!get_int_attr(p, attrs, attr_count, "sweep", 60, &sweep, &has_sw)) return false;
-                            if ((has_ms || has_sw) && ms > 0 && sweep > 0) {
+                            if (has_ms && (ms < 100 || ms > 60000)) {
+                                const AttrKV *am = find_attr(attrs, attr_count, "ms");
+                                set_err(p, OE_XML_RT_ERR_BAD_VALUE, am->line, am->col);
+                                return false;
+                            }
+                            if (has_sw && (sweep < 10 || sweep > 350)) {
+                                const AttrKV *as = find_attr(attrs, attr_count, "sweep");
+                                set_err(p, OE_XML_RT_ERR_BAD_VALUE, as->line, as->col);
+                                return false;
+                            }
+                            if (has_ms || has_sw) {
                                 oe_ui_spinner_set_anim_params(p->ctx, created, (uint32_t)ms, (uint32_t)sweep);
                             }
                         }
@@ -1231,11 +1290,18 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                         if (created) {
                             int32_t sel = 0;
                             bool has_sel = false;
+                            const char *sel_attr = "selected";
                             if (!get_int_attr(p, attrs, attr_count, "selected", 0, &sel, &has_sel)) return false;
                             if (!has_sel) {
+                                sel_attr = "value";
                                 if (!get_int_attr(p, attrs, attr_count, "value", 0, &sel, &has_sel)) return false;
                             }
-                            if (has_sel && sel >= 0 && sel <= 255) {
+                            if (has_sel) {
+                                if (sel < 0 || sel >= (int32_t)created->data.dd_count) {
+                                    const AttrKV *as = find_attr(attrs, attr_count, sel_attr);
+                                    set_err(p, OE_XML_RT_ERR_BAD_VALUE, as->line, as->col);
+                                    return false;
+                                }
                                 oe_ui_dropdown_set_selected(p->ctx, created, (uint8_t)sel);
                             }
                         }
@@ -1395,11 +1461,15 @@ static bool parse_document(Parser *p) {
         }
 
         // Opening or self-closing tag: <name attr="val" ... [/]>
+        if (p->depth == 0u && saw_root) {
+            set_err(p, OE_XML_RT_ERR_SYNTAX, lt_line, lt_col);
+            return false;
+        }
         saw_root = true;
         char open_tag[kMaxTagLen];
         if (!parse_name(p, open_tag, sizeof(open_tag))) return false;
 
-        AttrKV  attrs[kMaxAttrsPerEl];
+        AttrKV *attrs        = s_scratch.attrs;
         uint8_t attr_count   = 0;
         bool    self_closing = false;
 
@@ -1456,13 +1526,19 @@ static bool parse_document(Parser *p) {
             char aval[kMaxAttrVal];
             if (!parse_attr_value(p, aval, sizeof(aval))) return false;
 
-            if (attr_count < kMaxAttrsPerEl) {
-                AttrKV *dst = &attrs[attr_count++];
-                memcpy(dst->name, aname, sizeof(dst->name));
-                memcpy(dst->val, aval, sizeof(dst->val));
-                dst->line = clamp_u16(al);
-                dst->col  = clamp_u16(ac);
+            if (find_attr(attrs, attr_count, aname) != nullptr) {
+                set_err(p, OE_XML_RT_ERR_SYNTAX, al, ac);
+                return false;
             }
+            if (attr_count >= kMaxAttrsPerEl) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, al, ac);
+                return false;
+            }
+            AttrKV *dst = &attrs[attr_count++];
+            memcpy(dst->name, aname, sizeof(dst->name));
+            memcpy(dst->val, aval, sizeof(dst->val));
+            dst->line = clamp_u16(al);
+            dst->col  = clamp_u16(ac);
         }
 
         if (!handle_open_element(p, open_tag, attrs, attr_count, self_closing, lt_line, lt_col)) {
@@ -1476,6 +1552,10 @@ static bool parse_document(Parser *p) {
     }
     if (p->depth != 0u) {
         set_err_here(p, OE_XML_RT_ERR_TRUNCATED);
+        return false;
+    }
+    if (!p->root_screen) {
+        set_err_here(p, OE_XML_RT_ERR_BAD_VALUE);
         return false;
     }
     return true;
@@ -1505,8 +1585,8 @@ oe_xml_rt_result_t oe_xml_rt_load_page(oe_ui_ctx_t *ctx,
         return res;
     }
 
-    Parser p;
-    memset(&p, 0, sizeof(p));
+    memset(&s_scratch, 0, sizeof(s_scratch));
+    Parser &p = s_scratch.parser;
     p.ctx         = ctx;
     p.buf         = xml;
     p.len         = len;

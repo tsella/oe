@@ -139,6 +139,54 @@ void draw_text_centered_in(oe_gfx_surface_t *s, const oe_bm_font_t *f, const cha
     oe_gfx_draw_text_clipped(s, f, tx, ty, txt, col, 255, clip);
 }
 
+bool intersect_obj_clip(const oe_ui_obj_t *o, const oe_gfx_rect_t *clip, oe_gfx_rect_t *out) {
+    if (!o || !clip || !out || o->w <= 0 || o->h <= 0) return false;
+    int x0 = imax(clip->x0, o->abs_x);
+    int y0 = imax(clip->y0, o->abs_y);
+    int x1 = imin(clip->x1, o->abs_x + o->w - 1);
+    int y1 = imin(clip->y1, o->abs_y + o->h - 1);
+    if (x0 > x1 || y0 > y1) return false;
+    out->x0 = (int16_t)x0;
+    out->y0 = (int16_t)y0;
+    out->x1 = (int16_t)x1;
+    out->y1 = (int16_t)y1;
+    return true;
+}
+
+void p3_on_delete(oe_ui_obj_t *o) {
+    if (!o) return;
+    switch (o->type) {
+        case OE_UI_TYPE_CALENDAR:
+            if (o->data.cal && o->data.cal->owner == o) {
+                o->data.cal->owner = nullptr;
+                o->data.cal = nullptr;
+            }
+            break;
+        case OE_UI_TYPE_QRCODE:
+            if (o->data.qr && o->data.qr->owner == o) {
+                o->data.qr->owner = nullptr;
+                o->data.qr = nullptr;
+            }
+            break;
+        case OE_UI_TYPE_SPANGROUP:
+            if (o->data.span && o->data.span->owner == o) {
+                o->data.span->owner = nullptr;
+                o->data.span = nullptr;
+            }
+            break;
+        case OE_UI_TYPE_GIF:
+            if (o->data.gif && o->data.gif->owner == o) {
+                o->data.gif->owner   = nullptr;
+                o->data.gif->playing = false;
+                o->data.gif->valid   = false;
+                o->data.gif = nullptr;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 // ============================================================================
 // 1. CALENDAR (Howard Hinnant pure-integer date math)
 // ============================================================================
@@ -172,13 +220,14 @@ int cal_weekday(uint16_t y, uint8_t m, uint8_t d) {
 }
 
 oe_ui_cal_ext_s *cal_ext(const oe_ui_obj_t *o) {
-    if (!o || o->type != OE_UI_TYPE_CALENDAR) return nullptr;
+    if (!o || !o->in_use || o->type != OE_UI_TYPE_CALENDAR) return nullptr;
     oe_ui_cal_ext_s *e = o->data.cal;
     return (e && e->owner == o) ? e : nullptr;
 }
 
 oe_ui_cal_ext_s *cal_take(oe_ui_obj_t *o) {
     if (oe_ui_cal_ext_s *e = cal_ext(o)) return e;
+    oe_ui_add_delete_listener(p3_on_delete);
     for (int i = 0; i < kCalPool; i++) {
         const oe_ui_obj_t *ow = s_cal[i].owner;
         if (ow && ow->in_use && ow->type == OE_UI_TYPE_CALENDAR && ow->data.cal == &s_cal[i]) continue;
@@ -222,6 +271,9 @@ void cal_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *c
     const oe_ui_cal_ext_s *e = cal_ext(o);
     if (!e || o->w < 28 || o->h < 40) return;
 
+    oe_gfx_rect_t wclip;
+    if (!intersect_obj_clip(o, clip, &wclip)) return;
+
     const oe_bm_font_t *f = font_of(o);
     const cal_geom_t g = cal_geometry(o);
     const oe_rgb_t fg = to_rgb(o->style.text_color);
@@ -235,14 +287,14 @@ void cal_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *c
     char hdr[16];
     snprintf(hdr, sizeof(hdr), "%04u-%02u", (unsigned)e->shown_year, (unsigned)e->shown_month);
     int arrow_w = imax(20, g.gw / 5);
-    draw_text_centered_in(s, f, "<", g.gx, g.gy_hdr, arrow_w, g.hdr_h, acc, clip);
-    draw_text_centered_in(s, f, hdr, g.gx + arrow_w, g.gy_hdr, g.gw - 2 * arrow_w, g.hdr_h, fg, clip);
-    draw_text_centered_in(s, f, ">", g.gx + g.gw - arrow_w, g.gy_hdr, arrow_w, g.hdr_h, acc, clip);
+    draw_text_centered_in(s, f, "<", g.gx, g.gy_hdr, arrow_w, g.hdr_h, acc, &wclip);
+    draw_text_centered_in(s, f, hdr, g.gx + arrow_w, g.gy_hdr, g.gw - 2 * arrow_w, g.hdr_h, fg, &wclip);
+    draw_text_centered_in(s, f, ">", g.gx + g.gw - arrow_w, g.gy_hdr, arrow_w, g.hdr_h, acc, &wclip);
 
     // Weekday strip
     static const char *const kDow[7] = { "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" };
     for (int c = 0; c < 7; c++) {
-        draw_text_centered_in(s, f, kDow[c], g.gx + c * g.cw, g.gy_dow, g.cw, g.dow_h, muted, clip);
+        draw_text_centered_in(s, f, kDow[c], g.gx + c * g.cw, g.gy_dow, g.cw, g.dow_h, muted, &wclip);
     }
 
     // 6x7 day grid
@@ -274,21 +326,21 @@ void cal_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *c
         }
 
         if (is_sel) {
-            fill_rect_clipped(s, cx + 1, cy + 1, cx + g.cw - 2, cy + g.ch - 2, acc_be, clip);
+            fill_rect_clipped(s, cx + 1, cy + 1, cx + g.cw - 2, cy + g.ch - 2, acc_be, &wclip);
         } else if (is_today) {
-            stroke_rect_clipped(s, cx + 1, cy + 1, cx + g.cw - 2, cy + g.ch - 2, acc_be, clip);
+            stroke_rect_clipped(s, cx + 1, cy + 1, cx + g.cw - 2, cy + g.ch - 2, acc_be, &wclip);
         }
 
         char dbuf[4];
         snprintf(dbuf, sizeof(dbuf), "%d", d);
         oe_rgb_t dcol = is_sel ? oe_rgb(255, 255, 255) : fg;
-        draw_text_centered_in(s, f, dbuf, cx, cy, g.cw, g.ch, dcol, clip);
+        draw_text_centered_in(s, f, dbuf, cx, cy, g.cw, g.ch, dcol, &wclip);
 
         if (is_hl) {
             uint16_t dot_be = is_sel ? oe_rgb565_be(255, 255, 255) : acc_be;
             int dx = cx + g.cw / 2;
             int dy = cy + g.ch - 3;
-            fill_rect_clipped(s, dx - 1, dy - 1, dx + 1, dy + 1, dot_be, clip);
+            fill_rect_clipped(s, dx - 1, dy - 1, dx + 1, dy + 1, dot_be, &wclip);
         }
     }
 }
@@ -345,13 +397,14 @@ void cal_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y) {
 // ============================================================================
 
 oe_ui_qr_ext_s *qr_ext(const oe_ui_obj_t *o) {
-    if (!o || o->type != OE_UI_TYPE_QRCODE) return nullptr;
+    if (!o || !o->in_use || o->type != OE_UI_TYPE_QRCODE) return nullptr;
     oe_ui_qr_ext_s *e = o->data.qr;
     return (e && e->owner == o) ? e : nullptr;
 }
 
 oe_ui_qr_ext_s *qr_take(oe_ui_obj_t *o) {
     if (oe_ui_qr_ext_s *e = qr_ext(o)) return e;
+    oe_ui_add_delete_listener(p3_on_delete);
     for (int i = 0; i < kQrPool; i++) {
         const oe_ui_obj_t *ow = s_qr[i].owner;
         if (ow && ow->in_use && ow->type == OE_UI_TYPE_QRCODE && ow->data.qr == &s_qr[i]) continue;
@@ -635,8 +688,13 @@ void qr_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *cl
     const oe_ui_qr_ext_s *e = qr_ext(o);
     if (!e || e->size == 0) return;
 
+    oe_gfx_rect_t wclip;
+    if (!intersect_obj_clip(o, clip, &wclip)) return;
+
     const int sz = e->size;
-    const int qz = 2; // Quiet zone modules per side
+    int qz = 0;
+    if (o->w >= sz + 8 && o->h >= sz + 8) qz = 4;      // ISO/IEC 18004 4-module quiet zone
+    else if (o->w >= sz + 4 && o->h >= sz + 4) qz = 2; // Tight fallback
     const int total = sz + 2 * qz;
     const int avail = imin(o->w, o->h);
     const int scale = imax(1, avail / total);
@@ -648,17 +706,17 @@ void qr_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *cl
     const uint16_t dark_be  = to_be(e->dark_color);
 
     // Light background (includes quiet zone)
-    fill_rect_clipped(s, ox, oy, ox + draw_px - 1, oy + draw_px - 1, light_be, clip);
+    fill_rect_clipped(s, ox, oy, ox + draw_px - 1, oy + draw_px - 1, light_be, &wclip);
 
     // Dark modules
     for (int my = 0; my < sz; my++) {
         int py0 = oy + (qz + my) * scale;
         int py1 = py0 + scale - 1;
-        if (py1 < clip->y0 || py0 > clip->y1) continue;
+        if (py1 < wclip.y0 || py0 > wclip.y1) continue;
         for (int mx = 0; mx < sz; mx++) {
             if (!e->modules[my * sz + mx]) continue;
             int px0 = ox + (qz + mx) * scale;
-            fill_rect_clipped(s, px0, py0, px0 + scale - 1, py1, dark_be, clip);
+            fill_rect_clipped(s, px0, py0, px0 + scale - 1, py1, dark_be, &wclip);
         }
     }
 }
@@ -668,13 +726,14 @@ void qr_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *cl
 // ============================================================================
 
 oe_ui_span_ext_s *span_ext(const oe_ui_obj_t *o) {
-    if (!o || o->type != OE_UI_TYPE_SPANGROUP) return nullptr;
+    if (!o || !o->in_use || o->type != OE_UI_TYPE_SPANGROUP) return nullptr;
     oe_ui_span_ext_s *e = o->data.span;
     return (e && e->owner == o) ? e : nullptr;
 }
 
 oe_ui_span_ext_s *span_take(oe_ui_obj_t *o) {
     if (oe_ui_span_ext_s *e = span_ext(o)) return e;
+    oe_ui_add_delete_listener(p3_on_delete);
     for (int i = 0; i < kSpanPool; i++) {
         const oe_ui_obj_t *ow = s_span[i].owner;
         if (ow && ow->in_use && ow->type == OE_UI_TYPE_SPANGROUP && ow->data.span == &s_span[i]) continue;
@@ -699,6 +758,9 @@ size_t utf8_char_len(const char *p) {
 void span_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip) {
     const oe_ui_span_ext_s *e = span_ext(o);
     if (!e || e->count == 0) return;
+
+    oe_gfx_rect_t wclip;
+    if (!intersect_obj_clip(o, clip, &wclip)) return;
 
     const int pad_x = o->style.pad_x > 0 ? o->style.pad_x : 0;
     const int pad_y = o->style.pad_y > 0 ? o->style.pad_y : 0;
@@ -771,14 +833,14 @@ void span_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *
                 }
             }
 
-            oe_gfx_draw_text_clipped(s, f, cur_x, cur_y, tok, col, 255, clip);
+            oe_gfx_draw_text_clipped(s, f, cur_x, cur_y, tok, col, 255, &wclip);
             if (sp.underline && tw > 0) {
                 int uy = cur_y + fh - 1;
-                fill_rect_clipped(s, cur_x, uy, cur_x + tw - 1, uy, col_be, clip);
+                fill_rect_clipped(s, cur_x, uy, cur_x + tw - 1, uy, col_be, &wclip);
             }
             if (sp.strikethrough && tw > 0) {
                 int sy = cur_y + fh / 2;
-                fill_rect_clipped(s, cur_x, sy, cur_x + tw - 1, sy, col_be, clip);
+                fill_rect_clipped(s, cur_x, sy, cur_x + tw - 1, sy, col_be, &wclip);
             }
             cur_x += tw;
             p = q;
@@ -791,13 +853,14 @@ void span_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_rect_t *
 // ============================================================================
 
 oe_ui_gif_ext_s *gif_ext(const oe_ui_obj_t *o) {
-    if (!o || o->type != OE_UI_TYPE_GIF) return nullptr;
+    if (!o || !o->in_use || o->type != OE_UI_TYPE_GIF) return nullptr;
     oe_ui_gif_ext_s *e = o->data.gif;
     return (e && e->owner == o) ? e : nullptr;
 }
 
 oe_ui_gif_ext_s *gif_take(oe_ui_obj_t *o) {
     if (oe_ui_gif_ext_s *e = gif_ext(o)) return e;
+    oe_ui_add_delete_listener(p3_on_delete);
     for (int i = 0; i < kGifPool; i++) {
         const oe_ui_obj_t *ow = s_gif[i].owner;
         if (ow && ow->in_use && ow->type == OE_UI_TYPE_GIF && ow->data.gif == &s_gif[i]) continue;
@@ -844,17 +907,31 @@ bool gif_decode_next_frame(oe_ui_gif_ext_s *e) {
 
     while (true) {
         if (e->pos >= e->src_len) {
+            if (e->frame_count == 1u) {
+                e->playing = false;
+                return false;
+            }
             if (looped) return false;
             looped = true;
             e->pos = e->first_frame_pos;
+            e->prev_disposal = 0;
+            const size_t n_px = (size_t)e->w * (size_t)e->h;
+            for (size_t i = 0; i < n_px; i++) e->fb[i] = e->bg_be;
             continue;
         }
 
         uint8_t intro = e->src[e->pos++];
         if (intro == 0x3Bu) { // Trailer -> loop back to frame 0
+            if (e->frame_count == 1u) {
+                e->playing = false;
+                return false;
+            }
             if (looped) return false;
             looped = true;
             e->pos = e->first_frame_pos;
+            e->prev_disposal = 0;
+            const size_t n_px = (size_t)e->w * (size_t)e->h;
+            for (size_t i = 0; i < n_px; i++) e->fb[i] = e->bg_be;
             continue;
         }
 
@@ -1038,7 +1115,10 @@ bool gif_decode_next_frame(oe_ui_gif_ext_s *e) {
             e->pos += blk_rem;
         }
         if (!sub_eof) {
-            gif_skip_subblocks(e->src, e->src_len, &e->pos);
+            if (!gif_skip_subblocks(e->src, e->src_len, &e->pos)) {
+                e->valid = false;
+                return false;
+            }
         }
 
         e->prev_disposal = disposal;
@@ -1358,6 +1438,7 @@ bool oe_ui_gif_set_src(oe_ui_ctx_t *ctx, oe_ui_obj_t *gif, const void *data, uin
     const oe_ui_obj_t *owner = e->owner;
     memset(e, 0, sizeof(*e));
     e->owner = owner;
+    oe_ui_invalidate(ctx, gif);
 
     const uint8_t *src = (const uint8_t *)data;
     if (!src || len < 13u) return false;

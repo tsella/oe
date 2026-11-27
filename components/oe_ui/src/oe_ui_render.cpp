@@ -858,8 +858,8 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                         for (int i = 0; i < n; i++) {
                             float v = ser[si].pts[(start_idx + i) % OE_UI_CHART_MAX_PTS];
                             float frac = (v - o->data.chart_min) / span;
-                            if (frac < 0.0f) frac = 0.0f;
-                            if (frac > 1.0f) frac = 1.0f;
+                            if (!(frac > 0.0f)) frac = 0.0f;
+                            else if (frac > 1.0f) frac = 1.0f;
                             float px = (float)gx0 + (float)i * (float)(gw - 1) / (float)(OE_UI_CHART_MAX_PTS - 1);
                             float py = (float)gy_base - frac * (float)gh;
                             if (i > 0) {
@@ -893,11 +893,14 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                         for (int i = 0; i < n; i++) {
                             float v = ser[si].pts[(start_idx + i) % OE_UI_CHART_MAX_PTS];
                             float frac = (v - o->data.chart_min) / span;
-                            if (frac < 0.0f) frac = 0.0f;
-                            if (frac > 1.0f) frac = 1.0f;
+                            if (!(frac > 0.0f)) frac = 0.0f;
+                            else if (frac > 1.0f) frac = 1.0f;
                             int bh = (int)(frac * (float)gh);
                             if (bh < 2) bh = 2;
                             int bx = gx0 + i * slot_w + x_off;
+                            int bx1 = (n_ser > 1) ? min_i(bx + sub_w - 1, gx0 + gw - 1)
+                                                  : min_i(bx + sub_w, gx0 + gw - 1);
+                            if (bx > bx1) continue;
                             bool is_warn = (ser[si].is_s0 && v >= o->data.chart_warn_val);
                             int y_top = gy_base - bh;
                             for (int y = y_top; y <= gy_base; y++) {
@@ -905,12 +908,12 @@ static void paint_widget(const oe_ui_ctx_t *ctx, oe_gfx_surface_t *s,
                                     int thr = (dither == OE_UI_DITHER_BAYER4_GRAD)
                                                   ? (15 - ((y - y_top) * 12) / max_i(1, bh))
                                                   : 10;
-                                    fill_span_bayer_clipped(s, bx, bx + sub_w, y,
+                                    fill_span_bayer_clipped(s, bx, bx1, y,
                                                             is_warn ? warn_hi : ok_hi,
                                                             is_warn ? warn_lo : ok_lo,
                                                             thr, &eff_clip);
                                 } else {
-                                    fill_span_clipped(s, bx, bx + sub_w, y,
+                                    fill_span_clipped(s, bx, bx1, y,
                                                       is_warn ? warn_be : ok_be, &eff_clip);
                                 }
                             }
