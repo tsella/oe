@@ -2271,24 +2271,205 @@ function collectStrings() {
   return rows.length || langs.length ? { langs, rows } : null;
 }
 
+function stringsNode() {
+  return [...S.nodes.values()].find((n) => n.name === 'strings' && n.parent?.name === 'oe-project') || null;
+}
+
+function escXmlAttr(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [], cell = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQ = false;
+      else cell += ch;
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ',') {
+      row.push(cell); cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      if (row.some((c) => c.trim() !== '')) rows.push(row);
+      row = [];
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some((c) => c.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+async function importStringsFile(file) {
+  if (!file) return;
+  const text = await file.text();
+  let langs = [];
+  const entries = new Map(); // id -> { [lang]: val }
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') || file.name.toLowerCase().endsWith('.json')) {
+    let obj;
+    try { obj = JSON.parse(trimmed); } catch { toast('Invalid JSON file', true); return; }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { toast('Expected a JSON object', true); return; }
+    const keys = Object.keys(obj);
+    const looksLangFirst = keys.length > 0 && keys.every((k) => /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})?$/.test(k) && obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k]));
+    if (looksLangFirst) {
+      langs = keys;
+      for (const l of langs) {
+        for (const [id, val] of Object.entries(obj[l])) {
+          if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) continue;
+          if (!entries.has(id)) entries.set(id, {});
+          entries.get(id)[l] = String(val ?? '');
+        }
+      }
+    } else {
+      const lset = new Set();
+      for (const [id, map] of Object.entries(obj)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) || !map || typeof map !== 'object') continue;
+        const vals = {};
+        for (const [l, val] of Object.entries(map)) {
+          if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(l)) continue;
+          lset.add(l);
+          vals[l] = String(val ?? '');
+        }
+        if (Object.keys(vals).length) entries.set(id, vals);
+      }
+      langs = [...lset];
+    }
+  } else {
+    const rows = parseCsvRows(text);
+    if (rows.length < 2) { toast('CSV needs a header row (id,en,...) and at least one string row', true); return; }
+    const hdr = rows[0].map((c) => c.trim());
+    const idIdx = Math.max(0, hdr.findIndex((h) => /^(id|key)$/i.test(h)));
+    const langCols = [];
+    for (let c = 0; c < hdr.length; c++) {
+      if (c === idIdx) continue;
+      if (/^[A-Za-z][A-Za-z0-9-]*$/.test(hdr[c])) { langCols.push([c, hdr[c]]); langs.push(hdr[c]); }
+    }
+    if (!langCols.length) { toast('CSV header must include language columns (e.g. id,en,he)', true); return; }
+    for (const r of rows.slice(1)) {
+      const id = (r[idIdx] || '').trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) continue;
+      const vals = {};
+      for (const [c, l] of langCols) vals[l] = (r[c] ?? '').trim();
+      entries.set(id, vals);
+    }
+  }
+  if (!entries.size || !langs.length) { toast('No valid string entries found in file', true); return; }
+
+  const existing = collectStrings();
+  const mergedLangs = [...new Set([...(existing?.langs || []), ...langs])];
+  const sNode = stringsNode();
+  const ops = [];
+  const existingById = new Map((existing?.rows || []).map((r) => [r.id, r]));
+
+  if (!sNode) {
+    const inner = [...entries.entries()].map(([id, vals]) => {
+      const attrs = mergedLangs.map((l) => `${l}="${escXmlAttr(vals[l] ?? vals[langs[0]] ?? id)}"`).join(' ');
+      return `<s id="${escXmlAttr(id)}" ${attrs}/>`;
+    }).join('');
+    ops.push({ op: 'add', parent: '', index: 0, xml: `<strings langs="${mergedLangs.join(' ')}">${inner}</strings>` });
+  } else {
+    ops.push({ op: 'set', node: sNode.path, attr: 'langs', value: mergedLangs.join(' ') });
+    for (const [id, vals] of entries.entries()) {
+      const cur = existingById.get(id);
+      if (cur?.path) {
+        for (const l of mergedLangs) {
+          if (Object.hasOwn(vals, l)) ops.push({ op: 'set', node: cur.path, attr: l, value: vals[l] });
+        }
+      } else {
+        const attrs = mergedLangs.map((l) => `${l}="${escXmlAttr(vals[l] ?? vals[langs[0]] ?? id)}"`).join(' ');
+        ops.push({ op: 'add', parent: sNode.path, xml: `<s id="${escXmlAttr(id)}" ${attrs}/>` });
+      }
+    }
+  }
+  if (await edit(ops)) toast(`Imported ${entries.size} string${entries.size === 1 ? '' : 's'} (${mergedLangs.join(', ')})`);
+}
+
 function renderStrings() {
   const wrap = $('#strings-wrap');
   if (!wrap) return;
   const data = collectStrings();
+  const langs = data?.langs?.length ? data.langs : ['en'];
+
+  const addStrBtn = el('button', {
+    type: 'button',
+    class: 'ghost',
+    onclick: async () => {
+      const id = await ask('New string ID (use @id in any widget text)', { placeholder: 'e.g. play_btn', ok: 'Add String' });
+      if (!id) return;
+      const cleanId = id.trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(cleanId)) { toast('String ID must start with a letter or _', true); return; }
+      const sNode = stringsNode();
+      const attrs = langs.map((l) => `${l}="${escXmlAttr(cleanId)}"`).join(' ');
+      const xml = `<s id="${escXmlAttr(cleanId)}" ${attrs}/>`;
+      const ops = sNode
+        ? [{ op: 'add', parent: sNode.path, xml }]
+        : [{ op: 'add', parent: '', index: 0, xml: `<strings langs="${langs.join(' ')}">${xml}</strings>` }];
+      if (await edit(ops)) toast(`Added @${cleanId}`);
+    },
+  }, '+ Add String');
+
+  const addLangBtn = el('button', {
+    type: 'button',
+    class: 'ghost',
+    onclick: async () => {
+      const raw = await ask('Add language code (e.g. he, es, ar, ru, de, fr)', { placeholder: 'he', ok: 'Add Language' });
+      if (!raw) return;
+      const lang = raw.trim().toLowerCase();
+      if (!/^[a-z][a-z0-9-]*$/.test(lang)) { toast('Invalid language code', true); return; }
+      const sNode = stringsNode();
+      const nextLangs = [...new Set([...langs, lang])];
+      if (!sNode) {
+        if (await edit([{ op: 'add', parent: '', index: 0, xml: `<strings langs="${nextLangs.join(' ')}"><s id="hello" ${nextLangs.map((l) => `${l}="Hello"`).join(' ')}/></strings>` }])) {
+          toast(`Added language "${lang}"`);
+        }
+        return;
+      }
+      const ops = [{ op: 'set', node: sNode.path, attr: 'langs', value: nextLangs.join(' ') }];
+      for (const row of data?.rows || []) {
+        if (row.path && !(lang in (row.vals || {}))) {
+          ops.push({ op: 'set', node: row.path, attr: lang, value: row.vals?.[langs[0]] ?? row.id });
+        }
+      }
+      if (await edit(ops)) toast(`Added language "${lang}"`);
+    },
+  }, '+ Add Language');
+
+  const fileIn = el('input', { type: 'file', accept: '.csv,.json,text/csv,application/json', hidden: true });
+  fileIn.addEventListener('change', async () => {
+    const f = fileIn.files?.[0];
+    fileIn.value = '';
+    if (f) await importStringsFile(f).catch(fail);
+  });
+  const importLbl = el('label', { class: 'ghost', style: 'display:inline-flex;align-items:center;cursor:pointer' }, 'Import CSV / JSON…', fileIn);
+
+  const toolbar = el('div', { class: 'str-toolbar' },
+    addStrBtn,
+    addLangBtn,
+    importLbl,
+    el('span', { class: 'str-hint' }, 'Use ', el('code', {}, '@string_id'), ' in any widget text attribute'),
+  );
+
   if (!data || !data.rows.length) {
-    wrap.replaceChildren(el('div', { class: 'layers-empty' }, 'No <strings> localization table in this project.'));
+    wrap.replaceChildren(toolbar, el('div', { class: 'layers-empty' }, 'No <strings> localization table yet. Click "+ Add String" or "Import CSV / JSON…" to start.'));
     return;
   }
-  const langs = data.langs.length ? data.langs : ['en'];
   const thead = el('thead', {},
     el('tr', {},
       el('th', { scope: 'col' }, 'String ID'),
       ...langs.map((l) => el('th', { scope: 'col' }, l.toUpperCase())),
+      el('th', { scope: 'col', style: 'width:32px' }, ''),
     ),
   );
   const tbody = el('tbody', {},
     ...data.rows.map((row) => el('tr', {},
-      el('th', { scope: 'row' }, row.id),
+      el('th', { scope: 'row' }, `@${row.id}`),
       ...langs.map((l) => {
         const cur = row.vals?.[l] ?? '';
         const inp = el('input', {
@@ -2305,9 +2486,16 @@ function renderStrings() {
         });
         return el('td', { 'data-lang': l }, inp);
       }),
+      el('td', {}, row.path ? el('button', {
+        type: 'button',
+        class: 'ds-del',
+        title: `Delete @${row.id}`,
+        'aria-label': `Delete ${row.id}`,
+        onclick: () => edit([{ op: 'remove', node: row.path }]),
+      }, '×') : null),
     )),
   );
-  wrap.replaceChildren(el('table', { class: 'str-table' }, thead, tbody));
+  wrap.replaceChildren(toolbar, el('table', { class: 'str-table' }, thead, tbody));
 }
 
 // ---------- Motion Timeline Scrubber ----------
