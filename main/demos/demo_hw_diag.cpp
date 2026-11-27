@@ -1,12 +1,11 @@
 // Demo 21: Hardware Testing & Status Console (g_demo_hw_diag, serial ']')
-// Interactive 4-tab live diagnostics & self-test page exercising every hardware driver:
-//   Tab 0 [SYS]   : Board variant (-1.75 / -1.75C), Wake reason, Heap/PSRAM, AXP2101 telemetry,
-//                   Battery health FSM, PMIC IRQ poll, PCF85063 RTC status, ES8311 Chime test
-//   Tab 1 [IMU]   : QMI8658 6-axis live bars, die temp, Raise/Tap/Shake gesture FSM, FIFO test
-//   Tab 2 [AUDIO] : ES7210 4-ch dual-mic + AEC capture toggle, Q15 RMS/Peak/VAD meter, Gain, Beep
-//   Tab 3 [IO]    : Wi-Fi status/RSSI, BLE (oe_ble) adv toggle, MicroSD atomic R/W test,
-//                   TCA9554 input mask & safe expansion GPIOs (oe_ext_io)
-// Zero internal DRAM .bss for UI context (EXT_RAM_BSS_ATTR oe_ui_ctx_t).
+// Interactive 5-tab live diagnostics & self-test page exercising every hardware driver:
+//   Tab 0 [SYS]  : Board variant, Wake reason, Heap/PSRAM, AXP2101 telemetry, PMIC IRQ, RTC, Chime
+//   Tab 1 [IMU]  : QMI8658 6-axis live bars, die temp, Raise/Tap/Shake gesture FSM, FIFO test
+//   Tab 2 [AUD]  : ES7210 dual-mic capture toggle, Q15 RMS/Peak/VAD meter, Gain, Beep
+//   Tab 3 [WIFI] : Live Wi-Fi status, AP Scan + SSID picker, on-screen QWERTY password & Connect
+//   Tab 4 [IO]   : NimBLE BLE 5.0 ADV toggle, MicroSD atomic R/W test, TCA9554 & safe expansion GPIOs
+// Circular safe-area layout (x=88..378, y=68..392) so zero characters clip on the 466x466 round AMOLED.
 
 #include "demo_registry.h"
 #include "oe_ui.h"
@@ -25,7 +24,8 @@
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
-#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -33,50 +33,58 @@
 #include <time.h>
 
 static EXT_RAM_BSS_ATTR oe_ui_ctx_t s_ctx;
-static bool s_ready       = false;
-static bool s_first_frame = false;
-
-static int  s_tab         = 0; // 0=SYS, 1=IMU, 2=AUDIO, 3=IO
+static bool    s_ready        = false;
+static bool    s_first_frame  = false;
+static int     s_tab          = 0; // 0=SYS, 1=IMU, 2=AUD, 3=WIFI, 4=IO
 static int64_t s_last_poll_us = 0;
 
-// Subsystem runtime state
+// Subsystem state
 static oe_batt_health_fsm_t s_batt_fsm;
 static oe_imu_gesture_fsm_t s_gest_fsm;
-static oe_imu_gesture_t     s_last_gest      = OE_IMU_GESTURE_NONE;
-static uint32_t             s_gest_hits      = 0;
-static bool                 s_mic_inited     = false;
-static bool                 s_mic_capturing  = false;
-static int                  s_mic_gain_idx   = 2; // 24 dB
-static const float          k_mic_gains[4]   = { 0.0f, 12.0f, 24.0f, 33.0f };
-static bool                 s_ble_inited     = false;
-static bool                 s_ble_adv        = false;
+static oe_imu_gesture_t     s_last_gest     = OE_IMU_GESTURE_NONE;
+static uint32_t             s_gest_hits     = 0;
+static bool                 s_mic_inited    = false;
+static bool                 s_mic_capturing = false;
+static int                  s_mic_gain_idx  = 2; // 24 dB
+static const float          k_mic_gains[4]  = { 0.0f, 12.0f, 24.0f, 33.0f };
+static bool                 s_ble_inited    = false;
+static bool                 s_ble_adv       = false;
 
-static char s_sys_msg[64]   = "Tap buttons to test PMIC / RTC / SPK";
-static char s_imu_msg[64]   = "Tilt, tap or shake to test gestures";
-static char s_aud_msg[64]   = "Tap MIC ON to probe ES7210 @ 0x40";
-static char s_io_msg[64]    = "Tap BLE or SD TEST to probe IO";
+// Thread-safe Wi-Fi scan handoff from Wi-Fi task -> main UI loop
+static portMUX_TYPE s_scan_mux = portMUX_INITIALIZER_UNLOCKED;
+static char         s_scan_ssids[8][33];
+static int          s_scan_count   = 0;
+static int          s_scan_idx     = 0;
+static bool         s_scan_updated = false;
+
+static char s_sys_msg[40]  = "Tap PMIC / RTC / SPK";
+static char s_imu_msg[40]  = "Tilt, tap or shake";
+static char s_aud_msg[40]  = "Tap MIC ON (ES7210)";
+static char s_wifi_msg[40] = "Tap SCAN or type SSID";
+static char s_io_msg[40]   = "Tap BLE or SD TEST";
 
 // UI handles
-static oe_ui_obj_t *s_scr          = NULL;
-static oe_ui_obj_t *s_tab_btns[4]  = {};
-static oe_ui_obj_t *s_panels[4]    = {};
+static oe_ui_obj_t *s_scr         = NULL;
+static oe_ui_obj_t *s_tab_btns[5] = {};
+static oe_ui_obj_t *s_panels[5]   = {};
+static oe_ui_obj_t *s_kb          = NULL;
 
 // Tab 0 (SYS)
-static oe_ui_obj_t *s_sys_board    = NULL;
-static oe_ui_obj_t *s_sys_mem      = NULL;
-static oe_ui_obj_t *s_sys_batt     = NULL;
-static oe_ui_obj_t *s_sys_rails    = NULL;
-static oe_ui_obj_t *s_sys_status   = NULL;
+static oe_ui_obj_t *s_sys_board   = NULL;
+static oe_ui_obj_t *s_sys_mem     = NULL;
+static oe_ui_obj_t *s_sys_batt    = NULL;
+static oe_ui_obj_t *s_sys_rails   = NULL;
+static oe_ui_obj_t *s_sys_status  = NULL;
 
 // Tab 1 (IMU)
-static oe_ui_obj_t *s_imu_vals     = NULL;
-static oe_ui_obj_t *s_imu_bar_x    = NULL;
-static oe_ui_obj_t *s_imu_bar_y    = NULL;
-static oe_ui_obj_t *s_imu_bar_z    = NULL;
-static oe_ui_obj_t *s_imu_gest     = NULL;
-static oe_ui_obj_t *s_imu_status   = NULL;
+static oe_ui_obj_t *s_imu_vals    = NULL;
+static oe_ui_obj_t *s_imu_bar_x   = NULL;
+static oe_ui_obj_t *s_imu_bar_y   = NULL;
+static oe_ui_obj_t *s_imu_bar_z   = NULL;
+static oe_ui_obj_t *s_imu_gest    = NULL;
+static oe_ui_obj_t *s_imu_status  = NULL;
 
-// Tab 2 (AUDIO)
+// Tab 2 (AUD)
 static oe_ui_obj_t *s_aud_state    = NULL;
 static oe_ui_obj_t *s_aud_bar      = NULL;
 static oe_ui_obj_t *s_aud_vad      = NULL;
@@ -84,12 +92,18 @@ static oe_ui_obj_t *s_aud_mic_btn  = NULL;
 static oe_ui_obj_t *s_aud_gain_btn = NULL;
 static oe_ui_obj_t *s_aud_status   = NULL;
 
-// Tab 3 (IO)
-static oe_ui_obj_t *s_io_wifi      = NULL;
-static oe_ui_obj_t *s_io_ble       = NULL;
-static oe_ui_obj_t *s_io_sd        = NULL;
-static oe_ui_obj_t *s_io_ext       = NULL;
-static oe_ui_obj_t *s_io_status    = NULL;
+// Tab 3 (WIFI)
+static oe_ui_obj_t *s_wifi_state  = NULL;
+static oe_ui_obj_t *s_wifi_ssid   = NULL;
+static oe_ui_obj_t *s_wifi_pass   = NULL;
+static oe_ui_obj_t *s_wifi_status = NULL;
+
+// Tab 4 (IO)
+static oe_ui_obj_t *s_io_ble      = NULL;
+static oe_ui_obj_t *s_io_sd       = NULL;
+static oe_ui_obj_t *s_io_ext      = NULL;
+static oe_ui_obj_t *s_io_tca      = NULL;
+static oe_ui_obj_t *s_io_status   = NULL;
 
 static const oe_gfx_rect_t k_bot_chrome = { 0, 416, (int16_t)(OE_DISP_W - 1), (int16_t)(OE_DISP_H - 1) };
 
@@ -106,15 +120,40 @@ static const char *wake_reason_str(oe_wake_reason_t r) {
         case OE_WAKE_COLD_BOOT: return "COLD";
         case OE_WAKE_BUTTON:    return "BTN";
         case OE_WAKE_TOUCH:     return "TOUCH";
-        case OE_WAKE_TIMER:     return "TIMER";
-        default:                return "OTHER";
+        case OE_WAKE_TIMER:     return "TMR";
+        default:                return "OTH";
     }
 }
 
+void demo_hw_diag_on_wifi_scan(const char *newline_ssids, int unique_count, void *user_ctx) {
+    (void)user_ctx;
+    portENTER_CRITICAL(&s_scan_mux);
+    s_scan_count = 0;
+    s_scan_idx   = 0;
+    if (newline_ssids && unique_count > 0) {
+        const char *p = newline_ssids;
+        while (*p && s_scan_count < 8) {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            if (len > 0) {
+                if (len > 32) len = 32;
+                memcpy(s_scan_ssids[s_scan_count], p, len);
+                s_scan_ssids[s_scan_count][len] = '\0';
+                s_scan_count++;
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+    }
+    s_scan_updated = true;
+    portEXIT_CRITICAL(&s_scan_mux);
+}
+
 static void select_tab(int idx) {
-    if (idx < 0 || idx > 3) return;
+    if (idx < 0 || idx > 4) return;
+    if (s_kb) oe_ui_keyboard_close(&s_ctx, s_kb);
     s_tab = idx;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         if (s_panels[i]) oe_ui_set_visible(&s_ctx, s_panels[i], i == s_tab);
         if (s_tab_btns[i]) {
             s_tab_btns[i]->style.bg_color   = (i == s_tab) ? oe_ui_hex(0x36D1DC) : oe_ui_hex(0x161E2E);
@@ -122,10 +161,10 @@ static void select_tab(int idx) {
             oe_ui_invalidate(&s_ctx, s_tab_btns[i]);
         }
     }
-    s_last_poll_us = 0; // Force immediate refresh
+    s_last_poll_us = 0;
 }
 
-// ---- Button Callbacks ----
+// ---- Callbacks ----
 static void cb_tab(const oe_ui_event_t *ev) {
     if (ev && ev->code == OE_UI_EV_CLICKED) select_tab((int)(intptr_t)ev->user_data);
 }
@@ -135,11 +174,11 @@ static void cb_sys_pmic_irq(const oe_ui_event_t *ev) {
     oe_pmic_irq_events_t irq = {};
     esp_err_t err = oe_pmic_poll_irq(&irq);
     if (err != ESP_OK) {
-        snprintf(s_sys_msg, sizeof(s_sys_msg), "PMIC IRQ err: %s", esp_err_to_name(err));
+        snprintf(s_sys_msg, sizeof(s_sys_msg), "IRQ err: %s", esp_err_to_name(err));
     } else {
-        snprintf(s_sys_msg, sizeof(s_sys_msg), "IRQ: USB+%d/-%d PWR:%d CHG:%d LOW:%d OT:%d",
-                 (int)irq.vbus_insert, (int)irq.vbus_remove, (int)irq.pwr_short,
-                 (int)irq.chg_done, (int)irq.batt_low, (int)irq.over_temp);
+        snprintf(s_sys_msg, sizeof(s_sys_msg), "USB:%d/%d PWR:%d CHG:%d LO:%d",
+                 (int)irq.vbus_insert, (int)irq.vbus_remove,
+                 (int)irq.pwr_short, (int)irq.chg_done, (int)irq.batt_low);
     }
     set_lbl(s_sys_status, s_sys_msg);
 }
@@ -148,15 +187,15 @@ static void cb_sys_rtc(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     const oe_board_info_t *bi = oe_board_get_info();
     if (!bi || !bi->has_pcf85063) {
-        snprintf(s_sys_msg, sizeof(s_sys_msg), "RTC: N/A on -1.75C (sys clock ok)");
+        snprintf(s_sys_msg, sizeof(s_sys_msg), "RTC: N/A on -1.75C");
     } else {
         bool af = false, tf = false;
-        esp_err_t err = oe_rtc_poll_irq(&af, &tf);
+        oe_rtc_poll_irq(&af, &tf);
         time_t now = time(NULL);
         struct tm t = {};
         gmtime_r(&now, &t);
-        snprintf(s_sys_msg, sizeof(s_sys_msg), "RTC %02d:%02d:%02d UTC (af=%d tf=%d e=%d)",
-                 t.tm_hour, t.tm_min, t.tm_sec, (int)af, (int)tf, (int)err);
+        snprintf(s_sys_msg, sizeof(s_sys_msg), "RTC %02d:%02d:%02d af=%d tf=%d",
+                 t.tm_hour, t.tm_min, t.tm_sec, (int)af, (int)tf);
     }
     set_lbl(s_sys_status, s_sys_msg);
 }
@@ -164,7 +203,7 @@ static void cb_sys_rtc(const oe_ui_event_t *ev) {
 static void cb_chime(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     esp_err_t err = oe_es8311_play_chime(72);
-    const char *msg = (err == ESP_OK) ? "ES8311 Chime OK!" : "ES8311 busy/err";
+    const char *msg = (err == ESP_OK) ? "Speaker chime OK!" : "Audio busy/err";
     if ((int)(intptr_t)ev->user_data == 0) {
         snprintf(s_sys_msg, sizeof(s_sys_msg), "%s", msg);
         set_lbl(s_sys_status, s_sys_msg);
@@ -184,7 +223,7 @@ static void cb_imu_fifo(const oe_ui_event_t *ev) {
         size_t got = 0;
         oe_qmi8658_fifo_read(buf, 16, &got);
         oe_qmi8658_fifo_disable();
-        snprintf(s_imu_msg, sizeof(s_imu_msg), "FIFO OK: read %u samples", (unsigned)got);
+        snprintf(s_imu_msg, sizeof(s_imu_msg), "FIFO OK (%u smp)", (unsigned)got);
     }
     set_lbl(s_imu_status, s_imu_msg);
 }
@@ -194,7 +233,7 @@ static void cb_imu_reset(const oe_ui_event_t *ev) {
     oe_imu_gesture_fsm_init(&s_gest_fsm);
     s_last_gest = OE_IMU_GESTURE_NONE;
     s_gest_hits = 0;
-    snprintf(s_imu_msg, sizeof(s_imu_msg), "Gesture counters reset");
+    snprintf(s_imu_msg, sizeof(s_imu_msg), "Counters reset");
     set_lbl(s_imu_status, s_imu_msg);
 }
 
@@ -202,28 +241,28 @@ static void cb_mic_toggle(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     if (!s_mic_inited) {
         esp_err_t err = oe_es7210_init();
-        if (err == ESP_OK) oe_es7210_set_gain_db(0x07, k_mic_gains[s_mic_gain_idx]);
         if (err != ESP_OK) {
-            snprintf(s_aud_msg, sizeof(s_aud_msg), "ES7210 init: %s", esp_err_to_name(err));
+            snprintf(s_aud_msg, sizeof(s_aud_msg), "ES7210: %s", esp_err_to_name(err));
             set_lbl(s_aud_status, s_aud_msg);
             return;
         }
+        oe_es7210_set_gain_db(0x07, k_mic_gains[s_mic_gain_idx]);
         s_mic_inited = true;
     }
     if (!s_mic_capturing) {
         esp_err_t err = oe_es7210_start_capture(NULL, NULL);
         if (err == ESP_OK) {
             s_mic_capturing = true;
-            set_lbl(s_aud_mic_btn, "MIC STOP");
-            snprintf(s_aud_msg, sizeof(s_aud_msg), "Capturing ES7210 @ 16kHz (Core 0)");
+            set_lbl(s_aud_mic_btn, "STOP");
+            snprintf(s_aud_msg, sizeof(s_aud_msg), "Mic ON @ 16kHz");
         } else {
-            snprintf(s_aud_msg, sizeof(s_aud_msg), "Capture err: %s", esp_err_to_name(err));
+            snprintf(s_aud_msg, sizeof(s_aud_msg), "Cap err: %s", esp_err_to_name(err));
         }
     } else {
         oe_es7210_stop_capture();
         s_mic_capturing = false;
         set_lbl(s_aud_mic_btn, "MIC ON");
-        snprintf(s_aud_msg, sizeof(s_aud_msg), "ES7210 in low-power STANDBY");
+        snprintf(s_aud_msg, sizeof(s_aud_msg), "ES7210 STANDBY");
     }
     set_lbl(s_aud_status, s_aud_msg);
 }
@@ -231,14 +270,63 @@ static void cb_mic_toggle(const oe_ui_event_t *ev) {
 static void cb_mic_gain(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     s_mic_gain_idx = (s_mic_gain_idx + 1) % 4;
-    char gbuf[24];
-    snprintf(gbuf, sizeof(gbuf), "GAIN %ddB", (int)k_mic_gains[s_mic_gain_idx]);
+    char gbuf[20];
+    snprintf(gbuf, sizeof(gbuf), "%d dB", (int)k_mic_gains[s_mic_gain_idx]);
     set_lbl(s_aud_gain_btn, gbuf);
     if (s_mic_inited) {
         oe_es7210_set_gain_db(0x07, k_mic_gains[s_mic_gain_idx]);
     }
-    snprintf(s_aud_msg, sizeof(s_aud_msg), "Mic PGA gain -> %d dB", (int)k_mic_gains[s_mic_gain_idx]);
+    snprintf(s_aud_msg, sizeof(s_aud_msg), "Mic gain -> %d dB", (int)k_mic_gains[s_mic_gain_idx]);
     set_lbl(s_aud_status, s_aud_msg);
+}
+
+static void cb_open_kb(const oe_ui_event_t *ev) {
+    if (!ev || ev->code != OE_UI_EV_CLICKED || !s_kb || !ev->target) return;
+    oe_ui_keyboard_open(&s_ctx, s_kb, ev->target);
+}
+
+static void cb_wifi_scan(const oe_ui_event_t *ev) {
+    if (!ev || ev->code != OE_UI_EV_CLICKED) return;
+    if (oe_wifi_start_manual_scan()) {
+        snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Scanning APs...");
+    } else {
+        snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Scan busy");
+    }
+    set_lbl(s_wifi_status, s_wifi_msg);
+}
+
+static void cb_wifi_next_ap(const oe_ui_event_t *ev) {
+    if (!ev || ev->code != OE_UI_EV_CLICKED) return;
+    portENTER_CRITICAL(&s_scan_mux);
+    if (s_scan_count > 0) {
+        s_scan_idx = (s_scan_idx + 1) % s_scan_count;
+        char chosen[33];
+        memcpy(chosen, s_scan_ssids[s_scan_idx], sizeof(chosen));
+        int idx = s_scan_idx, cnt = s_scan_count;
+        portEXIT_CRITICAL(&s_scan_mux);
+        oe_ui_text_input_set_text(&s_ctx, s_wifi_ssid, chosen);
+        snprintf(s_wifi_msg, sizeof(s_wifi_msg), "AP %d/%d selected", idx + 1, cnt);
+        set_lbl(s_wifi_status, s_wifi_msg);
+    } else {
+        portEXIT_CRITICAL(&s_scan_mux);
+        snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Tap SCAN first");
+        set_lbl(s_wifi_status, s_wifi_msg);
+    }
+}
+
+static void cb_wifi_join(const oe_ui_event_t *ev) {
+    if (!ev || ev->code != OE_UI_EV_CLICKED) return;
+    if (s_kb) oe_ui_keyboard_close(&s_ctx, s_kb);
+    const char *ssid = oe_ui_text_input_get_text(s_wifi_ssid);
+    const char *pass = oe_ui_text_input_get_text(s_wifi_pass);
+    if (!ssid || !ssid[0]) {
+        snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Enter or scan SSID");
+        set_lbl(s_wifi_status, s_wifi_msg);
+        return;
+    }
+    oe_wifi_connect_credentials(ssid, pass ? pass : "");
+    snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Joining %.18s...", ssid);
+    set_lbl(s_wifi_status, s_wifi_msg);
 }
 
 static void cb_ble_toggle(const oe_ui_event_t *ev) {
@@ -246,13 +334,8 @@ static void cb_ble_toggle(const oe_ui_event_t *ev) {
     if (!s_ble_inited) {
         oe_ble_cfg_t cfg = OE_BLE_CFG_DEFAULT();
         esp_err_t err = oe_ble_init(&cfg);
-        if (err == ESP_ERR_NOT_SUPPORTED) {
-            snprintf(s_io_msg, sizeof(s_io_msg), "BLE: NimBLE off in sdkconfig");
-            set_lbl(s_io_status, s_io_msg);
-            return;
-        }
         if (err != ESP_OK) {
-            snprintf(s_io_msg, sizeof(s_io_msg), "BLE init err: %s", esp_err_to_name(err));
+            snprintf(s_io_msg, sizeof(s_io_msg), "BLE: %s", esp_err_to_name(err));
             set_lbl(s_io_status, s_io_msg);
             return;
         }
@@ -274,9 +357,9 @@ static void cb_sd_test(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     esp_err_t err = oe_sd_is_mounted() ? ESP_OK : oe_sd_mount();
     if (err == ESP_ERR_NOT_SUPPORTED) {
-        snprintf(s_io_msg, sizeof(s_io_msg), "SD: N/A on -1.75C (pins guarded)");
+        snprintf(s_io_msg, sizeof(s_io_msg), "SD: N/A (-1.75C)");
     } else if (err != ESP_OK) {
-        snprintf(s_io_msg, sizeof(s_io_msg), "SD mount: %s", esp_err_to_name(err));
+        snprintf(s_io_msg, sizeof(s_io_msg), "SD: %s", esp_err_to_name(err));
     } else {
         const char *payload = "oe_hw_diag_ok";
         char rbuf[32] = {};
@@ -284,15 +367,15 @@ static void cb_sd_test(const oe_ui_event_t *ev) {
         esp_err_t werr = oe_sd_write_file_atomic("oe_diag.txt", payload, strlen(payload));
         esp_err_t rerr = (werr == ESP_OK) ? oe_sd_read_file("oe_diag.txt", rbuf, sizeof(rbuf) - 1, &rlen) : werr;
         if (rerr == ESP_OK && strcmp(rbuf, payload) == 0) {
-            snprintf(s_io_msg, sizeof(s_io_msg), "SD PASS: atomic R/W verified!");
+            snprintf(s_io_msg, sizeof(s_io_msg), "SD PASS: atomic R/W");
         } else {
-            snprintf(s_io_msg, sizeof(s_io_msg), "SD R/W err: %s", esp_err_to_name(rerr));
+            snprintf(s_io_msg, sizeof(s_io_msg), "SD err: %s", esp_err_to_name(rerr));
         }
     }
     set_lbl(s_io_status, s_io_msg);
 }
 
-// ---- UI Construction ----
+// ---- UI Construction (Circular Safe Area: x=88..378, y=68..392) ----
 static oe_ui_obj_t *make_btn(oe_ui_obj_t *parent, const char *txt, int16_t x, int16_t y, int16_t w, int16_t h,
                              uint32_t bg_hex, oe_ui_event_cb_t cb, void *user) {
     oe_ui_obj_t *b = oe_ui_button_create(&s_ctx, parent, txt, w, h);
@@ -320,18 +403,18 @@ static void build_ui(void) {
     s_scr = oe_ui_screen_create(&s_ctx);
     s_scr->style.bg_color = oe_ui_hex(0x060A10);
 
-    // Top tab strip (y=68..100, inside circular chord)
-    static const char *k_tabs[4] = { "SYS", "IMU", "AUD", "IO" };
-    for (int i = 0; i < 4; i++) {
-        int16_t bx = (int16_t)(89 + i * 74);
-        s_tab_btns[i] = make_btn(s_scr, k_tabs[i], bx, 68, 68, 32, 0x161E2E, cb_tab, (void *)(intptr_t)i);
-        if (s_tab_btns[i]) s_tab_btns[i]->style.radius = 16;
+    // 5 compact tab pills inside upper chord (5 * 54 + 4 * 4 = 286px, x=90..376)
+    static const char *k_tabs[5] = { "SYS", "IMU", "AUD", "WIFI", "IO" };
+    for (int i = 0; i < 5; i++) {
+        int16_t bx = (int16_t)(90 + i * 58);
+        s_tab_btns[i] = make_btn(s_scr, k_tabs[i], bx, 68, 54, 30, 0x161E2E, cb_tab, (void *)(intptr_t)i);
+        if (s_tab_btns[i]) s_tab_btns[i]->style.radius = 15;
     }
 
-    // 4 swappable content panels (x=68, y=108, w=330, h=298)
-    for (int i = 0; i < 4; i++) {
-        s_panels[i] = oe_ui_card_create(&s_ctx, s_scr, 330, 298);
-        oe_ui_set_pos(&s_ctx, s_panels[i], 68, 108);
+    // 5 swappable content panels centered strictly inside the circular safe ring (w=292, h=276)
+    for (int i = 0; i < 5; i++) {
+        s_panels[i] = oe_ui_card_create(&s_ctx, s_scr, 292, 276);
+        oe_ui_set_pos(&s_ctx, s_panels[i], 87, 108);
         s_panels[i]->style.bg_color     = oe_ui_hex(0x0D1320);
         s_panels[i]->style.border_color = oe_ui_hex(0x1E293B);
         s_panels[i]->style.border_width = 1;
@@ -339,87 +422,128 @@ static void build_ui(void) {
     }
 
     // ---- Tab 0: SYS ----
-    s_sys_board  = make_lbl(s_panels[0], "Board: ...", 16, 16, 0x36D1DC);
-    s_sys_mem    = make_lbl(s_panels[0], "RAM: ...",   16, 46, 0xCBD5E1);
-    s_sys_batt   = make_lbl(s_panels[0], "Batt: ...",  16, 76, 0x4ADE80);
-    s_sys_rails  = make_lbl(s_panels[0], "VBUS: ...",  16, 106, 0x94A3B8);
-    make_btn(s_panels[0], "PMIC IRQ", 16,  148, 96, 40, 0x1E293B, cb_sys_pmic_irq, NULL);
-    make_btn(s_panels[0], "RTC",      118, 148, 94, 40, 0x1E293B, cb_sys_rtc, NULL);
-    make_btn(s_panels[0], "CHIME",    218, 148, 96, 40, 0x0F766E, cb_chime, (void *)0);
-    s_sys_status = make_lbl(s_panels[0], s_sys_msg, 16, 212, 0xF59E0B);
+    s_sys_board  = make_lbl(s_panels[0], "Board: ...", 14, 14, 0x36D1DC);
+    s_sys_mem    = make_lbl(s_panels[0], "RAM: ...",   14, 42, 0xCBD5E1);
+    s_sys_batt   = make_lbl(s_panels[0], "Batt: ...",  14, 70, 0x4ADE80);
+    s_sys_rails  = make_lbl(s_panels[0], "VBUS: ...",  14, 98, 0x94A3B8);
+    make_btn(s_panels[0], "PMIC",  14,  140, 84, 38, 0x1E293B, cb_sys_pmic_irq, NULL);
+    make_btn(s_panels[0], "RTC",   104, 140, 84, 38, 0x1E293B, cb_sys_rtc, NULL);
+    make_btn(s_panels[0], "CHIME", 194, 140, 84, 38, 0x0F766E, cb_chime, (void *)0);
+    s_sys_status = make_lbl(s_panels[0], s_sys_msg, 14, 198, 0xF59E0B);
 
     // ---- Tab 1: IMU ----
-    s_imu_vals = make_lbl(s_panels[1], "QMI8658: ...", 16, 14, 0x36D1DC);
-    make_lbl(s_panels[1], "AX", 16, 46, 0x94A3B8);
-    s_imu_bar_x = oe_ui_bar_create(&s_ctx, s_panels[1], 246, 14, -200, 200, 0);
-    oe_ui_set_pos(&s_ctx, s_imu_bar_x, 54, 48);
+    s_imu_vals = make_lbl(s_panels[1], "QMI8658: ...", 14, 14, 0x36D1DC);
+    make_lbl(s_panels[1], "AX", 14, 42, 0x94A3B8);
+    s_imu_bar_x = oe_ui_bar_create(&s_ctx, s_panels[1], 224, 14, -200, 200, 0);
+    oe_ui_set_pos(&s_ctx, s_imu_bar_x, 52, 44);
     s_imu_bar_x->style.accent_color = oe_ui_hex(0x36D1DC);
 
-    make_lbl(s_panels[1], "AY", 16, 74, 0x94A3B8);
-    s_imu_bar_y = oe_ui_bar_create(&s_ctx, s_panels[1], 246, 14, -200, 200, 0);
-    oe_ui_set_pos(&s_ctx, s_imu_bar_y, 54, 76);
+    make_lbl(s_panels[1], "AY", 14, 68, 0x94A3B8);
+    s_imu_bar_y = oe_ui_bar_create(&s_ctx, s_panels[1], 224, 14, -200, 200, 0);
+    oe_ui_set_pos(&s_ctx, s_imu_bar_y, 52, 70);
     s_imu_bar_y->style.accent_color = oe_ui_hex(0x4ADE80);
 
-    make_lbl(s_panels[1], "AZ", 16, 102, 0x94A3B8);
-    s_imu_bar_z = oe_ui_bar_create(&s_ctx, s_panels[1], 246, 14, -200, 200, 100);
-    oe_ui_set_pos(&s_ctx, s_imu_bar_z, 54, 104);
+    make_lbl(s_panels[1], "AZ", 14, 94, 0x94A3B8);
+    s_imu_bar_z = oe_ui_bar_create(&s_ctx, s_panels[1], 224, 14, -200, 200, 100);
+    oe_ui_set_pos(&s_ctx, s_imu_bar_z, 52, 96);
     s_imu_bar_z->style.accent_color = oe_ui_hex(0xF59E0B);
 
-    s_imu_gest = make_lbl(s_panels[1], "Gesture: NONE (0)", 16, 134, 0xE2E8F0);
-    make_btn(s_panels[1], "FIFO TEST", 16,  168, 144, 40, 0x1E293B, cb_imu_fifo, NULL);
-    make_btn(s_panels[1], "RESET CNT", 170, 168, 144, 40, 0x1E293B, cb_imu_reset, NULL);
-    s_imu_status = make_lbl(s_panels[1], s_imu_msg, 16, 224, 0xF59E0B);
+    s_imu_gest = make_lbl(s_panels[1], "Gest: NONE (0)", 14, 124, 0xE2E8F0);
+    make_btn(s_panels[1], "FIFO",  14,  158, 128, 38, 0x1E293B, cb_imu_fifo, NULL);
+    make_btn(s_panels[1], "RESET", 150, 158, 128, 38, 0x1E293B, cb_imu_reset, NULL);
+    s_imu_status = make_lbl(s_panels[1], s_imu_msg, 14, 210, 0xF59E0B);
 
-    // ---- Tab 2: AUDIO ----
-    s_aud_state = make_lbl(s_panels[2], "ES7210: STANDBY", 16, 16, 0x36D1DC);
-    make_lbl(s_panels[2], "MIC RMS", 16, 52, 0x94A3B8);
-    s_aud_bar = oe_ui_bar_create(&s_ctx, s_panels[2], 298, 22, 0, 100, 0);
-    oe_ui_set_pos(&s_ctx, s_aud_bar, 16, 78);
+    // ---- Tab 2: AUD ----
+    s_aud_state = make_lbl(s_panels[2], "ES7210: IDLE", 14, 14, 0x36D1DC);
+    make_lbl(s_panels[2], "MIC RMS", 14, 46, 0x94A3B8);
+    s_aud_bar = oe_ui_bar_create(&s_ctx, s_panels[2], 264, 20, 0, 100, 0);
+    oe_ui_set_pos(&s_ctx, s_aud_bar, 14, 70);
     s_aud_bar->style.accent_color = oe_ui_hex(0x4ADE80);
-    s_aud_vad = make_lbl(s_panels[2], "VAD: IDLE · Peak 0", 16, 114, 0xCBD5E1);
-    s_aud_mic_btn  = make_btn(s_panels[2], "MIC ON",   16,  154, 98, 42, 0x0F766E, cb_mic_toggle, NULL);
-    s_aud_gain_btn = make_btn(s_panels[2], "GAIN 24dB",120, 154, 98, 42, 0x1E293B, cb_mic_gain, NULL);
-    make_btn(s_panels[2],                  "BEEP",     224, 154, 90, 42, 0x7C3AED, cb_chime, (void *)1);
-    s_aud_status = make_lbl(s_panels[2], s_aud_msg, 16, 214, 0xF59E0B);
+    s_aud_vad = make_lbl(s_panels[2], "VAD: quiet · Pk 0", 14, 104, 0xCBD5E1);
+    s_aud_mic_btn  = make_btn(s_panels[2], "MIC ON", 14,  144, 84, 38, 0x0F766E, cb_mic_toggle, NULL);
+    s_aud_gain_btn = make_btn(s_panels[2], "24 dB",  104, 144, 84, 38, 0x1E293B, cb_mic_gain, NULL);
+    make_btn(s_panels[2],                  "BEEP",   194, 144, 84, 38, 0x7C3AED, cb_chime, (void *)1);
+    s_aud_status = make_lbl(s_panels[2], s_aud_msg, 14, 198, 0xF59E0B);
 
-    // ---- Tab 3: IO ----
-    s_io_wifi = make_lbl(s_panels[3], "WiFi: ...", 16, 16, 0x36D1DC);
-    s_io_ble  = make_lbl(s_panels[3], "BLE: ...",  16, 46, 0xA78BFA);
-    s_io_sd   = make_lbl(s_panels[3], "SD: ...",   16, 76, 0x4ADE80);
-    s_io_ext  = make_lbl(s_panels[3], "IO: ...",   16, 106, 0x94A3B8);
-    make_btn(s_panels[3], "BLE ADV",  16,  148, 144, 42, 0x4C1D95, cb_ble_toggle, NULL);
-    make_btn(s_panels[3], "SD TEST",  170, 148, 144, 42, 0x0F766E, cb_sd_test, NULL);
-    s_io_status = make_lbl(s_panels[3], s_io_msg, 16, 210, 0xF59E0B);
+    // ---- Tab 3: WIFI (Interactive Scan + SSID + Password + Keyboard + Join) ----
+    s_wifi_state = make_lbl(s_panels[3], "WiFi: ...", 14, 12, 0x36D1DC);
+    s_wifi_ssid = oe_ui_text_input_create(&s_ctx, s_panels[3], 264, 36, "SSID (tap/SCAN)");
+    oe_ui_set_pos(&s_ctx, s_wifi_ssid, 14, 42);
+    oe_ui_set_event_cb(s_wifi_ssid, cb_open_kb, NULL);
+
+    s_wifi_pass = oe_ui_text_input_create(&s_ctx, s_panels[3], 264, 36, "Password");
+    oe_ui_set_pos(&s_ctx, s_wifi_pass, 14, 88);
+    oe_ui_text_input_set_password(&s_ctx, s_wifi_pass, true);
+    oe_ui_set_event_cb(s_wifi_pass, cb_open_kb, NULL);
+
+    make_btn(s_panels[3], "SCAN", 14,  136, 84, 38, 0x1E293B, cb_wifi_scan, NULL);
+    make_btn(s_panels[3], "NEXT", 104, 136, 84, 38, 0x1E293B, cb_wifi_next_ap, NULL);
+    make_btn(s_panels[3], "JOIN", 194, 136, 84, 38, 0x0F766E, cb_wifi_join, NULL);
+    s_wifi_status = make_lbl(s_panels[3], s_wifi_msg, 14, 192, 0xF59E0B);
+
+    // ---- Tab 4: IO (BLE, MicroSD, Expansion) ----
+    s_io_ble = make_lbl(s_panels[4], "BLE: ...",  14, 14, 0xA78BFA);
+    s_io_sd  = make_lbl(s_panels[4], "SD: ...",   14, 42, 0x4ADE80);
+    s_io_tca = make_lbl(s_panels[4], "TCA: ...",  14, 70, 0x94A3B8);
+    s_io_ext = make_lbl(s_panels[4], "GPIO: ...", 14, 98, 0xCBD5E1);
+    make_btn(s_panels[4], "BLE ADV", 14,  140, 128, 38, 0x4C1D95, cb_ble_toggle, NULL);
+    make_btn(s_panels[4], "SD TEST", 150, 140, 128, 38, 0x0F766E, cb_sd_test, NULL);
+    s_io_status = make_lbl(s_panels[4], s_io_msg, 14, 198, 0xF59E0B);
+
+    // Shared on-screen QWERTY keyboard overlay (closed until SSID or Password tapped)
+    s_kb = oe_ui_keyboard_create(&s_ctx, s_scr);
 
     oe_ui_screen_load(&s_ctx, s_scr);
     select_tab(s_tab);
 }
 
 static void poll_active_tab(int64_t now_us) {
-    char buf[96];
+    char buf[64];
+
+    // Apply any completed Wi-Fi scan results safely on main thread
+    bool got_scan = false;
+    char first_ssid[33] = {};
+    int  cnt = 0;
+    portENTER_CRITICAL(&s_scan_mux);
+    if (s_scan_updated) {
+        s_scan_updated = false;
+        got_scan = true;
+        cnt = s_scan_count;
+        if (cnt > 0) memcpy(first_ssid, s_scan_ssids[0], sizeof(first_ssid));
+    }
+    portEXIT_CRITICAL(&s_scan_mux);
+    if (got_scan) {
+        if (cnt > 0) {
+            oe_ui_text_input_set_text(&s_ctx, s_wifi_ssid, first_ssid);
+            snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Found %d APs (NEXT)", cnt);
+        } else {
+            snprintf(s_wifi_msg, sizeof(s_wifi_msg), "No APs found");
+        }
+        set_lbl(s_wifi_status, s_wifi_msg);
+    }
+
     if (s_tab == 0) {
         const oe_board_info_t *bi = oe_board_get_info();
-        snprintf(buf, sizeof(buf), "%s · Wake:%s · MCLK:%d",
-                 (bi && bi->has_tca9554) ? "1.75 BARE" : "1.75C CASED",
+        snprintf(buf, sizeof(buf), "%s · Wk:%s · M:%d",
+                 (bi && bi->has_tca9554) ? "1.75" : "1.75C",
                  wake_reason_str(oe_power_get_wake_reason()),
                  bi ? (int)bi->i2s_mclk_gpio : -1);
         set_lbl(s_sys_board, buf);
 
         size_t dram_kb  = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
         size_t psram_kb = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
-        snprintf(buf, sizeof(buf), "DRAM %uKB · PSRAM %uKB", (unsigned)dram_kb, (unsigned)psram_kb);
+        snprintf(buf, sizeof(buf), "DRAM %uK · PS %uK", (unsigned)dram_kb, (unsigned)psram_kb);
         set_lbl(s_sys_mem, buf);
 
         oe_pmic_telemetry_t pm = {};
         oe_pmic_read_telemetry(&pm);
         oe_batt_health_t bh = oe_batt_health_fsm_step(&s_batt_fsm, pm.batt_percent, pm.die_temp_c, pm.valid);
-        snprintf(buf, sizeof(buf), "Batt %d%% %dmV [%s] %s",
-                 pm.batt_percent, pm.batt_mv, oe_batt_health_name(bh),
-                 pm.charging ? "CHG" : (pm.usb_plugged ? "USB" : "BAT"));
+        snprintf(buf, sizeof(buf), "Bat %d%% %dmV %s",
+                 pm.batt_percent, pm.batt_mv,
+                 pm.charging ? "CHG" : (pm.usb_plugged ? "USB" : oe_batt_health_name(bh)));
         set_lbl(s_sys_batt, buf);
 
-        snprintf(buf, sizeof(buf), "VBUS %dmV · VSYS %dmV · %.1fC",
-                 pm.vbus_mv, pm.vsys_mv, pm.die_temp_c);
+        snprintf(buf, sizeof(buf), "USB %dmV · %.1fC", pm.vbus_mv, pm.die_temp_c);
         set_lbl(s_sys_rails, buf);
     } else if (s_tab == 1) {
         oe_imu_sample_t imu = {};
@@ -427,7 +551,6 @@ static void poll_active_tab(int64_t now_us) {
         float temp_c = 0.0f;
         bool tok = oe_qmi8658_read_temp_c(&temp_c);
         if (ok) {
-            snprintf(buf, sizeof(buf), "IMU OK · %.1fC · Shk %.2fg", tok ? temp_c : 0.0f, imu.shake);
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_x, (int32_t)(imu.ax * 100.0f), false);
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_y, (int32_t)(imu.ay * 100.0f), false);
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_z, (int32_t)(imu.az * 100.0f), false);
@@ -437,41 +560,44 @@ static void poll_active_tab(int64_t now_us) {
                 s_last_gest = g;
                 s_gest_hits++;
             }
-            snprintf(buf, sizeof(buf), "Gesture: %s (%lu)",
+            snprintf(buf, sizeof(buf), "Gest: %s (%lu)",
                      oe_imu_gesture_name(s_last_gest), (unsigned long)s_gest_hits);
             set_lbl(s_imu_gest, buf);
-            snprintf(buf, sizeof(buf), "IMU OK · %.1fC · Shk %.2fg", tok ? temp_c : 0.0f, imu.shake);
+            snprintf(buf, sizeof(buf), "IMU %.1fC · Shk %.2fg", tok ? temp_c : 0.0f, imu.shake);
         } else {
-            snprintf(buf, sizeof(buf), "QMI8658 standby/absent");
+            snprintf(buf, sizeof(buf), "QMI8658 standby");
         }
         set_lbl(s_imu_vals, buf);
     } else if (s_tab == 2) {
         oe_mic_meter_t m = {};
         oe_es7210_get_meter(&m);
-        snprintf(buf, sizeof(buf), "ES7210: %s · Blocks %lu",
-                 s_mic_capturing ? "CAPTURING" : (s_mic_inited ? "STANDBY" : "IDLE"),
+        snprintf(buf, sizeof(buf), "ES7210: %s (%lu)",
+                 s_mic_capturing ? "ON" : (s_mic_inited ? "STBY" : "IDLE"),
                  (unsigned long)m.blocks_processed);
         set_lbl(s_aud_state, buf);
-        int32_t pct = (int32_t)((uint32_t)m.rms * 100u / 16000u);
+        int32_t pct = (int32_t)((uint32_t)m.rms * 100u / 12000u);
         if (pct > 100) pct = 100;
         oe_ui_bar_set_value(&s_ctx, s_aud_bar, pct, false);
-        snprintf(buf, sizeof(buf), "VAD: %s · RMS %u · Peak %u",
-                 m.vad_active ? "VOICE!" : "quiet", (unsigned)m.rms, (unsigned)m.peak_abs);
+        snprintf(buf, sizeof(buf), "VAD:%s RMS:%u Pk:%u",
+                 m.vad_active ? "YES" : "no", (unsigned)m.rms, (unsigned)m.peak_abs);
         set_lbl(s_aud_vad, buf);
     } else if (s_tab == 3) {
         oe_wifi_status_t ws = {};
         oe_wifi_get_status(&ws);
-        snprintf(buf, sizeof(buf), "WiFi: %s %ddBm",
-                 ws.connected ? ws.ip_str : (ws.sleeping ? "SLEEP" : "OFFLINE"), ws.rssi);
-        set_lbl(s_io_wifi, buf);
-
-        snprintf(buf, sizeof(buf), "BLE: %s · MTU %u",
+        if (ws.connected) {
+            snprintf(buf, sizeof(buf), "IP %s (%ddB)", ws.ip_str, ws.rssi);
+        } else {
+            snprintf(buf, sizeof(buf), "WiFi: %s", ws.sleeping ? "SLEEP" : "OFFLINE");
+        }
+        set_lbl(s_wifi_state, buf);
+    } else if (s_tab == 4) {
+        snprintf(buf, sizeof(buf), "BLE: %s (MTU %u)",
                  oe_ble_fsm_state_str(oe_ble_get_state()), (unsigned)oe_ble_get_mtu());
         set_lbl(s_io_ble, buf);
 
         oe_sd_info_t sdi = {};
         if (oe_sd_is_mounted() && oe_sd_get_info(&sdi) == ESP_OK) {
-            snprintf(buf, sizeof(buf), "SD: %s %lu/%luMB", sdi.card_name,
+            snprintf(buf, sizeof(buf), "SD: %lu/%lu MB",
                      (unsigned long)sdi.free_mb, (unsigned long)sdi.total_mb);
         } else {
             const oe_board_info_t *bi = oe_board_get_info();
@@ -482,11 +608,13 @@ static void poll_active_tab(int64_t now_us) {
 
         uint8_t tca_mask = 0;
         if (oe_tca9554_read_all(&tca_mask) == ESP_OK) {
-            snprintf(buf, sizeof(buf), "TCA:0x%02X · Safe GPIO:16,17,18", tca_mask);
+            snprintf(buf, sizeof(buf), "TCA9554: 0x%02X", tca_mask);
         } else {
-            snprintf(buf, sizeof(buf), "TCA:N/A · Safe GPIO:17,18%s",
-                     oe_ext_gpio_is_safe(16) ? ",16" : "");
+            snprintf(buf, sizeof(buf), "TCA9554: N/A (-1.75C)");
         }
+        set_lbl(s_io_tca, buf);
+
+        snprintf(buf, sizeof(buf), "Safe GPIO: 17,18%s", oe_ext_gpio_is_safe(16) ? ",16" : "");
         set_lbl(s_io_ext, buf);
     }
 }
@@ -517,7 +645,7 @@ static void hw_diag_on_exit(void) {
 
 static void hw_diag_on_boot(void) {
     if (!s_ready) return;
-    select_tab((s_tab + 1) % 4);
+    select_tab((s_tab + 1) % 5);
 }
 
 static bool hw_diag_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
@@ -532,7 +660,6 @@ static bool hw_diag_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
         oe_ui_process_input(&s_ctx, tp, sys->now_us);
     }
 
-    // Throttle hardware telemetry polling: 80 ms on IMU/AUDIO, 250 ms on SYS/IO
     const int64_t interval_us = (s_tab == 1 || s_tab == 2) ? 80000 : 250000;
     if ((sys->now_us - s_last_poll_us) >= interval_us) {
         s_last_poll_us = sys->now_us;

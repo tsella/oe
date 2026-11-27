@@ -278,6 +278,7 @@ extern "C" void app_main(void) {
     ESP_ERROR_CHECK(oe_es8311_init(72));
 
     oe_wifi_init_cfg_t wcfg = {};
+    wcfg.on_scan_done = demo_hw_diag_on_wifi_scan;
     ESP_ERROR_CHECK(oe_wifi_init(&wcfg));
 
     // 3. Allocate dual PSRAM surfaces + initialize all OE_DEMO_COUNT showcase demos
@@ -315,7 +316,8 @@ extern "C" void app_main(void) {
     uint32_t tel_seen    = 0;
     s_tel_pmic = sys.pmic;
     s_tel_wifi = sys.wifi;
-    if (xTaskCreatePinnedToCore(telemetry_task, "oe_tel", 4096, NULL, tskIDLE_PRIORITY + 1, NULL, 1) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(telemetry_task, "oe_tel", 4096, NULL, tskIDLE_PRIORITY + 1, NULL, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         ESP_LOGE(TAG, "Failed to start telemetry task");
     }
     int64_t last_log_us  = prev_us;

@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
@@ -225,7 +226,7 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF4,    0x0A);
 
     // Slave mode (ESP32-S3 is I2S master), 16-bit Philips I2S / optional 4-slot TDM
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MODE_CONFIG, 0x10); // Slave mode
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MODE_CONFIG, 0x00); // Slave mode (MS=0)
     if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF1,     0x60); // 16-bit Philips I2S
     if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF2,     sdp_if2);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC12_MUTE,  0x00); // Unmuted
@@ -239,7 +240,7 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
     if (ret == ESP_OK) ret = es7210_write_reg(REG_OSR,         0x20); // OSR = 32
 
     // Analog VMID, MICBIAS (2.87 V), per-channel PGA gain, and channel analog power
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_ANALOG,      0xC3);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ANALOG,      0x43);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC12_BIAS,  0x70);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC34_BIAS,  0x70);
 
@@ -498,7 +499,8 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
     xSemaphoreTake(s_cap_done_sem, 0);
     s_cap_run.store(true, std::memory_order_release);
 
-    if (xTaskCreatePinnedToCore(capture_worker, "oe_mic", 4096, NULL, 5, &s_cap_task, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(capture_worker, "oe_mic", 4096, NULL, 5, &s_cap_task, 0,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         s_cap_run.store(false, std::memory_order_release);
         s_cap_task = NULL;
         hw_enable_rx(false);

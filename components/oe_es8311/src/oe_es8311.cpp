@@ -197,7 +197,9 @@ esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct)
     gpio_num_t mclk_pin = (s_cfg.mclk_gpio >= 0) ? (gpio_num_t)s_cfg.mclk_gpio
                                                   : oe_board_get_info()->i2s_mclk_gpio;
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan_cfg.auto_clear = true;
+    chan_cfg.dma_desc_num  = 4;
+    chan_cfg.dma_frame_num = 240;
+    chan_cfg.auto_clear    = true;
     esp_err_t ret = i2s_new_channel(&chan_cfg, &s_i2s_tx, &s_i2s_rx);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "i2s_new_channel (full-duplex) failed: %s", esp_err_to_name(ret));
@@ -535,7 +537,7 @@ typedef struct {
 static QueueHandle_t     s_aud_queue = NULL;
 static TaskHandle_t      s_aud_task  = NULL;
 static std::atomic<bool> s_aud_busy{false};
-static int16_t           s_async_pcm[2][OE_ES8311_ASYNC_PCM_MAX]; // Double buffer: queued vs playing
+static EXT_RAM_BSS_ATTR int16_t s_async_pcm[2][OE_ES8311_ASYNC_PCM_MAX]; // Double buffer in PSRAM (saves 8 KB DRAM)
 static int               s_async_pcm_slot = 0;
 
 static void audio_worker(void *arg) {

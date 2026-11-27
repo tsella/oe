@@ -48,6 +48,8 @@ void demo_ui_kit_xml_step(void);        // Phase 3 oe XML watch app (serial '[')
 void demo_dot_cube_print_stats(void);    // Serial '@': dot-cube per-mode project / stream timings
 // Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
 void demo_ui_kit_set_battery_async(int percent);
+// Wi-Fi scan callback for Demo 21 (HW DIAG) interactive Wi-Fi setup.
+void demo_hw_diag_on_wifi_scan(const char *newline_ssids, int unique_count, void *user_ctx);
 extern const oe_demo_t * const g_demos[OE_DEMO_COUNT];
 
 #ifdef __cplusplus
