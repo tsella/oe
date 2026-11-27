@@ -464,15 +464,49 @@ function buildReflowOps(prev, next) {
     if (newY !== null) pushSet(n.path, 'y', newY, a.y);
     if (isNum(a.gap) && Number(a.gap) > 0) pushSet(n.path, 'gap', newGap, a.gap);
     if (isNum(a.pad) && Number(a.pad) > 0) pushSet(n.path, 'pad', newPad, a.pad);
+    if (isNum(a.radius) && Number(a.radius) > 0 && Number(a.radius) < 500) {
+      pushSet(n.path, 'radius', roundPx(Number(a.radius) * sMin, 2), a.radius);
+    }
 
     const childInFlow = Boolean(a.flow && a.flow !== 'none');
-    const innerW = (newW ?? availW) !== null ? Math.max(16, (newW ?? availW) - newPad * 2) : null;
-    const innerH = (newH ?? availH) !== null ? Math.max(16, (newH ?? availH) - newPad * 2) : null;
+    let innerW = (newW ?? availW) !== null ? Math.max(16, (newW ?? availW) - newPad * 2) : null;
+    let innerH = (newH ?? availH) !== null ? Math.max(16, (newH ?? availH) - newPad * 2) : null;
     const kids = (n.children || []).filter((c) => S.schema?.widgets?.[c.name] || S.schema?.sub?.[c.name]?.container || c.name === 'use' || c.name === 'build');
+
+    // For <use part="...">, derive slotted children's available space from the part-def's <build>
+    let effectiveFlow = a.flow;
+    if (n.name === 'use' && a.part) {
+      const pdef = [...S.nodes.values()].find((x) => x.name === 'part-def' && x.attrs?.name === a.part);
+      const bld = pdef?.children?.find((x) => x.name === 'build');
+      if (bld) {
+        const ba = bld.attrs || {};
+        const bPad = (isNum(ba.pad) && Number(ba.pad) > 0) ? roundPx(Number(ba.pad) * sMin, 2) : 0;
+        const bW = isNum(ba.w) ? roundPx(Number(ba.w) * sx, 8) : innerW;
+        const bH = isNum(ba.h) ? roundPx(Number(ba.h) * sy, 8) : innerH;
+        effectiveFlow = ba.flow;
+        if (bW !== null) {
+          let staticW = 0;
+          if (ba.flow === 'row') {
+            for (const bc of bld.children || []) {
+              if (bc.name === 'hole') continue;
+              if (bc.name === 'label') {
+                const stxt = resolveSampleText(bc.attrs?.text, a.part);
+                const sf = Math.max(textFonts[0], Math.round(baseFontOf(bc.attrs || {}) * sMin));
+                staticW += estimateTextWidth(stxt, sf) + 10;
+              } else if (isNum(bc.attrs?.w)) {
+                staticW += roundPx(Number(bc.attrs.w) * sx, 8) + 6;
+              }
+            }
+          }
+          innerW = Math.max(24, bW - bPad * 2 - staticW);
+        }
+        if (bH !== null) innerH = Math.max(16, bH - bPad * 2);
+      }
+    }
 
     // Estimate remaining width for unsized children in horizontal rows (e.g. <label/> + <switch/>)
     let rowUnsizedW = innerW;
-    if (a.flow === 'row' && innerW !== null && kids.length > 1) {
+    if (effectiveFlow === 'row' && innerW !== null && kids.length > 1) {
       let fixedSum = 0;
       let unsized = 0;
       for (const c of kids) {
@@ -484,17 +518,30 @@ function buildReflowOps(prev, next) {
           fixedSum += roundPx(48 * sMin, 24);
         } else if (c.name === 'led') {
           fixedSum += roundPx(20 * sMin, 10);
+        } else if (c.name === 'label') {
+          const ltxt = resolveSampleText(ca.text, partName);
+          const lf = Math.max(textFonts[0], Math.round(baseFontOf(ca) * sMin));
+          fixedSum += estimateTextWidth(ltxt, lf) + 8;
         } else {
           unsized++;
         }
       }
-      const totalGap = newGap * Math.max(0, kids.length - 1);
+      const totalGap = Math.max(newGap, 4) * Math.max(0, kids.length - 1);
+      // If explicit-width children + labels exceed innerW, scale explicit-width children's budget down
+      const availForFixed = Math.max(24, innerW - totalGap);
+      if (fixedSum > availForFixed && kids.some((c) => isNum(c.attrs?.w))) {
+        const shrink = availForFixed / fixedSum;
+        for (const c of kids) {
+          if (isNum(c.attrs?.w)) c._rowMaxW = Math.max(24, Math.floor(roundPx(Number(c.attrs.w) * sx, 8) * shrink));
+        }
+      }
       if (unsized > 0) rowUnsizedW = Math.max(24, Math.floor((innerW - fixedSum - totalGap) / unsized));
     }
 
     for (const c of kids) {
-      const childAvailW = (a.flow === 'row' && !isNum(c.attrs?.w)) ? rowUnsizedW : innerW;
-      reflowNode(c, childInFlow, false, childAvailW, innerH, partName);
+      const childAvailW = c._rowMaxW ?? ((effectiveFlow === 'row' && !isNum(c.attrs?.w)) ? rowUnsizedW : innerW);
+      delete c._rowMaxW;
+      reflowNode(c, childInFlow || effectiveFlow === 'row' || effectiveFlow === 'column', false, childAvailW, innerH, partName);
     }
   };
 
