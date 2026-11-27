@@ -242,7 +242,7 @@ function askReflowChoice(prev, next) {
   }, { once: true }));
 }
 
-/** Build structured edit ops to scale and clamp numeric widget geometry from prev panel to next panel. */
+/** Build structured edit ops to scale, clamp, and fit widget geometry & text from prev panel to next panel. */
 function buildReflowOps(prev, next) {
   const pw0 = Math.max(64, Number(prev.w) || 466);
   const ph0 = Math.max(64, Number(prev.h) || 466);
@@ -255,6 +255,93 @@ function buildReflowOps(prev, next) {
   const roundPx = (v, minV = 4) => Math.max(minV, Math.round(v));
   const UNIFORM_KINDS = new Set(['arc', 'spinner', 'led', 'switch', 'checkbox', 'scale']);
   const INTERACTIVE_MIN_H = new Set(['button', 'slider', 'switch', 'checkbox', 'dropdown', 'textarea', 'spinbox']);
+  const TEXT_KINDS = new Set(['label', 'button', 'checkbox', 'dropdown', 'textarea', 'roller', 'spinbox']);
+  const DIGIT_ONLY_RE = /^[+,\-./0-9:\s]*$/;
+
+  const allFonts = (S.schema?.fonts?.length ? S.schema.fonts : [12, 14, 16, 18, 20, 24, 26, 28, 44, 48])
+    .slice().sort((a, b) => a - b);
+  const textFonts = allFonts.filter((f) => f !== 44 && f !== 48);
+
+  // Build look -> font map for inherited font sizes
+  const lookFont = new Map();
+  for (const lk of S.doc?.looks || []) {
+    const fp = (lk.props || []).find((p) => p.prop === 'font' && p.part === 'main' && !p.state);
+    if (fp && isNum(fp.value)) lookFont.set(lk.name, Number(fp.value));
+  }
+
+  // Build string-id -> longest translation across all languages
+  const longestString = new Map();
+  for (const row of S.doc?.strings?.rows || []) {
+    let best = row.id || '';
+    for (const val of Object.values(row.vals || {})) {
+      if (typeof val === 'string' && val.length > best.length) best = val;
+    }
+    longestString.set(row.id, best);
+  }
+
+  // Build partName -> { inputName -> longest passed string value }
+  const partInputMax = new Map();
+  for (const n of S.nodes.values()) {
+    if (n.name === 'part-def' && n.attrs?.name) {
+      const m = new Map();
+      for (const c of n.children || []) {
+        if (c.name === 'input' && c.attrs?.name && c.attrs?.default !== undefined) {
+          m.set(c.attrs.name, String(c.attrs.default));
+        }
+      }
+      partInputMax.set(n.attrs.name, m);
+    }
+  }
+  for (const n of S.nodes.values()) {
+    if (n.name === 'use' && n.attrs?.part && partInputMax.has(n.attrs.part)) {
+      const m = partInputMax.get(n.attrs.part);
+      for (const [k, v] of Object.entries(n.attrs)) {
+        if (k === 'part' || k === 'id' || k === 'flavor') continue;
+        const cur = m.get(k) || '';
+        if (String(v).length > cur.length) m.set(k, String(v));
+      }
+    }
+  }
+
+  const resolveSampleText = (raw, partName) => {
+    if (raw === undefined || raw === null || raw === '') return '';
+    const s = String(raw);
+    if (s.startsWith('@@')) return s.slice(1);
+    if (s.startsWith('@')) return longestString.get(s.slice(1)) || s.slice(1);
+    if (s.startsWith('$') && partName && partInputMax.has(partName)) {
+      return partInputMax.get(partName).get(s.slice(1)) || s;
+    }
+    if (s.startsWith('{') && s.endsWith('}')) {
+      const lits = [...s.matchAll(/'([^']*)'|"([^"]*)"/g)]
+        .map((m) => (m[1] ?? m[2] ?? '').replace(/%[0-9.#+-]*[diufFeEgGxXs]/g, '100'));
+      if (lits.length) return lits.sort((a, b) => b.length - a.length)[0];
+      return '0000';
+    }
+    return s;
+  };
+
+  const estimateTextWidth = (str, fontSize) => {
+    if (!str) return 0;
+    let units = 0;
+    for (const ch of str) {
+      if (ch === ' ' || ch === 'i' || ch === 'l' || ch === 'I' || ch === '!' || ch === '.' || ch === ',' || ch === ':' || ch === ';') units += 0.36;
+      else if (ch === 't' || ch === 'f' || ch === 'r' || ch === 'j' || ch === '1' || ch === '-' || ch === '/') units += 0.44;
+      else if (ch === 'W' || ch === 'M' || ch === 'w' || ch === 'm' || ch === '@' || ch === '%') units += 0.86;
+      else if (ch >= 'A' && ch <= 'Z') units += 0.68;
+      else units += 0.58;
+    }
+    return Math.ceil(units * fontSize);
+  };
+
+  const baseFontOf = (a) => {
+    if (isNum(a.font)) return Number(a.font);
+    if (a.look) {
+      for (const ln of String(a.look).trim().split(/\s+/)) {
+        if (lookFont.has(ln)) return lookFont.get(ln);
+      }
+    }
+    return 14;
+  };
 
   const ops = [];
   const pushSet = (nodePath, attr, val, cur) => {
@@ -262,7 +349,7 @@ function buildReflowOps(prev, next) {
     if (String(cur) !== s) ops.push({ op: 'set', node: nodePath, attr, value: s });
   };
 
-  const reflowNode = (n, parentInFlow, isTopLevel) => {
+  const reflowNode = (n, parentInFlow, isTopLevel, containerW, containerH, partName) => {
     const a = n.attrs || {};
     const hasW = isNum(a.w);
     const hasH = isNum(a.h);
@@ -278,11 +365,15 @@ function buildReflowOps(prev, next) {
     let newH = hasH ? roundPx(oldH * (uniform ? sMin : sy), INTERACTIVE_MIN_H.has(n.name) ? 18 : 8) : null;
     let newX = (!parentInFlow && hasX) ? Math.round(oldX * sx) : null;
     let newY = (!parentInFlow && hasY) ? Math.round(oldY * sy) : null;
+    const newPad = (isNum(a.pad) && Number(a.pad) > 0) ? roundPx(Number(a.pad) * sMin, 2) : (isNum(a.pad) ? Number(a.pad) : 0);
+    const newGap = (isNum(a.gap) && Number(a.gap) > 0) ? roundPx(Number(a.gap) * sMin, 2) : 0;
 
     const alignedOffset = Boolean(a.align && a.align !== 'top-left');
+    let availW = containerW;
+    let availH = containerH;
 
     if (isTopLevel) {
-      const estH = newH ?? 32;
+      const estH = newH ?? Math.max(16, Math.round(baseFontOf(a) * sMin * 1.3));
       if (next.shape === 'round') {
         const cy = ph1 / 2;
         const cx = pw1 / 2;
@@ -297,6 +388,7 @@ function buildReflowOps(prev, next) {
         const dy = Math.abs(yMid - cy);
         const chord = dy < rSafe ? 2 * Math.sqrt(Math.max(0, rSafe * rSafe - dy * dy)) : rSafe * 0.5;
         const maxChordW = Math.max(32, Math.floor(chord - 8));
+        availW = maxChordW;
         if (newW !== null && newW > maxChordW) {
           newW = maxChordW;
           if (uniform && newH !== null) newH = Math.min(newH, newW);
@@ -311,6 +403,8 @@ function buildReflowOps(prev, next) {
         const pad = 8;
         const maxW = Math.max(32, pw1 - pad * 2);
         const maxH = Math.max(24, ph1 - pad * 2);
+        availW = maxW;
+        availH = maxH;
         if (newW !== null && newW > maxW) newW = maxW;
         if (newH !== null && newH > maxH) newH = maxH;
         if (!alignedOffset && newX !== null) {
@@ -321,32 +415,104 @@ function buildReflowOps(prev, next) {
           newY = Math.max(pad, Math.min(Math.max(pad, ph1 - pad - estH), newY));
         }
       }
+    } else if (availW !== null && newW !== null && newW > availW) {
+      newW = Math.max(8, Math.floor(availW));
+    }
+
+    // Fit text font (and wrap width for labels) to the widget's container
+    if (TEXT_KINDS.has(n.name) && (a.text !== undefined || a.options !== undefined || isNum(a.font))) {
+      const sample = a.text !== undefined
+        ? resolveSampleText(a.text, partName)
+        : (a.options !== undefined ? String(a.options).split('|').sort((x, y) => y.length - x.length)[0] : '');
+      const curFont = baseFontOf(a);
+      const digitOnly = (curFont === 44 || curFont === 48) && DIGIT_ONLY_RE.test(sample);
+      const candidates = digitOnly ? allFonts : textFonts;
+      const horizPad = n.name === 'button' ? Math.max(10, newPad * 2)
+        : n.name === 'checkbox' ? 28
+        : n.name === 'dropdown' ? 26
+        : newPad * 2;
+      const boxW = newW ?? availW;
+      const maxTextW = boxW !== null ? Math.max(20, boxW - horizPad) : null;
+      const boxH = newH ?? availH;
+      const maxTextH = (n.name === 'label' && newH === null) ? null : (boxH !== null ? Math.max(14, boxH - 4) : null);
+
+      const targetFont = curFont * sMin;
+      let chosen = candidates[0];
+      for (const f of candidates) {
+        if (f > targetFont + 0.5 && sMin < 1) continue;
+        if (f > curFont * Math.max(1, sMin) + 0.5) continue;
+        const wOk = maxTextW === null || !sample || estimateTextWidth(sample, f) <= maxTextW;
+        const hOk = maxTextH === null || (f * 1.2) <= maxTextH;
+        if (wOk && hOk) chosen = f;
+      }
+
+      if (chosen !== curFont || (isNum(a.font) && Number(a.font) !== chosen)) {
+        pushSet(n.path, 'font', chosen, a.font);
+      }
+
+      // If a label's text still exceeds its container even at the smallest font, constrain w so it wraps cleanly
+      if (n.name === 'label' && sample && maxTextW !== null && estimateTextWidth(sample, chosen) > maxTextW) {
+        const wrapW = Math.max(24, Math.floor(maxTextW));
+        if (newW === null || newW > wrapW) newW = wrapW;
+        if (a.x === 'center' && !a['text-align']) pushSet(n.path, 'text-align', 'center', a['text-align']);
+      }
     }
 
     if (newW !== null) pushSet(n.path, 'w', newW, a.w);
     if (newH !== null) pushSet(n.path, 'h', newH, a.h);
     if (newX !== null) pushSet(n.path, 'x', newX, a.x);
     if (newY !== null) pushSet(n.path, 'y', newY, a.y);
-    if (isNum(a.gap) && Number(a.gap) > 0) pushSet(n.path, 'gap', roundPx(Number(a.gap) * sMin, 2), a.gap);
-    if (isNum(a.pad) && Number(a.pad) > 0) pushSet(n.path, 'pad', roundPx(Number(a.pad) * sMin, 2), a.pad);
+    if (isNum(a.gap) && Number(a.gap) > 0) pushSet(n.path, 'gap', newGap, a.gap);
+    if (isNum(a.pad) && Number(a.pad) > 0) pushSet(n.path, 'pad', newPad, a.pad);
 
     const childInFlow = Boolean(a.flow && a.flow !== 'none');
-    for (const c of n.children || []) {
-      if (S.schema?.widgets?.[c.name] || S.schema?.sub?.[c.name]?.container || c.name === 'use' || c.name === 'build') {
-        reflowNode(c, childInFlow, false);
+    const innerW = (newW ?? availW) !== null ? Math.max(16, (newW ?? availW) - newPad * 2) : null;
+    const innerH = (newH ?? availH) !== null ? Math.max(16, (newH ?? availH) - newPad * 2) : null;
+    const kids = (n.children || []).filter((c) => S.schema?.widgets?.[c.name] || S.schema?.sub?.[c.name]?.container || c.name === 'use' || c.name === 'build');
+
+    // Estimate remaining width for unsized children in horizontal rows (e.g. <label/> + <switch/>)
+    let rowUnsizedW = innerW;
+    if (a.flow === 'row' && innerW !== null && kids.length > 1) {
+      let fixedSum = 0;
+      let unsized = 0;
+      for (const c of kids) {
+        const ca = c.attrs || {};
+        if (isNum(ca.w)) {
+          const cu = UNIFORM_KINDS.has(c.name) || (isNum(ca.h) && Number(ca.w) === Number(ca.h));
+          fixedSum += roundPx(Number(ca.w) * (cu ? sMin : sx), 8);
+        } else if (c.name === 'switch') {
+          fixedSum += roundPx(48 * sMin, 24);
+        } else if (c.name === 'led') {
+          fixedSum += roundPx(20 * sMin, 10);
+        } else {
+          unsized++;
+        }
       }
+      const totalGap = newGap * Math.max(0, kids.length - 1);
+      if (unsized > 0) rowUnsizedW = Math.max(24, Math.floor((innerW - fixedSum - totalGap) / unsized));
+    }
+
+    for (const c of kids) {
+      const childAvailW = (a.flow === 'row' && !isNum(c.attrs?.w)) ? rowUnsizedW : innerW;
+      reflowNode(c, childInFlow, false, childAvailW, innerH, partName);
     }
   };
 
   for (const n of S.nodes.values()) {
     if (n.name === 'page') {
       const pageInFlow = Boolean(n.attrs?.flow && n.attrs.flow !== 'none');
+      const pagePad = isNum(n.attrs?.pad) ? roundPx(Number(n.attrs.pad) * sMin, 2) : 0;
+      const pW = Math.max(32, pw1 - pagePad * 2);
+      const pH = Math.max(32, ph1 - pagePad * 2);
       for (const c of n.children || []) {
-        if (S.schema?.widgets?.[c.name] || c.name === 'use') reflowNode(c, pageInFlow, !pageInFlow);
+        if (S.schema?.widgets?.[c.name] || c.name === 'use') {
+          reflowNode(c, pageInFlow, !pageInFlow, pW, pH, null);
+        }
       }
     } else if (n.name === 'part-def') {
+      const pn = n.attrs?.name || null;
       for (const c of n.children || []) {
-        if (c.name === 'build') reflowNode(c, false, false);
+        if (c.name === 'build') reflowNode(c, false, false, pw1, ph1, pn);
       }
     }
   }
