@@ -35,7 +35,8 @@ async function api(method, route, body) {
 }
 
 // ---------- state ----------
-const S = { schema: null, path: null, doc: null, page: null, lang: '', sel: null, rects: [], nodes: new Map(), byLC: new Map(), thumbs: new Map(), previewSeq: 0 };
+const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+const S = { boards: [], grid: store.get('oe-grid', '0') === '1', gridSize: Number(store.get('oe-grid-size', '8')), schema: null, path: null, doc: null, page: null, lang: '', sel: null, rects: [], nodes: new Map(), byLC: new Map(), thumbs: new Map(), previewSeq: 0 };
 
 function toast(msg, fault = false) {
   const t = $('#toast');
@@ -105,6 +106,8 @@ function apply(st) {
   if (S.page && !st.pages.includes(S.page)) S.page = st.pages[0] || null;
   if (S.sel && !S.nodes.has(S.sel)) S.sel = null;
   renderBar();
+  renderCanvas();
+  renderImages();
   renderInspector();
   renderProblems();
   if (document.activeElement !== $('#source')) $('#source').value = st.text;
@@ -129,6 +132,114 @@ function renderBar() {
   $('#problem-count').textContent = d.diags.length ? String(d.diags.length) : '';
   $('#export').disabled = errs > 0;
 }
+
+// ---------- board canvas & grid ----------
+const panelOf = () => S.doc?.panel || { w: 466, h: 466, shape: 'round', board: null };
+const scaleK = () => $('#screen').getBoundingClientRect().width / panelOf().w || 1; // The device may be scaled to fit
+function renderCanvas() {
+  const p = panelOf();
+  const st = document.documentElement.style;
+  st.setProperty('--pw', `${p.w}px`);
+  st.setProperty('--ph', `${p.h}px`);
+  st.setProperty('--pwn', String(Math.max(p.w, p.h)));
+  st.setProperty('--pr', p.shape === 'round' ? '50%' : '18px');
+  st.setProperty('--grid', `${S.gridSize}px`);
+  $('#grid').hidden = !S.grid;
+  $('#grid-on').checked = S.grid;
+  $('#grid-size').value = String(S.gridSize);
+  const sel = $('#board');
+  const known = S.boards.find((b) => b.id === p.board);
+  const custom = `custom:${p.w}x${p.h}:${p.shape}`;
+  sel.replaceChildren(
+    ...S.boards.map((b) => el('option', { value: b.id }, `${b.vendor} ${b.name} · ${b.w}×${b.h} ${b.shape}${b.firmware ? '' : ' (preview)'}`)),
+    el('option', { value: known ? 'custom' : custom }, known ? 'Custom size…' : `Custom · ${p.w}×${p.h} ${p.shape}`),
+    ...(known ? [] : [el('option', { value: 'custom' }, 'Other custom size…')]));
+  sel.value = known ? known.id : custom;
+}
+const snap = (v) => (S.grid ? Math.round(v / S.gridSize) * S.gridSize : v);
+$('#grid-on').addEventListener('change', (ev) => { S.grid = ev.target.checked; store.set('oe-grid', S.grid ? '1' : '0'); renderCanvas(); });
+$('#grid-size').addEventListener('change', (ev) => { S.gridSize = Number(ev.target.value) || 8; store.set('oe-grid-size', String(S.gridSize)); renderCanvas(); });
+$('#board').addEventListener('change', async (ev) => {
+  let w, h, shape, board = null;
+  const v = ev.target.value;
+  if (v === 'custom') {
+    const ans = await ask('Panel size and shape, for example 320x240 rect or 240 round', { value: `${panelOf().w}x${panelOf().h} ${panelOf().shape}`, ok: 'Use this canvas' });
+    const m = ans && /^\s*(\d+)\s*(?:[x×]\s*(\d+))?\s*(round|rect)\s*$/i.exec(ans);
+    if (!m) { if (ans !== null) toast('Write WxH round|rect, for example 320x240 rect', true); renderCanvas(); return; }
+    w = Number(m[1]); h = Number(m[2] || m[1]); shape = m[3].toLowerCase();
+  } else if (v.startsWith('custom:')) { renderCanvas(); return; } else {
+    const b = S.boards.find((x) => x.id === v);
+    ({ w, h, shape } = b);
+    board = b.id;
+  }
+  const panel = [...S.nodes.values()].find((n) => n.name === 'panel' && n.parent?.name === 'oe-project');
+  const attrs = { board, w, h, shape };
+  const ops = panel
+    ? Object.entries(attrs).map(([attr, value]) => ({ op: 'set', node: panel.path, attr, value }))
+    : [{ op: 'add', parent: '', index: 0, xml: `<panel${board ? ` board="${board}"` : ''} w="${w}" h="${h}" shape="${shape}"/>` }];
+  if (await edit(ops)) toast(`Canvas: ${w}×${h} ${shape}${board ? ` (${board})` : ''}`);
+});
+
+// ---------- images ----------
+function renderImages() {
+  const box = $('#images');
+  const list = S.doc.assets || [];
+  if (!list.length) { box.replaceChildren(el('div', { class: 'none' }, 'No images yet. Add a PNG, then drag it onto the screen.')); return; }
+  box.replaceChildren(...list.map((a) => {
+    const img = el('img', { alt: a.name, draggable: 'false' });
+    authedImage(img, `/api/asset?path=${encodeURIComponent(S.path)}&name=${encodeURIComponent(a.name)}`);
+    const fig = el('figure', { draggable: 'true', title: `${a.name} (${a.file}): drag onto the screen`, tabindex: 0 }, img, el('figcaption', {}, a.name));
+    fig.addEventListener('dragstart', (ev) => {
+      ev.dataTransfer.setData('application/x-oe-asset', JSON.stringify({ name: a.name, w: img.naturalWidth, h: img.naturalHeight }));
+      ev.dataTransfer.effectAllowed = 'copy';
+    });
+    fig.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') placeImage(a.name, panelOf().w / 2, panelOf().h / 2, img.naturalWidth, img.naturalHeight); });
+    return fig;
+  }));
+}
+const imgCache = new Map();
+async function authedImage(img, url) {
+  if (imgCache.has(url)) { img.src = imgCache.get(url); return; }
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return;
+    const obj = URL.createObjectURL(await res.blob());
+    imgCache.set(url, obj);
+    img.src = obj;
+  } catch { /* shown empty */ }
+}
+async function placeImage(name, cx, cy, w, h) {
+  if (!S.page) return;
+  const x = snap(Math.round(cx - (w || 0) / 2)), y = snap(Math.round(cy - (h || 0) / 2));
+  const st = await edit([{ op: 'add', parent: pageNode(S.page).path, xml: `<image src="${name}" x="${x}" y="${y}"/>` }]);
+  if (st) { const p = S.nodes.get(pageNode(S.page).path); if (p) select(p.children[p.children.length - 1].path); toast(`Placed ${name} at ${x},${y}`); }
+}
+$('#upload').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  const base = f.name.replace(/\.png$/i, '').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, 'img_$1').slice(0, 40) || 'image';
+  const name = await ask('Image name (used in the XML and the generated C)', { value: base, ok: 'Add image' });
+  if (!name) return;
+  const data = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1]); r.onerror = reject; r.readAsDataURL(f); });
+  try {
+    const st = await api('POST', '/api/assets', { path: S.path, name, data, rev: S.doc.rev });
+    apply(st);
+    toast(`Added ${st.asset.file} (${st.asset.w}×${st.asset.h}, ${Math.round(st.asset.bytes / 1024)} KB in flash). Drag it onto the screen.`);
+  } catch (e) { fail(e); }
+});
+const ov = $('#overlay');
+ov.addEventListener('dragover', (ev) => { if (ev.dataTransfer.types.includes('application/x-oe-asset')) { ev.preventDefault(); ov.classList.add('drop'); } });
+ov.addEventListener('dragleave', () => ov.classList.remove('drop'));
+ov.addEventListener('drop', (ev) => {
+  ov.classList.remove('drop');
+  const raw = ev.dataTransfer.getData('application/x-oe-asset');
+  if (!raw) return;
+  ev.preventDefault();
+  const a = JSON.parse(raw);
+  const r = $('#screen').getBoundingClientRect(), k = scaleK();
+  placeImage(a.name, (ev.clientX - r.left) / k, (ev.clientY - r.top) / k, a.w, a.h);
+});
 
 // ---------- palette ----------
 const STARTERS = {
@@ -250,13 +361,13 @@ $('#overlay').addEventListener('pointerdown', (ev) => {
 });
 $('#overlay').addEventListener('pointermove', (ev) => {
   if (!drag) return;
-  const k = $('#screen').getBoundingClientRect().width / 466 || 1;
+  const k = scaleK();
   drag.box.style.left = `${drag.left + (ev.clientX - drag.x0) / k}px`;
   drag.box.style.top = `${drag.top + (ev.clientY - drag.y0) / k}px`;
 });
 $('#overlay').addEventListener('pointerup', (ev) => {
   if (!drag) return;
-  const k = $('#screen').getBoundingClientRect().width / 466 || 1; // The device may be scaled to fit
+  const k = scaleK();
   const dx = Math.round((ev.clientX - drag.x0) / k), dy = Math.round((ev.clientY - drag.y0) / k);
   const path = drag.path;
   drag = null;
@@ -274,7 +385,8 @@ function moveBy(path, dx, dy) {
     if (v === 'center') { if (Math.abs(d) > 6) toast(`${a} is "center"; type a number in the inspector to move it that way`); return; }
     const cur = v === undefined ? 0 : Number(v);
     if (Number.isNaN(cur)) return;
-    ops.push({ op: 'set', node: path, attr: a, value: cur + d });
+    const next = snap(cur + d); // With the grid on, positions land on grid lines
+    if (next !== cur) ops.push({ op: 'set', node: path, attr: a, value: next });
   };
   axis('x', dx);
   axis('y', dy);
@@ -288,7 +400,7 @@ document.addEventListener('keydown', (ev) => {
   if (typing) return;
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); (ev.shiftKey ? redo : undo)(); return; }
   if (!S.sel) return;
-  const step = ev.shiftKey ? 10 : 1;
+  const step = S.grid ? S.gridSize * (ev.shiftKey ? 2 : 1) : ev.shiftKey ? 10 : 1;
   const k = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
   if (k) { ev.preventDefault(); moveBy(S.sel, k[0], k[1]); return; }
   if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); removeSel(); }
@@ -562,6 +674,7 @@ function listen() {
   if (!token) { $('#stage-status').textContent = 'Open the link printed by oe-studio serve (it carries the access token).'; return; }
   try {
     S.schema = await api('GET', '/api/schema');
+    S.boards = (await api('GET', '/api/boards')).boards;
     renderPalette();
     await loadProjects();
     listen();

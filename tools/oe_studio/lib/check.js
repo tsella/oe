@@ -270,7 +270,7 @@ export async function runCheck(check, { update = false, outDir } = {}) {
         case 'snapshot': {
           await r.cmd(`snap ${tmpFrame}`);
           const raw = fs.readFileSync(tmpFrame);
-          const W = 466, H = 466;
+          const { w: W, h: H } = check.model.panel;
           const rgba = rgb565ToRgba(raw, W, H, round);
           const png = encodePng(W, H, rgba);
           const gold = path.join(goldenDir, `${s.name}.png`);

@@ -11,6 +11,9 @@ node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://
 Open the printed link (it carries the access token, which the page keeps for the tab and removes from the address bar).
 
 * **Screen**: the selected page as the board draws it (the real renderer on the host, refreshed after every change), with outlines for the objects. Click to select, drag or use the arrow keys to move (Shift: 10 px), Delete to remove. Clicking part of a reused component (`<use>`) selects the instance.
+* **Board**: the canvas follows `<panel>`. Pick a board (this repository's Waveshare 1.75, or other round and rectangular ESP32-S3 boards, previewed at their size and shape) or a custom `WxH round|rect`; the choice writes `<panel board w h shape>`, and the preview, outlines and round-panel lint follow it.
+* **Grid**: turn on snap-to-grid and pick 4–20 px. Drags land on grid lines, arrow keys move one step (Shift: two), and the grid is drawn over the screen. The setting is remembered in the browser.
+* **Images**: **Add PNG…** checks the file, saves it as `assets/<name>.png` next to the project and declares `<asset>`. Thumbnails list the project's images; drag one onto the screen (or focus it and press Enter) to place an `<image>` centred on the drop point and snapped to the grid.
 * **Add to page**: inserts a widget (with starter content for structured ones) into the selected container or the page.
 * **Selection**: every attribute of the selected element, editable in place; `name=value` adds one (the list suggests the attributes the schema allows); problems with that element are listed under it.
 * **Flow**: every page as a thumbnail of its real render, with a trace for each `go:` action labelled by event and animation. Drag from one page to another to add a flow: the selected widget gets `<on tap="go:…">`, or a new button is added.
@@ -48,6 +51,9 @@ Every `/api` request needs the token printed at start: `Authorization: Bearer <t
 | `GET /api/export` | `?path=` | `{ files: { name: text }, stubs, stats }` without writing |
 | `GET /api/preview` | `?path=&page=&lang=&ms=&set.<var>=<value>&format=json` | PNG, or `{ png (base64), w, h, page, pool, rects }` with `format=json`; `rects` map objects to XML `line:col` |
 | `POST /api/test` | `{ path, update?, name? }` | Runs `tests/*.check.xml` for this project on the working copy: `{ passed, checks: [{ name, file, passed, results, snapshots }] }` (§5) |
+| `GET /api/boards` | | `{ boards: [{ id, vendor, name, w, h, shape, firmware, url }] }` |
+| `POST /api/assets` | `{ path, name, data (PNG, base64), replace?, rev? }` | Saves `assets/<name>.png` (PNG checked, ≤ 2 MB, at most twice the panel) and declares `<asset>`; project state plus `asset: { name, file, w, h, bytes }` |
+| `GET /api/asset` | `?path=&name=` | The asset's PNG |
 | `GET /api/schema` | | The dialect schema (widgets, attributes, types, look properties, events) |
 | `GET /api/events` | | Server-sent events: `change` with `{ path, rev, why, version? }` after every edit, undo, save… |
 
@@ -100,6 +106,7 @@ If `oe-studio serve` is running on the same workspace, the MCP server sends ever
 | `preview` | The real render as an MCP image, plus object rectangles mapped to XML positions |
 | `save`, `history`, `diff`, `restore` | Versions |
 | `run_tests` | Run the project's UI checks on the working copy |
+| `add_image`, `boards` | Add a PNG to the project; list the boards a panel can target |
 | `generate` | Write the LVGL 9 C next to the project |
 
 A failed call returns `isError` with the reason, and with the diagnostics when the project has errors. The server's instructions ask agents to read before editing, check with `validate` and `preview`, and then save.

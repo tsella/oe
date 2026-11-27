@@ -46,6 +46,7 @@ test('S65 includes: merge, nesting, cycles, confinement and diagnostics', () => 
   assert.deepEqual(ok.diags, []);
   assert.deepEqual(Object.keys(ok.model.strings.table).sort(), ['bye', 'hi'], 'strings blocks merge');
   assert.equal(ok.model.includes.length, 2, 'nested include');
+  assert.deepEqual(ok.root.children.filter((c) => c.type === 'element').map((c) => c.name), ['include', 'strings', 'page'], 'the returned tree is the file, not the merged project');
   assert.deepEqual(codes(proj('<include file="../shared/loop.xml"/>', '<label/>'), opts), ['include']);
   assert.deepEqual(codes(proj('<include file="../shared/bad.xml"/>', '<label/>'), opts), ['unknown-element']);
   assert.deepEqual(codes(proj('<include file="../shared/other.xml"/>', '<label/>'), opts), ['include']);

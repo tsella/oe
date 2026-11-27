@@ -16,6 +16,7 @@ import { generate, eventsStubs } from './gen.js';
 import { apply, outline, EditError } from './edit.js';
 import { unifiedDiff } from './diff.js';
 import { describe } from './schema.js';
+import { decodePng } from './png.js';
 
 export class StudioError extends Error {
   constructor(msg, status = 400, extra = {}) { super(msg); this.status = status; Object.assign(this, extra); }
@@ -163,6 +164,8 @@ export class Workspace extends EventEmitter {
       out.pages = an.model ? an.model.pages.map((p) => p.name) : [];
       out.vars = an.model ? Object.fromEntries(Object.entries(an.model.vars).map(([k, v]) => [k, v.type])) : {};
       out.langs = an.model?.strings?.langs || [];
+      out.panel = an.model?.panel || null;
+      out.assets = an.model ? Object.entries(an.model.assets).map(([name, a]) => ({ name, file: a.file })) : [];
     }
     return out;
   }
@@ -376,6 +379,55 @@ export class Workspace extends EventEmitter {
       out.push({ ...r, file: relf, snapshots: r.snapshots.map((x) => ({ ...x, golden: x.golden && path.relative(this.root, x.golden), actual: x.actual && path.relative(this.root, x.actual), diff: x.diff && path.relative(this.root, x.diff) })) });
     }
     return { checks: out, passed: out.every((c) => c.passed) };
+  }
+
+  /**
+   * Add a PNG image to the project: written to <project dir>/assets/<name>.png (never over an
+   * existing file unless replace) and declared as <asset name file> in the theme.
+   */
+  addAsset(rel, { name, data, replace = false, rev } = {}) {
+    const d = this.doc(rel);
+    if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(name)) throw new StudioError('name must be a C identifier (up to 41 characters)');
+    if (typeof data !== 'string' || !data) throw new StudioError('data is the PNG file, base64-encoded');
+    const buf = Buffer.from(data, 'base64');
+    if (buf.length > 2 * 1024 * 1024) throw new StudioError('images are at most 2 MB');
+    let img;
+    try { img = decodePng(buf); } catch (e) { throw new StudioError(`not a usable PNG: ${e.message}`); }
+    const panel = this.analysis(d).model?.panel || { w: 466, h: 466 };
+    if (img.w > panel.w * 2 || img.h > panel.h * 2) throw new StudioError(`the image is ${img.w}×${img.h}; at most twice the panel (${panel.w * 2}×${panel.h * 2})`);
+    const dir = path.join(path.dirname(d.abs), 'assets');
+    fs.mkdirSync(dir, { recursive: true });
+    const real = fs.realpathSync(dir);
+    if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('the assets folder is outside the workspace', 403);
+    const file = path.join(real, `${name}.png`);
+    if (fs.existsSync(file) && !replace) throw new StudioError(`assets/${name}.png already exists`, 409);
+    atomicWrite(file, buf);
+    let st = this.state(d);
+    if (!st.assets.some((a) => a.name === name)) {
+      let root;
+      try { root = parseXml(d.text); } catch { throw new StudioError('fix the XML before adding images'); }
+      const theme = root.children.find((c) => c.type === 'element' && c.name === 'theme');
+      const ops = theme
+        ? [{ op: 'add', parent: String(root.children.filter((c) => c.type === 'element').indexOf(theme)), xml: `<asset name="${name}" file="assets/${name}.png"/>` }]
+        : [{ op: 'add', parent: '', index: 0, xml: `<theme><asset name="${name}" file="assets/${name}.png"/></theme>` }];
+      st = this.edit(rel, ops, { rev });
+    } else {
+      d.rev++;
+      d._an = null;
+      this.emit('change', { path: d.path, rev: d.rev, why: 'asset' });
+      st = this.state(d);
+    }
+    return { ...st, asset: { name, file: `assets/${name}.png`, w: img.w, h: img.h, bytes: img.w * img.h * (img.hasAlpha ? 3 : 2) } };
+  }
+
+  /** A project asset's PNG bytes. */
+  assetFile(rel, name) {
+    const d = this.doc(rel);
+    const a = this.analysis(d).model?.assets?.[name];
+    if (!a || !a.path) throw new StudioError(`no asset '${name}'`, 404);
+    const real = fs.realpathSync(a.path);
+    if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('the asset is outside the workspace', 403);
+    return fs.readFileSync(real);
   }
 
   schema() { return describe(); }

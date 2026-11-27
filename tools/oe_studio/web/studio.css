@@ -71,11 +71,23 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .stage { display: grid; place-items: center; align-content: center; gap: 10px; padding: 20px; min-width: 0; overflow: auto; }
 .device { position: relative; }
 .bezel {
-  position: relative; width: 466px; height: 466px; border-radius: 50%;
+  position: relative; width: var(--pw, 466px); height: var(--ph, 466px); border-radius: var(--pr, 50%);
   background: var(--oled);
   box-shadow: 0 0 0 10px #2a2d33, 0 0 0 11px #4a4f58, 0 22px 40px -18px rgba(0, 0, 0, .55);
 }
-#screen { position: absolute; inset: 0; width: 466px; height: 466px; border-radius: 50%; image-rendering: pixelated; user-select: none; }
+#screen { position: absolute; inset: 0; width: var(--pw, 466px); height: var(--ph, 466px); border-radius: var(--pr, 50%); image-rendering: pixelated; user-select: none; }
+.grid { position: absolute; inset: 0; pointer-events: none; border-radius: var(--pr, 50%);
+  background-image: linear-gradient(to right, rgba(224, 154, 44, .18) 1px, transparent 1px), linear-gradient(to bottom, rgba(224, 154, 44, .18) 1px, transparent 1px);
+  background-size: var(--grid, 8px) var(--grid, 8px); }
+.overlay.drop { outline: 2px dashed var(--kapton); outline-offset: 6px; border-radius: var(--pr, 50%); }
+.grid-row { display: flex; align-items: center; gap: 4px; }
+.grid-pick select { min-width: 54px; }
+.images { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin: 8px 0; }
+.images figure { margin: 0; display: grid; gap: 2px; justify-items: center; padding: 4px; background: var(--sheet); border-radius: 4px; cursor: grab; }
+.images img { width: 56px; height: 56px; object-fit: contain; background: #000; border-radius: 3px; }
+.images figcaption { font: 10px var(--mono); color: var(--muted); max-width: 64px; overflow: hidden; text-overflow: ellipsis; }
+.upload { display: block; text-align: center; padding: 5px 8px; margin-bottom: 16px; cursor: pointer; font-size: 13px; }
+.images .none { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .overlay { position: absolute; inset: 0; }
 .box { position: absolute; border: 1px solid transparent; cursor: pointer; }
 .box:hover { border-color: rgba(224, 154, 44, .55); }
@@ -152,7 +164,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 @media (max-width: 1100px) {
   body { grid-template-rows: auto auto auto; height: auto; }
   .bench { grid-template-columns: 1fr; }
-  .device { zoom: min(1, calc((100vw - 48px) / 486px)); }
+  .device { zoom: min(1, calc((100vw - 48px) / (var(--pwn, 466) * 1px + 20px))); }
   .stage { order: -1; }
   #palette button small { display: none; }
   #palette { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)) !important; }

@@ -42,6 +42,8 @@ export const TOOLS = [
   { name: 'diff', description: 'Unified diff between two versions: numbers, "working" or "disk".', inputSchema: S({ path: PATH, a: { type: ['integer', 'string'] }, b: { type: ['integer', 'string'] } }, ['path', 'a']) },
   { name: 'restore', description: 'Load a saved version into the working copy (save to make it the newest version).', inputSchema: S({ path: PATH, n: { type: 'integer' } }, ['path', 'n']) },
   { name: 'validate', description: 'Diagnostics of the working copy (errors and warnings with line:col).', inputSchema: S({ path: PATH }, ['path']) },
+  { name: 'add_image', description: 'Add a PNG image to the project (saved as assets/<name>.png and declared as <asset>), then place it with an <image src="name"> element via edit.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'C identifier' }, data: { type: 'string', description: 'The PNG file, base64-encoded' }, replace: { type: 'boolean' } }, ['path', 'name', 'data']) },
+  { name: 'boards', description: 'Boards a project can target (panel size and shape). Set one with edit: {op:"set", node:"<panel path>", attr:"board", value:id} plus w, h, shape.', inputSchema: S({}) },
   { name: 'run_tests', description: 'Run the project\'s UI checks (tests/*.check.xml: taps, drags, expected vars / text / values / pages, golden snapshots) against the working copy. update rewrites golden images. Returns each step that failed with its line:col and what was found.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Only the check with this name' }, update: { type: 'boolean' } }, ['path']) },
   { name: 'generate', description: 'Write the generated LVGL 9 C (<name>_gen.c/.h and _events.c stubs) to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' } }, ['path']) },
   {
@@ -69,6 +71,8 @@ function localBackend(ws) {
     validate: (a) => ({ diags: ws.validate(a.path) }),
     generate: (a) => ws.generate(a.path, { out: a.out }),
     run_tests: (a) => ws.test(a.path, { update: !!a.update, name: a.name }),
+    add_image: (a) => ws.addAsset(a.path, { name: a.name, data: a.data, replace: !!a.replace }),
+    boards: async () => ({ boards: (await import('./boards.js')).BOARDS }),
     preview: async (a) => {
       const r = await ws.preview(a.path, { page: a.page, lang: a.lang, set: a.set || {} });
       return { png: r.png.toString('base64'), page: r.page, pool: r.pool, rects: r.rects };
@@ -101,6 +105,8 @@ function httpBackend(url, token) {
     validate: (a) => call('GET', `/api/validate?${q({ path: a.path })}`),
     generate: (a) => call('POST', '/api/generate', a),
     run_tests: (a) => call('POST', '/api/test', a),
+    add_image: (a) => call('POST', '/api/assets', a),
+    boards: () => call('GET', '/api/boards'),
     preview: (a) => {
       const p = { path: a.path, page: a.page, lang: a.lang, format: 'json' };
       for (const [k, v] of Object.entries(a.set || {})) p[`set.${k}`] = v;

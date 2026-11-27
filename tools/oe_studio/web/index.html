@@ -16,6 +16,14 @@
     <button id="new-project" class="ghost" title="Create a project">New</button>
     <nav id="pages" class="pages" aria-label="Pages"></nav>
     <div class="spacer"></div>
+    <label class="pick">
+      <span class="eyebrow">Board</span>
+      <select id="board" aria-label="Board canvas"></select>
+    </label>
+    <label class="pick small grid-pick">
+      <span class="eyebrow">Grid</span>
+      <span class="grid-row"><input id="grid-on" type="checkbox" aria-label="Snap to grid"><select id="grid-size" aria-label="Grid size"><option>4</option><option selected>8</option><option>10</option><option>16</option><option>20</option></select></span>
+    </label>
     <label class="pick small">
       <span class="eyebrow">Language</span>
       <select id="lang" aria-label="Preview language"></select>
@@ -29,6 +37,9 @@
 
   <main class="bench">
     <aside class="palette" aria-label="Widgets">
+      <h2 class="eyebrow">Images</h2>
+      <div id="images" class="images"></div>
+      <label class="upload ghost">Add PNG…<input id="upload" type="file" accept="image/png" hidden></label>
       <h2 class="eyebrow">Add to page</h2>
       <div id="palette"></div>
     </aside>
@@ -37,11 +48,12 @@
       <div class="device">
         <div class="bezel">
           <img id="screen" alt="Rendered page" draggable="false">
+          <div id="grid" class="grid" hidden></div>
           <div id="overlay" class="overlay"></div>
         </div>
         <div id="stage-status" class="stage-status" aria-live="polite"></div>
       </div>
-      <p class="hint">Click a widget to select it. Drag it, or use the arrow keys (Shift for 10 px). Delete removes it.</p>
+      <p class="hint">Click a widget to select it. Drag it, or use the arrow keys (Shift for 10 px; one grid step when snapping). Delete removes it. Drag an image from the left onto the screen to place it.</p>
     </section>
 
     <aside class="inspector" aria-label="Inspector">

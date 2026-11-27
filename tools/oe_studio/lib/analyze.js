@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseXml, XmlError, attr, elements } from './xml.js';
+import { boardById, PANEL_MIN, PANEL_MAX } from './boards.js';
 import { parseExpr, typeOf, exprOf, ExprError, isConst, evalExpr } from './expr.js';
 import {
   WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, parseLookAttr,
@@ -339,6 +340,11 @@ export function analyze(src, opts = {}) {
   };
 
   // ---------- top level ----------
+  // Includes and every later step work on a copy: the returned tree stays exactly the file, so
+  // the studio's outline paths and line:col references match what an edit will see
+  const fileRoot = root;
+  root = structuredClone(root);
+
   // <include file>: merge <oe-include> files (theme, strings, motions, parts, message boxes).
   // Paths are relative, resolve inside opts.root (default: the project's folder), and may nest.
   model.includes = [];
@@ -403,8 +409,15 @@ export function analyze(src, opts = {}) {
   if (panels.length > 1) error(panels[1], 'duplicate', 'only one <panel>');
   if (panels[0]) {
     const p = checkAttrs(panels[0], PROJECT.panel.attrs).a;
-    model.panel = { w: p.w ?? 466, h: p.h ?? 466, shape: p.shape ?? 'round' };
-    if (model.panel.w < 16 || model.panel.h < 16) error(panels[0], 'panel', 'panel is too small');
+    model.panel = { w: p.w ?? 466, h: p.h ?? 466, shape: p.shape ?? 'round', board: p.board ?? null };
+    if (model.panel.w < PANEL_MIN || model.panel.h < PANEL_MIN) error(panels[0], 'panel', `panel is too small (at least ${PANEL_MIN} px)`);
+    else if (model.panel.w > PANEL_MAX || model.panel.h > PANEL_MAX) error(panels[0], 'panel', `panel is too large (at most ${PANEL_MAX} px)`);
+    else if (model.panel.w % 2 || model.panel.h % 2) error(panels[0], 'panel', 'panel sizes are even (the display pushes 2-px aligned windows)');
+    if (p.board) {
+      const b = boardById(p.board);
+      if (!b) warn(panels[0], 'board', `unknown board '${p.board}' (oe-studio boards lists them)`);
+      else if (b.w !== model.panel.w || b.h !== model.panel.h || b.shape !== model.panel.shape) error(panels[0], 'board', `board '${b.id}' is ${b.w}×${b.h} ${b.shape}; the panel says ${model.panel.w}×${model.panel.h} ${model.panel.shape}`);
+    }
   }
 
   const defineOnce = (table, name, node, what) => {
@@ -762,7 +775,7 @@ export function analyze(src, opts = {}) {
   if (model.panel.shape === 'round') lintRound(model, warn);
   lintGlyphs(model, warn);
 
-  return { root, model, diags };
+  return { root: fileRoot, model, diags };
 }
 
 /** Static geometry of a widget inside a parent box, or null when it depends on layout. */

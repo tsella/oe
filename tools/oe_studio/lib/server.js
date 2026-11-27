@@ -59,6 +59,8 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
 
   const routes = {
     'GET /api/schema': () => ws.schema(),
+    'GET /api/boards': async () => ({ boards: (await import('./boards.js')).BOARDS }),
+    'POST /api/assets': (q, b) => ws.addAsset(b.path, { name: b.name, data: b.data, replace: !!b.replace, rev: b.rev }),
     'GET /api/projects': () => ({ root: path.basename(ws.root), projects: ws.list() }),
     'POST /api/projects': (q, b) => ws.create(b.path, { name: b.name }),
     'GET /api/project': (q) => ws.get(q.get('path')),
@@ -94,6 +96,10 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
           clients.add(res);
           const ping = setInterval(() => res.write(': ping\n\n'), 25000);
           req.on('close', () => { clearInterval(ping); clients.delete(res); });
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/api/asset') {
+          send(res, 200, ws.assetFile(url.searchParams.get('path'), url.searchParams.get('name')), 'image/png');
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/preview') {

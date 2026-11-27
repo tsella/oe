@@ -31,6 +31,7 @@ node tools/oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml  
 * Files are UTF-8 XML 1.0. DOCTYPE, external entities and processing instructions are refused. Comments are kept when the studio saves.
 * Names (`name`, `id`) are C identifiers: the generated C uses them (`ui_<id>`, `<page>_create()`). C keywords are refused.
 * `version` counts saves. The studio increments it and refuses a save made from an older version.
+* `<panel board="…" w h shape>` sets the screen the project targets. `oe-studio` knows several boards (`GET /api/boards`); `board` must agree with `w`, `h` and `shape`. Sizes are even, 64–800 px.
 * `start` names the first page (default: the first `<page>`). The start page always exists. Other pages are created when visited and deleted when left, unless `keep="true"`.
 
 ## 2. Values, Looks and Units
@@ -647,6 +648,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
+| `board` | `string` |  | Board id (oe-studio boards); w / h / shape must match it |
 | `w` | `uint` | `466` |  |
 | `h` | `uint` | `466` |  |
 | `shape` | `round` \| `rect` | `round` |  |

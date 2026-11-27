@@ -22,6 +22,12 @@ Phase 4 of the LVGL Pro parity plan, and the rest of the `oe` XML work. UI check
   * A new example, `examples/oe_xml/fitness` (with `examples/oe_xml/shared/theme.xml`), has two checks and five goldens.
   * The shim gains `lv_chart_add_series`, `lv_color_eq` and `lv_color_to_u32` (LVGL 9).
   * S64–S68.
+* **Studio editor**: snap-to-grid (4–20 px; drags and arrow keys snap, and the grid is drawn), a per-board canvas (a board list or a custom size and shape; it writes `<panel board w h shape>`, and the preview renders at that size), and images (upload a PNG to `assets/`, then drag it onto the screen to place an `<image>`). New: `GET /api/boards`, `POST /api/assets`, `GET /api/asset`, and the MCP tools `add_image` and `boards`. S69–S72.
+
+### Fixed
+* **CI was failing**: `node --test` needed a glob on Node 22, and UBSan on Linux flagged a `memcmp` of an empty vector in `T101`.
+* **The studio outline came from the include-merged tree**: edits by path could miss or hit the wrong element in projects that use `<include>`. The analyzer now expands includes on a copy.
+* **Golden images were ignored by git** (`*.png`), so CI created them on every run instead of comparing. They are now tracked.
 * **LVGL Pro parity Phase 4 (UI tests)**: check files (`tests/*.check.xml`) tap, hold, drag, wait, set state and switch language on the real renderer and input path with a simulated clock. They check state vars, widget text, values, visibility and the current page, and compare snapshots with golden PNGs (tolerance and per-channel threshold; failures write actual and diff images). Tools: `oe-studio test` (one file or `--all`, `--update`), `oe-studio compare`, and `oe-studio preview --watch`. The studio runs a project's checks on its unsaved working copy (`POST /api/test`, MCP `run_tests`). The watch example ships two checks and three goldens, which CI runs. S55–S63; plan in [`docs/LVGL_PRO_PHASE4.md`](docs/LVGL_PRO_PHASE4.md).
 
 ---

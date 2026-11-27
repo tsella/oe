@@ -23,6 +23,8 @@ const INCLUDES = ['tests/host_stubs', 'components/oe_co5300/include', 'component
 // The showcase's pool size (sdkconfig.defaults CONFIG_OE_UI_MAX_OBJECTS); the preview reports use against it
 export const POOL_MAX = 256;
 const DEFINES = [`-DOE_UI_MAX_OBJECTS=${POOL_MAX}`, '-DOE_LVGL_EXT_SUBJECTS=1', '-DOE_LVGL_EXT_ANIM=1', '-DOE_LVGL_EXT_TRANSLATION=1', '-DOE_LVGL_EXT_STYLES=1', '-DOE_UI_GRADIENTS=1'];
+/** Defines for a panel size (the runtime is built once per size). */
+const sizeDefines = (w = 466, h = 466) => [`-DOE_DISP_W=${w}`, `-DOE_DISP_H=${h}`];
 const CXX_SOURCES = [
   'components/oe_gfx/src/oe_gfx.cpp',
   ...['core', 'widgets', 'image', 'scale_pool', 'render', 'scale', 'picker', 'tile', 'grid', 'grad', 'screen'].map((n) => `components/oe_ui/src/oe_ui_${n}.cpp`),
@@ -46,9 +48,9 @@ function run(cmd, args, opts = {}) {
   });
 }
 
-function hashRuntime() {
+function hashRuntime(size) {
   const h = crypto.createHash('sha256');
-  h.update(JSON.stringify([cc(), cxx(), OPT, DEFINES, process.platform, process.arch]));
+  h.update(JSON.stringify([cc(), cxx(), OPT, DEFINES, size, process.platform, process.arch]));
   const dirs = ['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include', 'components/oe_gfx/src',
     'components/oe_ui/include', 'components/oe_ui/src', 'components/oe_lvgl_compat/include', 'components/oe_lvgl_compat/src', 'tools/oe_preview'];
   for (const d of dirs) {
@@ -70,18 +72,20 @@ export function cacheDir() {
   return base;
 }
 
-let runtimePromise = null;
-/** Compile the runtime once per source hash; returns the list of object files. */
-export function buildRuntime() {
-  if (runtimePromise) return runtimePromise;
-  runtimePromise = (async () => {
-    const dir = path.join(cacheDir(), `runtime-${hashRuntime()}`);
+const runtimePromises = new Map();
+/** Compile the runtime once per source hash and panel size; returns the list of object files. */
+export function buildRuntime(w = 466, h = 466) {
+  const key = `${w}x${h}`;
+  if (runtimePromises.has(key)) return runtimePromises.get(key);
+  const SZ = sizeDefines(w, h);
+  const runtimePromise = (async () => {
+    const dir = path.join(cacheDir(), `runtime-${hashRuntime(SZ)}`);
     const stamp = path.join(dir, 'objects.json');
     if (fs.existsSync(stamp)) return JSON.parse(fs.readFileSync(stamp, 'utf8'));
     const tmp = `${dir}.tmp-${process.pid}`;
     fs.mkdirSync(tmp, { recursive: true });
     const jobs = [
-      ...CXX_SOURCES.map((s) => [cxx(), ['-std=c++20', ...OPT, ...DEFINES, ...INCLUDES, '-c', P(s), '-o', path.join(tmp, `${path.basename(s)}.o`)]]),
+      ...CXX_SOURCES.map((s) => [cxx(), ['-std=c++20', ...OPT, ...DEFINES, ...SZ, ...INCLUDES, '-c', P(s), '-o', path.join(tmp, `${path.basename(s)}.o`)]]),
       ...C_SOURCES.map((s) => [cc(), ['-std=c11', ...OPT, ...INCLUDES, '-c', P(s), '-o', path.join(tmp, `${path.basename(s)}.o`)]]),
     ];
     const width = Math.max(2, os.cpus().length);
@@ -94,7 +98,8 @@ export function buildRuntime() {
     try { fs.renameSync(tmp, dir); } catch { fs.rmSync(tmp, { recursive: true, force: true }); } // Another process won the race
     return JSON.parse(fs.readFileSync(stamp, 'utf8'));
   })();
-  runtimePromise.catch(() => { runtimePromise = null; });
+  runtimePromises.set(key, runtimePromise);
+  runtimePromise.catch(() => { runtimePromises.delete(key); });
   return runtimePromise;
 }
 
@@ -121,7 +126,8 @@ const appBuilds = new Map(); // key -> Promise: concurrent requests for one app 
 
 /** Build the preview program for an analysed model; cached by the generated C. Returns its path. */
 export async function buildApp(model) {
-  const objs = await buildRuntime();
+  const { w: PW, h: PH } = model.panel;
+  const objs = await buildRuntime(PW, PH);
   const g = generate(model);
   const stubs = `#include "lvgl.h"\n${g.stubs.map((f) => `void ${f}(lv_event_t *e) { (void)e; }`).join('\n')}\n`;
   const h = crypto.createHash('sha256');
@@ -141,8 +147,8 @@ export async function buildApp(model) {
         for (const [k, v] of Object.entries(g.files)) fs.writeFileSync(path.join(tmp, k), v);
         fs.writeFileSync(path.join(tmp, 'stubs.c'), stubs);
         const steps = [
-          [cc(), ['-std=c11', ...OPT, ...DEFINES, '-DOE_STUDIO_PREVIEW', ...INCLUDES, `-I${tmp}`, '-c', path.join(tmp, `${name}_gen.c`), '-o', path.join(tmp, 'gen.o')]],
-          [cc(), ['-std=c11', ...OPT, ...DEFINES, ...INCLUDES, '-c', path.join(tmp, 'stubs.c'), '-o', path.join(tmp, 'stubs.o')]],
+          [cc(), ['-std=c11', ...OPT, ...DEFINES, ...sizeDefines(PW, PH), '-DOE_STUDIO_PREVIEW', ...INCLUDES, `-I${tmp}`, '-c', path.join(tmp, `${name}_gen.c`), '-o', path.join(tmp, 'gen.o')]],
+          [cc(), ['-std=c11', ...OPT, ...DEFINES, ...sizeDefines(PW, PH), ...INCLUDES, '-c', path.join(tmp, 'stubs.c'), '-o', path.join(tmp, 'stubs.o')]],
         ];
         for (const [c, a] of steps) {
           const r = await run(c, a);
