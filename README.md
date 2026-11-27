@@ -30,7 +30,7 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 * 🚀 **2×–12× Faster Than Stock BSP + LVGL** — `80 MHz` QSPI + 16-band circular chord clipping (`10.43 ms` full-circle push/swipe) + **zero-PSRAM ping-pong DMA streaming** (`4.47 ms` 3D engine, `6.13 ms` Bayer globe, `11.09 ms` full-screen shaders).
 * ⚡ **PIE 128-bit SIMD + IRAM Hot Kernels** — Real Xtensa LX7 `ee.vst.128.ip` / `ee.zero.q` assembly (`8 px / instruction`) + `6.2 KB` IRAM-pinned render loops eliminate XIP cache jitter. **10 of 18 live demos run under `8.0 ms` (`> 125 FPS` headroom).**
 * 🧩 **Drop-In Zero-Refactor LVGL v8/v9 Shim** — Keep your existing `lv_btn_create` / `lv_dropdown` / `lv_obj_add_event_cb` screens while shrinking the UI framework **about `8×`** (`~380 KB` → **`47.4 KB` Flash** for the always-linked core, `136 KB` with every widget, gradients and the full shim; `0 B` internal DMA SRAM), with opt-in styles and transitions, grid, subjects, animations and timelines, translations, gradients and animated screen loads.
-* 🎨 **Screen Studio, XML → C, MCP** — Design screens and their flows in a local web studio that shows the real render. Projects are saved as versioned [`oe` XML](docs/OE_XML.md) and export to plain LVGL 9 C (`oe_studio`, Node with no packages). Agents can drive the same studio over an [HTTP API and MCP server](docs/OE_STUDIO.md), and UI checks tap, drag and compare screens against golden images in CI. Generated screens run at the same frame times as hand-written ones (≈ 10 ms screen loads, 0-frame idle).
+* 🎨 **Screen Studio, XML → C, MCP** — Design screens and their flows in a local web studio (`oe_studio`, Node with no packages) that shows the real render. Projects are saved as versioned [`oe` XML](docs/OE_XML.md) and export by default to **native `oe_ui` C** (faster and lower Flash/RAM footprint, zero LVGL shim), with one-click export to plain **LVGL 9 C** when porting. Agents can drive the same studio over an [HTTP API and MCP server](docs/OE_STUDIO.md), and UI checks tap, drag and compare screens against golden images in CI. Generated screens run at the same frame times as hand-written ones (≈ 10 ms screen loads, 0-frame idle).
 * 🔋 **Wearable-Grade Power Architecture** — Automatic **`240 ↔ 80 MHz` `esp_pm` DFS**, **`-92%` idle wakeups** via `TP_INT` hardware ISR (`< 15 µs` touch wake), **`0.00 ms` / `0` SPI bytes** when idle, CO5300 **`0x39 IDMON` 8-color AOD**, on-demand QMI8658 standby (`< 15 µA`), and USB-safe `1.5–3 mA` battery Light Sleep.
 * 🛡️ **Zero-Guesswork Hardware Reliability (`105/105` Host Tests)** — Auto-detects `-1.75` vs `-1.75C` at boot (correct `GPIO 16` vs `GPIO 42` MCLK, resets, and `PWR` button), formally audited FSMs eliminating DMA deadlocks, audio PA pops, Wi-Fi state races, and ESD touch wedges.
 
@@ -153,39 +153,39 @@ Every component is standalone, cleanly namespaced (`oe_*`), and zero-dependency 
 All 18 demos run live on the board (navigate via top/bottom swipe, `<` `>` bezel arrows, `PWR` button, or USB-Serial keys `0`–`9`, `a`, `c`–`h`, `j`). Every demo is a clean-room bare-metal C++20 implementation — below is each demo's silicon timing and creative provenance:
 
 ### 🕹️ Demoscene & Retro Animation Tributes
-| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| # | Demo | Key | Silicon Avg / Max | Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
-| **16** | `spaceballs-sota` | `g` | `13.05 / 14.56 ms` | Inspired by **Spaceballs — *State of the Art*** (Amiga 500, 1992, 1st at *The Party 92*; *"Condom Corruption"* by **Travolta**) & Tom Sella's **RetroSilhouetteKit** (MIT). Native `466×466` smooth bitangent vector silhouettes, HEATWAVE / CYBER ICE / MONO ASH / ACID LIME jump cuts, and a live 4-ch 134 BPM ProTracker-style ES8311 synth. |
-| **17** | `dot-cube-zoom` | `h` | `12.03 / 13.38 ms` (zoom) · `11.42 / 13.49 ms` (burst) | Inspired by the Amiga demoscene's vector-dot and bob effects, in particular **Kefrens' *Desert Dream*** (Amiga 500, The Gathering 1993; [article](https://microzeit.com/en-us/blogs/news/amiga-scene-desert-dream)), and Tom Sella's **dot-cube** (MIT) & its 3D optical-zoom source animation. **Mode 0**: exponential 6-face dot-lattice zoom fusing into a Lambert-shaded magenta/mint cube & fracturing into an ice-white waffle grid. **Mode 1** (tap/`BOOT`): **BURST SPHERE**, 3,456 shaded bobs morphing cube → sphere → torus on a seamless 12 s loop, with travelling ripples, staggered detonations with comet tails, shockwave rings, flash, depth fog and cycling palettes; projected on core 1 one frame ahead. |
-| **10** | `plasma-imu` | `9` | `11.70 / 14.26 ms` | Inspired by 1990s Amiga/DOS demoscene trig plasma, streamed full-screen with QMI8658 tilt steering. |
+| **16** | `spaceballs-sota` | `g` | `13.05 / 14.56 ms` | **Spaceballs — *State of the Art*** (Amiga 500, 1992). Native `466×466` vector silhouettes, 4 jump-cut palettes, and 4-ch ProTracker `.MOD` audio (muted by default). |
+| **17** | `dot-cube-zoom` | `h` | `12.03 / 13.38 ms` (zoom) · `11.42 / 13.49 ms` (burst) | Amiga vector-dot & bob effects, especially **Kefrens — *Desert Dream*** (1993, [article](https://microzeit.com/en-us/blogs/news/amiga-scene-desert-dream)). Optical dot-lattice cube zoom + Core 1 **BURST SPHERE** (3,456 shaded bobs). |
+| **10** | `plasma-imu` | `9` | `11.70 / 14.26 ms` | 1990s Amiga/DOS trig plasma, streamed full-screen with QMI8658 tilt steering. |
 
 ### 🌈 Zero-PSRAM `oe_shader` Procedural Shaders
-| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| # | Demo | Key | Silicon Avg / Max | Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
-| **13** | `shader-tunnel` | `d` | `12.01 / 14.47 ms` | Inspired by classic polar-LUT demoscene tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
-| **14** | `shader-metaballs` | `e` | `12.22 / 14.84 ms` | Inspired by Jim Blinn's blobby molecules (1982) & Shadertoy 2D SDF metaballs (division-free `1/r²` LUT). |
-| **15** | `shader-voronoi` | `f` | `11.96 / 14.49 ms` | Inspired by Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi edge-distance (`d2 - d1`) caustics. |
+| **13** | `shader-tunnel` | `d` | `12.01 / 14.47 ms` | Classic polar-LUT tunnels (*Second Reality* / Shadertoy) & Inigo Quilez cosine palettes. |
+| **14** | `shader-metaballs` | `e` | `12.22 / 14.84 ms` | Jim Blinn's blobby molecules (1982) & Shadertoy 2D metaballs (`1/r²` LUT). |
+| **15** | `shader-voronoi` | `f` | `11.96 / 14.49 ms` | Steven Worley's cellular noise (1996) & Inigo Quilez smooth Voronoi caustics. |
 
 ### 🧭 6-Axis IMU, 3D & Real-Time Physics
-| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| # | Demo | Key | Silicon Avg / Max | Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
-| **18** | `rgb-cube` | `j` | **`10.76 / 13.78 ms`** | Original: the RGB565 color space rendered as a spinning cube whose white corner is carved back and forth, exposing the interior so all **65,536** panel colors stream to the AMOLED each sweep (live distinct-color census badge). Affine per-face color raster, painter's order without a z-buffer, bounding-box `push_rect_stream`. Tap/`BOOT`: SWEEP ↔ SOLID tumble. |
-| **12** | `3d-imu-engine` | `c` | **`4.47 / 5.38 ms`** | Inspired by Atari ST / Amiga flat & Bayer-halftone 3D polyhedra, rect-streamed with 6-axis QMI8658 tilt/gyro. |
-| **4** | `verlet-spider-web` | `3` | **`6.27 / 6.76 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 16 (`verlet-js` / Thomas Jakobsen Verlet constraints). |
-| **11** | `neon-fluid` | `a` | **`11.38 / 13.67 ms`** | Inspired by WebGL fluid playgrounds (Pavel Dobryakov's *WebGL Fluid Simulation*, *neonfluid*) on Jos Stam's *Stable Fluids* (1999): fixed-point Navier-Stokes with a `44×44` velocity grid and a `66×66` dye grid, vorticity confinement, the round screen as the container wall, 1,024 bubbles, bloom and specular glints. The simulation runs on core 1 while core 0 streams the frame. Drag to paint, tilt is gravity (colour pours and pools, bubbles rise), shake to splash; BOOT: NEON / LIQUID METAL / INK. |
-| **5** | `sandspiel-falling-sand` | `4` | **`2.30 / 3.25 ms`** | Adapted from [Uncommon Web](https://webdev.teknium.io) Family 23, inspired by Max Bittker's *Sandspiel* cellular automaton. |
+| **18** | `rgb-cube` | `j` | **`10.76 / 13.78 ms`** | Original: spinning RGB565 cube whose carved interior streams all **65,536** panel colors. |
+| **12** | `3d-imu-engine` | `c` | **`4.47 / 5.38 ms`** | Atari ST / Amiga flat & Bayer-halftone 3D polyhedra driven by 6-axis IMU tilt/gyro. |
+| **4** | `verlet-spider-web` | `3` | **`6.27 / 6.76 ms`** | [Uncommon Web](https://webdev.teknium.io) F16 (`verlet-js` / Thomas Jakobsen Verlet constraints). |
+| **11** | `neon-fluid` | `a` | **`11.38 / 13.67 ms`** | Inspired by [Sam Sheffer's circular fluid demo](https://x.com/samsheffer/status/2125639642330357994?a=JIFf0TtUbRfnZUugtoc&s=20). Fixed-point Navier-Stokes (`44×44` velocity / `66×66` dye) on Core 1 with tilt gravity, shake splash, and 1,024 bubbles. |
+| **5** | `sandspiel-falling-sand` | `4` | **`2.30 / 3.25 ms`** | [Uncommon Web](https://webdev.teknium.io) F23 & Max Bittker's *Sandspiel* cellular automaton. |
 
 ### 🌐 Uncommon Web (`webdev.teknium.io`) Creative Coding & UI Kit
-| # | Demo | Key | Silicon Avg / Max | Provenance & Inspiration |
+| # | Demo | Key | Silicon Avg / Max | Inspiration |
 | :-: | :--- | :-: | :---: | :--- |
-| **1** | `dithercn-bayer-globe` | `0` | **`6.13 / 7.04 ms`** | [Uncommon Web](https://webdev.teknium.io): `dithercn` / *Paper Shaders* (F01), `Cobe` Fibonacci globe (F05) & `Globe.gl` arcs (F10). |
-| **2** | `matrix-digital-rain` | `1` | **`6.95 / 7.91 ms`** | [Uncommon Web](https://webdev.teknium.io) F02 (*Text-mode & Braille*: `matrix-digital-rain` & `dotmax`). |
-| **3** | `numberflow-voyager` | `2` | **`0.57 / 1.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F04 (`NumberFlow`) & F17 (mechanical `Odometer` / Solari split-flap). |
-| **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` spring fields). |
-| **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`), displaying live PMIC/Wi-Fi telemetry. |
-| **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* live ES8311 synth). |
-| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 26-widget showcase (multi-language RTL keyboard, live fonts, Bayer dithering, Battery Saver controls), inspired by LVGL widget galleries. Card 5 **Easing Lab** (M1, key `l`): 7 easing curves, delays, repeats & `done_cb`. Card 6 **Timeline** (M3, key `t`): `lv_anim_timeline_t` stagger, bezier/overshoot/bounce, scrub & reverse. Card 7 **Language** (M4, key `r`): EN/HE/AR/RU tagged labels with RTL alignment. Card 8 **Gradients + transitions** (M5, key `k`): dithered vertical/horizontal/radial/conical swatches & animated state styles. Card 9 **Spinner + LED + Line** (Phase 2 M1, key `v`). Card 10 **Image + Image Button** (Phase 2 M2, key `x` spin / `q` painter bench). Card 11 **Scale** (M3, key `y`), 12 **Roller** (M4, key `o`), 13 **List + Menu + Msgbox** (M5, key `u`), 14 **Tabview + Tileview** with swipe composites (M6, key `z`), 15 **Button Matrix + Spinbox + Table** (M7, key `;`). Key `w` runs animated screen loads (M6) across all directions and fades. |
-| — | `zero-copy-circle-swipe` | `< >` | **`9.98 / 10.24 ms`** | Gallery horizontal transitions inspired by `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
+| **1** | `dithercn-bayer-globe` | `0` | **`6.13 / 7.04 ms`** | [Uncommon Web](https://webdev.teknium.io): `dithercn` / *Paper Shaders* (F01), `Cobe` globe (F05) & `Globe.gl` arcs (F10). |
+| **2** | `matrix-digital-rain` | `1` | **`6.95 / 7.91 ms`** | [Uncommon Web](https://webdev.teknium.io) F02 (`matrix-digital-rain` & `dotmax`). |
+| **3** | `numberflow-voyager` | `2` | **`0.57 / 1.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F04 (`NumberFlow`) & F17 (Solari split-flap / `Odometer`). |
+| **6** | `animejs-spring-ripple` | `5` | **`4.10 / 7.28 ms`** | [Uncommon Web](https://webdev.teknium.io) F14 (`anime.js` stagger-ripple & `motion` springs). |
+| **7** | `lcars-arwes-hud` | `6` | **`6.75 / 6.82 ms`** | [Uncommon Web](https://webdev.teknium.io) F13 (`lcars-ops-console` & `Arwes`) with live PMIC/Wi-Fi telemetry. |
+| **8** | `bytebeat-phosphor-scope` | `7` | **`7.56 / 8.47 ms`** | [Uncommon Web](https://webdev.teknium.io) F08/21/22 (*Elementary* scope & Viznut-era *Bytebeat* synth). |
+| **9** | `oe-ui-kit` | `8` | **`0.00 ms` (idle)** / `1.4 ms` (Easing Lab) | Original `oe_ui` 26-widget showcase (RTL keyboard, Bayer dithering, easing/timelines, gradients, scale, roller, list/menu/msgbox, tabview/tileview, table, and animated screen loads). |
+| — | `zero-copy-circle-swipe` | `< >` | **`9.98 / 10.24 ms`** | `SSGOI` / `transition.css` ([Uncommon Web](https://webdev.teknium.io) F15). |
 
 ---
 
