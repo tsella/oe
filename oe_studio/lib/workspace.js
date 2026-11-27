@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Workspace: the projects under one directory, their in-memory working copies (with revision
 // numbers and undo / redo), versioned saves and every studio operation. The HTTP server and
 // the MCP server are thin layers over this class.

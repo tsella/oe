@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #include "oe_shader_vm.h"
 
 #include <string.h>

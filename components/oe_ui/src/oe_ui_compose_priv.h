@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Private helpers of the composite widgets (oe_ui_compose.h): layout boxes, state pools keyed by
 // the owner object, and the part hooks / app reports that go through ctx->compose_ops.

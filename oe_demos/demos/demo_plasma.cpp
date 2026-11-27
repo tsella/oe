@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 10: Full-Screen 466x466 Round AMOLED Plasma Shader (Zero-PSRAM Stripe-Streamed DMA!)
 // Uses oe_co5300_push_circle_stream() to synthesize crisp 2x2 plasma directly into the
 // 2x32 KB Internal SRAM ping-pong DMA buffers while the previous band transmits over

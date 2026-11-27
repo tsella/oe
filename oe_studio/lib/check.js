@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // `oe` UI tests: check files (*.check.xml) run against the real renderer and input path.
 //
 // A check names its project, optionally a start page, language and state, then lists steps:

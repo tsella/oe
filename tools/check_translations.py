@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """Check lv_translation_add_static() packs against the bundled oe_fonts.
 
 For every `lv_translation_add_static(languages, tags, translations)` call in the given C/C++

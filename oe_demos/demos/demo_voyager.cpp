@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 3: Voyager 1 Live Telemetry — Mechanical Rolling Digits (Dirty-Rect Only!)
 // Inspired by webdev.teknium.io:
 //   - Family 04: NumberFlow — Voyager 1 live telemetry (#number-flow-voyager)

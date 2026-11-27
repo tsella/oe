@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 17: Dot-Cube - Infinite 3D Dot-Lattice Zoom & Burst Sphere
 //
 // Inspiration: the Amiga demoscene, in particular Kefrens' "Desert Dream" (Amiga 500, The

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Button debounce FSM (SM-15). Portable (no ESP-IDF): the ISR and task glue in oe_i2c_bus.cpp
 // drive it, and the host suite tests it (T87).

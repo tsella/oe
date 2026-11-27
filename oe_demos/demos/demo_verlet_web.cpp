@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 4: Verlet Dewy Circular Spider Web
 // Roadmap 1.1 + 1.2 + 1.3 + 1.5 Optimized (~6.1 ms total frame time on ESP32-S3, ~2x faster!):
 // - Zero-PSRAM ping-pong DMA streaming via oe_co5300_push_rect_stream(68, 74, 397, 395)

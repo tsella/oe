@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Drop-in forwarding header so existing LVGL projects can keep `#include "lvgl.h"`
 // with zero source edits when linking against `oe_lvgl_compat` + `oe_ui`.

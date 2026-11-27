@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Strict, dependency-free XML parser and serializer for the `oe` dialect.
 //
 // Parses the subset XML files actually use (prolog, elements, attributes, text, comments, CDATA,

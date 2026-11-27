@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Frame timing for the real-LVGL builds: wrap the display refresh timer so each refresh that
 // flushed pixels is timed from its start until the last flush has completed.

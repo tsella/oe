@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Polar spiral vortex with radial depth rings (palette output)
 vec3 mainImage(vec2 uv) {
     float r = length(uv);

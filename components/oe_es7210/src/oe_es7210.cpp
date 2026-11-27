@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #include "oe_es7210.h"
 #include "oe_es8311.h"
 #include "oe_i2c_bus.h"

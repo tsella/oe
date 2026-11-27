@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Pieces both generator targets share (lib/gen.js: LVGL 9, lib/gen_native.js: oe_ui): C string
 // literals, the expression compiler, the runtime helpers it calls, and the OE_STUDIO_PREVIEW hook
 // block. Each target passes how it reads a state var and writes a colour; the rest is identical,

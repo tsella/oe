@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 19: Native 466x466 (1:1) GLSL -> C++ Skeleton Mechanical Watchface
 // Layer 1: examples/shaders/clock_dial.glsl transpiled via `tools/glslc.py --target cpp --scale 1`
 //          and baked ONCE at full 466x466 1:1 native resolution into PSRAM (0.00 ms/frame!).

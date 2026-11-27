@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui_compose message box (lv_msgbox in oe_lvgl_compat, LVGL 9 builders and the LVGL 8 form).
 //
 // Parts: msgbox (MODAL over the active screen when the parent is NULL, else a CARD in the

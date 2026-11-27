@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Phase 3 M1: parser, expressions and validator (S01–S20).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

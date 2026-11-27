@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // `oe` XML → native oe_ui C (the default target; docs/OE_NATIVE_TARGET.md).
 //
 // The same project, API shape and pixels as the LVGL target (lib/gen.js), with no LVGL shim:

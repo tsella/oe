@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui_compose menu (lv_menu in oe_lvgl_compat).
 //
 // Parts: menu (CARD) -> [header row: back button, title] [main box: one visible page at a time].

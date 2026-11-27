@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Round 3 review & hardening regression tests (S80–S85).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

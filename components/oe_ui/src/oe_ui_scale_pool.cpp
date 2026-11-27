@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Scale sections / meter indicators pool (Phase 2 M3). Split from oe_ui_scale.cpp so code that
 // only edits sections (oe_lvgl_compat styles) links without the scale painter or oe_gfx.
 #include "oe_ui_core.h"

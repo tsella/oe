@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Native 466x466 (1:1) GLSL -> C++ Luxury Chronograph Dial Backdrop
 // Compiled via: python3 tools/glslc.py examples/shaders/clock_dial.glsl --target cpp --scale 1 --name glsl_dial -o oe_demos/demos/glsl_clock_gen.h
 // Baked once on_enter() at full 466x466 resolution (0.00 ms/frame runtime cost!).

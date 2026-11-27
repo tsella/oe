@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // LVGL Pro parity Phase 2, M4: option picker (LVGL lv_roller).
 //
 // Rows of '\n'-separated options scroll past a selection band. Motion is the explicit SM-16:

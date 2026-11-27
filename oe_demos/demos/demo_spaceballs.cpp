@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 16: Spaceballs "State of the Art" (1992) — Rotoscoped Polygon Vector Engine + 4-Ch Amiga ProTracker .MOD
 // Authentic 1992 Amiga demoscene architecture at FULL NATIVE 466x466 (1:1) resolution:
 //   - 350 rotoscoped 2D dancer polygon frames (44 KB Flash, resolution-independent) extracted via tools/rotoscope_pack.py

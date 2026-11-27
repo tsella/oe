@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // LVGL Pro parity Phase 2, M7: grid widgets (lv_buttonmatrix, lv_spinbox, lv_table).
 //
 // Each is ONE oe_ui object with its own painter and hit test, so a 4x4 keypad or a 10x4 table

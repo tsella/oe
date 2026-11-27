@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe-studio HTTP server: the JSON API over a Workspace, server-sent change events, and the web
 // studio's static files.
 //

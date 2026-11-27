@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Line diff (Myers / LCS by dynamic programming, bounded) in unified format.
 
 export function unifiedDiff(a, b, { from = 'a', to = 'b', context = 3 } = {}) {

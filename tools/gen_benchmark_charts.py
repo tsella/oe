@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 Generate publication-grade dark-mode performance benchmark charts comparing
 Stock Waveshare BSP + LVGL v8.4 against optimi_embedded (oe_*) bare-metal SDK

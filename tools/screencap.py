@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 tools/screencap.py — Live Hardware Framebuffer Screen-Capture Tool for ws-millim
 

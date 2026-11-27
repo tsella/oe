@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Lightweight 4-channel Amiga ProTracker (.MOD "M.K.") Player & Paula Mixer
 // Standard 31-sample ProTracker binary format, zero heap allocation, Q16.16 resampling,

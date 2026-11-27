@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // AUTO-GENERATED rotoscoped 2D club/house dancer polygon stream
 // Derived from Pexels studio silhouette videos 19192489 (Andres Daza)
 // and 7669041 (KATRIN BOLOVTSOVA) under the Pexels License (see THIRD_PARTY_LICENSES.md).

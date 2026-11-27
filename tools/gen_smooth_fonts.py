@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 tools/gen_smooth_fonts.py — Generates 4-bit anti-aliased Unicode bitmap fonts
 (multiple typefaces + tabular fixed-width digits + Multi-Language Latin-Ext,

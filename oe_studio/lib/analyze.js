@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Validator and model builder for `oe` dialect v1.
 //
 // analyze(src, opts) parses the XML, checks it against the schema, and returns

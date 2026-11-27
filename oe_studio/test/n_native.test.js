@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Native oe_ui target (docs/OE_NATIVE_TARGET.md, N2–N4): S74–S79.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

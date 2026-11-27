@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // XML completion (S64–S70): colour vars and bound looks, includes, part slots and flavors,
 // charts, menus, message boxes, translated table cells.
 import { test } from 'node:test';

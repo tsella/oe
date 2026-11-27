@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // lv_list (LVGL 8 and 9) on oe_ui_compose (oe_ui_list.cpp holds the widget).
 #include "oe_lvgl_compat.h"
 

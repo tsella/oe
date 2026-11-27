@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // MicroSD card lifecycle & fault-tracking FSM.
 // Pure portable C/C++20 header (zero ESP-IDF includes) for deterministic host testing.

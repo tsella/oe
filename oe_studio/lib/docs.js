@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Markdown reference tables generated from the schema (docs/OE_XML.md §9 is this output).
 import { WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, PARTS, STATES } from './schema.js';
 

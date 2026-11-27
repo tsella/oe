@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Shared benchmark scenes, written once against the LVGL v8 API. Compiles unchanged with
 // LVGL 8.4 and with oe_lvgl_compat. Every per-frame change is driven by one lv_anim "ticker"
 // (values 0..1000 over 1 s, repeating), so all three stacks advance at their own frame rate

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Preview hooks shared by oe-studio generated C (built with -DOE_STUDIO_PREVIEW) and the host
 // preview runner (preview_main.cpp). Firmware builds never include this file.
 #ifndef OE_STUDIO_PREVIEW_H

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // lv_menu (LVGL 8 and 9) on oe_ui_compose (oe_ui_menu.cpp holds the widget). Page changes send
 // LV_EVENT_VALUE_CHANGED to the menu; a back button click reaches the menu as LV_EVENT_CLICKED
 // with the button as target (LVGL bubbles it), so lv_menu_back_button_is_root() works in a menu

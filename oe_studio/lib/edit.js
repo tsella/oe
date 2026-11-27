@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Structured edits on an `oe` XML tree, shared by the HTTP API and the MCP server.
 //
 // Node references (resolve()):

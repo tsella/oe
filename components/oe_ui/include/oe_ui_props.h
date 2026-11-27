@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui property API: LVGL-style properties by part, with an explicit context.
 //
 // These are the rules that map an LVGL style property and part onto oe_ui's style and widget

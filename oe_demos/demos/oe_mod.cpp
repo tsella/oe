@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Lightweight 4-channel Amiga ProTracker (.MOD "M.K.") Player & Paula Mixer
 #include "oe_mod.h"
 #include <string.h>

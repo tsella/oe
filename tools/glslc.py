@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 tools/glslc.py — Dual-Backend GLSL-Subset Compiler for ws-optimi (ESP32-S3)
 

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 6: Anime.js Radial Stagger Spring Ripple Grid (True 0-Frame Idle!)
 // Optimized for < 6 ms active / 0 ms idle on ESP32-S3:
 // - ZERO full-frame clear! Each tile tracks its last drawn (half_sz, col) and ONLY updates changed tiles!

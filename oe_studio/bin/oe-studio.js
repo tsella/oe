@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe-studio: command-line entry for the `oe` XML toolchain.
 //
 //   oe-studio validate <project.xml> [--json]

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Editor additions (S69–S72): board canvases, other panel sizes, image assets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui_compose list (lv_list in oe_lvgl_compat): an oe_ui scroll container. Text rows are muted
 // labels; button rows are full-width buttons with left-aligned text and an optional image icon.
 // The list is a SCROLL, so long lists scroll with inertia and rubber band.

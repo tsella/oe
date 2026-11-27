@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Host render regression tests (Code Review P3-2): compiles the REAL oe_gfx.cpp, oe_fonts.c,
 // oe_ui_core/widgets/render against a host 466x466 surface and a stub CO5300 panel
 // (tests/host_stubs) to verify rasterizer behaviour that the FSM-only suite cannot reach.

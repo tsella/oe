@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // LVGL Pro parity M5 — the simple gradient style props (bg_grad_color, bg_grad_dir, bg_main_stop,
 // bg_grad_stop). LVGL keeps them as separate properties; oe_ui paints from one descriptor, so
 // each object that uses them gets a two-stop descriptor in a PSRAM side table whose stop 0

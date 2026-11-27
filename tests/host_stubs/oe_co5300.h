@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Host stub for the CO5300 panel driver: records pushes so tests can assert flush behaviour
 // (Code Review P3-2). Shadows components/oe_co5300/include/oe_co5300.h on the host only.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // LVGL Pro parity Phase 1 M3 — lv_anim_t, bezier paths & lv_anim_timeline_t (LVGL 9 API names).
 // Clean-room implementation on the oe_ui anim engine; see docs/LVGL_PRO_PHASE1.md §1B.
 

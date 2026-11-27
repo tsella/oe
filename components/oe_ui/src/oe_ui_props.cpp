@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui property API (oe_ui_props.h): the LVGL-style property rules, shared by oe_lvgl_compat and
 // by oe-studio's native output. Moved verbatim from the shim's inline setters (Phase 3 native
 // target); behaviour is pinned by the host render suite and the oe-studio golden images.

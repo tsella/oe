@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe studio web client. It only talks to the HTTP API (docs/OE_STUDIO.md): every change is a
 // structured edit on the server's working copy, and server-sent events keep this page in step
 // with other clients (another tab, or an agent over MCP).

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Portable neon fluid engine for Demo 11 (demo_fluid.cpp) and the host video renderer.
 //

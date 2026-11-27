@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Concentric neon plasma rings reacting to time & touch (palette output)
 vec3 mainImage(vec2 uv) {
     vec2 p = uv - iMouse * iTouch * 0.6;

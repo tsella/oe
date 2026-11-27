@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui_compose: composite widgets built from oe_ui parts — list, message box, menu, tab view.
 //
 // One implementation for both APIs: oe_lvgl_compat's lv_list / lv_msgbox / lv_menu / lv_tabview

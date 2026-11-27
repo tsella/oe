@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 5: Sandspiel Falling Sand Cellular Automaton in a Circular Glass Bowl
 // Optimized for < 6 ms active / 0 ms idle on ESP32-S3:
 // - ZERO full-frame clear! Differential 4x4 cell blit: ONLY writes cells that changed this step!

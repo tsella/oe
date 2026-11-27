@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Images in the exact layout of LVGL 9's LVGLImage.py output, compiled unchanged against
 // oe_lvgl_compat (T78). Only the pixel bytes are hand-written.
 #if defined(LV_LVGL_H_INCLUDE_SIMPLE)

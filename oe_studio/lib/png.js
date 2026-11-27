@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Minimal PNG codec on Node's built-in zlib (no dependencies).
 //
 // decodePng: 8-bit greyscale, grey + alpha, RGB, RGBA and palette images (1/2/4/8-bit palette,

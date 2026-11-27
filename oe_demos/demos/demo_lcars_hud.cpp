@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 7: LCARS / Arwes Circular Ops HUD — Real ESP32-S3 Hardware Telemetry
 // Optimized for < 4 ms live telemetry refresh (dirty-rect only!):
 // - Static orbital arcs, recessed cards & LCARS command pads drawn ONCE on on_enter() (or theme toggle)

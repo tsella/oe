@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Host preview: build the real oe_ui / oe_gfx / oe_lvgl_compat sources plus a project's generated
 // C into a small program, run it, and turn its RGB565 frame into a round-masked PNG.
 //

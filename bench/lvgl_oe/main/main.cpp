@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Benchmark build "lvgl_oe": LVGL 8.4 on the oe_* drivers. LVGL renders into a 40-line internal
 // SRAM strip (as in the stock build); flush_cb streams the strip through oe_co5300's 80 MHz
 // ping-pong DMA.

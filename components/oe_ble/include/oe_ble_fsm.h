@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 
 // Header-only pure C/C++20 BLE 5.0 LE State Machine for Optimi Embedded (oe_ble).

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe_ui_compose tab view (lv_tabview in oe_lvgl_compat).
 //
 // Parts: tabview (CARD, flex column) -> tab bar (row of buttons; the active one is checked) and

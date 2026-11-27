@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Direct RGB wave interference (vec3 output, no palette LUT)
 vec3 mainImage(vec2 uv) {
     float d = length(uv);

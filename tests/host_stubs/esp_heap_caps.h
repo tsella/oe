@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Host stub for ESP-IDF heap_caps_* (Code Review P3-2 host render tests)
 #include <stdlib.h>

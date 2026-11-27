@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Benchmark build "oe": the shared LVGL scenes through oe_lvgl_compat + oe_ui on the oe_* drivers.
 #include "bench.h"
 #include "lvgl.h"

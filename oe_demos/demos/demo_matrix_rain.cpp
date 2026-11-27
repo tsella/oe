@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 2: Matrix Digital Rain + Dotmax Braille Field
 // Optimized for < 9 ms total frame time on ESP32-S3:
 // - Zero full-frame clear! Differential cell update: ONLY blits cells whose quantized brightness or glyph changed!

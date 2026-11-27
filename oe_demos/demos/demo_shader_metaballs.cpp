@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 14: Full-Screen 466x466 Liquid Metaballs SDF Shader (oe_shader + QMI8658 IMU)
 // 5 orbiting + touch-attracted + IMU-gravity-pulled liquid blobs using 0-division
 // g_oe_sh_inv_r2[] LUT field summation (~11.8 ms/frame @ 60 FPS).

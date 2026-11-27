@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // R5 Pro completion tests (S92–S95): <fade> gradients, DEFAULT_TARGET='native',
 // and one-click device discovery / flash endpoints.
 import { test } from 'node:test';

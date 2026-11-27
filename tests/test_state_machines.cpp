@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Host-compiled regression test suite verifying all 14 state-machine invariants (T01..T14)
 // documented in docs/STATE_MACHINES.md. Compiles the EXACT production FSM headers directly.
 

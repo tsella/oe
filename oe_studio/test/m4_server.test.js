@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Phase 3 M4: workspace, versioning and the HTTP API (S38–S47).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

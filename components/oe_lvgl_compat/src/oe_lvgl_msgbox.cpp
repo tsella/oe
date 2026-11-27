@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // lv_msgbox (LVGL 9 builder API and the LVGL 8 one-call form) on oe_ui_compose
 // (oe_ui_msgbox.cpp holds the widget). LVGL 8 footer clicks send LV_EVENT_VALUE_CHANGED to the
 // msgbox with lv_msgbox_get_active_btn() set.

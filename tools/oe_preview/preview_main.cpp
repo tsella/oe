@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe-studio host preview runner.
 //
 // Linked with the real oe_ui / oe_gfx / oe_lvgl_compat sources (host stubs for ESP-IDF and the

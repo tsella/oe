@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """Generate the oe-ui-kit image card assets (oe_demos/demos/kit_images.c).
 
 The output has exactly the layout of LVGL 9's LVGLImage.py, so the demo exercises the same path a

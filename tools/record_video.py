@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 tools/record_video.py — Virtual-Clock Stepped 60 FPS Video Recorder for ws-optimi
 

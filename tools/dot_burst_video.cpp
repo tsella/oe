@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // tools/dot_burst_video.cpp - render the dot-cube demo's BURST SPHERE mode (oe_demos/demos/dot_burst.h)
 // on the host: an exact 60 fps MP4 of the 12 s loop, or single PNG/PPM stills.
 //   clang++ -std=c++20 -O2 -Imain/demos tools/dot_burst_video.cpp -o /tmp/dot_burst_video

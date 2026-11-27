@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // LVGL Pro parity Phase 1 M2 — subjects, observers & widget data binding (LVGL 9 API names).
 // Clean-room implementation on top of oe_ui; see docs/LVGL_PRO_PHASE1.md §1A and SM-10 in
 // docs/STATE_MACHINES.md (INV-S1..INV-S4).

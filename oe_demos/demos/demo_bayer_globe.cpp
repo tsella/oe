@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 1: Dithered Bayer Aurora + Cobe 3D Fibonacci Globe & Flight Arcs
 // Roadmap 1.1 + 1.2 + 1.3 + 1.5 Optimized (~5.8 ms total frame time on ESP32-S3, >2.3x faster!):
 // - Zero-PSRAM ping-pong DMA streaming via oe_co5300_push_rect_stream(72, 74, 391, 393)

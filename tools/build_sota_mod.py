@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 tools/build_sota_mod.py — Builds 5 distinct standard 4-channel Amiga ProTracker (.MOD "M.K.")
 1992 demoscene tracks with authentic 8-bit Paula sampled instruments and emits

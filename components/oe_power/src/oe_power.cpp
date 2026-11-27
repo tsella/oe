@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #include "oe_power.h"
 #include "oe_co5300.h"
 #include "oe_qmi8658.h"

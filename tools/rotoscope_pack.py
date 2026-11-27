@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """
 tools/rotoscope_pack.py — Amiga "State of the Art" Rotoscope Polygon Vectorizer
 Extracts real dancer silhouettes from the reference MP4 at 25 FPS, detects the exact

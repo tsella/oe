@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Round 4 UX & MCP upgrade tests (S85–S92).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

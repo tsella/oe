@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 15: Full-Screen 466x466 Voronoi / Worley Cellular Caustics Shader (oe_shader + IMU)
 // 6 animated Voronoi sites computing (d2 - d1) glowing membrane ridges & cellular fields
 // using pure integer octagonal distance (zero sqrtf, zero division -> ~12.2 ms @ 60 FPS!).

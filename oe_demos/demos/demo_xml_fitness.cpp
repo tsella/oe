@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 20: Standalone oe-studio Native Target Showcase (examples/oe_xml/fitness/fitness.xml)
 // Runs fitness_gen.c on its OWN EXT_RAM_BSS_ATTR oe_ui_ctx_t + PSRAM back surface:
 //   - ZERO Internal DRAM .bss (ctx + back surface live in Octal PSRAM)

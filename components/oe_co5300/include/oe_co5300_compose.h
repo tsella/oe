@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Row compositors for animated screen loads (LVGL Pro parity Phase 1 M6). Header-only and free of
 // ESP-IDF dependencies so the host render suite runs the exact code the band filler runs.

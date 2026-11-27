@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // The `oe` dialect v1 schema, as data.
 //
 // One table drives the validator, the C generator, the studio's palette and inspector, and the

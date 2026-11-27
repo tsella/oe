@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 18: RGB565 Palette Cube — every one of the 65,536 colors the CO5300 panel can show.
 //
 // The RGB565 color space IS a cube: R (5 bit) x G (6 bit) x B (5 bit). Each object-space point

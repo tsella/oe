@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 13: Full-Screen 466x466 3D Polar Warp Tunnel & Vortex Shader (oe_shader + QMI8658 IMU)
 // Zero-PSRAM stripe-streamed fragment shader (~11.5 ms/frame @ 60 FPS).
 

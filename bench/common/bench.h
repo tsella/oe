@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #pragma once
 // Three-way UI benchmark (see bench/README.md). The same LVGL v8-API scenes are built against:
 //   stock   - Waveshare BSP + esp_lvgl_port + LVGL 8.4 (40 MHz QSPI)

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 #include "demo_registry.h"
 #include <math.h>
 #include <stdio.h>

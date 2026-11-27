@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 11: Neon Fluid - real-time Navier-Stokes fluid with touch, tilt, bloom and particles.
 //
 // The simulation (fluid_sim.h, shared with the host video renderer) runs stable fluids on two

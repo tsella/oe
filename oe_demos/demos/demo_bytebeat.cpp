@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 8: Bytebeat Formula Lab + Phosphor Oscilloscope & Live ES8311 Synth
 // Optimized for < 6.5 ms total frame time on ESP32-S3:
 // - Static pills & chrome drawn ONCE on on_enter() (or when formula/speaker toggles)

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Reproducible micro-benchmark comparing naive/stock algorithms vs ws-optimi production implementations.
 // Compiles directly against oe_gfx_dirty.h, oe_co5300_fsm.h, oe_ui_core.cpp, and oe_ui_widgets.cpp.
 

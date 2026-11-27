@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // oe-studio MCP server: the studio's operations as MCP tools over stdio (JSON-RPC 2.0, one
 // message per line).
 //

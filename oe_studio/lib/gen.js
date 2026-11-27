@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // `oe` XML → C generator.
 //
 // generate(model) turns an analysed project (lib/analyze.js, no errors) into C for its target:

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // tools/fluid_video.cpp - render the neon-fluid demo (oe_demos/demos/fluid_sim.h) to an MP4 on the host.
 // The board cannot record video; this drives the same engine with a scripted finger and pipes
 // exact 60 fps frames to ffmpeg.

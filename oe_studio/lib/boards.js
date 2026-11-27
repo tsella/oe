@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Board canvases for the studio: a board sets the <panel> a project is designed for.
 // `firmware: true` marks boards this repository builds for today; the others are previewed with
 // the same renderer at their size and shape (see docs/BOARD_DRIVER_PLAN.md for bringing one up).

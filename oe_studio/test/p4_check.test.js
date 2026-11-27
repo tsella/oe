@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Phase 4: UI tests (S55–S63). Needs clang / clang++ (skipped otherwise).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

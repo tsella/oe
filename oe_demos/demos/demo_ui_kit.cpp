@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 9: oe_ui Retained-Mode UI/UX Primitive Library Showcase
 // Showcases ALL 15 LVGL-comparable bare-metal primitives with 4x4 Ordered Bayer
 // Dithering AND live multi-family Font Selection at 60 FPS (< 16 ms) + 0-frame idle:

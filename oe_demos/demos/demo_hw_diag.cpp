@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Demo 21: Hardware Testing & Status Console (g_demo_hw_diag, serial ']')
 // Interactive 5-tab live diagnostics & self-test page exercising every hardware driver:
 //   Tab 0 [SYS]  : Board variant, Wake reason, Heap/PSRAM, AXP2101 telemetry, PMIC IRQ, RTC, Chime

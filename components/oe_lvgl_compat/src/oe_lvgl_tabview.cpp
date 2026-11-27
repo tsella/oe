@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // lv_tabview (LVGL 8 and 9) on oe_ui_compose (oe_ui_tabview.cpp holds the widget). LVGL's left /
 // right bars fall back to top / bottom on the round panel.
 #include "oe_lvgl_compat.h"

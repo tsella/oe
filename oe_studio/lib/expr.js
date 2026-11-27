@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // `{expr}` language of the `oe` dialect: a Pratt parser with static types.
 //
 // Grammar (lowest to highest precedence):

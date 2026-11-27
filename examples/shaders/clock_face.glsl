@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // GLSL -> C++ Analog Watchface for 466x466 Round AMOLED (compiled via tools/glslc.py --target cpp)
 // Zero-trig inner loop for hands: hand unit vectors are hoisted outside the pixel loop by glslc LICM,
 // so each hand is just 2 dot products (along & perpendicular distance) + linear AA ramp!

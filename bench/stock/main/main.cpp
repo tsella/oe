@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // Benchmark build "stock": the shared LVGL scenes on the Waveshare BSP (CO5300 via esp_lcd,
 // 40 MHz QSPI) + esp_lvgl_port + LVGL 8.4, set up as ws-millim v0.1.0 did: one 40-line internal
 // DMA strip, async esp_lcd flush, even-aligned rounder.

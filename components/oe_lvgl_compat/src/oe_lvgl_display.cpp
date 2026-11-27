@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // LVGL-style tick + frame driver for oe_lvgl_compat (LVGL Pro parity Phase 1, milestone M1).
 // Kept out of oe_lvgl_compat.cpp because it needs the oe_ui renderer and oe_gfx flush, which the
 // FSM-only host suite does not link.

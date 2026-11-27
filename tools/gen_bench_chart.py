@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
 """Render the three-way UI benchmark (bench/README.md) as light and dark SVGs for README.md.
 
 No dependencies: writes plain SVG. Numbers are the board measurements in bench/README.md.

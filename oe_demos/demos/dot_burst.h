@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
 // dot_burst.h - "BURST SPHERE" engine for the dot-cube demo (Mode 1), shared with the host
 // preview renderer (tools/dot_burst_video.cpp).
 //
