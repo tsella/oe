@@ -78,6 +78,25 @@ void oe_ui_prop_image_recolor_opa(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, uint8_t opa)
 void oe_ui_prop_image_opa(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, uint8_t opa);
 void oe_ui_prop_text_line_space(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t space);
 
+// ---- Widget settings the LVGL API sets as plain properties -------------------------------------
+// Value range of a slider / arc / bar (the value is re-applied, so it clamps) or chart (y axis).
+void oe_ui_prop_range(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t min_v, int32_t max_v);
+// Dropdown options, '\n'-separated (selection resets to 0).
+void oe_ui_prop_dropdown_options(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, const char *opts);
+// Text input placeholder.
+void oe_ui_prop_placeholder(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, const char *txt);
+// Accent colour of a widget that has one main colour: an LED's light, a chart's series.
+void oe_ui_prop_accent_color(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, oe_ui_color_t c);
+// Point `line` (a child of the scale) at `value`: from the centre of a round scale (`len` 0 = to
+// the ticks), or `len` px across a linear one.
+void oe_ui_prop_scale_needle(oe_ui_ctx_t *ctx, oe_ui_obj_t *scale, oe_ui_obj_t *line, int32_t len, int32_t value);
+static inline void oe_ui_prop_spinbox_rollover(oe_ui_obj_t *o, bool en) {
+    if (o && o->type == OE_UI_TYPE_SPINBOX) o->data.sb_rollover = en;
+}
+static inline void oe_ui_prop_btnmatrix_one_checked(oe_ui_obj_t *o, bool en) {
+    if (o && o->type == OE_UI_TYPE_BTNMATRIX) o->data.bm_one_check = en;
+}
+
 #ifdef __cplusplus
 }
 #endif

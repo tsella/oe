@@ -259,22 +259,4 @@ void lv_label_set_text_fmt(lv_obj_t *o, const char *fmt, ...) {
     oe_ui_label_set_text(s_lv_ctx, o, buf);
 }
 
-void lv_dropdown_set_options(lv_obj_t *o, const char *newline_opts) {
-    if (!s_lv_ctx || !o || o->type != OE_UI_TYPE_DROPDOWN) return;
-    o->data.dd_count    = 0;
-    o->data.dd_selected = 0;
-    if (newline_opts) {
-        const char *p = newline_opts;
-        while (*p && o->data.dd_count < OE_UI_DROPDOWN_MAX_OPT) {
-            const char *nl = strchr(p, '\n');
-            size_t len = nl ? (size_t)(nl - p) : strlen(p);
-            if (len >= OE_UI_DROPDOWN_OPT_LEN) len = OE_UI_DROPDOWN_OPT_LEN - 1;
-            memcpy(o->data.dd_options[o->data.dd_count], p, len);
-            o->data.dd_options[o->data.dd_count][len] = '\0';
-            o->data.dd_count++;
-            if (!nl) break;
-            p = nl + 1;
-        }
-    }
-    oe_ui_invalidate(s_lv_ctx, o);
-}
+void lv_dropdown_set_options(lv_obj_t *o, const char *newline_opts) { oe_ui_prop_dropdown_options(s_lv_ctx, o, newline_opts); }

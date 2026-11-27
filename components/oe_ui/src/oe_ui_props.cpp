@@ -3,6 +3,7 @@
 // target); behaviour is pinned by the host render suite and the oe-studio golden images.
 #include "oe_ui_props.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static inline int16_t pct(int32_t v, int16_t ref) {
@@ -223,3 +224,59 @@ void oe_ui_prop_arc_rounded(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, uint32_t part, boo
     oe_ui_invalidate(ctx, o);
 }
 
+
+// ---- Widget settings ---------------------------------------------------------------------------
+void oe_ui_prop_range(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t min_v, int32_t max_v) {
+    if (!ctx || !o || max_v <= min_v) return;
+    switch (o->type) {
+        case OE_UI_TYPE_SLIDER:
+            o->data.min_val = min_v; o->data.max_val = max_v;
+            oe_ui_slider_set_value(ctx, o, o->data.value);
+            break;
+        case OE_UI_TYPE_ARC:
+            o->data.min_val = min_v; o->data.max_val = max_v;
+            oe_ui_arc_set_value(ctx, o, o->data.value);
+            break;
+        case OE_UI_TYPE_BAR:
+            o->data.min_val = min_v; o->data.max_val = max_v;
+            oe_ui_bar_set_value(ctx, o, o->data.value, false);
+            break;
+        case OE_UI_TYPE_CHART:
+            o->data.chart_min = (float)min_v; o->data.chart_max = (float)max_v;
+            oe_ui_invalidate(ctx, o);
+            break;
+        default: break;
+    }
+}
+
+void oe_ui_prop_dropdown_options(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, const char *opts) {
+    if (!ctx || !o || o->type != OE_UI_TYPE_DROPDOWN) return;
+    o->data.dd_count    = 0;
+    o->data.dd_selected = 0;
+    if (opts) {
+        const char *p = opts;
+        while (*p && o->data.dd_count < OE_UI_DROPDOWN_MAX_OPT) {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            if (len >= OE_UI_DROPDOWN_OPT_LEN) len = OE_UI_DROPDOWN_OPT_LEN - 1;
+            memcpy(o->data.dd_options[o->data.dd_count], p, len);
+            o->data.dd_options[o->data.dd_count][len] = '\0';
+            o->data.dd_count++;
+            if (!nl) break;
+            p = nl + 1;
+        }
+    }
+    oe_ui_invalidate(ctx, o);
+}
+
+void oe_ui_prop_placeholder(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, const char *txt) {
+    if (!ctx || !o || o->type != OE_UI_TYPE_TEXT_INPUT) return;
+    snprintf(o->data.placeholder, sizeof(o->data.placeholder), "%s", txt ? txt : "");
+    oe_ui_invalidate(ctx, o);
+}
+
+void oe_ui_prop_accent_color(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, oe_ui_color_t c) {
+    if (!ctx || !o) return;
+    o->style.accent_color = c;
+    oe_ui_invalidate(ctx, o);
+}

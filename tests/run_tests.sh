@@ -114,3 +114,39 @@ done
   -o "$RENDER_BIN"
 
 "$RENDER_BIN"
+
+# ---------------------------------------------------------------------------
+# Native app suite (oe-studio native target, T103): generated oe_ui C linked against oe_ui and
+# oe_gfx only — no oe_lvgl_compat source is in this program.
+# ---------------------------------------------------------------------------
+NATIVE_BIN="${OUT_BIN}_native"
+NATIVE_GEN_OBJ="${OUT_BIN}_native_watch_gen.o"
+"$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c -DOE_UI_GRADIENTS=1 \
+  -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_co5300/include" \
+  -I"$ROOT_DIR/components/oe_cst9217/include" -I"$ROOT_DIR/components/oe_gfx/include" \
+  -I"$ROOT_DIR/components/oe_ui/include" \
+  "$ROOT_DIR/examples/oe_xml/watch/gen_native/watch_gen.c" -o "$NATIVE_GEN_OBJ"
+"$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -DOE_UI_GRADIENTS=1 \
+  -I"$ROOT_DIR/tests/host_stubs" \
+  -I"$ROOT_DIR/components/oe_co5300/include" \
+  -I"$ROOT_DIR/components/oe_cst9217/include" \
+  -I"$ROOT_DIR/components/oe_gfx/include" \
+  -I"$ROOT_DIR/components/oe_ui/include" \
+  "$ROOT_DIR/components/oe_gfx/src/oe_gfx.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_props.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_image.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_scale_pool.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_render.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_scale.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_picker.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_tile.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_grid.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_grad.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_screen.cpp" \
+  "$ROOT_DIR/tests/test_native_app.cpp" \
+  "$FONTS_OBJ" "$NATIVE_GEN_OBJ" \
+  -o "$NATIVE_BIN"
+
+"$NATIVE_BIN"

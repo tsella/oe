@@ -372,6 +372,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T100` | `lvgl` render | `lv_table`: setting cells grows the table, the table sizes to its columns and rows, text is copied and survives 200 updates (arena compaction), a merged cell's text spans both columns, a tap selects a cell (VALUE_CHANGED; `get_selected_cell` with 32- and 16-bit pointers), a press repaints only its cell, partial == full, LVGL 8 names, shrinking drops rows |
 | `T101` | demo engine | dot-cube BURST SPHERE (`main/demos/dot_burst.h`): over the whole 12 s loop with the board's pool size no record is dropped, each strip holds exactly the stable (depth bucket, record order) sequence of its records, frames staged for the core-1 pipeline equal one-shot frames, and the CO5300's x-clipped circle bands give the same pixels as full-width bands |
 | `T102` | `oe-xml` render | The C oe-studio generates from `examples/oe_xml/watch/watch.xml`, compiled as C and driven through `lv_timer_handler` with front / back surfaces: `fmt()` / `.` / ternary bindings at their initial values and after `lv_subject_set_int`; linked slider, bar, checkbox and roller both ways; the intro timeline ends at y 70 / value 40; a part instance's button runs an animated `go:`; the page without `keep` is deleted after leaving it (pool back to the home-only count) and its handles cleared; `back()` follows the history and recreates the page bound to current state; `lang:` switches tagged labels; idle reports nothing to do; the front surface equals a full render |
+| `T103` | `oe-xml` native | The same watch app generated for the native target (`examples/oe_xml/watch/gen_native`), linked against `oe_ui` and `oe_gfx` only and driven through `watch_frame`: a set updates its bound widgets before it returns, setters clamp, linked slider / bar / checkbox / roller both ways; `*_async` sets call the wake hook and land on the next frame; idle frames are not busy and push nothing, and setting a var to its value repaints nothing; the part root keeps its look cascade after its tap handler is attached (pressed look on the button and its label, base look after release); navigation with history, a page without `keep` deleted with its binding slots, pages recreated many times still bind; `set_language` switches tagged labels and ignores unknown names; the front surface equals a full render |
 | `T66` | `lvgl` translation | Lookup per language; `NULL` translation, unknown tag and unknown language fall back to the tag; first pack wins; 60-tag sorted index; `deinit` (`INV-L1`) |
 | `T67` | `lvgl` translation | EN → HE → AR → RU: only tagged labels change and redraw (partial, one frame, then idle); HE/AR right-align under `LV_TEXT_ALIGN_AUTO` (pixel check); event + param once per switch; same language redraws nothing; `he-IL` switches the keyboard, a language outside its mask doesn't (`INV-L2`) |
 | `T68` | `lvgl` translation | Deleting a tagged label clears its bit and the recycled slot keeps its own text; `NULL` tag untags; a pack added later resolves already-tagged labels (`INV-L3`) |
@@ -419,7 +420,11 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T98..T100 (Phase 2 M7 lv_buttonmatrix, lv_spinbox, lv_table)
 [PASS] T102 (Phase 3 M2 oe-studio generated C: bindings, motion, navigation, page lifetime)
 === Summary: 53 PASSED, 0 FAILED ===
+=== ws-optimi Host Native App Suite (T103) ===
+[PASS] T103 (oe-studio native target: direct bindings, async sets, look cascades, navigation, translations, 0-frame idle)
+=== Summary: 1 PASSED, 0 FAILED ===
 ```
+The native suite links no `oe_lvgl_compat` source: it proves the native output needs only `oe_ui`.
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0` baseline snapshot)

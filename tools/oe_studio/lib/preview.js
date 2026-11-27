@@ -124,12 +124,13 @@ export function rgb565ToRgba(raw, w, h, round = true) {
 
 const appBuilds = new Map(); // key -> Promise: concurrent requests for one app share a build
 
-/** Build the preview program for an analysed model; cached by the generated C. Returns its path. */
-export async function buildApp(model) {
+/** Build the preview program for an analysed model (opts.target overrides its target); cached by the generated C. */
+export async function buildApp(model, { target } = {}) {
   const { w: PW, h: PH } = model.panel;
   const objs = await buildRuntime(PW, PH);
-  const g = generate(model);
-  const stubs = `#include "lvgl.h"\n${g.stubs.map((f) => `void ${f}(lv_event_t *e) { (void)e; }`).join('\n')}\n`;
+  const g = generate(model, { target });
+  const native = g.eventParam !== 'lv_event_t *e';
+  const stubs = `#include "${native ? 'oe_ui.h' : 'lvgl.h'}"\n${g.stubs.map((f) => `void ${f}(${g.eventParam}) { (void)e; }`).join('\n')}\n`;
   const h = crypto.createHash('sha256');
   for (const [k, v] of Object.entries(g.files)) { h.update(k); h.update(v); }
   h.update(stubs);
@@ -170,12 +171,12 @@ export async function buildApp(model) {
 }
 
 /**
- * Render one page. opts: { page (name or index), lang, ms, set: { var: value }, mask: true }.
+ * Render one page. opts: { page (name or index), lang, ms, set: { var: value }, mask: true, target }.
  * Returns { png, rgb565 (Buffer, big-endian), w, h, page, pool: { used, max, full }, rects: [{ line, col, type, x, y, w, h, hidden }] }.
  * pool.full means some objects could not be created (the screen is incomplete).
  */
 export async function preview(model, opts = {}) {
-  const { exe } = await buildApp(model);
+  const { exe } = await buildApp(model, { target: opts.target });
   const names = model.pages.map((p) => p.name);
   let page = opts.page ?? model.start;
   if (typeof page === 'string') {

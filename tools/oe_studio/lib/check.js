@@ -189,11 +189,11 @@ export function compareRgba(a, b, w, h, threshold = 8) {
 }
 
 /**
- * Run a loaded check. opts: { update (rewrite goldens), outDir (failure artifacts) }.
+ * Run a loaded check. opts: { update (rewrite goldens), outDir (failure artifacts), target (override the project's) }.
  * Returns { name, file, passed, results: [{ line, col, op, ok, msg }], snapshots: [...] }.
  */
-export async function runCheck(check, { update = false, outDir } = {}) {
-  const { exe } = await buildApp(check.model);
+export async function runCheck(check, { update = false, outDir, target } = {}) {
+  const { exe } = await buildApp(check.model, { target });
   const r = runner(exe);
   const results = [];
   const snapshots = [];

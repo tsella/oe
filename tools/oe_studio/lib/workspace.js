@@ -344,7 +344,7 @@ export class Workspace extends EventEmitter {
     const ev = path.join(real, `${model.name}_events.c`);
     const existing = fs.existsSync(ev) ? fs.readFileSync(ev, 'utf8') : null;
     if (g.stubs.length || existing !== null) {
-      const next = eventsStubs(model.name, g.stubs, existing);
+      const next = eventsStubs(model.name, g.stubs, existing, g.eventParam);
       if (next !== existing) atomicWrite(ev, next);
       written.push(`${model.name}_events.c`);
     }

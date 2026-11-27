@@ -5,6 +5,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+* **`oe-studio` native target (N1–N3 of [`OE_NATIVE_TARGET.md`](docs/OE_NATIVE_TARGET.md))**: `generate --target native` writes C that calls `oe_ui` directly, with no LVGL shim. It has direct bindings (a setter updates the widgets that read the var), atomic `*_async` sets with a wake hook, look cascades that follow LVGL's state precedence, translations as string tables, and motions as `oe_ui` animations. API: `<name>_init(ctx, front, back)` and `<name>_frame(tp, now_us)`, plus the same page, var, motion and language functions as the LVGL target. The watch example renders the same pixels on both targets (shared goldens, S78–S79). `--target` also works on `preview` and `test`. Lists, message boxes, menus and tab views still need the LVGL target (N4). S74–S79.
+* **`oe_ui_props` widget settings** (`oe_ui_prop_range`, `_dropdown_options`, `_placeholder`, `_accent_color`, `_scale_needle`, `_spinbox_rollover`, `_btnmatrix_one_checked`): logic that was inline in the shim, now shared by the shim and the native output.
+* **Host native app suite** (`T103`): the native watch app linked against `oe_ui` and `oe_gfx` only. Host suites: 49 + 53 + 1.
+
+### Changed
+* The generators share one expression compiler and helper set (`tools/oe_studio/lib/gen_common.js`); LVGL output is byte-identical.
+
 ---
 
 ## [0.6.0] — UI Tests & the Complete `oe` Dialect (2026-11-26)

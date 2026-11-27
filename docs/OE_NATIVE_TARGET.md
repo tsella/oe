@@ -36,12 +36,27 @@ The LVGL target stays for projects that build against real LVGL or mix generated
 
 ## 3. Milestones
 
-| # | Milestone | Done when |
-| :-: | :--- | :--- |
-| N1 | Target switch, shared API shape, runner hooks for both targets | LVGL output unchanged (goldens identical); `target` validated |
-| N2 | Native core: widgets, geometry, looks incl. state looks, events, navigation, motions | Watch example native: checks pass with the same goldens |
-| N3 | Native state store and bindings (incl. cross-task sets), translations | Host test like T102 for the native build; 0-frame idle |
-| N4 | `oe_ui_compose`: list, message box, menu, tabview natively | Fitness example native: checks pass |
-| N5 | Board: the XML app as its own carousel demo on its own context; frame-time parity; footprint comparison of both targets | `b` sweep 0 slow; docs; release |
+| # | Milestone | Done when | Status |
+| :-: | :--- | :--- | :--- |
+| N1 | Target switch, shared API shape, runner hooks for both targets | LVGL output unchanged (goldens identical); `target` validated | Done: LVGL output byte-identical; `oe_ui_props` shared by the shim and native output |
+| N2 | Native core: widgets, geometry, looks incl. state looks, events, navigation, motions | Watch example native: checks pass with the same goldens | Done: watch checks 0.000% off the shared goldens (S78); native = LVGL pixels on every page and language (S79) |
+| N3 | Native state store and bindings (incl. cross-task sets), translations | Host test like T102 for the native build; 0-frame idle | Done: `T103` (no shim linked); idle frames push nothing |
+| N4 | `oe_ui_compose`: list, message box, menu, tabview natively | Fitness example native: checks pass | Next (the native generator refuses these with a pointer to `target="lvgl"`, S76) |
+| N5 | Board: the XML app as its own carousel demo on its own context; frame-time parity; footprint comparison of both targets | `b` sweep 0 slow; docs; release | |
 
 Goldens are shared between targets: the same XML must render the same pixels either way (a native-vs-LVGL pixel diff over every example page is part of the S-suite).
+
+## 4. Native Output As Built (N2–N3)
+
+`tools/oe_studio/lib/gen_native.js`; the expression compiler, helpers and preview hooks are shared with the LVGL target (`lib/gen_common.js`), so an expression compiles to the same C on both. Statements are emitted in the LVGL target's order, so both build the same object tree.
+
+| Piece | How it works |
+| :--- | :--- |
+| API | `<name>_init(ctx, front, back)` takes over the context's delete / state / frame hooks and loads the start page; `<name>_frame(tp, now_us)` runs one frame (page transition, input, animations, render, flush) and returns false when idle; `<name>_front()`, `<name>_set_wake(fn)`, `<name>_go/back/current/page`, `<name>_set_language/language`, `<name>_set_/get_/set_*_async`, `<name>_play_/stop_*`. Callbacks named by `call:` take `const oe_ui_event_t *`. |
+| Widgets and properties | `oe_ui_*` constructors with the shim's defaults, and the `oe_ui_prop_*` rules (`oe_ui_props.h`) for every style property, size, alignment, flag, state and widget setting. |
+| Looks | Without state variants they are written once. With them, a cascade function writes every entry whose state the object is in, in LVGL precedence order (default, checked, focused, pressed, disabled; within a state, named looks then inline), now and on each state change (`ctx->on_state_change`). The object's `user_data` names its cascade site; handlers are attached with `<name>_on()`, which keeps it. Identical cascades share one function. A button's cascade also drives its text label with the button's state, as LVGL's style inheritance does. Part inputs used inside a cascade are kept per instance (LVGL's local style), in a table sized to the part's instances. Simple gradient props become one `oe_ui_grad_t` per object (stop 0 follows `bg_color`). |
+| State and bindings | A struct of values. Each setter clamps, returns if nothing changed, stores, and calls the update function of every binding site that reads the var, from a table of (object, update) slots sized to every page plus one instance of each part (all pages can exist at once). Deleting an object frees its slots. Two-way links write the var from `VALUE_CHANGED`. |
+| Cross-task sets | `*_async` stores the value in an atomic slot, sets a flag (release) and calls the wake hook; the frame hook exchanges the flag (acquire) and applies the value through the setter. |
+| Translations | `<name>_tr_text[tag][lang]`; tagged labels and table cells are bindings on the language; keyboards switch to the language's layout. RTL text follows `oe_ui`'s BiDi. |
+| Motions | One `oe_ui_anim_start_ex` per step: its timeline offset is the delay, the start value is applied at play time (a timeline at progress 0), and `reverse` runs each step backwards from the end (where an LVGL timeline started at progress 0 would finish at once). Bezier easing is a 33-entry Q15 table. |
+| Navigation | `oe_ui_screen_load_anim` with the app's back surface; the frame function swaps front and back when a transition completes, as `lv_timer_handler` does. |

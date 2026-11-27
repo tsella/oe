@@ -22,9 +22,9 @@ import { decodePng } from '../lib/png.js';
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
   oe-studio generate <project.xml> [--out <dir>] [--target native|lvgl]   (default: <project dir>/gen, the project's target)
-  oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>] [--watch]
+  oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>] [--watch] [--target native|lvgl]
   oe-studio serve [<workspace dir>] [--port <n>]   (default: the current directory, port 4466)
-  oe-studio test <file.check.xml>... | --all <dir>  [--update]   (UI tests; --update rewrites golden images)
+  oe-studio test <file.check.xml>... | --all <dir>  [--update] [--target native|lvgl]   (UI tests; --update rewrites golden images)
   oe-studio compare <a.png> <b.png> [--tolerance <pct>] [--threshold <0-255>] [--diff <out.png>]
   oe-studio mcp [<workspace dir>]                   (MCP server on stdio; uses a running serve when there is one)
   oe-studio schema [--markdown | --update-doc <docs/OE_XML.md>]`;
@@ -69,11 +69,11 @@ if (cmd === 'validate') {
   const ev = path.join(out, `${model.name}_events.c`);
   const existing = fs.existsSync(ev) ? fs.readFileSync(ev, 'utf8') : null;
   if (r.stubs.length || existing !== null) {
-    const next = eventsStubs(model.name, r.stubs, existing);
+    const next = eventsStubs(model.name, r.stubs, existing, r.eventParam);
     if (next !== existing) fs.writeFileSync(ev, next);
   }
   const s = r.stats;
-  process.stderr.write(`${pos[0]} -> ${path.relative(process.cwd(), out) || '.'}: ${Object.keys(r.files).join(', ')}${r.stubs.length ? `, ${model.name}_events.c` : ''} (${s.objects} objects, ${s.styles} styles, ${s.observers} observers, ${s.handlers} handlers)\n`);
+  process.stderr.write(`${pos[0]} -> ${path.relative(process.cwd(), out) || '.'}: ${Object.keys(r.files).join(', ')}${r.stubs.length ? `, ${model.name}_events.c` : ''} (${s.objects} objects, ${s.styles !== undefined ? `${s.styles} styles, ${s.observers} observers` : `${s.cascades} look cascades, ${s.bindings} bindings`}, ${s.handlers} handlers)\n`);
   if (s.observers > 48) process.stderr.write(`note: ${s.observers} observers; raise CONFIG_OE_LVGL_MAX_OBSERVERS (default 48)\n`);
 } else if (cmd === 'preview') {
   const opt = { set: {} };
@@ -89,6 +89,7 @@ if (cmd === 'validate') {
     else if (a === '--out') out = val();
     else if (a === '--rects') rects = val();
     else if (a === '--watch') opt.watch = true;
+    else if (a === '--target') opt.target = val();
     else if (a.startsWith('--')) die(`unknown option ${a}\n${USAGE}`);
     else pos.push(a);
   }
@@ -156,7 +157,10 @@ if (cmd === 'validate') {
   let files = [];
   const allIdx = rest.indexOf('--all');
   if (allIdx >= 0) { const d = rest[allIdx + 1]; if (!d || d.startsWith('--')) die(USAGE); files = findChecks(path.resolve(d)); }
-  files.push(...rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--all').map((x) => path.resolve(x)));
+  const tgtIdx = rest.indexOf('--target');
+  const target = tgtIdx >= 0 ? rest[tgtIdx + 1] : undefined;
+  if (tgtIdx >= 0 && !['native', 'lvgl'].includes(target)) die('--target is native or lvgl');
+  files.push(...rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--all' && rest[i - 1] !== '--target').map((x) => path.resolve(x)));
   if (!files.length) die(allIdx >= 0 ? 'no *.check.xml files found' : USAGE);
   (async () => {
     let failed = 0, n = 0;
@@ -166,7 +170,7 @@ if (cmd === 'validate') {
       if (diags.length) process.stderr.write(`${formatDiags(diags.map((d) => ({ ...d, file: path.relative(process.cwd(), d.file) })))}\n`);
       if (!check) { failed++; process.stdout.write(`✖ ${rel}: invalid\n`); continue; }
       const t0 = Date.now();
-      const r = await runCheck(check, { update });
+      const r = await runCheck(check, { update, target });
       n++;
       if (!r.passed) failed++;
       process.stdout.write(`${r.passed ? '✔' : '✖'} ${check.name} (${rel}, ${Date.now() - t0} ms)\n`);

@@ -1,6 +1,6 @@
 # `oe-studio` — Screen Studio, HTTP API and MCP Server
 
-`oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports plain LVGL 9 C, previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`tools/oe_studio/`](../tools/oe_studio/).
+`oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports C for either target, native `oe_ui` calls or LVGL 9 calls ([`OE_NATIVE_TARGET.md`](OE_NATIVE_TARGET.md)), previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`tools/oe_studio/`](../tools/oe_studio/).
 
 ```bash
 node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…
@@ -107,17 +107,18 @@ If `oe-studio serve` is running on the same workspace, the MCP server sends ever
 | `save`, `history`, `diff`, `restore` | Versions |
 | `run_tests` | Run the project's UI checks on the working copy |
 | `add_image`, `boards` | Add a PNG to the project; list the boards a panel can target |
-| `generate` | Write the LVGL 9 C next to the project |
+| `generate` | Write the project's C (its `target`) next to the project |
 
 A failed call returns `isError` with the reason, and with the diagnostics when the project has errors. The server's instructions ask agents to read before editing, check with `validate` and `preview`, and then save.
 
 ## 5. UI Tests
 
-Checks are scenarios written as XML, `<project dir>/tests/*.check.xml`. They run on the real renderer and the same input state machine as the board, with a simulated clock: touches go through `oe_lvgl_feed_touch` and `lv_timer_handler`, at 16 ms per frame.
+Checks are scenarios written as XML, `<project dir>/tests/*.check.xml`. They run on the real renderer and the same input state machine as the board, with a simulated clock at 16 ms per frame, through the generated app's own frame function (`<name>_frame` natively, `lv_timer_handler` for the LVGL target).
 
 ```bash
 node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml        # every check under the folder
 node tools/oe_studio/bin/oe-studio.js test my_ui/app/tests/login.check.xml --update   # rewrite its golden images
+node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml/watch --target native   # the same checks and goldens, other target
 node tools/oe_studio/bin/oe-studio.js compare a.png b.png --tolerance 0.5% --diff d.png
 node tools/oe_studio/bin/oe-studio.js preview my_ui/app/app.xml --out live.png --watch   # re-render on every save
 ```
@@ -145,7 +146,7 @@ node tools/oe_studio/bin/oe-studio.js preview my_ui/app/app.xml --out live.png -
 | `<expect page>` | page name | The current page, once any screen load has finished |
 | `<snapshot>` | `name`, `tolerance` (0.1%), `threshold` (8 per channel) | Compare the screen with `tests/golden/<check>/<name>.png` inside the round panel. The first run writes the golden; `--update` rewrites it. A failure writes `tests/.out/<check>/<name>.actual.png` and `.diff.png` (changed pixels in red) |
 
-Anchors are `center` (default), `left`, `right`, `top` and `bottom`, each a few pixels in from that edge. Each check starts on the start page (or `page`) after 1.5 s, so load-time motions have finished. Mistakes in a check are diagnosed with `line:col`, and a failed step says what it found (`volume is 40, expected 41`). The studio runs a project's checks against its unsaved working copy (`POST /api/test { path, update?, name? }`); agents use the MCP tool `run_tests`. CI runs every example check against the committed goldens.
+Anchors are `center` (default), `left`, `right`, `top` and `bottom`, each a few pixels in from that edge. Each check starts on the start page (or `page`) after 1.5 s, so load-time motions have finished. Mistakes in a check are diagnosed with `line:col`, and a failed step says what it found (`volume is 40, expected 41`). The studio runs a project's checks against its unsaved working copy (`POST /api/test { path, update?, name? }`); agents use the MCP tool `run_tests`. CI runs every example check against the committed goldens. Goldens are shared by both targets: `--target` (on `test`, `preview` and `generate`) builds the other one, and the S-suite checks that both render identical pixels on every example page.
 
 ## 6. Security
 
