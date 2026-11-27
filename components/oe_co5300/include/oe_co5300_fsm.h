@@ -26,6 +26,9 @@ extern "C" {
 #ifndef OE_DISP_X_GAP
 #define OE_DISP_X_GAP       OE_DISP_COL_OFFSET
 #endif
+#ifndef OE_DISP_ROW_OFFSET
+#define OE_DISP_ROW_OFFSET  0
+#endif
 #ifndef OE_DISP_ALIGN_PX
 #define OE_DISP_ALIGN_PX    2
 #endif

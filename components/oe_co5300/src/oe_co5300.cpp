@@ -58,6 +58,8 @@ uint32_t oe_co5300_stream_capture_chunks(void) {
 struct circle_band_t { int y0, y1, x0, x1; };
 static constexpr int NUM_CIRCLE_BANDS = 16;
 static_assert(OE_DISP_W + OE_DISP_COL_OFFSET <= 480, "Board display exceeds CO5300 480-column GRAM");
+static_assert(OE_DISP_W * (((OE_DISP_H + NUM_CIRCLE_BANDS - 1) / NUM_CIRCLE_BANDS) + 2) <= DMA_BUF_PIXELS,
+              "Band size exceeds 32KB DMA ping-pong buffer");
 
 static circle_band_t s_circle_bands[NUM_CIRCLE_BANDS];
 
@@ -70,14 +72,17 @@ static void init_circle_bands(void) {
     const float cx = (OE_DISP_W - 1) * 0.5f;
     const float cy = (OE_DISP_H - 1) * 0.5f;
     const float r  = ((OE_DISP_W < OE_DISP_H ? OE_DISP_W : OE_DISP_H) * 0.5f) + 0.5f;
+    const int pairs_total = OE_DISP_H / 2;
+    const int base_pairs  = pairs_total / NUM_CIRCLE_BANDS;
+    const int rem_pairs   = pairs_total % NUM_CIRCLE_BANDS;
     int y = 0;
     for (int i = 0; i < NUM_CIRCLE_BANDS; i++) {
         int bh = (OE_DISP_H == 466)
             ? ref_h[i]
-            : ((i == NUM_CIRCLE_BANDS - 1) ? (OE_DISP_H - y) : (((OE_DISP_H / NUM_CIRCLE_BANDS) & ~1) > 0 ? ((OE_DISP_H / NUM_CIRCLE_BANDS) & ~1) : 2));
+            : ((base_pairs + (i < rem_pairs ? 1 : 0)) * 2);
         int y0 = y, y1 = y + bh - 1;
-        if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
-        y += bh;
+        if (i == NUM_CIRCLE_BANDS - 1 || y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
+        y = y1 + 1;
         float min_dy = 1e9f;
         for (int yy = y0; yy <= y1; yy++) {
             float dy = fabsf((float)yy - cy);
@@ -89,12 +94,15 @@ static void init_circle_bands(void) {
         s_circle_bands[i] = { aligned.y0, aligned.y1, aligned.x0, aligned.x1 };
     }
 #else
+    const int pairs_total = OE_DISP_H / 2;
+    const int base_pairs  = pairs_total / NUM_CIRCLE_BANDS;
+    const int rem_pairs   = pairs_total % NUM_CIRCLE_BANDS;
     int y = 0;
-    int step = (OE_DISP_H / NUM_CIRCLE_BANDS) & ~1;
-    if (step < 2) step = 2;
     for (int i = 0; i < NUM_CIRCLE_BANDS; i++) {
+        int bh = (base_pairs + (i < rem_pairs ? 1 : 0)) * 2;
+        if (bh < 2) bh = 2;
         int y0 = y;
-        int y1 = (i == NUM_CIRCLE_BANDS - 1) ? (OE_DISP_H - 1) : (y + step - 1);
+        int y1 = (i == NUM_CIRCLE_BANDS - 1) ? (OE_DISP_H - 1) : (y + bh - 1);
         if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
         y = y1 + 1;
         oe_co5300_rect_t aligned = oe_co5300_align_rect(0, y0, OE_DISP_W - 1, y1);
@@ -122,10 +130,12 @@ static inline void release_cs_after_abort(const oe_dma_run_result_t &res) {
 }
 
 static inline void IRAM_ATTR set_window(int x0, int y0, int x1, int y1) {
-    int cx0 = x0 + OE_DISP_X_GAP;
-    int cx1 = x1 + OE_DISP_X_GAP;
+    int cx0 = x0 + OE_DISP_COL_OFFSET;
+    int cx1 = x1 + OE_DISP_COL_OFFSET;
+    int ry0 = y0 + OE_DISP_ROW_OFFSET;
+    int ry1 = y1 + OE_DISP_ROW_OFFSET;
     uint8_t caset[4] = { (uint8_t)(cx0 >> 8), (uint8_t)cx0, (uint8_t)(cx1 >> 8), (uint8_t)cx1 };
-    uint8_t raset[4] = { (uint8_t)(y0 >> 8),  (uint8_t)y0,  (uint8_t)(y1 >> 8),  (uint8_t)y1  };
+    uint8_t raset[4] = { (uint8_t)(ry0 >> 8), (uint8_t)ry0, (uint8_t)(ry1 >> 8), (uint8_t)ry1 };
     tx_cmd(0x2A, caset, 4);
     tx_cmd(0x2B, raset, 4);
 }
@@ -222,8 +232,10 @@ esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg) {
         { 0x53, { 0x20 }, 1, 0 },
         { 0x51, { 0xFF }, 1, 0 },
         { 0x63, { 0xFF }, 1, 0 },
-        { 0x2A, { 0x00, 0x06, 0x01, 0xD7 }, 4, 0 },
-        { 0x2B, { 0x00, 0x00, 0x01, 0xD1 }, 4, 10 },
+        { 0x2A, { (uint8_t)(OE_DISP_COL_OFFSET >> 8), (uint8_t)OE_DISP_COL_OFFSET,
+                  (uint8_t)((OE_DISP_COL_OFFSET + OE_DISP_W - 1) >> 8), (uint8_t)(OE_DISP_COL_OFFSET + OE_DISP_W - 1) }, 4, 0 },
+        { 0x2B, { (uint8_t)(OE_DISP_ROW_OFFSET >> 8), (uint8_t)OE_DISP_ROW_OFFSET,
+                  (uint8_t)((OE_DISP_ROW_OFFSET + OE_DISP_H - 1) >> 8), (uint8_t)(OE_DISP_ROW_OFFSET + OE_DISP_H - 1) }, 4, 10 },
         { 0x11, { 0 }, 0, 120 },
         { 0x29, { 0 }, 0, 20 },
     };
@@ -529,15 +541,17 @@ static uint32_t IRAM_ATTR push_bands_generic(void (*fill_band)(uint16_t *dst, co
 
         // 0x2B RASET
         {
+            const int ry0 = bd->y0 + OE_DISP_ROW_OFFSET;
+            const int ry1 = bd->y1 + OE_DISP_ROW_OFFSET;
             spi_transaction_t rt = {};
             rt.flags      = SPI_TRANS_USE_TXDATA;
             rt.cmd        = OPCODE_WRITE_CMD;
             rt.addr       = 0x002B00;
             rt.length     = 32;
-            rt.tx_data[0] = (uint8_t)(bd->y0 >> 8);
-            rt.tx_data[1] = (uint8_t)bd->y0;
-            rt.tx_data[2] = (uint8_t)(bd->y1 >> 8);
-            rt.tx_data[3] = (uint8_t)bd->y1;
+            rt.tx_data[0] = (uint8_t)(ry0 >> 8);
+            rt.tx_data[1] = (uint8_t)ry0;
+            rt.tx_data[2] = (uint8_t)(ry1 >> 8);
+            rt.tx_data[3] = (uint8_t)ry1;
             spi_device_polling_transmit(s_spi, &rt);
         }
 

@@ -23,11 +23,16 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA_PATH = REPO_ROOT / "boards" / "board.schema.json"
 
 PIXFMT_MAP = {
-    "rgb565_be": "OE_PIXFMT_RGB565_BE",
-    "rgb565_le": "OE_PIXFMT_RGB565_LE",
-    "rgb666": "OE_PIXFMT_RGB666",
-    "rgb888": "OE_PIXFMT_RGB888",
+    "rgb565_be": "OE_PIXFMT_RGB565_BE_ID",
+    "rgb565_le": "OE_PIXFMT_RGB565_LE_ID",
+    "rgb666": "OE_PIXFMT_RGB666_ID",
+    "rgb888": "OE_PIXFMT_RGB888_ID",
 }
+
+
+def c_str(val) -> str:
+    s = str(val).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
+    return f'"{s}"'
 
 
 def load_board(board_dir: pathlib.Path):
@@ -61,7 +66,7 @@ def load_board(board_dir: pathlib.Path):
     # Check duplicate static GPIO pins
     seen_gpios = {}
     for net, val in (data.get("pins") or {}).items():
-        if isinstance(val, int):
+        if isinstance(val, int) and not isinstance(val, bool):
             if val in seen_gpios:
                 raise SystemExit(
                     f"gen_board.py: {yaml_path}: duplicate GPIO {val} for '{seen_gpios[val]}' and '{net}'"
@@ -86,7 +91,7 @@ def find_comp(data, role, ref=None):
     return None
 
 
-def emit_config_h(data, rotation_override=None):
+def emit_config_h(data, rotation_override=None, disable_wifi=False):
     disp = data["display"]
     panel_w = int(disp["width"])
     panel_h = int(disp["height"])
@@ -95,20 +100,25 @@ def emit_config_h(data, rotation_override=None):
         raise SystemExit(f"gen_board.py: invalid rotation {rot} (expected 0, 90, 180, 270)")
     col_off = int(disp.get("col_offset", 0))
     row_off = int(disp.get("row_offset", 0))
+    gram_w = int(disp.get("gram_width", panel_w + col_off))
     if rot in (90, 270):
         disp_w, disp_h = panel_h, panel_w
         eff_col_off, eff_row_off = row_off, col_off
     else:
         disp_w, disp_h = panel_w, panel_h
         eff_col_off, eff_row_off = col_off, row_off
+    if disp_w + eff_col_off > gram_w:
+        raise SystemExit(
+            f"gen_board.py: rotated display width ({disp_w}) + col_offset ({eff_col_off}) > gram_width ({gram_w})"
+        )
 
     shape_round = 1 if disp["shape"] == "round" else 0
     pixfmt = PIXFMT_MAP[disp["pixfmt"]]
     align_px = int(disp.get("align_px", 1))
-    gram_w = int(disp.get("gram_width", panel_w + col_off))
     pclk_mhz = int(disp.get("pclk_mhz", 80))
     has_hw_bright = 1 if disp.get("brightness", "none") != "none" else 0
     frame_budget = int((data.get("perf") or {}).get("frame_budget_us", 16000))
+    has_wifi = 0 if disable_wifi else has_role(data, "radio")
 
     buses = data.get("buses") or {}
     i2c0 = buses.get("i2c0") or {}
@@ -133,9 +143,9 @@ def emit_config_h(data, rotation_override=None):
         "// SPDX-License-Identifier: MIT",
         "#pragma once",
         "",
-        f'#define OE_BOARD_ID_STR            "{data["id"]}"',
-        f'#define OE_BOARD_NAME_STR          "{data["identity"]["name"]}"',
-        f'#define OE_BOARD_VENDOR_STR        "{data["identity"]["vendor"]}"',
+        f"#define OE_BOARD_ID_STR            {c_str(data['id'])}",
+        f"#define OE_BOARD_NAME_STR          {c_str(data['identity']['name'])}",
+        f"#define OE_BOARD_VENDOR_STR        {c_str(data['identity']['vendor'])}",
         "",
         "// Display geometry (logical size after rotation)",
         f"#define OE_PANEL_W                 {panel_w}",
@@ -179,11 +189,7 @@ def emit_config_h(data, rotation_override=None):
         f"#define OE_BOARD_HAS_PMIC          {has_role(data, 'pmic')}",
         f"#define OE_BOARD_HAS_IOEXP         {has_role(data, 'ioexp')}",
         f"#define OE_BOARD_HAS_SD            {has_role(data, 'storage')}",
-        "#if defined(CONFIG_OE_APP_WIFI) && !CONFIG_OE_APP_WIFI",
-        "#define OE_BOARD_HAS_WIFI          0",
-        "#else",
-        f"#define OE_BOARD_HAS_WIFI          {has_role(data, 'radio')}",
-        "#endif",
+        f"#define OE_BOARD_HAS_WIFI          {has_wifi}",
         "",
         "// Bus & RF defaults",
         f"#define OE_BOARD_I2C0_SDA          {i2c_sda}",
@@ -292,6 +298,7 @@ def main():
     ap.add_argument("board_dir", help="Path to boards/<id> directory")
     ap.add_argument("--out-dir", help="Directory to write oe_board_config.h and variants.inc")
     ap.add_argument("--rotation", type=int, default=None, help="Override display rotation (0/90/180/270)")
+    ap.add_argument("--no-wifi", action="store_true", help="Force OE_BOARD_HAS_WIFI=0")
     ap.add_argument("--markdown", help="Optional path to write generated Markdown summary")
     args = ap.parse_args()
 
@@ -301,7 +308,7 @@ def main():
     if args.out_dir:
         out = pathlib.Path(args.out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        cfg_h = emit_config_h(data, rotation_override=args.rotation)
+        cfg_h = emit_config_h(data, rotation_override=args.rotation, disable_wifi=args.no_wifi)
         var_inc = emit_variants_inc(data)
         for name, content in (("oe_board_config.h", cfg_h), ("variants.inc", var_inc)):
             target = out / name

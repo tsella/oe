@@ -226,16 +226,17 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     out->ax      = s_filt_ax;
     out->ay      = s_filt_ay;
     out->az      = s_filt_az;
-    // Apply board-supplied axis mount to gyroscope (preserving handedness when X/Y swapped)
+    // Apply board-supplied axis mount to gyroscope (preserving full 3D handedness parity)
     float gx = 0.0f, gy = 0.0f, gz = 0.0f;
     oe_imu_apply_mount(&s_mount,
                        (float)rgx * GYRO_SCALE_RADS,
                        (float)rgy * GYRO_SCALE_RADS,
                        (float)rgz * GYRO_SCALE_RADS,
                        &gx, &gy, &gz);
+    const bool flip_handed = (s_mount.swap_xy ^ s_mount.invert_x ^ s_mount.invert_y ^ s_mount.invert_z);
     out->gx      = gx;
     out->gy      = gy;
-    out->gz      = s_mount.swap_xy ? -gz : gz;
+    out->gz      = flip_handed ? -gz : gz;
     out->tilt_x  = tx;
     out->tilt_y  = ty;
     out->shake   = fabsf(mag - 1.0f);
@@ -380,13 +381,22 @@ esp_err_t oe_qmi8658_fifo_read(oe_imu_raw_sample_t *dst, size_t max_samples, siz
             int16_t rgy = (int16_t)((uint16_t)raw[8]  | ((uint16_t)raw[9]  << 8));
             int16_t rgz = (int16_t)((uint16_t)raw[10] | ((uint16_t)raw[11] << 8));
 
-            // Match PCB X/Y axis swap used in oe_qmi8658_read()
-            dst[i].ax = (float)ray * ACCEL_SCALE_G;
-            dst[i].ay = (float)rax * ACCEL_SCALE_G;
-            dst[i].az = (float)raz * ACCEL_SCALE_G;
-            dst[i].gx = (float)rgy * GYRO_SCALE_RADS;
-            dst[i].gy = (float)rgx * GYRO_SCALE_RADS;
-            dst[i].gz = -(float)rgz * GYRO_SCALE_RADS;
+            // Apply board-supplied axis mount (matching oe_qmi8658_read())
+            oe_imu_apply_mount(&s_mount,
+                               (float)rax * ACCEL_SCALE_G,
+                               (float)ray * ACCEL_SCALE_G,
+                               (float)raz * ACCEL_SCALE_G,
+                               &dst[i].ax, &dst[i].ay, &dst[i].az);
+            float fgx = 0.0f, fgy = 0.0f, fgz = 0.0f;
+            oe_imu_apply_mount(&s_mount,
+                               (float)rgx * GYRO_SCALE_RADS,
+                               (float)rgy * GYRO_SCALE_RADS,
+                               (float)rgz * GYRO_SCALE_RADS,
+                               &fgx, &fgy, &fgz);
+            const bool flip_handed = (s_mount.swap_xy ^ s_mount.invert_x ^ s_mount.invert_y ^ s_mount.invert_z);
+            dst[i].gx = fgx;
+            dst[i].gy = fgy;
+            dst[i].gz = flip_handed ? -fgz : fgz;
             read_ok++;
         }
         *out_count = read_ok;

@@ -12,6 +12,7 @@
 #include "hal/usb_serial_jtag_ll.h"
 
 #include "oe_board.h"
+#include "oe_gfx_geom.h"
 #include "oe_i2c_bus.h"
 #include "oe_co5300.h"
 #include "oe_cst9217.h"
@@ -463,7 +464,7 @@ extern "C" void app_main(void) {
         }
 
         // 4b. Step oe_power Battery Saver FSM (dimming, screen sleep, IMU gating, FPS cap)
-        uint32_t frame_budget_us = 16000;
+        uint32_t frame_budget_us = OE_BOARD_FRAME_BUDGET_US;
         bool woke = oe_power_tick(sys.pmic.usb_plugged, s_live_vm_active || g_demos[s_cur_idx]->needs_imu, &frame_budget_us);
         if (woke) {
             // P2-4: refresh s_fb_cur with a live frame first, so waking never flashes a stale
@@ -490,7 +491,7 @@ extern "C" void app_main(void) {
         }
 
         if (tp.just_pressed) {
-            s_touch_is_nav = (tp.y < 74 || tp.y > 398);
+            s_touch_is_nav = (tp.y < dg::px(74) || tp.y > (dg::H - dg::px(68)));
         }
 
         if (s_touch_is_nav && tp.just_released && !s_sliding) {

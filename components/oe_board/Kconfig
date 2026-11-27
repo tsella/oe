@@ -33,9 +33,11 @@ menu "optimi-embedded Board & Hardware"
 
     choice OE_DISP_ROTATION_CHOICE
         prompt "Display rotation (degrees)"
-        default OE_DISP_ROTATION_0
+        default OE_DISP_ROTATION_BOARD
         help
             Compile-time logical display rotation. 90 and 270 swap logical width and height.
+        config OE_DISP_ROTATION_BOARD
+            bool "Board default (from board.yaml)"
         config OE_DISP_ROTATION_0
             bool "0 deg (native)"
         config OE_DISP_ROTATION_90
@@ -48,6 +50,7 @@ menu "optimi-embedded Board & Hardware"
 
     config OE_DISP_ROTATION
         int
+        default -1 if OE_DISP_ROTATION_BOARD
         default 0 if OE_DISP_ROTATION_0
         default 90 if OE_DISP_ROTATION_90
         default 180 if OE_DISP_ROTATION_180

@@ -10,6 +10,7 @@
 #include <vector>
 #include <string>
 
+#include "oe_board_config.h"
 #include "oe_wifi_fsm.h"
 #include "oe_co5300_fsm.h"
 #include "oe_cst9217_fsm.h"
@@ -1784,7 +1785,6 @@ static bool test_T110_qmi8658_fsm_wom_and_gestures() {
     return true;
 }
 
-#include "oe_board_config.h"
 #include "oe_board_fsm.h"
 #include "oe_disp.h"
 #include "oe_hal.h"

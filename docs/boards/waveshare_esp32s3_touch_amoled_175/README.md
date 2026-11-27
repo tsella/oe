@@ -29,7 +29,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `Q-PSRAM-OCTAL` | `boot_panic` | `board` | PSRAM is Octal (OPI) at 80 MHz; Quad PSRAM config panics at boot | `boards/waveshare_esp32s3_touch_amoled_175/sdkconfig.board` |
 | `Q-RAILS-FIRST` | `silent_failure` | `pmic` | AXP2101 ALDO1/ALDO2 3.3 V must be up before probing or resetting display, touch, codec | `boards/waveshare_esp32s3_touch_amoled_175/board.cpp` |
-| `Q-RAILS-NEVER` | `brick` | `pmic` | Never disable DCDC1 or rewrite the 1.8 V / 1.2 V rails; never set an LDO above 3.3 V | `components/oe_axp2101` |
+| `Q-RAILS-NEVER` | `brick` | `pmic` | Never disable DCDC1 or rewrite the 1.8 V / 1.2 V rails; never set an LDO above 3.3 V | `components/oe_i2c_bus` |
 | `Q-VARIANT-PINS` | `silent_failure` | `board` | LCD_RST, TP_RST, I2S_MCLK and PWR_BTN differ between -1.75 and -1.75C; detect via TCA9554 at 0x20 | `boards/waveshare_esp32s3_touch_amoled_175/board.cpp` |
 | `Q-I2C-SHARED` | `glitch` | `i2c0` | Touch, IMU, PMIC, RTC, codecs and expander share I2C_NUM_0; every transaction takes oe_i2c_lock() | `components/oe_i2c_bus` |
 | `Q-TOUCH-IRQ-GATED` | `perf` | `touch` | Read CST9217 only after TP_INT (GPIO 11) falls; idle = 0 I2C polls | `components/oe_cst9217` |
@@ -44,7 +44,7 @@
 | `Q-AUDIO-MCLK-FIRST` | `silent_failure` | `dac` | Start I2S MCLK before any ES8311 register write; wrong MCLK pin (42 on -1.75C) = silence | `components/oe_es8311` |
 | `Q-AUDIO-PA` | `glitch` | `amp` | PA_CTRL (GPIO 46) LOW at boot and between sounds; HIGH only while playing | `components/oe_es8311` |
 | `Q-AUDIO-SHARED-I2S` | `silent_failure` | `i2s0` | ES8311 and ES7210 share MCLK/BCLK/WS on I2S_NUM_0 | `components/oe_es8311` |
-| `Q-IOEXP-INPUTS` | `glitch` | `tca9554` | Keep TCA9554 config reg 0x03 bits 3..6 = 1 (0x78) | `components/oe_tca9554` |
+| `Q-IOEXP-INPUTS` | `glitch` | `tca9554` | Keep TCA9554 config reg 0x03 bits 3..6 = 1 (0x78) | `components/oe_i2c_bus` |
 | `Q-IMU-AXES` | `glitch` | `imu` | QMI8658 X/Y are swapped relative to the display frame (screen X = raw Y) | `components/oe_qmi8658` |
 | `Q-WIFI-ROUTER` | `silent_failure` | `radio` | Clear WPA3 SAE before esp_wifi_init, disable PMF after set_config, HT20, PS_NONE | `components/oe_wifi` |
 | `Q-WIFI-TXPWR` | `silent_failure` | `radio` | Cap TX power at 52 (13 dBm) for clean linear TX on this antenna | `components/oe_wifi` |
