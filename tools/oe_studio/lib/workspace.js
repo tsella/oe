@@ -1062,8 +1062,14 @@ export class Workspace extends EventEmitter {
           if (curStr.length >= MAX_OUT) return curStr;
           return curStr + chunk.toString('utf8').slice(0, MAX_OUT - curStr.length);
         };
-        child.stdout.on('data', (c) => { stdout = append(stdout, c); });
-        child.stderr.on('data', (c) => { stderr = append(stderr, c); });
+        child.stdout.on('data', (c) => {
+          stdout = append(stdout, c);
+          this.emit('flash-log', { port, stream: 'stdout', chunk: c.toString('utf8') });
+        });
+        child.stderr.on('data', (c) => {
+          stderr = append(stderr, c);
+          this.emit('flash-log', { port, stream: 'stderr', chunk: c.toString('utf8') });
+        });
         let killTimer = null;
         const timer = setTimeout(() => {
           timedOut = true;

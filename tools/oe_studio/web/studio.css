@@ -1213,14 +1213,37 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .flash-status { font: 11.5px var(--mono); color: var(--muted); }
 .flash-status.ok { color: var(--pass); }
 .flash-status.fault { color: var(--fault); }
+.flash-details {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--sheet);
+  overflow: hidden;
+}
+.flash-summary {
+  padding: 6px 9px;
+  font: 600 11.5px var(--mono);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.flash-summary::-webkit-details-marker { display: none; }
+.flash-summary::before {
+  content: '▸';
+  display: inline-block;
+  transition: transform .15s;
+}
+.flash-details[open] .flash-summary::before { transform: rotate(90deg); }
+.flash-details[open] .flash-summary { border-bottom: 1px solid var(--rule); color: var(--ink); }
 .flash-log {
   margin: 0;
   padding: 8px;
-  max-height: 180px;
+  max-height: 220px;
   overflow: auto;
-  border: 1px solid var(--rule);
-  border-radius: 5px;
-  background: var(--sheet);
+  background: transparent;
   font: 11px/1.4 var(--mono);
   white-space: pre-wrap;
   word-break: break-word;

@@ -35,6 +35,10 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     const msg = `event: change\ndata: ${JSON.stringify(ev)}\n\n`;
     for (const c of [...clients.keys()]) writeClient(c, msg);
   });
+  ws.on('flash-log', (ev) => {
+    const msg = `event: flash-log\ndata: ${JSON.stringify(ev)}\n\n`;
+    for (const c of [...clients.keys()]) writeClient(c, msg);
+  });
 
   const send = (res, status, body, type = 'application/json') => {
     const data = type === 'application/json' ? `${JSON.stringify(body)}\n` : body;

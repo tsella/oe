@@ -216,8 +216,10 @@ async function openFlashDialog() {
   const portSel = el('select', { id: 'flash-port', class: 'flash-select', 'aria-label': 'Serial port' });
   const refreshBtn = el('button', { type: 'button', class: 'ghost' }, 'Refresh');
   const statusEl = el('div', { class: 'flash-status' }, 'Scanning serial ports…');
-  const logEl = el('pre', { class: 'flash-log', hidden: true });
-  extra.replaceChildren(el('div', { class: 'flash-row' }, portSel, refreshBtn), statusEl, logEl);
+  const logSummary = el('summary', { class: 'flash-summary' }, 'Build & flash log');
+  const logEl = el('pre', { class: 'flash-log' }, 'No output yet.');
+  const logDetails = el('details', { class: 'flash-details' }, logSummary, logEl);
+  extra.replaceChildren(el('div', { class: 'flash-row' }, portSel, refreshBtn), statusEl, logDetails);
 
   let flashing = false;
   let closed = false;
@@ -263,8 +265,14 @@ async function openFlashDialog() {
     portSel.disabled = true;
     statusEl.className = 'flash-status';
     statusEl.textContent = `Generating C & flashing ${port}…`;
-    logEl.hidden = true;
     logEl.textContent = '';
+    let streamed = false;
+    S.onFlashLog = (ev) => {
+      if (closed || !ev || ev.port !== port || !ev.chunk) return;
+      streamed = true;
+      logEl.textContent += ev.chunk;
+      logEl.scrollTop = logEl.scrollHeight;
+    };
     try {
       const res = await api('POST', '/api/flash', { path: S.path, port });
       if (closed) {
@@ -272,23 +280,28 @@ async function openFlashDialog() {
         return;
       }
       const out = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
-      if (out) { logEl.textContent = out; logEl.hidden = false; }
+      if (out && !streamed) { logEl.textContent = out; }
+      else if (!out && !streamed) { logEl.textContent = '(no output)'; }
+      logEl.scrollTop = logEl.scrollHeight;
       if (res.ok) {
         statusEl.className = 'flash-status ok';
         statusEl.textContent = `Flashed ${port} successfully.`;
         toast(`Flashed ${port}`);
       } else {
+        logDetails.open = true;
         statusEl.className = 'flash-status fault';
         statusEl.textContent = `Flash failed on ${port}.`;
         toast(`Flash failed on ${port}`, true);
       }
     } catch (e) {
       if (!closed) {
+        logDetails.open = true;
         statusEl.className = 'flash-status fault';
         statusEl.textContent = e.message || String(e);
       }
       fail(e);
     } finally {
+      S.onFlashLog = null;
       flashing = false;
       if (!closed) {
         portSel.disabled = !portSel.value;
@@ -301,6 +314,7 @@ async function openFlashDialog() {
   form.addEventListener('submit', onSubmit);
   d.addEventListener('close', () => {
     closed = true;
+    S.onFlashLog = null;
     form.removeEventListener('submit', onSubmit);
     input.hidden = false;
     extra.hidden = true;
@@ -2192,6 +2206,9 @@ function listen() {
       const opt = [...$('#project').options].find((o) => o.value === ev.path);
       if (!opt) loadProjects(S.path).catch(() => {});
     }
+  });
+  es.addEventListener('flash-log', (m) => {
+    try { S.onFlashLog?.(JSON.parse(m.data)); } catch { /* ignore */ }
   });
 }
 
