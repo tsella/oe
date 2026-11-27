@@ -19,7 +19,7 @@ The same LVGL v8-API scenes ([`common/bench_scenes.cpp`](common/bench_scenes.cpp
 * **push_ms** and **rects/frame** (later columns) split the frame into panel push and render for the synchronous builds.
 * Build and run: `idf.py -C bench/<build> flash monitor`. Rows start with `[BENCH]`.
 
-## Results (2026-11-25, one run each; `oe` re-run after the banding and value-redraw fixes)
+## Results — Waveshare ESP32-S3-Touch-AMOLED-1.75C (`waveshare_esp32s3_touch_amoled_175`, 2026-11-25)
 
 Frame time avg / max in ms, frames per second, and frames over 16 ms.
 

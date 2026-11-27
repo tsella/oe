@@ -5,6 +5,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+* **Multi-Board Architecture & HAL (`boards/`, `components/oe_board`, `components/oe_hal`, `tools/gen_board.py`)**:
+  * JSON Schema (`boards/board.schema.json`), reference board metadata (`boards/waveshare_esp32s3_touch_amoled_175/board.yaml`, `baseline.json`, `sdkconfig.board`, `partitions.csv`), CI rectangular probe board (`boards/ci_probe_rect/`), and `boards/host_sim/`.
+  * Build-time generator (`tools/gen_board.py`) emitting `oe_board_config.h`, `variants.inc`, and per-board Markdown docs (`docs/boards/waveshare_esp32s3_touch_amoled_175/README.md`).
+  * `oe_board` component with Kconfig board selection (`-DOE_BOARD=<id>` + out-of-tree `OE_BOARD_CUSTOM` / `OE_BOARD_DIR`), `CONFIG_OE_DISP_ROTATION`, and SM-17 bring-up FSM (`INV-BD1..INV-BD5`, `T119`).
+  * `oe_hal` header-only role interfaces (`oe_disp.h`, `oe_hal.h`), `oe_gfx_geom.h` compile-time geometry helpers (`dg::CX`, `dg::SAFE_*`, `dg::px()`), board-supplied IMU mount (`oe_qmi8658_set_mount`), board-supplied Wi-Fi RF limits (`oe_radio_rf_cfg_t`), shape-aware `oe_disp_push_frame_*` aliases, and touch rotation mapping (`T120`).
+* **Documentation & Board-Attributed Benchmarks**: Updated `README.md`, `AGENTS.md`, `docs/DEVELOPING.md`, `docs/USAGE_GUIDE.md`, `docs/STATE_MACHINES.md`, `docs/benchmarks/BENCHMARK_REPORT.md`, `docs/OPTIMIZATION_ROADMAP.md`, `bench/README.md`, and `docs/BOARD_DRIVER_PLAN.md` to reflect the multi-board architecture and explicitly identify the measured board on all quoted benchmarks.
+
 ---
 
 ## [0.7.0] — Native Target Default, OE-Studio Pro UX & Revision Tracking (2026-11-27)

@@ -43,6 +43,11 @@ static constexpr float ACCEL_SCALE_G   = 1.0f / 8192.0f;
 static constexpr float GYRO_SCALE_RADS = (3.14159265f / 180.0f) / 64.0f;
 
 static i2c_master_dev_handle_t s_dev = NULL;
+static oe_imu_mount_t s_mount = { true, false, false, false };
+
+void oe_qmi8658_set_mount(const oe_imu_mount_t *mount) {
+    if (mount) s_mount = *mount;
+}
 static bool  s_present     = false;
 static bool  s_active      = true;
 static bool  s_wom_enabled = false;
@@ -189,15 +194,13 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     int16_t rgy = (int16_t)((uint16_t)raw[8]  | ((uint16_t)raw[9]  << 8));
     int16_t rgz = (int16_t)((uint16_t)raw[10] | ((uint16_t)raw[11] << 8));
 
-    // Waveshare ESP32-S3-Touch-AMOLED-1.75C PCB orientation (verified against official
-    // Waveshare 04_Immersive_block): QMI8658 X and Y axes are swapped relative to the
-    // 466x466 CO5300 display frame:
-    //   Screen +X (rightward tilt) = +raw_ay
-    //   Screen +Y (downward tilt)  = +raw_ax
-    //   Screen +Z (out of glass)   = +raw_az
-    float ax = (float)ray * ACCEL_SCALE_G;
-    float ay = (float)rax * ACCEL_SCALE_G;
-    float az = (float)raz * ACCEL_SCALE_G;
+    // Board-supplied IMU axis mounting transform (configured via oe_qmi8658_set_mount from board.yaml)
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+    oe_imu_apply_mount(&s_mount,
+                       (float)rax * ACCEL_SCALE_G,
+                       (float)ray * ACCEL_SCALE_G,
+                       (float)raz * ACCEL_SCALE_G,
+                       &ax, &ay, &az);
 
     if (!s_has_filt) {
         s_filt_ax  = ax;
@@ -223,10 +226,16 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     out->ax      = s_filt_ax;
     out->ay      = s_filt_ay;
     out->az      = s_filt_az;
-    // Match swapped X/Y chirality for gyroscope axes in screen frame
-    out->gx      = (float)rgy * GYRO_SCALE_RADS;
-    out->gy      = (float)rgx * GYRO_SCALE_RADS;
-    out->gz      = -(float)rgz * GYRO_SCALE_RADS;
+    // Apply board-supplied axis mount to gyroscope (preserving handedness when X/Y swapped)
+    float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+    oe_imu_apply_mount(&s_mount,
+                       (float)rgx * GYRO_SCALE_RADS,
+                       (float)rgy * GYRO_SCALE_RADS,
+                       (float)rgz * GYRO_SCALE_RADS,
+                       &gx, &gy, &gz);
+    out->gx      = gx;
+    out->gy      = gy;
+    out->gz      = s_mount.swap_xy ? -gz : gz;
     out->tilt_x  = tx;
     out->tilt_y  = ty;
     out->shake   = fabsf(mag - 1.0f);

@@ -1,0 +1,87 @@
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
+# CI Probe Board: 410x502 Rectangular AMOLED (compile-only geometry & optional-HW probe)
+
+schema_version: 1
+id: ci_probe_rect
+
+identity:
+  name: CI Probe Rect 410x502
+  vendor: optimi-embedded
+  variants:
+    - id: "default"
+      name: Default
+  variant_detect: null
+
+mcu:
+  soc: esp32s3
+  module: ESP32-S3R8
+  cpu_mhz: 240
+  crystal_mhz: 40
+
+memory:
+  flash: { size_mb: 16, mode: qio, freq_mhz: 80 }
+  psram: { size_mb: 8, mode: octal, freq_mhz: 80 }
+  partitions: null
+
+buses:
+  i2c0: { kind: i2c, port: 0, pins: { sda: 15, scl: 14 }, freq_hz: 400000, shared_lock: true }
+  qspi_lcd: { kind: qspi, port: SPI2_HOST, pins: { cs: 12, sck: 38, d0: 4, d1: 5, d2: 6, d3: 7 }, freq_hz: 80000000 }
+
+components:
+  - ref: display
+    role: display
+    part: CO5300
+    vendor: Chipone
+    bus: qspi_lcd
+    pins: { rst: 1 }
+    driver: oe_co5300
+  - ref: touch
+    role: touch
+    part: CST9217
+    vendor: Hynitron
+    bus: i2c0
+    addr: 0x5A
+    pins: { int: 11, rst: 2 }
+    driver: oe_cst9217
+    config: { max_x: 409, max_y: 501, rotate_180: false }
+  - ref: btn_boot
+    role: button
+    part: tactile
+    pins: { in: { gpio: 0, active: low } }
+    driver: oe_btn
+
+pins:
+  I2C_SDA: 15
+  I2C_SCL: 14
+  LCD_CS: 12
+  LCD_SCK: 38
+  LCD_D0: 4
+  LCD_D1: 5
+  LCD_D2: 6
+  LCD_D3: 7
+  LCD_RST: 1
+  TP_INT: 11
+  TP_RST: 2
+  BOOT_BTN: 0
+
+display:
+  controller_ref: display
+  width: 410
+  height: 502
+  shape: rect
+  pixfmt: rgb565_be
+  col_offset: 0
+  row_offset: 0
+  gram_width: 480
+  align_px: 2
+  pclk_mhz: 80
+  brightness: dcs_0x51
+  rotation: 0
+  hw_rotation: null
+
+perf:
+  frame_budget_us: 16000
+  baseline: null
+
+quirks: []

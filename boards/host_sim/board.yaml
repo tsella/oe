@@ -1,0 +1,88 @@
+# Copyright (c) 2026 Tom Sella (@tsella)
+# SPDX-License-Identifier: MIT
+# Host Simulator Board (used by host test suites)
+
+schema_version: 1
+id: host_sim
+
+identity:
+  name: Host Simulator
+  vendor: optimi-embedded
+  variants:
+    - id: "default"
+      name: Default
+  variant_detect: null
+
+mcu:
+  soc: host
+  module: host-cpp20
+
+memory:
+  flash: { size_mb: 32, mode: none, freq_mhz: 0 }
+  psram: { size_mb: 8, mode: none }
+  partitions: null
+
+components:
+  - ref: display
+    role: display
+    part: HostStub
+    driver: oe_co5300
+  - ref: touch
+    role: touch
+    part: HostStub
+    driver: oe_cst9217
+  - ref: imu
+    role: imu
+    part: HostStub
+    driver: oe_qmi8658
+    required: false
+  - ref: audio
+    role: audio_out
+    part: HostStub
+    driver: oe_es8311
+    required: false
+  - ref: pmic
+    role: pmic
+    part: HostStub
+    driver: oe_axp2101
+    required: false
+  - ref: rtc
+    role: rtc
+    part: HostStub
+    driver: oe_pcf85063
+    required: false
+  - ref: btn_boot
+    role: button
+    part: tactile
+    pins: { in: { gpio: 0, active: low } }
+    driver: oe_btn
+  - ref: btn_pwr
+    role: button
+    part: tactile
+    pins: { in: { gpio: 3, active: high } }
+    driver: oe_btn
+
+pins:
+  BOOT_BTN: 0
+  PWR_BTN: 3
+
+display:
+  controller_ref: display
+  width: 466
+  height: 466
+  shape: round
+  pixfmt: rgb565_be
+  col_offset: 6
+  row_offset: 0
+  gram_width: 480
+  align_px: 2
+  pclk_mhz: 80
+  brightness: dcs_0x51
+  rotation: 0
+  hw_rotation: true
+
+perf:
+  frame_budget_us: 16000
+  baseline: null
+
+quirks: []

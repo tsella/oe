@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "oe_hal.h"
 #include "oe_wifi_fsm.h"
 
 #ifdef __cplusplus
@@ -40,6 +41,7 @@ typedef struct {
     oe_wifi_event_cb_t on_status;      // Optional callback on status transitions
     oe_wifi_scan_cb_t  on_scan_done;   // Optional callback when manual scan completes
     void              *user_ctx;
+    oe_radio_rf_cfg_t  rf;             // Board RF limits (0 -> default 52 qdBm / HT20)
 } oe_wifi_init_cfg_t;
 
 // Idempotent Wi-Fi STA + SNTP + 6h battery sleep + auto-roam init.

@@ -1,6 +1,6 @@
-# `ws-optimi` (`optimi_embedded`) Usage Guide — Goal → Minimal Implementation
+# `optimi_embedded` (`oe_*`) Usage Guide — Goal → Minimal Implementation
 
-> **Copy-paste cookbook** for building bare-metal 60 FPS firmware on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** using `ws-optimi` components. Every snippet below is verified directly against the v0.5.0 public headers (the §15–§21 snippets are compile-checked on host; §22's generated C is compiled by the host suite, `T102`) — zero LVGL, zero `Arduino_GFX`, zero Waveshare BSP.
+> **Multi-board copy-paste cookbook** for building bare-metal 60 FPS firmware with `oe_board` + `oe_hal` + `oe_*` components. All quoted frame times below (e.g. `~10.4 ms` swipe, `~4.5–6.1 ms` streamed viewports) were measured on the **Waveshare ESP32-S3-Touch-AMOLED-1.75C** reference board (`boards/waveshare_esp32s3_touch_amoled_175/`, ESP32-S3R8 @ 240 MHz, 466×466 round CO5300 @ 80 MHz QSPI). Select a board at build time with `idf.py -DOE_BOARD=<id> build` (or out-of-tree `CONFIG_OE_BOARD_CUSTOM=y` + `CONFIG_OE_BOARD_DIR=/path/to/board`), and use `oe_gfx_geom.h` (`dg::CX`, `dg::SAFE_*`, `dg::px()`) for resolution-independent layouts.
 
 ---
 

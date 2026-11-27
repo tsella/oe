@@ -1,8 +1,11 @@
-# AGENTS.md — Building Firmware with `ws-optimi`
+# AGENTS.md — Building Firmware with `optimi_embedded` (`oe_*`)
 
-This guide is for agents and engineers **building their own ESP-IDF firmware** with the `ws-optimi` `oe_*` components on the **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C**. The board has an `ESP32-S3R8`, a `466×466` CO5300 QSPI AMOLED, CST9217 touch, an AXP2101 PMIC, an ES8311 DAC, 8 MB of Octal PSRAM and 32 MB of Quad NOR flash.
+This guide is for agents and engineers **building ESP-IDF firmware** with the multi-board `optimi_embedded` (`oe_*`) SDK. Each target board is described by a validated `boards/<id>/board.yaml` (compiled at build time into `oe_board_config.h` via `tools/gen_board.py`) and initialized with one call: `oe_board_init(&board, OE_BOARD_INIT_ALL)` (`SM-17`).
 
-> **Changing `ws-optimi` itself** (its components, demos, tests or docs)? Also read [`docs/DEVELOPING.md`](docs/DEVELOPING.md). It holds the performance mandate, the state-machine discipline and the verification workflow that every SDK change must pass.
+* **Reference Board**: **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** (`boards/waveshare_esp32s3_touch_amoled_175/` — `ESP32-S3R8`, `466×466` round CO5300 QSPI AMOLED, CST9217 touch, AXP2101 PMIC, ES8311 DAC, 8 MB Octal PSRAM, 32 MB QIO Flash). Select boards with `idf.py -DOE_BOARD=<id> build` or out-of-tree `CONFIG_OE_BOARD_CUSTOM=y` + `CONFIG_OE_BOARD_DIR=/path/to/board`.
+* **Board Specs & Docs**: [`docs/boards/waveshare_esp32s3_touch_amoled_175/README.md`](docs/boards/waveshare_esp32s3_touch_amoled_175/README.md) · [`docs/BOARD_DRIVER_PLAN.md`](docs/BOARD_DRIVER_PLAN.md).
+
+> **Changing the SDK itself** (components, boards, demos, tests or docs)? Also read [`docs/DEVELOPING.md`](docs/DEVELOPING.md). It holds the per-board performance mandate, the state-machine discipline and the verification workflow that every SDK change must pass.
 
 The components are standalone and bare-metal: **no LVGL, no `Arduino_GFX`, no Waveshare BSP**. They're built so that a typical app frame finishes in **under 16 ms (60 FPS)** and an idle screen costs **zero frames and zero bus traffic**. Your app keeps those properties as long as it follows the rules below.
 
@@ -28,7 +31,9 @@ The public API lives in each component's `include/` headers. Each header documen
 
 | Component | Use it for | Typical `REQUIRES` |
 | :--- | :--- | :--- |
-| `oe_i2c_bus` | **Always.** Shared I²C bus and its mutex, AXP2101 power rails, `-1.75C`/`-1.75` auto-detect, PCF85063 RTC, battery status, BOOT/PWR buttons | `oe_i2c_bus` |
+| `oe_board` | **Recommended entry point.** Multi-board Kconfig selector, build-time `board.yaml` → `oe_board_config.h` generator, SM-17 `oe_board_init()`, `.rodata` `oe_disp_get_info()` | `oe_board` |
+| `oe_hal` | Header-only role interfaces (`oe_disp.h`, `oe_hal.h`: `oe_disp_info_t`, `oe_imu_mount_t`, `oe_radio_rf_cfg_t`, `oe_touch_map_rotation`) | `oe_hal` |
+| `oe_i2c_bus` | Shared I²C bus and its mutex, AXP2101 power rails, `-1.75C`/`-1.75` auto-detect, PCF85063 RTC, battery status, BOOT/PWR buttons | `oe_i2c_bus` |
 | `oe_co5300` | Display: 80 MHz QSPI DMA, dirty-rect, circle and stream pushes, swipe/slide/two-layer/crossfade composites, brightness, AOD | `oe_co5300` |
 | `oe_gfx` | Drawing: PSRAM framebuffer surfaces, SIMD fills, anti-aliased shapes, 8 bundled AA fonts, BiDi/RTL text, dirty-rect merging | `oe_gfx` |
 | `oe_cst9217` | Touch: IRQ-driven, with gestures, velocity and ESD recovery | `oe_cst9217` |

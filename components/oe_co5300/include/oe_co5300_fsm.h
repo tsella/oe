@@ -9,16 +9,28 @@
 extern "C" {
 #endif
 
-// Panel geometry (CO5300 on Waveshare 1.75/1.75C). Overridable at build time
-// (e.g. target_compile_definitions(... OE_DISP_X_GAP=0)) for other CO5300 modules.
+// Panel geometry defaults (overridden by oe_board_config.h or -DOE_DISP_* at build time)
 #ifndef OE_DISP_W
-#define OE_DISP_W      466
+#define OE_DISP_W           466
 #endif
 #ifndef OE_DISP_H
-#define OE_DISP_H      466
+#define OE_DISP_H           466
+#endif
+#ifndef OE_DISP_COL_OFFSET
+#ifdef OE_DISP_X_GAP
+#define OE_DISP_COL_OFFSET  OE_DISP_X_GAP
+#else
+#define OE_DISP_COL_OFFSET  6
+#endif
 #endif
 #ifndef OE_DISP_X_GAP
-#define OE_DISP_X_GAP  6
+#define OE_DISP_X_GAP       OE_DISP_COL_OFFSET
+#endif
+#ifndef OE_DISP_ALIGN_PX
+#define OE_DISP_ALIGN_PX    2
+#endif
+#ifndef OE_DISP_SHAPE_ROUND
+#define OE_DISP_SHAPE_ROUND 1
 #endif
 
 // Explicit Display Power State Machine (SM-2)
@@ -44,10 +56,12 @@ static inline oe_co5300_rect_t oe_co5300_align_rect(int x0, int y0, int x1, int 
     if (x1 >= OE_DISP_W) x1 = OE_DISP_W - 1;
     if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
 
-    x0 &= ~1;
-    y0 &= ~1;
-    x1 |= 1;
-    y1 |= 1;
+#if OE_DISP_ALIGN_PX > 1
+    x0 &= ~(OE_DISP_ALIGN_PX - 1);
+    y0 &= ~(OE_DISP_ALIGN_PX - 1);
+    x1 |= (OE_DISP_ALIGN_PX - 1);
+    y1 |= (OE_DISP_ALIGN_PX - 1);
+#endif
     if (x1 >= OE_DISP_W) x1 = OE_DISP_W - 1;
     if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
     if (x0 > x1 || y0 > y1) return r;

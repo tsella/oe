@@ -19,12 +19,17 @@ fi
 
 CXX="${CXX:-clang++}"
 CC="${CC:-clang}"
+BOARD_GEN_DIR="/tmp/oe_optimi_board_gen"
+python3 "$ROOT_DIR/tools/gen_board.py" "$ROOT_DIR/boards/waveshare_esp32s3_touch_amoled_175" --out-dir "$BOARD_GEN_DIR" >/dev/null
 FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
 "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Werror -c \
   -I"$ROOT_DIR/components/oe_gfx/include" \
   "$ROOT_DIR/components/oe_gfx/src/oe_fonts.c" -o "$FSM_FONTS_OBJ"
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror \
   -DOE_LVGL_EXT_STYLES=1 -DOE_LVGL_EXT_GRID=1 -DOE_LVGL_EXT_MULTI_CB=1 -DOE_LVGL_EXT_MEDIA=1 \
+  -I"$BOARD_GEN_DIR" \
+  -I"$ROOT_DIR/components/oe_hal/include" \
+  -I"$ROOT_DIR/components/oe_board/include" \
   -I"$ROOT_DIR/components/oe_wifi/include" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \

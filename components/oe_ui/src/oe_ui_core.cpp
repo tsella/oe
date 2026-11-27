@@ -183,7 +183,7 @@ void oe_ui_kb_get_key_rect_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *cus
         const int widths[4] = { 56, 54, 124, 66 };
         const int gap = 6;
         const int tot = 56 + 54 + 124 + 66 + 3 * gap; // 318 px -> x0 = 74
-        rx = (466 - tot) / 2;
+        rx = (OE_DISP_W - tot) / 2;
         if (col < 0) col = 0;
         if (col > 3) col = 3;
         for (int i = 0; i < col; i++) rx += widths[i] + gap;
@@ -195,17 +195,17 @@ void oe_ui_kb_get_key_rect_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *cus
     } else if (symbols) {
         if (row == 0) {
             rw = 35; int gap = 3; int tot = 10 * rw + 9 * gap;
-            rx = (466 - tot) / 2 + col * (rw + gap);
+            rx = (OE_DISP_W - tot) / 2 + col * (rw + gap);
             lbl = (col >= 0 && col < 10) ? k_kb_sym_row0[col] : "";
         } else if (row == 1) {
             rw = 38; int gap = 4; int tot = 9 * rw + 8 * gap;
-            rx = (466 - tot) / 2 + col * (rw + gap);
+            rx = (OE_DISP_W - tot) / 2 + col * (rw + gap);
             const char *custom_s = (col >= 0 && col < 9) ? lay->sym_row1[col] : NULL;
             lbl = custom_s ? custom_s : ((col >= 0 && col < 9) ? k_kb_sym_row1[col] : "");
         } else {
             const int widths[9] = { 50, 34, 34, 34, 34, 34, 34, 34, 50 };
             int gap = 3; int tot = 338 + 8 * gap;
-            rx = (466 - tot) / 2;
+            rx = (OE_DISP_W - tot) / 2;
             for (int i = 0; i < col && i < 9; i++) rx += widths[i] + gap;
             rw  = (col >= 0 && col < 9) ? widths[col] : 34;
             lbl = (col >= 0 && col < 9) ? k_kb_sym_row2[col] : "";
@@ -224,7 +224,7 @@ void oe_ui_kb_get_key_rect_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *cus
             rw = (max_span - (n - 1) * gap) / n;
             if (rw > 40) rw = 40;
             int tot = n * rw + (n - 1) * gap;
-            rx = (466 - tot) / 2 + col * (rw + gap);
+            rx = (OE_DISP_W - tot) / 2 + col * (rw + gap);
         } else {
             // Row 2: wider 123 (first) & DEL (last) keys, evenly sized alphabet keys in middle
             int gap   = (n >= 11) ? 2 : 3;
@@ -234,7 +234,7 @@ void oe_ui_kb_get_key_rect_ex(oe_ui_kb_lang_t lang, const oe_ui_kb_layout_t *cus
             int mid_w = (mid_n > 0) ? ((max_span - 2 * end_w - (n - 1) * gap) / mid_n) : 34;
             if (mid_w > 36) mid_w = 36;
             int tot = 2 * end_w + mid_n * mid_w + (n - 1) * gap;
-            rx = (466 - tot) / 2;
+            rx = (OE_DISP_W - tot) / 2;
             for (int i = 0; i < col; i++) {
                 int kw = (i == 0 || i == n - 1) ? end_w : mid_w;
                 rx += kw + gap;

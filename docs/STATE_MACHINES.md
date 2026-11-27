@@ -431,8 +431,22 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 The native suite links no `oe_lvgl_compat` source: it proves the native output needs only `oe_ui`.
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 
-### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0` baseline snapshot)
-*For `v0.3.x+` build footprints (including multi-language Unicode fonts, Phase 1/2 widgets, and the 18-demo showcase), see [`CHANGELOG.md`](../CHANGELOG.md), [`docs/LVGL_PORTING.md`](LVGL_PORTING.md), and [`bench/README.md`](../bench/README.md).*
+### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0` baseline snapshot — Waveshare ESP32-S3-Touch-AMOLED-1.75C)
+*For `v0.3.x+` build footprints (including multi-language Unicode fonts, Phase 1/2 widgets, and the 20-demo showcase), see [`CHANGELOG.md`](../CHANGELOG.md), [`docs/LVGL_PORTING.md`](LVGL_PORTING.md), and [`bench/README.md`](../bench/README.md).*
+* **Measured Board**: **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`waveshare_esp32s3_touch_amoled_175`, ESP32-S3R8 @ 240 MHz, 466×466 round CO5300 @ 80 MHz QSPI; baseline in [`boards/waveshare_esp32s3_touch_amoled_175/baseline.json`](../boards/waveshare_esp32s3_touch_amoled_175/baseline.json)).
 * **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`), `CONFIG_PM_ENABLE=y` (`240↔80 MHz` DFS)
 * **Result**: `oe_optimi.bin` = `0xfeee0` bytes (`1,044,192` bytes; `74%` free in `0x3e0000` app partition; total 10-lib `oe_*` SDK = `100.14 KB` Flash and `3.08 KB` static DRAM with `0 B` internal DRAM for `oe_ui` & `oe_gfx`). Live 17-demo silicon sweep: **`1,743 / 1,743` frames `< 16.00 ms` (`0` slow)**.
+
+---
+
+## SM-17: `oe_board` — Multi-Board Bring-Up & Capability FSM (`oe_board_fsm.h`)
+
+* **States**: `OE_BOARD_ST_UNINIT` → `BUS_UP` → `RAILS_UP` → `VARIANT_LATCHED` → `DRIVERS_UP` / `DEGRADED` → `READY` (or `FAILED`).
+* **Invariants**:
+  * `INV-BD1`: No peripheral driver or variant probe may run before `RAILS_UP`.
+  * `INV-BD2`: Board variant is latched once in `VARIANT_LATCHED` and is immutable thereafter.
+  * `INV-BD3`: `oe_board_init()` is idempotent once `READY`.
+  * `INV-BD4`: Missing optional hardware clears its capability bit in `caps` and degrades cleanly (`DEGRADED` → `READY`).
+  * `INV-BD5`: Missing required hardware transitions to `FAILED` with a named error (`OE_BOARD_ERR_DRIVER_REQ`).
+* **Regression Tests**: `T119` (SM-17 lifecycle & `INV-BD1..INV-BD5`), `T120` (generated `oe_board_config.h` cross-check, `oe_gfx_geom.h` identity, `oe_imu_apply_mount`, `oe_touch_map_rotation`).
 

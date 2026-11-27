@@ -1,0 +1,21 @@
+{
+  "board_id": "waveshare_esp32s3_touch_amoled_175",
+  "board_name": "Waveshare ESP32-S3-Touch-AMOLED-1.75C",
+  "mcu": "ESP32-S3R8 (240 MHz, 8 MB Octal PSRAM, 32 MB QIO Flash)",
+  "display": "466x466 round AMOLED (CO5300 QSPI @ 80 MHz, RGB565-BE)",
+  "recorded_date": "2026-11-27",
+  "frame_budget_us": 16000,
+  "total_frames_measured": 2078,
+  "slow_frames": 0,
+  "gallery_mean_ms": 7.79,
+  "demos": {
+    "3d-imu": { "avg_ms": 4.47 },
+    "bayer-globe": { "avg_ms": 6.13 },
+    "verlet-web": { "avg_ms": 6.27 },
+    "fluid": { "avg_ms": 7.84 },
+    "ui-kit": { "avg_ms": 9.99 },
+    "shader-plasma": { "avg_ms": 11.09 },
+    "shader-voronoi": { "avg_ms": 11.70 },
+    "spaceballs": { "avg_ms": 13.05 }
+  }
+}

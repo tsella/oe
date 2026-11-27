@@ -1,5 +1,7 @@
 # Performance Benchmark Report: Stock Waveshare BSP + LVGL vs. `optimi_embedded` (`oe_*`)
 
+> **Measured Board**: **`waveshare_esp32s3_touch_amoled_175` — Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`ESP32-S3R8` @ 240 MHz active / 80 MHz idle DFS, 8 MB Octal PSRAM @ 80 MHz, 32 MB QIO Flash, `466×466` round CO5300 QSPI @ 80 MHz). Machine-readable baseline: [`boards/waveshare_esp32s3_touch_amoled_175/baseline.json`](../../boards/waveshare_esp32s3_touch_amoled_175/baseline.json). Every future board added under `boards/<id>/` maintains its own independent `baseline.json` and frame budget (`perf.frame_budget_us`).
+>
 > **Baseline Snapshot (`v0.1.0`)**: This report records the initial post-roadmap 17-demo silicon sweep and `v0.1.0` ELF archive sizes (`36/36` tests). For the current **`v0.3.1+`** three-way UI stack benchmark (stock BSP + LVGL 8.4 vs. LVGL 8.4 on `oe_co5300` vs. `optimi_embedded`), see [`bench/README.md`](../../bench/README.md); for current `oe_ui` / `oe_lvgl_compat` footprints, see [`docs/LVGL_PORTING.md`](../LVGL_PORTING.md); for latest measured optimization wins (`neon-fluid`, cost-aware banding, image blitter), see [`BLACKMAGIC.md`](../../BLACKMAGIC.md).
 
 An apples-to-apples systems engineering evaluation comparing the **Stock Waveshare ESP-IDF BSP + LVGL v8.4 stack** against the post-roadmap bare-metal **`optimi_embedded` (`oe_*`)** driver SDK + **`oe_ui`** retained-mode UI library + **`oe_shader`** engine on identical **Waveshare ESP32-S3-Touch-AMOLED-1.75C** hardware.

@@ -26,16 +26,18 @@ Read the relevant guide before touching hardware-facing code:
 | **Hardware Lessons Log** | [`hardware/lessons.md`](hardware/lessons.md) |
 | **Demo Showcase** | [`DEMOS.md`](DEMOS.md) |
 
-## 2. Repository Layout (`v0.6.0`)
+## 2. Repository Layout (`v0.7.0`)
 
 ```text
-ws-optimi/
-├── components/         # The 11 standalone oe_* libraries (see AGENTS.md §2 for what each does)
-├── main/               # 18-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')
-├── tests/              # C++20 host suites: FSM T01..T47 + T87 + T101 + render T48..T86 + T88..T100 + T102 + native app T103..T105 (OE_SANITIZE=1 for ASan/UBSan) + micro-benchmarks
-├── tools/              # oe-studio (oe XML toolchain), font generator (4-bit AA), benchmark chart generators, serial screencap + video clients
-├── examples/oe_xml/    # oe XML example projects and their committed generated C
-├── docs/               # Usage guide, benchmark report, roadmap, state machine audit, porting guides, hardware manuals
+ws-optimi/ (optimi-embedded)
+├── boards/             # Multi-board metadata (board.schema.json, boards/<id>/board.yaml, board.cpp, baseline.json, sdkconfig.board, partitions.csv)
+├── components/         # Standalone oe_* libraries incl. oe_hal, oe_board (SM-17), oe_gfx (oe_gfx_geom.h), oe_ui, oe_lvgl_compat, oe_xml_rt
+├── oe_demos/           # 20-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')
+├── oe_studio/          # Local web UI studio, oe XML compiler (native oe_ui default + LVGL 9), golden checks & MCP server
+├── tests/              # C++20 host suites: FSM T01..T47 + T87 + T101 + T106..T110 + T119..T120, render T48..T102 + T111..T118, native T103..T105
+├── tools/              # gen_board.py (board.yaml -> oe_board_config.h), font generator (4-bit AA), benchmark charts, serial capture
+├── examples/oe_xml/    # oe XML example projects and committed generated C
+├── docs/               # Usage guide, per-board docs (docs/boards/), benchmark report, roadmap, state machines, cookbooks
 └── .github/            # CI (host tests, sanitizers, firmware build) and PR policy checks
 ```
 
@@ -43,7 +45,7 @@ ws-optimi/
 
 ## 3. Peak-Performance Engineering Mandate
 
-Every change to the SDK must deliver **peak deterministic performance** and satisfy these laws:
+Every change to the SDK must deliver **peak deterministic performance** and satisfy these laws (each board declares its own `perf.frame_budget_us` and `baseline.json`; the numbers below are for the **Waveshare ESP32-S3-Touch-AMOLED-1.75C** reference board):
 
 1. **The `< 16.00 ms` Frame Law**:
    * Every rendered and pushed frame must complete in **< 16.00 ms** on real hardware. Target `< 11 ms` for full-screen transitions and `< 2 ms` for partial widget updates.

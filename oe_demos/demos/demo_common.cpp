@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "demo_registry.h"
+#include "oe_gfx_geom.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -33,24 +34,31 @@ const oe_demo_t * const g_demos[OE_DEMO_COUNT] = {
 };
 
 void demo_helpers_init(void) {
-    const float R  = 233.0f;
+#if OE_DISP_SHAPE_ROUND
+    const float R  = (float)dg::R_INSCRIBED;
     const float R2 = R * R;
-    for (int y = 0; y < OE_DISP_H; y++) {
-        float dy = (float)y - 232.5f;
+    for (int y = 0; y < dg::H; y++) {
+        float dy = (float)y - dg::CYF;
         float rem = R2 - dy * dy;
         if (rem <= 0.0f) {
-            g_demo_cx0[y] = 233;
-            g_demo_cx1[y] = 232;
+            g_demo_cx0[y] = (int16_t)dg::CX;
+            g_demo_cx1[y] = (int16_t)(dg::CX - 1);
         } else {
             float hw = sqrtf(rem);
-            int x0 = (int)floorf(232.5f - hw);
-            int x1 = (int)ceilf(232.5f + hw);
+            int x0 = (int)floorf(dg::CXF - hw);
+            int x1 = (int)ceilf(dg::CXF + hw);
             if (x0 < 0) x0 = 0;
-            if (x1 >= OE_DISP_W) x1 = OE_DISP_W - 1;
+            if (x1 >= dg::W) x1 = dg::W - 1;
             g_demo_cx0[y] = (int16_t)x0;
             g_demo_cx1[y] = (int16_t)x1;
         }
     }
+#else
+    for (int y = 0; y < dg::H; y++) {
+        g_demo_cx0[y] = 0;
+        g_demo_cx1[y] = (int16_t)(dg::W - 1);
+    }
+#endif
 }
 
 static void chrome_text(oe_gfx_surface_t *s, const oe_bm_font_t *f, int cx, int y, const char *str,
@@ -74,20 +82,20 @@ static void chrome_disc(oe_gfx_surface_t *s, int cx, int cy, int r, uint16_t c_b
 void demo_draw_chrome_clipped(oe_gfx_surface_t *s, const oe_demo_t *d, int idx, int count,
                               const char *badge_override, const oe_gfx_rect_t *clip) {
     if (!s || !d) return;
-    // Top title centered inside the upper circular chord (y = 26..52)
-    chrome_text(s, &oe_font_ui_15, 233, 24, d->title, oe_rgb_hex(0xE2E8F0), clip);
+    // Top title centered inside the upper safe area
+    chrome_text(s, &oe_font_ui_15, dg::CX, dg::px(24), d->title, oe_rgb_hex(0xE2E8F0), clip);
     const char *sub = (badge_override && badge_override[0]) ? badge_override : d->hint;
     if (sub && sub[0]) {
-        chrome_text(s, &oe_font_ui_15, 233, 44, sub, oe_rgb_hex(0x64748B), clip);
+        chrome_text(s, &oe_font_ui_15, dg::CX, dg::px(44), sub, oe_rgb_hex(0x64748B), clip);
     }
 
     // Bottom compact carousel navigation pill: <  o o * o o o o o  >
-    const int cy = 434;
-    chrome_text(s, &oe_font_ui_20, 146, cy - 11, "<", oe_rgb_hex(0x94A3B8), clip);
-    chrome_text(s, &oe_font_ui_20, 320, cy - 11, ">", oe_rgb_hex(0x94A3B8), clip);
+    const int cy = dg::H - dg::px(32);
+    chrome_text(s, &oe_font_ui_20, dg::CX - dg::px(87), cy - 11, "<", oe_rgb_hex(0x94A3B8), clip);
+    chrome_text(s, &oe_font_ui_20, dg::CX + dg::px(87), cy - 11, ">", oe_rgb_hex(0x94A3B8), clip);
 
     const int spacing = (count > 12) ? 8 : (count > 9) ? 10 : 14;
-    int start_x = 233 - ((count - 1) * spacing) / 2;
+    int start_x = dg::CX - ((count - 1) * spacing) / 2;
     uint16_t active_be   = oe_rgb565_be(56, 189, 248);
     uint16_t inactive_be = oe_rgb565_be(51, 65, 85);
     for (int i = 0; i < count; i++) {
@@ -108,9 +116,11 @@ oe_gfx_surface_t *demo_shared_chrome(void) {
 }
 
 bool demo_hit_prev_btn(int x, int y) {
-    return (y >= 402 && y <= 462 && x >= 112 && x <= 188);
+    return (y >= (dg::H - dg::px(64)) && y <= (dg::H - dg::px(4)) &&
+            x >= (dg::CX - dg::px(121)) && x <= (dg::CX - dg::px(45)));
 }
 
 bool demo_hit_next_btn(int x, int y) {
-    return (y >= 402 && y <= 462 && x >= 278 && x <= 354);
+    return (y >= (dg::H - dg::px(64)) && y <= (dg::H - dg::px(4)) &&
+            x >= (dg::CX + dg::px(45)) && x <= (dg::CX + dg::px(121)));
 }

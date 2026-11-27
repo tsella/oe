@@ -250,6 +250,8 @@ static void sntp_sync_cb(struct timeval *tv) {
     notify_status_unlocked();
 }
 
+static oe_radio_rf_cfg_t s_rf_cfg = { 52, true };
+
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data) {
     (void)arg;
@@ -260,8 +262,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 #else
         esp_wifi_set_ps(WIFI_PS_NONE);
 #endif
-        esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
-        esp_wifi_set_max_tx_power(52); // 13 dBm clean linear TX
+        esp_wifi_set_bandwidth(WIFI_IF_STA, s_rf_cfg.ht20 ? WIFI_BW_HT20 : WIFI_BW_HT40);
+        esp_wifi_set_max_tx_power(s_rf_cfg.max_tx_power_qdbm);
 
         xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
         oe_wifi_ev_params_t p = {};
@@ -510,6 +512,9 @@ esp_err_t oe_wifi_init(const oe_wifi_init_cfg_t *cfg) {
     const char *ntp0 = "pool.ntp.org";
     const char *ntp1 = "time.google.com";
     if (cfg) {
+        if (cfg->rf.max_tx_power_qdbm > 0) {
+            s_rf_cfg = cfg->rf;
+        }
         if (cfg->initial_ssid && cfg->initial_ssid[0]) {
             strlcpy(s_active_cred.ssid, cfg->initial_ssid, sizeof(s_active_cred.ssid));
         }

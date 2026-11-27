@@ -93,6 +93,21 @@ uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers);
 uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a_be, const uint16_t *b_be, uint32_t alpha,
                                          uint32_t band_mask);
 
+// Role-level shape-aware display aliases (oe_disp_* -> oe_co5300_*, zero runtime overhead)
+#define oe_disp_push_rect            oe_co5300_push_rect
+#define oe_disp_push_frame_full      oe_co5300_push_circle_full
+#define oe_disp_push_frame_stream    oe_co5300_push_circle_stream
+#define oe_disp_push_rect_stream     oe_co5300_push_rect_stream
+#define oe_disp_push_frame_swipe     oe_co5300_push_circle_swipe
+#define oe_disp_push_frame_vslide    oe_co5300_push_circle_vslide
+#define oe_disp_push_frame_compose   oe_co5300_push_circle_compose
+#define oe_disp_push_frame_crossfade oe_co5300_push_circle_crossfade
+#define oe_disp_set_brightness       oe_co5300_set_brightness
+#define oe_disp_set_sleep            oe_co5300_set_sleep
+#define oe_disp_set_idle_mode        oe_co5300_set_idle_mode
+#define oe_disp_set_partial_rows     oe_co5300_set_partial_rows
+#define oe_disp_set_normal_mode      oe_co5300_set_normal_mode
+
 #ifdef __cplusplus
 }
 #endif

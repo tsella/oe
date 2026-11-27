@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "oe_hal.h"
 #include "oe_qmi8658_fsm.h"
 
 #ifdef __cplusplus
@@ -25,6 +26,9 @@ typedef struct {
     float tilt_y;     // Clamped smoothed vertical tilt in [-1.0 .. +1.0]
     float shake;      // Instantaneous |accel - 1g| magnitude (for shake gestures)
 } oe_imu_sample_t;
+
+// Configure board-specific IMU axis mounting (from board.yaml). Default: Waveshare swap_xy.
+void oe_qmi8658_set_mount(const oe_imu_mount_t *mount);
 
 // Initialize QMI8658 at I2C 0x6B (returns ESP_OK even if absent; sets sample.present=false)
 esp_err_t oe_qmi8658_init(bool *out_present);

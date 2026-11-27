@@ -1784,6 +1784,85 @@ static bool test_T110_qmi8658_fsm_wom_and_gestures() {
     return true;
 }
 
+#include "oe_board_config.h"
+#include "oe_board_fsm.h"
+#include "oe_disp.h"
+#include "oe_hal.h"
+#include "oe_gfx_geom.h"
+
+// T119: SM-17 Board Bring-Up FSM (INV-BD1..INV-BD5)
+static bool test_T119_board_fsm_lifecycle_and_invariants(void) {
+    oe_board_fsm_t f;
+    oe_board_fsm_init(&f, OE_CAP_TOUCH | OE_CAP_IMU | OE_CAP_PMIC);
+
+    // INV-BD1: latching variant before RAILS_UP is refused
+    ASSERT_TRUE(!oe_board_fsm_latch_variant(&f, 0), "variant before rails rejected");
+    ASSERT_TRUE(f.last_err == OE_BOARD_ERR_ORDER, "order error recorded");
+
+    // Happy path with optional IMU absent (INV-BD4)
+    ASSERT_TRUE(oe_board_fsm_bus_ready(&f, true), "bus up");
+    ASSERT_TRUE(f.state == OE_BOARD_ST_BUS_UP, "state BUS_UP");
+    ASSERT_TRUE(oe_board_fsm_rails_ready(&f, true, true), "rails up");
+    ASSERT_TRUE(f.state == OE_BOARD_ST_RAILS_UP, "state RAILS_UP");
+
+    // INV-BD2: variant latch is immutable once latched
+    ASSERT_TRUE(oe_board_fsm_latch_variant(&f, 0), "latch variant 0");
+    ASSERT_TRUE(oe_board_fsm_latch_variant(&f, 1), "second latch returns true (no-op)");
+    ASSERT_TRUE(f.variant_idx == 0, "variant index stays latched at 0");
+
+    // Required display succeeds; optional IMU fails -> DEGRADED + cap cleared (INV-BD4)
+    ASSERT_TRUE(oe_board_fsm_driver_result(&f, 0, true, true), "required display ok");
+    ASSERT_TRUE(oe_board_fsm_driver_result(&f, OE_CAP_IMU, false, false), "optional IMU degrade ok");
+    ASSERT_TRUE(f.state == OE_BOARD_ST_DEGRADED, "state DEGRADED");
+    ASSERT_TRUE((f.caps & OE_CAP_IMU) == 0, "IMU capability bit cleared");
+    ASSERT_TRUE((f.missing_optional & OE_CAP_IMU) != 0, "IMU recorded in missing_optional");
+    ASSERT_TRUE(oe_board_fsm_finish(&f), "finish -> READY");
+    ASSERT_TRUE(f.state == OE_BOARD_ST_READY, "state READY");
+
+    // INV-BD3: idempotent once READY
+    ASSERT_TRUE(oe_board_fsm_bus_ready(&f, false), "idempotent bus_ready after READY");
+    ASSERT_TRUE(f.state == OE_BOARD_ST_READY, "remains READY");
+
+    // INV-BD5: required driver failure transitions to FAILED
+    oe_board_fsm_t f2;
+    oe_board_fsm_init(&f2, OE_CAP_TOUCH);
+    ASSERT_TRUE(oe_board_fsm_bus_ready(&f2, true), "f2 bus up");
+    ASSERT_TRUE(oe_board_fsm_rails_ready(&f2, true, true), "f2 rails up");
+    ASSERT_TRUE(oe_board_fsm_latch_variant(&f2, 0), "f2 latch");
+    ASSERT_TRUE(!oe_board_fsm_driver_result(&f2, OE_CAP_TOUCH, false, true), "required touch fail");
+    ASSERT_TRUE(f2.state == OE_BOARD_ST_FAILED && f2.last_err == OE_BOARD_ERR_DRIVER_REQ, "state FAILED with DRIVER_REQ");
+    return true;
+}
+
+// T120: Board config cross-check, oe_gfx_geom.h identity, IMU mount & touch rotation transforms
+static bool test_T120_board_geom_mount_and_rotation(void) {
+    // Generated oe_board_config.h matches reference board constants
+    static_assert(OE_DISP_W == 466 && OE_DISP_H == 466 && OE_DISP_COL_OFFSET == 6 && OE_DISP_ALIGN_PX == 2,
+                  "Reference board config mismatch");
+    static_assert(dg::CX == 233 && dg::CY == 233 && dg::vp(320) == 320 && dg::px(100) == 100,
+                  "oe_gfx_geom.h 466x466 identity check");
+
+    // IMU mount swap_xy + invert
+    oe_imu_mount_t m = { true, false, true, false };
+    float ox = 0, oy = 0, oz = 0;
+    oe_imu_apply_mount(&m, 1.0f, 2.0f, 3.0f, &ox, &oy, &oz);
+    ASSERT_TRUE(ox == 2.0f && oy == -1.0f && oz == 3.0f, "IMU swap_xy + invert_y");
+
+    // Touch rotation: corner (0, 0) on 400x300 panel across 0/90/180/270
+    int tx = 0, ty = 0;
+    oe_touch_map_rotation(0, 0, 400, 300, 0, false, &tx, &ty);
+    ASSERT_TRUE(tx == 0 && ty == 0, "rot 0");
+    oe_touch_map_rotation(0, 0, 400, 300, 90, false, &tx, &ty);
+    ASSERT_TRUE(tx == 299 && ty == 0, "rot 90");
+    oe_touch_map_rotation(0, 0, 400, 300, 180, false, &tx, &ty);
+    ASSERT_TRUE(tx == 399 && ty == 299, "rot 180");
+    oe_touch_map_rotation(0, 0, 400, 300, 270, false, &tx, &ty);
+    ASSERT_TRUE(tx == 0 && ty == 399, "rot 270");
+    oe_touch_map_rotation(0, 0, 400, 300, 0, true, &tx, &ty);
+    ASSERT_TRUE(tx == 399 && ty == 299, "glass rotate_180");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -1840,6 +1919,8 @@ int main() {
     RUN_TEST("T108 oe_sd    -1.75C variant guard, mount lifecycle & 3-error fault recovery", test_T108_sd_fsm_variant_guard_and_fault_recovery);
     RUN_TEST("T109 oe_pmic  AXP2101 charge encoders, IRQ decode & battery/thermal hysteresis", test_T109_pmic_fsm_encoders_irq_and_hysteresis);
     RUN_TEST("T110 oe_qmi   QMI8658 WoM clamp & raise-to-wake gesture FSM", test_T110_qmi8658_fsm_wom_and_gestures);
+    RUN_TEST("T119 oe_board SM-17 bring-up FSM (INV-BD1..INV-BD5)", test_T119_board_fsm_lifecycle_and_invariants);
+    RUN_TEST("T120 oe_hal   board config cross-check, oe_gfx_geom identity, IMU mount & rotation", test_T120_board_geom_mount_and_rotation);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

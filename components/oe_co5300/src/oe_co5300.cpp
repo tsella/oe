@@ -57,18 +57,27 @@ uint32_t oe_co5300_stream_capture_chunks(void) {
 
 struct circle_band_t { int y0, y1, x0, x1; };
 static constexpr int NUM_CIRCLE_BANDS = 16;
+static_assert(OE_DISP_W + OE_DISP_COL_OFFSET <= 480, "Board display exceeds CO5300 480-column GRAM");
+
 static circle_band_t s_circle_bands[NUM_CIRCLE_BANDS];
 
 static void init_circle_bands(void) {
-    static const int band_h[NUM_CIRCLE_BANDS] = {
+#if OE_DISP_SHAPE_ROUND
+    static const int ref_h[NUM_CIRCLE_BANDS] = {
         22, 26, 28, 30, 32, 32, 32, 32,
         32, 32, 32, 32, 30, 28, 26, 20
     };
+    const float cx = (OE_DISP_W - 1) * 0.5f;
+    const float cy = (OE_DISP_H - 1) * 0.5f;
+    const float r  = ((OE_DISP_W < OE_DISP_H ? OE_DISP_W : OE_DISP_H) * 0.5f) + 0.5f;
     int y = 0;
-    const float r = 233.5f, cy = 232.5f;
     for (int i = 0; i < NUM_CIRCLE_BANDS; i++) {
-        int y0 = y, y1 = y + band_h[i] - 1;
-        y += band_h[i];
+        int bh = (OE_DISP_H == 466)
+            ? ref_h[i]
+            : ((i == NUM_CIRCLE_BANDS - 1) ? (OE_DISP_H - y) : (((OE_DISP_H / NUM_CIRCLE_BANDS) & ~1) > 0 ? ((OE_DISP_H / NUM_CIRCLE_BANDS) & ~1) : 2));
+        int y0 = y, y1 = y + bh - 1;
+        if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
+        y += bh;
         float min_dy = 1e9f;
         for (int yy = y0; yy <= y1; yy++) {
             float dy = fabsf((float)yy - cy);
@@ -76,9 +85,22 @@ static void init_circle_bands(void) {
         }
         float hw = (min_dy < r) ? sqrtf(r * r - min_dy * min_dy) : 0.0f;
         oe_co5300_rect_t aligned = oe_co5300_align_rect(
-            (int)floorf(232.5f - hw) - 1, y0, (int)ceilf(232.5f + hw) + 1, y1);
+            (int)floorf(cx - hw) - 1, y0, (int)ceilf(cx + hw) + 1, y1);
         s_circle_bands[i] = { aligned.y0, aligned.y1, aligned.x0, aligned.x1 };
     }
+#else
+    int y = 0;
+    int step = (OE_DISP_H / NUM_CIRCLE_BANDS) & ~1;
+    if (step < 2) step = 2;
+    for (int i = 0; i < NUM_CIRCLE_BANDS; i++) {
+        int y0 = y;
+        int y1 = (i == NUM_CIRCLE_BANDS - 1) ? (OE_DISP_H - 1) : (y + step - 1);
+        if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
+        y = y1 + 1;
+        oe_co5300_rect_t aligned = oe_co5300_align_rect(0, y0, OE_DISP_W - 1, y1);
+        s_circle_bands[i] = { aligned.y0, aligned.y1, aligned.x0, aligned.x1 };
+    }
+#endif
 }
 
 static esp_err_t IRAM_ATTR tx_cmd(uint8_t dcs_cmd, const uint8_t *params, size_t len) {

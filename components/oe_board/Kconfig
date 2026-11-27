@@ -1,0 +1,62 @@
+menu "optimi-embedded Board & Hardware"
+
+    choice OE_BOARD
+        prompt "Target board"
+        default OE_BOARD_WAVESHARE_AMOLED_175
+        help
+            Select the target hardware board. Each board provides a board.yaml
+            metadata file, pinout, display geometry, driver wiring, and sdkconfig.board.
+
+        config OE_BOARD_WAVESHARE_AMOLED_175
+            bool "Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C (466x466 round)"
+
+        config OE_BOARD_CI_PROBE_RECT
+            bool "CI Probe Rect (410x502 rectangular AMOLED, compile-only probe)"
+
+        config OE_BOARD_CUSTOM
+            bool "Custom out-of-tree board (specify OE_BOARD_DIR)"
+    endchoice
+
+    config OE_BOARD_ID
+        string
+        default "waveshare_esp32s3_touch_amoled_175" if OE_BOARD_WAVESHARE_AMOLED_175
+        default "ci_probe_rect" if OE_BOARD_CI_PROBE_RECT
+        default "custom" if OE_BOARD_CUSTOM
+
+    config OE_BOARD_DIR
+        string "Out-of-tree custom board directory"
+        depends on OE_BOARD_CUSTOM
+        default ""
+        help
+            Absolute or project-relative path to a custom board directory containing
+            board.yaml, board.cpp, sdkconfig.board, and partitions.csv.
+
+    choice OE_DISP_ROTATION_CHOICE
+        prompt "Display rotation (degrees)"
+        default OE_DISP_ROTATION_0
+        help
+            Compile-time logical display rotation. 90 and 270 swap logical width and height.
+        config OE_DISP_ROTATION_0
+            bool "0 deg (native)"
+        config OE_DISP_ROTATION_90
+            bool "90 deg"
+        config OE_DISP_ROTATION_180
+            bool "180 deg"
+        config OE_DISP_ROTATION_270
+            bool "270 deg"
+    endchoice
+
+    config OE_DISP_ROTATION
+        int
+        default 0 if OE_DISP_ROTATION_0
+        default 90 if OE_DISP_ROTATION_90
+        default 180 if OE_DISP_ROTATION_180
+        default 270 if OE_DISP_ROTATION_270
+
+    config OE_APP_WIFI
+        bool "Enable Wi-Fi subsystem in showcase app"
+        default y
+        help
+            Set to n to exclude oe_wifi / esp_wifi from the build for reduced flash and DRAM.
+
+endmenu

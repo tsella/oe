@@ -2,19 +2,19 @@
 
 # ⚡ `optimi_embedded` (`oe_*`)
 
-### **Locked 60 FPS Bare-Metal Graphics, Shaders, Audio & Drop-In LVGL Replacement for ESP32-S3 Round AMOLED**
+### **Multi-Board, Locked 60 FPS Bare-Metal Graphics, Shaders, Audio & Drop-In LVGL Replacement for ESP32**
 
-*Turn a `466×466` QSPI smartwatch display into a **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouse — with **zero LVGL**, **zero Arduino_GFX**, and **zero Waveshare BSP**.*
+*Board-agnostic `oe_board` + `oe_hal` architecture (`boards/<id>/board.yaml` → build-time `oe_board_config.h`, `oe_gfx_geom.h`) — turning embedded QSPI displays into **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouses with **zero LVGL**, **zero Arduino_GFX**, and **zero vendor BSPs**.*
 
 [![Version](https://img.shields.io/badge/Release-v0.7.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
-[![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
-[![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C844%2F1%2C844%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
+[![Architecture](https://img.shields.io/badge/Architecture-Multi--Board%20HAL-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](docs/BOARD_DRIVER_PLAN.md)
+[![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-2%2C078%2F2%2C078%20PASS%20(1.75C)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
 [![Flash Footprint](https://img.shields.io/badge/Full%20SDK%20Flash-100.1%20KB%20(4.9%C3%97%20Smaller)-38BDF8?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![Static DRAM](https://img.shields.io/badge/Static%20DRAM-3.08%20KB%20(0%20B%20UI)-A78BFA?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md#6-flash--internal-ram-footprint-exact-linker-map)
 [![SIMD](https://img.shields.io/badge/Xtensa%20LX7-PIE%20128--bit%20SIMD-F59E0B?style=for-the-badge)](components/oe_gfx/include/oe_gfx_simd.h)
-[![Regression Tests](https://img.shields.io/badge/Host%20Tests-100%2F100%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
-[![Hardware](https://img.shields.io/badge/Board-Waveshare%20AMOLED%201.75%20%2F%201.75C-1E293B?style=for-the-badge)](docs/hardware/)
+[![Regression Tests](https://img.shields.io/badge/Host%20Tests-120%2F120%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Reference Board](https://img.shields.io/badge/Ref%20Board-Waveshare%20AMOLED%201.75C-1E293B?style=for-the-badge)](docs/boards/waveshare_esp32s3_touch_amoled_175/README.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
 </div>
@@ -42,7 +42,9 @@ If you have ever built firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.75 /
 
 ## Head-to-Head: The Same LVGL Screens on Three Stacks
 
-One LVGL source file, built three ways and timed on the same board: the stock **Waveshare BSP + LVGL 8.4**, **LVGL 8.4 on the `oe_*` drivers**, and **`optimi_embedded`** (`oe_lvgl_compat` + `oe_ui`). Frame time is render + push until the last pixel has left DMA.
+> **Benchmark Board**: All numbers below were measured on the **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`waveshare_esp32s3_touch_amoled_175`, ESP32-S3R8 @ 240 MHz, 8 MB Octal PSRAM, 466×466 round CO5300 QSPI @ 80 MHz). Each board in `boards/<id>/` maintains its own `baseline.json`.
+
+One LVGL source file, built three ways and timed on the same **Waveshare ESP32-S3-Touch-AMOLED-1.75C** board: the stock **Waveshare BSP + LVGL 8.4**, **LVGL 8.4 on the `oe_*` drivers**, and **`optimi_embedded`** (`oe_lvgl_compat` + `oe_ui`). Frame time is render + push until the last pixel has left DMA.
 
 <p align="center">
   <picture>

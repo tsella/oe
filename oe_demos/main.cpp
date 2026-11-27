@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "hal/usb_serial_jtag_ll.h"
 
+#include "oe_board.h"
 #include "oe_i2c_bus.h"
 #include "oe_co5300.h"
 #include "oe_cst9217.h"
@@ -266,26 +267,18 @@ extern "C" void app_main(void) {
     }
     ESP_ERROR_CHECK(nvs_err);
 
-    // 2. Hardened bare-metal driver bring-up (zero LVGL, zero Arduino_GFX, zero BSP)
-    oe_board_info_t binfo = {};
-    ESP_ERROR_CHECK(oe_i2c_bus_init(&binfo));
-    ESP_ERROR_CHECK(oe_co5300_init(binfo.lcd_rst_gpio, 80));
-    oe_co5300_set_brightness(215);
-
-    oe_cst9217_info_t tp_info = {};
-    ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));
+    // 2. Multi-board bring-up via SM-17 (oe_board_init: bus -> rails -> variant -> drivers)
+    oe_board_t board = {};
+    ESP_ERROR_CHECK(oe_board_init(&board, OE_BOARD_INIT_ALL));
     oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());
-    // BOOT / PWR(-1.75C) presses wake the idle/sleep loop instantly (no missed short taps)
+    // BOOT / PWR presses wake the idle/sleep loop instantly (no missed short taps)
     if (oe_btn_enable_wake_isr(btn_wake_isr, (void *)xTaskGetCurrentTaskHandle()) != ESP_OK) {
         ESP_LOGW(TAG, "Button wake ISRs unavailable; falling back to polling");
     }
-    bool imu_ok = false;
-    oe_qmi8658_init(&imu_ok);
-    ESP_ERROR_CHECK(oe_power_init());
-    ESP_ERROR_CHECK(oe_es8311_init(72));
 
     oe_wifi_init_cfg_t wcfg = {};
     wcfg.on_scan_done = demo_hw_diag_on_wifi_scan;
+    wcfg.rf           = board.rf;
     ESP_ERROR_CHECK(oe_wifi_init(&wcfg));
 
     // 3. Allocate dual PSRAM surfaces + initialize all OE_DEMO_COUNT showcase demos

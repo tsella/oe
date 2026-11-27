@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "oe/board.schema.json",
+  "title": "optimi-embedded Board Metadata",
+  "type": "object",
+  "required": ["schema_version", "id", "identity", "mcu", "memory", "components", "pins", "display", "quirks"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "identity": {
+      "type": "object",
+      "required": ["name", "vendor"],
+      "properties": {
+        "name": { "type": "string" },
+        "vendor": { "type": "string" },
+        "vendor_url": { "type": ["string", "null"] },
+        "product_url": { "type": ["string", "null"] },
+        "wiki_url": { "type": ["string", "null"] },
+        "repo_url": { "type": ["string", "null"] },
+        "vendor_bsp": { "type": ["string", "null"] },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "notes": { "type": "string" },
+              "verified": { "type": "boolean" }
+            }
+          }
+        },
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "sku": { "type": "string" },
+              "pins": { "type": "object" }
+            }
+          }
+        },
+        "variant_detect": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["method"],
+              "properties": {
+                "method": { "enum": ["i2c_probe", "gpio_strap", "efuse", "adc_divider"] },
+                "bus": { "type": "string" },
+                "addr": { "type": "integer" },
+                "present": { "type": "string" },
+                "absent": { "type": "string" },
+                "requires_rails": { "type": "boolean" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "mcu": {
+      "type": "object",
+      "required": ["soc", "module"],
+      "properties": {
+        "soc": { "enum": ["esp32s3", "esp32p4", "esp32c6", "esp32", "host"] },
+        "module": { "type": "string" },
+        "cpu_mhz": { "type": "integer" },
+        "crystal_mhz": { "type": "integer" },
+        "datasheet": { "$ref": "#/$defs/datasheet" }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": ["flash", "psram"],
+      "properties": {
+        "flash": {
+          "type": "object",
+          "required": ["size_mb", "mode", "freq_mhz"],
+          "properties": {
+            "size_mb": { "type": "integer" },
+            "mode": { "enum": ["qio", "qout", "dio", "dout", "opi", "none"] },
+            "freq_mhz": { "type": "integer" },
+            "jedec_id": { "type": "string" }
+          }
+        },
+        "psram": {
+          "type": "object",
+          "required": ["size_mb", "mode"],
+          "properties": {
+            "size_mb": { "type": "integer" },
+            "mode": { "enum": ["none", "quad", "octal"] },
+            "freq_mhz": { "type": "integer" }
+          }
+        },
+        "partitions": { "type": ["string", "null"] }
+      }
+    },
+    "buses": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["i2c", "spi", "qspi", "i2s", "uart", "usb"] },
+          "port": { "type": ["integer", "string"] },
+          "pins": { "type": "object" },
+          "freq_hz": { "type": "integer" },
+          "shared_lock": { "type": "boolean" }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ref", "role", "part", "driver"],
+        "properties": {
+          "ref": { "type": "string" },
+          "role": { "enum": ["display", "touch", "pmic", "imu", "audio_out", "audio_in", "amp", "rtc", "ioexp", "button", "storage", "radio", "other"] },
+          "part": { "type": "string" },
+          "vendor": { "type": "string" },
+          "bus": { "type": "string" },
+          "addr": { "type": "integer" },
+          "pins": { "type": "object" },
+          "driver": { "type": ["string", "null"] },
+          "required": { "type": "boolean", "default": true },
+          "datasheet": { "$ref": "#/$defs/datasheet" },
+          "config": { "type": "object" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "pins": { "type": "object" },
+    "power_rails": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "source"],
+        "properties": {
+          "name": { "type": "string" },
+          "source": { "type": "string" },
+          "mv": { "type": "integer" },
+          "feeds": { "type": "array", "items": { "type": "string" } },
+          "sdk_sets": { "type": "boolean" },
+          "never_touch": { "type": "boolean" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "display": {
+      "type": "object",
+      "required": ["width", "height", "shape", "pixfmt", "controller_ref"],
+      "properties": {
+        "controller_ref": { "type": "string" },
+        "width": { "type": "integer", "minimum": 32 },
+        "height": { "type": "integer", "minimum": 32 },
+        "shape": { "enum": ["rect", "round"] },
+        "pixfmt": { "enum": ["rgb565_be", "rgb565_le", "rgb666", "rgb888"] },
+        "rotation": { "enum": [0, 90, 180, 270], "default": 0 },
+        "hw_rotation": { "type": ["boolean", "null"] },
+        "col_offset": { "type": "integer", "default": 0 },
+        "row_offset": { "type": "integer", "default": 0 },
+        "align_px": { "enum": [1, 2], "default": 1 },
+        "gram_width": { "type": "integer" },
+        "pclk_mhz": { "type": "integer" },
+        "brightness": { "enum": ["dcs_0x51", "pwm", "none"] },
+        "diag_mm": { "type": "number" }
+      }
+    },
+    "perf": {
+      "type": "object",
+      "required": ["frame_budget_us"],
+      "properties": {
+        "frame_budget_us": { "type": "integer", "minimum": 1000 },
+        "baseline": { "type": ["string", "null"] }
+      }
+    },
+    "rf": {
+      "type": "object",
+      "properties": {
+        "max_tx_power_qdbm": { "type": "integer" },
+        "bandwidth": { "enum": ["ht20", "ht40"] },
+        "antenna": { "type": "string" }
+      }
+    },
+    "quirks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "applies_to", "summary", "handled_by"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^Q-[A-Z0-9-]+$" },
+          "applies_to": { "type": "string" },
+          "severity": { "enum": ["brick", "boot_panic", "silent_failure", "glitch", "perf"] },
+          "summary": { "type": "string" },
+          "handled_by": { "type": "string" },
+          "invariant": { "type": "string" },
+          "doc": { "type": "string" }
+        }
+      }
+    },
+    "docs": { "type": "object", "additionalProperties": { "type": "string" } }
+  },
+  "$defs": {
+    "datasheet": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["url"],
+          "properties": {
+            "url": { "type": "string" },
+            "mirror": { "type": ["string", "null"] },
+            "license": { "type": "string" },
+            "sha256": { "type": "string" },
+            "retrieved": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}
