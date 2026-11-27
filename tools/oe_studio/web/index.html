@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>oe studio</title>
   <link rel="stylesheet" href="studio.css">
 </head>
@@ -13,7 +14,7 @@
       <span class="eyebrow">Project</span>
       <select id="project" aria-label="Project"></select>
     </label>
-    <button id="new-project" class="ghost" title="Create a project">New</button>
+    <button type="button" id="new-project" class="ghost" title="Create a project">New</button>
     <nav id="pages" class="pages" aria-label="Pages"></nav>
     <div class="spacer"></div>
     <label class="pick">
@@ -28,71 +29,125 @@
       <span class="eyebrow">Language</span>
       <select id="lang" aria-label="Preview language"></select>
     </label>
-    <button id="undo" class="ghost" title="Undo (⌘Z)">Undo</button>
-    <button id="redo" class="ghost" title="Redo (⇧⌘Z)">Redo</button>
+    <div class="bar-group">
+      <button type="button" id="undo" class="ghost" title="Undo (⌘Z)">Undo</button>
+      <button type="button" id="redo" class="ghost" title="Redo (⇧⌘Z)">Redo</button>
+    </div>
     <span id="version" class="version" aria-live="polite"></span>
-    <button id="save" class="primary" title="Save a new version (⌘S)">Save</button>
-    <button id="export" class="ghost" title="Write the C files to gen/">Export C</button>
+    <button type="button" id="theme-toggle" class="ghost theme-btn" title="Switch color theme" aria-label="Switch color theme">Theme</button>
+    <button type="button" id="save" class="primary" title="Save a new version (⌘S)">Save</button>
+    <button type="button" id="export" class="ghost" title="Write the C files to gen/">Export C</button>
   </header>
 
   <main class="bench">
-    <aside class="palette" aria-label="Widgets">
-      <h2 class="eyebrow">Images</h2>
-      <div id="images" class="images"></div>
-      <label class="upload ghost">Add PNG…<input id="upload" type="file" accept="image/png" hidden></label>
-      <h2 class="eyebrow">Add to page</h2>
-      <div id="palette"></div>
+    <aside class="palette rail" aria-label="Workspace">
+      <div class="tabs rail-tabs" role="tablist" aria-label="Workspace panels">
+        <button type="button" role="tab" data-rail-tab="layers" aria-selected="true" aria-controls="rail-layers" tabindex="0">Layers</button>
+        <button type="button" role="tab" data-rail-tab="widgets" aria-selected="false" aria-controls="rail-widgets" tabindex="-1">Widgets</button>
+        <button type="button" role="tab" data-rail-tab="assets" aria-selected="false" aria-controls="rail-assets" tabindex="-1">Assets</button>
+      </div>
+      <div class="rail-body">
+        <div id="rail-layers" class="rail-pane" role="tabpanel" data-rail-pane="layers">
+          <div id="layers" class="layers" role="tree" aria-label="Page layers"></div>
+        </div>
+        <div id="rail-widgets" class="rail-pane" role="tabpanel" data-rail-pane="widgets" hidden>
+          <input id="palette-filter" class="search-input" type="search" placeholder="Filter widgets…" aria-label="Filter widgets">
+          <div id="palette"></div>
+        </div>
+        <div id="rail-assets" class="rail-pane" role="tabpanel" data-rail-pane="assets" hidden>
+          <label class="upload ghost">Add PNG…<input id="upload" type="file" accept="image/png" hidden></label>
+          <div id="images" class="images"></div>
+        </div>
+      </div>
     </aside>
 
     <section class="stage" aria-label="Screen">
-      <div class="device">
-        <div class="bezel">
-          <img id="screen" alt="Rendered page" draggable="false">
-          <div id="grid" class="grid" hidden></div>
-          <div id="overlay" class="overlay"></div>
+      <div class="stage-bar" role="toolbar" aria-label="Canvas controls">
+        <span id="target-badge" class="target-badge" data-target="native" title="Code generation target">native</span>
+        <label class="safe-toggle" title="Show 82% safe-area guide ring for round AMOLED panels">
+          <input id="safe-area-on" type="checkbox">
+          <span>Safe area</span>
+        </label>
+        <div class="spacer"></div>
+        <div class="zoom-group" role="group" aria-label="Canvas zoom">
+          <button type="button" class="ghost zoom-btn" data-zoom="0.5" aria-pressed="false">50%</button>
+          <button type="button" class="ghost zoom-btn" data-zoom="0.75" aria-pressed="false">75%</button>
+          <button type="button" class="ghost zoom-btn" data-zoom="1" aria-pressed="true">100%</button>
+          <button type="button" class="ghost zoom-btn" data-zoom="1.25" aria-pressed="false">125%</button>
+          <button type="button" class="ghost zoom-btn" data-zoom="1.5" aria-pressed="false">150%</button>
+          <button type="button" class="ghost zoom-btn" data-zoom="fit" aria-pressed="false">Fit</button>
+        </div>
+      </div>
+      <div class="stage-viewport" id="stage-viewport">
+        <div class="device-wrap">
+          <div class="device">
+            <div class="bezel">
+              <img id="screen" alt="Rendered page" draggable="false">
+              <div id="grid" class="grid" hidden></div>
+              <div id="safe-area" class="safe-area" hidden></div>
+              <div id="overlay" class="overlay"></div>
+            </div>
+          </div>
         </div>
         <div id="stage-status" class="stage-status" aria-live="polite"></div>
+        <p class="hint">Click a widget to select · Drag or arrow keys to nudge (Shift: 10 px / 2× grid) · Delete removes · Drag PNG from Assets.</p>
       </div>
-      <p class="hint">Click a widget to select it. Drag it, or use the arrow keys (Shift for 10 px; one grid step when snapping). Delete removes it. Drag an image from the left onto the screen to place it.</p>
     </section>
 
     <aside class="inspector" aria-label="Inspector">
-      <h2 class="eyebrow">Selection</h2>
-      <div id="inspector" class="empty">Nothing selected. Click a widget on the screen, or a page in the flow.</div>
+      <div class="inspector-section">
+        <h2 class="eyebrow">Selection</h2>
+        <div id="inspector" class="empty">Nothing selected. Click a widget on the screen, a layer on the left, or a page in the flow.</div>
+      </div>
+      <details id="state-sim-wrap" class="state-sim" open>
+        <summary class="state-sim-head">
+          <span class="eyebrow">State Simulator</span>
+          <span id="state-sim-count" class="sim-badge" hidden></span>
+        </summary>
+        <div id="state-sim" class="state-sim-body"></div>
+      </details>
     </aside>
   </main>
 
   <section class="drawer">
-    <div class="tabs" role="tablist">
-      <button role="tab" data-tab="flow" aria-selected="true">Flow</button>
-      <button role="tab" data-tab="source" aria-selected="false">Source</button>
-      <button role="tab" data-tab="history" aria-selected="false">History</button>
-      <button role="tab" data-tab="problems" aria-selected="false">Problems <span id="problem-count" class="count"></span></button>
+    <div class="tabs drawer-tabs" role="tablist" aria-label="Workspace drawer">
+      <button type="button" role="tab" data-tab="flow" aria-selected="true" aria-controls="pane-flow" tabindex="0">Flow</button>
+      <button type="button" role="tab" data-tab="source" aria-selected="false" aria-controls="pane-source" tabindex="-1">Source</button>
+      <button type="button" role="tab" data-tab="history" aria-selected="false" aria-controls="pane-history" tabindex="-1">History</button>
+      <button type="button" role="tab" data-tab="problems" aria-selected="false" aria-controls="pane-problems" tabindex="-1">Problems <span id="problem-count" class="count"></span></button>
+      <button type="button" role="tab" data-tab="checks" aria-selected="false" aria-controls="pane-checks" tabindex="-1">Checks <span id="checks-count" class="count"></span></button>
     </div>
     <div class="panes">
-      <div class="pane" data-pane="flow">
+      <div id="pane-flow" class="pane" role="tabpanel" data-pane="flow">
         <svg id="flow" class="flow" role="img" aria-label="Page flow"></svg>
         <p class="hint">Drag from one page to another to add a flow: the selected widget gets a tap action, or a new button is added.</p>
       </div>
-      <div class="pane" data-pane="source" hidden>
+      <div id="pane-source" class="pane" role="tabpanel" data-pane="source" hidden>
         <textarea id="source" spellcheck="false" aria-label="XML source"></textarea>
       </div>
-      <div class="pane" data-pane="history" hidden>
+      <div id="pane-history" class="pane" role="tabpanel" data-pane="history" hidden>
         <div class="history">
           <ol id="history"></ol>
           <pre id="diff" class="diff"></pre>
         </div>
       </div>
-      <div class="pane" data-pane="problems" hidden>
+      <div id="pane-problems" class="pane" role="tabpanel" data-pane="problems" hidden>
         <ul id="problems" class="problems"></ul>
+      </div>
+      <div id="pane-checks" class="pane" role="tabpanel" data-pane="checks" hidden>
+        <div class="checks-bar">
+          <button type="button" id="run-checks" class="primary">Run Checks</button>
+          <span id="checks-status" class="checks-status" aria-live="polite">Run golden UI checks against the current working copy.</span>
+        </div>
+        <div id="checks-list" class="checks-list"></div>
       </div>
     </div>
   </section>
 
-  <dialog id="ask" class="ask">
+  <dialog id="ask" class="ask" closedby="any" aria-labelledby="ask-title">
     <form method="dialog">
       <label><span id="ask-title" class="eyebrow"></span><input id="ask-input" autocomplete="off"></label>
-      <div class="ask-actions"><button id="ask-ok" value="ok" class="primary"></button><button value="cancel" class="ghost" formnovalidate>Cancel</button></div>
+      <div class="ask-actions"><button id="ask-ok" value="ok" class="primary"></button><button type="submit" value="cancel" class="ghost" formnovalidate>Cancel</button></div>
     </form>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
