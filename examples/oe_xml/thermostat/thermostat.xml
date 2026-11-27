@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<oe-project name="thermostat" version="3" studio-version="0.6.0" start="dial" target="native">
+<oe-project name="thermostat" version="3" studio-version="0.7.0" start="dial" target="native">
   <panel w="466" h="466" shape="round"/>
   <theme>
     <value name="bg" type="color" v="#080B12"/>

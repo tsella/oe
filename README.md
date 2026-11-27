@@ -6,7 +6,7 @@
 
 *Turn a `466×466` QSPI smartwatch display into a **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** powerhouse — with **zero LVGL**, **zero Arduino_GFX**, and **zero Waveshare BSP**.*
 
-[![Version](https://img.shields.io/badge/Release-v0.6.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v0.7.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 [![Target](https://img.shields.io/badge/MCU-ESP32--S3R8%20(OPI)-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](https://www.espressif.com/en/products/socs/esp32-s3)
 [![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-1%2C844%2F1%2C844%20PASS%20(0%20Slow)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)

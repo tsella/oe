@@ -5,15 +5,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [0.7.0] — Native Target Default, OE-Studio Pro UX & Revision Tracking (2026-11-27)
+
 ### Added
-* **`oe-studio` native target (N1–N4 of [`OE_NATIVE_TARGET.md`](docs/OE_NATIVE_TARGET.md))**: `generate --target native` writes C that calls `oe_ui` directly, with no LVGL shim. It has direct bindings (a setter updates the widgets that read the var), atomic `*_async` sets with a wake hook, look cascades that follow LVGL's state precedence, translations as string tables, and motions as `oe_ui` animations. API: `<name>_init(ctx, front, back)` and `<name>_frame(tp, now_us)`, plus the same page, var, motion and language functions as the LVGL target. Both examples render the same pixels on both targets (shared goldens, S78–S79), lists, message boxes, menus and tab views included. `--target` also works on `preview` and `test`. S74–S79.
-* **`oe_ui_props` widget settings** (`oe_ui_prop_range`, `_dropdown_options`, `_placeholder`, `_accent_color`, `_scale_needle`, `_spinbox_rollover`, `_btnmatrix_one_checked`): logic that was inline in the shim, now shared by the shim and the native output.
-* **`oe_ui_compose`** (`oe_ui_compose.h`): list, message box, menu and tab view as native `oe_ui` widgets, the shim's implementations moved into `oe_ui`. `lv_list` / `lv_msgbox` / `lv_menu` / `lv_tabview` are now thin wrappers (unchanged behaviour: `T94`–`T97`), and the native target uses them directly, so the fitness example runs natively with the same goldens (N4). Also `oe_ui_add_delete_listener` (core, for components with per-object state) and `ctx->compose_ops`.
-* **Host native app suite** (`T103`–`T105`): the native watch and fitness apps linked against `oe_ui` and `oe_gfx` only, and `oe_ui_compose` on the native path. Host suites: 49 + 53 + 3.
+* **`oe-studio` native target (N1–N4 of [`OE_NATIVE_TARGET.md`](docs/OE_NATIVE_TARGET.md))**: `generate --target native` (now the default target) writes C that calls `oe_ui` directly, with no LVGL shim. Direct bindings, atomic `*_async` sets with a wake hook, look cascades, translations, and motions as `oe_ui` animations. Shared goldens across native and LVGL targets (S74–S79).
+* **`oe_ui_props` & `oe_ui_compose`**: Native `oe_ui` list, message box, menu, and tabview composites shared with `oe_lvgl_compat`; host native app suite `T103`–`T105`.
+* **OE-Studio Interactive Play Mode & Target Toggle**: Interactive Play mode with slider/arc/dropdown/roller/spinbox pointer drag & tap simulation, disabled editing controls while playing, and an interactive **Native | LVGL** segmented toggle.
+* **Automatic Form-Factor Reflow with Container-Aware Text Fitting**: Changing board/panel dimensions offers a single-step undoable reflow that scales geometry, border radii, flow rows, `<use>` part slots, font sizes, and label wrap widths to fit every container.
+* **Design Tokens, Looks, Components & Strings Authoring**: Inline RGB color picker on color tokens, `+ Add` dialogs for Tokens/Looks/Components, `+ Add String`, `+ Add Language`, CSV/JSON string import, `Set primary` language action, and Split-view secondary language selector.
+* **Action Stack History, Settings Modal & XML Revision Tracking**: Interactive Action Stack (`POST /api/jump`), **⚙ Settings** modal (auto-opened on first launch when no developer identity is set) with Developer Identity (`author`, `updated-by`, `updated-at` XML stamping + `.oe-history/` attribution), Workspace XML Revisions table (`GET/POST /api/settings`), `studio-version` XML compatibility tagging, and brand version display (`v0.7.0`).
+* **SIL OFL 1.1 Fonts & Club Dancer Rotoscope**: Replaced system fonts with SHA-256-verified permissive SIL OFL 1.1 fonts (Rubik, Noto Sans Arabic, JetBrains Mono, Noto Serif) documented in `THIRD_PARTY_LICENSES.md`, added `dance_roto_data.h` (336 frames), and added MIT SPDX license headers across all source files.
 
 ### Changed
+* Restructured repository layout: moved `tools/oe_studio/` → `oe_studio/` and renamed `main/` → `oe_demos/`.
 * The `oe_lvgl_compat` composites cost 7.1 KB in `oe_ui` plus 0.4 KB of wrappers (6.3 KB in the shim before).
-* The generators share one expression compiler and helper set (`tools/oe_studio/lib/gen_common.js`); LVGL output is byte-identical.
+* The generators share one expression compiler and helper set (`oe_studio/lib/gen_common.js`); LVGL output is byte-identical.
+
+### Fixed
+* 15 audited OE-Studio bugs including Play-mode dropdown/roller array options, `lv_tick_set_cb` in flashed LVGL firmware, `align`-anchored reflow clamping, ID-first JSON string import classification, strict identifier/language validation, drag release flushing, and preview/thumbnail race guards.
 
 ---
 
