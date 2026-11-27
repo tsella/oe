@@ -100,7 +100,8 @@ static void btn_resync(btn_hw_t *b) {
     portEXIT_CRITICAL(&s_btn_mux);
 }
 
-static oe_pmic_status_t        s_last_pmic = { 0, 0, false, false, false };
+static oe_pmic_status_t        s_last_pmic      = { 0, 0, false, false, false };
+static oe_pmic_telemetry_t     s_last_telemetry = { 0, 0, 0, 0.0f, 0, false, false, false };
 
 // Howard Hinnant pure-integer UTC epoch conversion (zero global TZ env mutation!)
 static int64_t utc_to_epoch(int y, int m, int d, int hh, int mm, int ss) {
@@ -280,6 +281,104 @@ void oe_pmic_read_status(oe_pmic_status_t *out) {
     oe_i2c_unlock();
 }
 
+void oe_pmic_read_telemetry(oe_pmic_telemetry_t *out) {
+    if (!out) return;
+    *out = s_last_telemetry;
+    if (!s_axp_dev || !oe_i2c_lock(30)) return;
+
+    uint8_t st0 = 0, st1 = 0, soc = 0;
+    uint8_t adc[10] = {0}; // 0x34..0x3D: VBAT, TS, VBUS, VSYS, TDIE
+    if (read_regs(s_axp_dev, 0x00, &st0, 1) == ESP_OK &&
+        read_regs(s_axp_dev, 0x01, &st1, 1) == ESP_OK &&
+        read_regs(s_axp_dev, 0xA4, &soc, 1) == ESP_OK &&
+        read_regs(s_axp_dev, 0x34, adc, sizeof(adc)) == ESP_OK) {
+        oe_pmic_telemetry_t cur = s_last_telemetry;
+        cur.usb_plugged = ((st0 & 0x20) != 0) || ((st0 & 0x01) != 0);
+        cur.charging    = (((st1 >> 5) & 0x03) == 1);
+        cur.batt_mv     = ((adc[0] & 0x3F) << 8) | adc[1];
+        cur.vbus_mv     = ((adc[4] & 0x3F) << 8) | adc[5];
+        cur.vsys_mv     = ((adc[6] & 0x3F) << 8) | adc[7];
+        uint16_t tdie   = (uint16_t)(((adc[8] & 0x3F) << 8) | adc[9]);
+        cur.die_temp_c  = 22.0f + (7274.0f - (float)tdie) / 20.0f;
+
+        if (soc <= 100 && (st0 & 0x08)) {
+            cur.batt_percent = (int)soc;
+        } else if (cur.batt_mv >= 3200 && cur.batt_mv <= 4300) {
+            int est = (cur.batt_mv - 3300) * 100 / 850;
+            cur.batt_percent = est < 0 ? 0 : (est > 100 ? 100 : est);
+        }
+        cur.valid        = true;
+        s_last_telemetry = cur;
+
+        s_last_pmic.batt_percent = cur.batt_percent;
+        s_last_pmic.batt_mv      = cur.batt_mv;
+        s_last_pmic.usb_plugged  = cur.usb_plugged;
+        s_last_pmic.charging     = cur.charging;
+        s_last_pmic.valid        = true;
+
+        *out = cur;
+    }
+    oe_i2c_unlock();
+}
+
+esp_err_t oe_pmic_set_charge_current_ma(uint16_t ma) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t cur = 0;
+    esp_err_t err = read_regs(s_axp_dev, 0x62, &cur, 1);
+    if (err == ESP_OK) {
+        uint8_t val = (uint8_t)((cur & 0xE0u) | (oe_axp2101_ichg_ma_to_reg(ma) & 0x1Fu));
+        err = write_reg(s_axp_dev, 0x62, val);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_set_charge_voltage_mv(uint16_t mv) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t cur = 0;
+    esp_err_t err = read_regs(s_axp_dev, 0x64, &cur, 1);
+    if (err == ESP_OK) {
+        uint8_t val = (uint8_t)((cur & 0xF8u) | (oe_axp2101_vchg_mv_to_reg(mv) & 0x07u));
+        err = write_reg(s_axp_dev, 0x64, val);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_poll_irq(oe_pmic_irq_events_t *out) {
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+
+    uint8_t st[3] = {0};
+    esp_err_t err = read_regs(s_axp_dev, 0x48, st, sizeof(st));
+    if (err == ESP_OK) {
+        // Write-1-to-clear any latched IRQ status bits in 0x48..0x4A
+        if (st[0] || st[1] || st[2]) {
+            uint8_t clr[4] = { 0x48, st[0], st[1], st[2] };
+            i2c_master_transmit(s_axp_dev, clr, sizeof(clr), 40);
+        }
+        *out = oe_axp2101_decode_irq(st[0], st[1], st[2]);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_power_off(void) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    uint8_t cfg = 0;
+    esp_err_t err = read_regs(s_axp_dev, 0x10, &cfg, 1);
+    if (err == ESP_OK) {
+        err = write_reg(s_axp_dev, 0x10, (uint8_t)(cfg | 0x01u));
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
 void oe_rtc_save_utc(time_t now_utc) {
     if (!s_rtc_dev || !oe_i2c_lock(50)) return;
     struct tm tm_utc;
@@ -293,6 +392,157 @@ void oe_rtc_save_utc(time_t now_utc) {
     };
     i2c_master_transmit(s_rtc_dev, buf, sizeof(buf), 40);
     oe_i2c_unlock();
+}
+
+esp_err_t oe_rtc_set_alarm(int hour, int min, int sec) {
+    if (hour < 0 || hour > 23 || min < 0 || min > 59 || sec < 0 || sec > 59) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    auto bcd = [](int v) -> uint8_t { return (uint8_t)(((v / 10) << 4) | (v % 10)); };
+    uint8_t buf[6] = {
+        0x0B,
+        (uint8_t)(bcd(sec)  & 0x7Fu), // AEN_S = 0 (enabled)
+        (uint8_t)(bcd(min)  & 0x7Fu), // AEN_M = 0 (enabled)
+        (uint8_t)(bcd(hour) & 0x3Fu), // AEN_H = 0 (enabled)
+        0x80u,                        // Day alarm disabled
+        0x80u,                        // Weekday alarm disabled
+    };
+    esp_err_t err = i2c_master_transmit(s_rtc_dev, buf, sizeof(buf), 40);
+    if (err == ESP_OK) {
+        uint8_t ctrl2 = 0;
+        err = read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
+        if (err == ESP_OK) {
+            ctrl2 = (uint8_t)((ctrl2 & ~0x40u) | 0x80u); // Clear AF, enable AIE (bit 7)
+            err = write_reg(s_rtc_dev, 0x01, ctrl2);
+        }
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_rtc_clear_alarm(void) {
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    uint8_t dis[6] = { 0x0B, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u };
+    esp_err_t err = i2c_master_transmit(s_rtc_dev, dis, sizeof(dis), 40);
+    if (err == ESP_OK) {
+        uint8_t ctrl2 = 0;
+        err = read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
+        if (err == ESP_OK) {
+            ctrl2 = (uint8_t)(ctrl2 & ~(0x80u | 0x40u)); // Clear AIE & AF
+            err = write_reg(s_rtc_dev, 0x01, ctrl2);
+        }
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_rtc_set_timer(uint8_t seconds) {
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    // Stop timer first and clear pending TF (bit 3) in CTRL2
+    esp_err_t err = write_reg(s_rtc_dev, 0x11, 0x00u);
+    if (err == ESP_OK) {
+        uint8_t ctrl2 = 0;
+        if (read_regs(s_rtc_dev, 0x01, &ctrl2, 1) == ESP_OK) {
+            write_reg(s_rtc_dev, 0x01, (uint8_t)(ctrl2 & ~0x08u));
+        }
+        err = write_reg(s_rtc_dev, 0x10, seconds); // TIMER_VALUE
+        if (err == ESP_OK && seconds > 0u) {
+            // TIMER_MODE: TCF=10 (1 Hz, 0x10) | TE=1 (0x04) | TIE=1 (0x02)
+            err = write_reg(s_rtc_dev, 0x11, 0x16u);
+        }
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_rtc_poll_irq(bool *alarm_fired, bool *timer_fired) {
+    if (alarm_fired) *alarm_fired = false;
+    if (timer_fired) *timer_fired = false;
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    uint8_t ctrl2 = 0;
+    esp_err_t err = read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
+    if (err == ESP_OK) {
+        bool af = (ctrl2 & 0x40u) != 0u;
+        bool tf = (ctrl2 & 0x08u) != 0u;
+        if (af || tf) {
+            write_reg(s_rtc_dev, 0x01, (uint8_t)(ctrl2 & ~(0x40u | 0x08u)));
+        }
+        if (alarm_fired) *alarm_fired = af;
+        if (timer_fired) *timer_fired = tf;
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_tca9554_set_dir(uint8_t pin, bool is_input) {
+    if (pin > 7u) return ESP_ERR_INVALID_ARG;
+    if (!s_tca_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+
+    uint8_t cfg = 0;
+    esp_err_t err = read_regs(s_tca_dev, 0x03, &cfg, 1);
+    if (err == ESP_OK) {
+        uint8_t mask = (uint8_t)(1u << pin);
+        cfg = is_input ? (uint8_t)(cfg | mask) : (uint8_t)(cfg & ~mask);
+        err = write_reg(s_tca_dev, 0x03, cfg);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_tca9554_write_pin(uint8_t pin, bool high) {
+    if (pin > 7u) return ESP_ERR_INVALID_ARG;
+    if (!s_tca_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+
+    uint8_t out_reg = 0;
+    esp_err_t err = read_regs(s_tca_dev, 0x01, &out_reg, 1);
+    if (err == ESP_OK) {
+        uint8_t mask = (uint8_t)(1u << pin);
+        out_reg = high ? (uint8_t)(out_reg | mask) : (uint8_t)(out_reg & ~mask);
+        err = write_reg(s_tca_dev, 0x01, out_reg);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_tca9554_read_pin(uint8_t pin, bool *out_high) {
+    if (pin > 7u || !out_high) return ESP_ERR_INVALID_ARG;
+    *out_high = false;
+    if (!s_tca_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+
+    uint8_t in_reg = 0;
+    esp_err_t err = read_regs(s_tca_dev, 0x00, &in_reg, 1);
+    if (err == ESP_OK) {
+        *out_high = ((in_reg >> pin) & 1u) != 0u;
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_tca9554_read_all(uint8_t *out_mask) {
+    if (!out_mask) return ESP_ERR_INVALID_ARG;
+    *out_mask = 0u;
+    if (!s_tca_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+
+    uint8_t in_reg = 0;
+    esp_err_t err = read_regs(s_tca_dev, 0x00, &in_reg, 1);
+    if (err == ESP_OK) {
+        *out_mask = in_reg;
+    }
+    oe_i2c_unlock();
+    return err;
 }
 
 bool oe_btn_boot_edge(void) {

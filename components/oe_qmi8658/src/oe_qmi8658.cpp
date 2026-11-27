@@ -17,8 +17,23 @@ static constexpr uint8_t REG_CTRL2       = 0x03;
 static constexpr uint8_t REG_CTRL3       = 0x04;
 static constexpr uint8_t REG_CTRL5       = 0x06;
 static constexpr uint8_t REG_CTRL7       = 0x08;
+static constexpr uint8_t REG_CTRL9       = 0x0A;
+static constexpr uint8_t REG_CAL1_L      = 0x0B;
+static constexpr uint8_t REG_CAL1_H      = 0x0C;
+static constexpr uint8_t REG_FIFO_WTM_TH = 0x13;
+static constexpr uint8_t REG_FIFO_CTRL   = 0x14;
+static constexpr uint8_t REG_FIFO_SMPL   = 0x15;
+static constexpr uint8_t REG_FIFO_STATUS = 0x16;
+static constexpr uint8_t REG_FIFO_DATA   = 0x17;
+static constexpr uint8_t REG_STATUSINT   = 0x2D;
+static constexpr uint8_t REG_TEMP_L      = 0x33;
 static constexpr uint8_t REG_AX_L        = 0x35;
 static constexpr uint8_t REG_RESET       = 0x60;
+
+static constexpr uint8_t CTRL9_CMD_NOP      = 0x00;
+static constexpr uint8_t CTRL9_CMD_RST_FIFO = 0x04;
+static constexpr uint8_t CTRL9_CMD_REQ_FIFO = 0x05;
+static constexpr uint8_t CTRL9_CMD_WOM      = 0x08;
 
 // ±4g => 8192 LSB/g; ±512 dps => 64 LSB/dps => rad/s conversion
 static constexpr float ACCEL_SCALE_G   = 1.0f / 8192.0f;
@@ -40,6 +55,20 @@ static esp_err_t write_reg(uint8_t reg, uint8_t val) {
 
 static esp_err_t read_regs(uint8_t reg, uint8_t *dst, size_t len) {
     return i2c_master_transmit_receive(s_dev, &reg, 1, dst, len, 15);
+}
+
+// Execute a QMI8658 CTRL9 host command with CmdDone handshake (caller MUST hold oe_i2c_lock).
+static esp_err_t ctrl9_exec(uint8_t cmd) {
+    esp_err_t err = write_reg(REG_CTRL9, cmd);
+    if (err != ESP_OK) return err;
+    uint8_t st = 0;
+    for (int i = 0; i < 20; ++i) {
+        esp_rom_delay_us(500);
+        err = read_regs(REG_STATUSINT, &st, 1);
+        if (err != ESP_OK) return err;
+        if (st & 0x80u) break;
+    }
+    return write_reg(REG_CTRL9, CTRL9_CMD_NOP);
 }
 
 esp_err_t oe_qmi8658_init(bool *out_present) {
@@ -204,4 +233,142 @@ void oe_qmi8658_set_active(bool active) {
     s_active = active;
     if (active) s_has_filt = false;
     ESP_LOGI(TAG, "QMI8658 IMU -> %s", active ? "ACTIVE (250Hz)" : "STANDBY (<15uA)");
+}
+
+esp_err_t oe_qmi8658_read_temp_c(float *out_c) {
+    if (!out_c) return ESP_ERR_INVALID_ARG;
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(15)) return ESP_ERR_TIMEOUT;
+
+    uint8_t buf[2] = {0};
+    esp_err_t err = read_regs(REG_TEMP_L, buf, sizeof(buf));
+    oe_i2c_unlock();
+    if (err != ESP_OK) return err;
+
+    int16_t raw = (int16_t)((uint16_t)buf[0] | ((uint16_t)buf[1] << 8));
+    *out_c = (float)raw / 256.0f;
+    return ESP_OK;
+}
+
+esp_err_t oe_qmi8658_enable_wom(uint16_t threshold_mg, uint8_t blanking_samples) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    uint8_t thr = oe_qmi8658_wom_mg_to_reg(threshold_mg);
+    uint8_t cal1_h = (uint8_t)(blanking_samples & 0x3Fu); // INT1, initial low, blanking samples
+
+    esp_err_t err = write_reg(REG_CTRL7, 0x00u);              // Disable sensors during config
+    if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x1Du);     // Accel ±4g @ 21 Hz low-power
+    if (err == ESP_OK) err = write_reg(REG_CAL1_L, thr);      // WoM threshold (1 mg/LSB)
+    if (err == ESP_OK) err = write_reg(REG_CAL1_H, cal1_h);   // INT1 + blanking
+    if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_WOM);       // Latch WoM settings (0x08)
+    if (err == ESP_OK) err = write_reg(REG_CTRL7, 0x01u);     // Accel-only low-power mode
+    oe_i2c_unlock();
+
+    if (err == ESP_OK) {
+        s_active = false;
+        ESP_LOGI(TAG, "QMI8658 WoM enabled (thr=%u mg, blank=%u)", thr, (unsigned)(blanking_samples & 0x3Fu));
+    }
+    return err;
+}
+
+esp_err_t oe_qmi8658_disable_wom(void) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    esp_err_t err = write_reg(REG_CTRL7, 0x00u);
+    if (err == ESP_OK) err = write_reg(REG_CAL1_L, 0x00u);
+    if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0x00u);
+    if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_WOM);
+    if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x15u);     // Restore ±4g @ 250 Hz
+    if (err == ESP_OK) err = write_reg(REG_CTRL7, 0x03u);     // Restore Accel + Gyro
+    oe_i2c_unlock();
+
+    if (err == ESP_OK) {
+        s_active   = true;
+        s_has_filt = false;
+        ESP_LOGI(TAG, "QMI8658 WoM disabled -> ACTIVE (250Hz)");
+    }
+    return err;
+}
+
+esp_err_t oe_qmi8658_fifo_enable(uint8_t watermark) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    esp_err_t err = write_reg(REG_FIFO_WTM_TH, watermark);
+    // FIFO_SIZE=11 (128 samples -> 0x0C) | FIFO_MODE=10 (Stream -> 0x02) = 0x0E
+    if (err == ESP_OK) err = write_reg(REG_FIFO_CTRL, 0x0Eu);
+    if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_RST_FIFO);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_fifo_read(oe_imu_raw_sample_t *dst, size_t max_samples, size_t *out_count) {
+    if (!dst || !out_count) return ESP_ERR_INVALID_ARG;
+    *out_count = 0;
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (max_samples == 0) return ESP_OK;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    uint8_t meta[2] = {0};
+    esp_err_t err = read_regs(REG_FIFO_SMPL, meta, sizeof(meta));
+    if (err != ESP_OK) {
+        oe_i2c_unlock();
+        return err;
+    }
+
+    // 10-bit word count * 2 = bytes in FIFO; 1 Accel+Gyro sample = 12 bytes
+    uint16_t fifo_words   = (uint16_t)meta[0] | (uint16_t)(((uint16_t)(meta[1] & 0x03u)) << 8);
+    size_t   avail_frames = ((size_t)fifo_words * 2u) / 12u;
+    size_t   to_read      = avail_frames < max_samples ? avail_frames : max_samples;
+
+    if (to_read == 0) {
+        oe_i2c_unlock();
+        return ESP_OK;
+    }
+
+    err = ctrl9_exec(CTRL9_CMD_REQ_FIFO);
+    if (err == ESP_OK) {
+        size_t read_ok = 0;
+        for (size_t i = 0; i < to_read; ++i) {
+            uint8_t raw[12];
+            err = read_regs(REG_FIFO_DATA, raw, sizeof(raw));
+            if (err != ESP_OK) break;
+
+            int16_t rax = (int16_t)((uint16_t)raw[0]  | ((uint16_t)raw[1]  << 8));
+            int16_t ray = (int16_t)((uint16_t)raw[2]  | ((uint16_t)raw[3]  << 8));
+            int16_t raz = (int16_t)((uint16_t)raw[4]  | ((uint16_t)raw[5]  << 8));
+            int16_t rgx = (int16_t)((uint16_t)raw[6]  | ((uint16_t)raw[7]  << 8));
+            int16_t rgy = (int16_t)((uint16_t)raw[8]  | ((uint16_t)raw[9]  << 8));
+            int16_t rgz = (int16_t)((uint16_t)raw[10] | ((uint16_t)raw[11] << 8));
+
+            // Match PCB X/Y axis swap used in oe_qmi8658_read()
+            dst[i].ax = (float)ray * ACCEL_SCALE_G;
+            dst[i].ay = (float)rax * ACCEL_SCALE_G;
+            dst[i].az = (float)raz * ACCEL_SCALE_G;
+            dst[i].gx = (float)rgy * GYRO_SCALE_RADS;
+            dst[i].gy = (float)rgx * GYRO_SCALE_RADS;
+            dst[i].gz = -(float)rgz * GYRO_SCALE_RADS;
+            read_ok++;
+        }
+        *out_count = read_ok;
+
+        // Clear FIFO_RD_MODE (bit 7 of FIFO_CTRL) so normal streaming resumes
+        uint8_t fctrl = 0x0Eu;
+        if (read_regs(REG_FIFO_CTRL, &fctrl, 1) == ESP_OK) {
+            write_reg(REG_FIFO_CTRL, (uint8_t)(fctrl & ~0x80u));
+        }
+    }
+
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_fifo_disable(void) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = write_reg(REG_FIFO_CTRL, 0x00u); // Bypass mode
+    oe_i2c_unlock();
+    return err;
 }

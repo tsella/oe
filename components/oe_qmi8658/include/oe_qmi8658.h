@@ -1,8 +1,10 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "oe_qmi8658_fsm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,11 +31,28 @@ esp_err_t oe_qmi8658_init(bool *out_present);
 // Thread-safe via oe_i2c_lock(). Always fills `out` cleanly (graceful fallback if absent).
 bool oe_qmi8658_read(oe_imu_sample_t *out);
 
+typedef struct {
+    float ax, ay, az; // Linear acceleration in g (screen frame)
+    float gx, gy, gz; // Angular velocity in rad/s (screen frame)
+} oe_imu_raw_sample_t;
+
 // Power-gate QMI8658 between active (CTRL7=0x03, ~650 uA) and standby (CTRL7=0x00, <15 uA).
 // State only changes once the CTRL7 write succeeds (retry by calling again).
 void oe_qmi8658_set_active(bool active);
 // True if present and currently powered (CTRL7 acknowledged as active)
 bool oe_qmi8658_is_active(void);
+
+// Read on-chip temperature sensor (regs 0x33..0x34, raw / 256.0f).
+esp_err_t oe_qmi8658_read_temp_c(float *out_c);
+
+// Wake-on-Motion (WoM) low-power accel-only mode (CAL1_L/H + CTRL9 0x08).
+esp_err_t oe_qmi8658_enable_wom(uint16_t threshold_mg, uint8_t blanking_samples);
+esp_err_t oe_qmi8658_disable_wom(void);
+
+// Hardware FIFO burst capture (Stream mode, up to 128 samples).
+esp_err_t oe_qmi8658_fifo_enable(uint8_t watermark);
+esp_err_t oe_qmi8658_fifo_read(oe_imu_raw_sample_t *dst, size_t max_samples, size_t *out_count);
+esp_err_t oe_qmi8658_fifo_disable(void);
 
 #ifdef __cplusplus
 }
