@@ -3319,6 +3319,8 @@ function listen() {
   if (!token) { $('#stage-status').textContent = 'Open the link printed by oe-studio serve (it carries the access token).'; return; }
   try {
     S.schema = await api('GET', '/api/schema');
+    const bv = $('#brand-ver');
+    if (bv && S.schema?.studioVersion) bv.textContent = `v${S.schema.studioVersion}`;
     S.boards = (await api('GET', '/api/boards')).boards;
     renderPalette();
     await loadSettings();
