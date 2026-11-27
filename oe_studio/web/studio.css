@@ -1397,6 +1397,16 @@ button, select, input, textarea { font: inherit; color: inherit; }
   margin-bottom: 12px;
 }
 .settings-x { padding: 2px 8px; font-size: 16px; line-height: 1; }
+.settings-welcome {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--kapton);
+  background: var(--kapton-soft);
+  color: var(--kapton-ink);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
 .settings-body { display: grid; gap: 16px; }
 .settings-sec {
   display: grid;

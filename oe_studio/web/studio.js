@@ -2960,12 +2960,20 @@ async function loadSettings() {
   } catch { return null; }
 }
 
-async function openSettingsDialog() {
+async function openSettingsDialog({ firstRun = false } = {}) {
   const dlg = $('#settings-dlg');
   if (!dlg || dlg.open) return;
   const data = await api('GET', '/api/settings');
   S.settings = data.settings;
   updateSettingsBtn();
+
+  const welcomeEl = $('#settings-welcome');
+  if (welcomeEl) {
+    welcomeEl.hidden = !firstRun;
+    welcomeEl.textContent = firstRun
+      ? 'Welcome to OE-Studio — set your developer identity so saved XML revisions are attributed to you.'
+      : '';
+  }
 
   const nameIn = $('#set-author-name');
   const emailIn = $('#set-author-email');
@@ -3103,6 +3111,10 @@ function listen() {
     await loadSettings();
     await loadProjects();
     listen();
+    if (!S.settings?.authorName && !S.settings?.authorEmail && !store.get('oe-identity-prompted', '')) {
+      store.set('oe-identity-prompted', '1');
+      openSettingsDialog({ firstRun: true }).catch(() => {});
+    }
   } catch (e) {
     $('#stage-status').textContent = e.status === 401 ? 'The access token is wrong or expired: open the link oe-studio serve printed.' : e.message;
     $('#stage-status').className = 'stage-status fault';
