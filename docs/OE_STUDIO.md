@@ -2,6 +2,8 @@
 
 `oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports C for either target, native `oe_ui` calls or LVGL 9 calls ([`OE_NATIVE_TARGET.md`](OE_NATIVE_TARGET.md)), previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`tools/oe_studio/`](../tools/oe_studio/).
 
+> **New to `oe-studio`?** Start with the goal-driven **[`oe-studio` User Manual](OE_STUDIO_MANUAL.md)** covering the Web IDE, interactive Play mode, Design System tokens, Motion scrubber, RTL Split view, and MCP workflows.
+
 ```bash
 node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…
 ```
@@ -37,7 +39,7 @@ Every `/api` request needs the token printed at start: `Authorization: Bearer <t
 | :--- | :--- | :--- |
 | `GET /api/projects` | | `{ root, projects: [{ path, name, version, dirty }] }` |
 | `POST /api/projects` | `{ path, name? }` | New project from a template, saved as version 1 |
-| `GET /api/project` | `?path=` | Project state: `{ path, rev, version, dirty, canUndo, canRedo, diags, text, outline, pages, vars, langs }` |
+| `GET /api/project` | `?path=` | Project state: `{ path, rev, version, dirty, canUndo, canRedo, diags, text, outline, pages, target, vars, langs, tokens, looks, parts, motions, strings, tests }` |
 | `POST /api/edit` | `{ path, rev?, ops: [...] }` | Project state after the operations (§3) |
 | `POST /api/text` | `{ path, rev?, text }` | Project state; the text is kept verbatim |
 | `POST /api/undo` · `/api/redo` · `/api/revert` | `{ path }` | Project state (`revert` reloads from disk) |
@@ -51,6 +53,9 @@ Every `/api` request needs the token printed at start: `Authorization: Bearer <t
 | `GET /api/export` | `?path=` | `{ files: { name: text }, stubs, stats }` without writing |
 | `GET /api/preview` | `?path=&page=&lang=&ms=&set.<var>=<value>&format=json` | PNG, or `{ png (base64), w, h, page, pool, rects }` with `format=json`; `rects` map objects to XML `line:col` |
 | `POST /api/test` | `{ path, update?, name? }` | Runs `tests/*.check.xml` for this project on the working copy: `{ passed, checks: [{ name, file, passed, results, snapshots }] }` (§5) |
+| `GET /api/tests` · `POST /api/tests` | `?path=` / `{ path, name, xml }` | List or create/update `tests/<name>.check.xml` UI checks |
+| `POST /api/interact` | `{ path, page?, lang?, set?, x?, y?, action?, history? }` | Simulate a tap or action in Play mode and return the updated `{ page, lang, set, history, triggered, png, pool, rects }` |
+| `POST /api/delete` | `{ path }` | Delete a workspace `.xml` project file |
 | `GET /api/boards` | | `{ boards: [{ id, vendor, name, w, h, shape, firmware, url }] }` |
 | `POST /api/assets` | `{ path, name, data (PNG, base64), replace?, rev? }` | Saves `assets/<name>.png` (PNG checked, ≤ 2 MB, at most twice the panel) and declares `<asset>`; project state plus `asset: { name, file, w, h, bytes }` |
 | `GET /api/asset` | `?path=&name=` | The asset's PNG |
@@ -98,16 +103,16 @@ If `oe-studio serve` is running on the same workspace, the MCP server sends ever
 
 | Tool | Does |
 | :--- | :--- |
-| `list_projects`, `create_project` | List or create projects |
-| `get_project` | XML text, revision, version, pages, vars, languages, diagnostics |
+| `list_projects`, `create_project`, `delete_project` | List, create or delete projects |
+| `get_project`, `inspect_tree` | Full XML state, or compact design-system (`tokens`, `looks`, `parts`, `motions`, `strings`, `vars`) + page outline |
 | `dialect_reference`, `schema` | This dialect's reference ([`OE_XML.md`](OE_XML.md)); the schema, or one widget's attributes |
 | `edit`, `set_text`, `undo`, `redo` | Change the working copy (§3 operations) |
-| `validate` | Diagnostics with `line:col` |
-| `preview` | The real render as an MCP image, plus object rectangles mapped to XML positions |
+| `validate` | Diagnostics with `line:col` and valid-attribute hints |
+| `preview`, `interact` | Real render as an MCP image (with `page`, `lang`, `set`, `ms` motion scrubbing), or interactive tap/action simulation |
 | `save`, `history`, `diff`, `restore` | Versions |
-| `run_tests` | Run the project's UI checks on the working copy |
+| `list_tests`, `write_test`, `run_tests` | List, author/validate, and run the project's `tests/*.check.xml` UI checks |
 | `add_image`, `boards` | Add a PNG to the project; list the boards a panel can target |
-| `generate` | Write the project's C (its `target`) next to the project |
+| `export_code`, `generate` | Inspect generated C/H in-memory, or write it next to the project |
 
 A failed call returns `isError` with the reason, and with the diagnostics when the project has errors. The server's instructions ask agents to read before editing, check with `validate` and `preview`, and then save.
 
