@@ -11,11 +11,80 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
 const DEVICE_NAME_RE = /^(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
 const PORT_RE = /^\/dev\/(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
+
+function findIdfPython() {
+  const candidates = [];
+  if (process.env.IDF_PYTHON_ENV_PATH) {
+    candidates.push(path.join(process.env.IDF_PYTHON_ENV_PATH, 'bin', 'python'));
+    candidates.push(path.join(process.env.IDF_PYTHON_ENV_PATH, 'bin', 'python3'));
+  }
+  const toolsBase = process.env.IDF_TOOLS_PATH || path.join(os.homedir(), '.espressif');
+  const pyEnvDir = path.join(toolsBase, 'python_env');
+  try {
+    const envs = fs.readdirSync(pyEnvDir)
+      .filter((n) => /^idf[0-9._-]+py[0-9._-]+env$/.test(n))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const e of envs) {
+      candidates.push(path.join(pyEnvDir, e, 'bin', 'python'));
+      candidates.push(path.join(pyEnvDir, e, 'bin', 'python3'));
+    }
+  } catch { /* ignore */ }
+  for (const py of candidates) {
+    try {
+      if (fs.existsSync(py) && fs.statSync(py).isFile()) return py;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+let _cachedIdfEnv = null;
+function resolveIdfEnv(idf) {
+  if (_cachedIdfEnv && _cachedIdfEnv.idfPath === idf.idfPath) return _cachedIdfEnv;
+  const pyBin = findIdfPython();
+  const env = { ...process.env };
+  if (idf.idfPath) env.IDF_PATH = idf.idfPath;
+  if (pyBin && idf.idfPath) {
+    const toolsPy = path.join(idf.idfPath, 'tools', 'idf_tools.py');
+    if (fs.existsSync(toolsPy)) {
+      try {
+        const out = execFileSync(pyBin, [toolsPy, 'export', '--format=key-value'], {
+          env,
+          encoding: 'utf8',
+          timeout: 15_000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        for (const rawLine of out.split(/\r?\n/)) {
+          const eq = rawLine.indexOf('=');
+          if (eq <= 0) continue;
+          const k = rawLine.slice(0, eq).trim();
+          let v = rawLine.slice(eq + 1);
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue;
+          if (k === 'IDF_DEACTIVATE_FILE_PATH') {
+            try { if (v && fs.existsSync(v)) fs.unlinkSync(v); } catch { /* ignore */ }
+            continue;
+          }
+          if (k === 'PATH') v = v.replace(/\$PATH\b|\$\{PATH\}/g, process.env.PATH || '');
+          env[k] = v;
+        }
+      } catch { /* fall back to prepending venv bin below */ }
+    }
+    const venvBin = path.dirname(pyBin);
+    const idfTools = path.join(idf.idfPath, 'tools');
+    env.IDF_PYTHON_ENV_PATH = env.IDF_PYTHON_ENV_PATH || path.dirname(venvBin);
+    const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
+    if (!parts.includes(venvBin)) parts.unshift(venvBin);
+    if (!parts.includes(idfTools)) parts.unshift(idfTools);
+    env.PATH = parts.join(path.delimiter);
+  }
+  const resolved = { idfPath: idf.idfPath, pyBin, env };
+  _cachedIdfEnv = resolved;
+  return resolved;
+}
 
 function findIdfPy() {
   const candidates = [];
@@ -980,11 +1049,12 @@ export class Workspace extends EventEmitter {
         if (fs.existsSync(path.join(cur, '.git'))) { cwd = cur; break; }
         cur = path.dirname(cur);
       }
-      const env = idf.idfPath ? { ...process.env, IDF_PATH: idf.idfPath } : process.env;
-      const args = ['-p', port, 'flash'];
+      const idfEnv = resolveIdfEnv(idf);
+      const execBin = idfEnv.pyBin || idf.bin;
+      const args = idfEnv.pyBin ? [idf.bin, '-p', port, 'flash'] : ['-p', port, 'flash'];
       const MAX_OUT = 4 * 1024 * 1024;
       const res = await new Promise((resolve, reject) => {
-        const child = spawn(idf.bin, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(execBin, args, { cwd, env: idfEnv.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         let timedOut = false;
