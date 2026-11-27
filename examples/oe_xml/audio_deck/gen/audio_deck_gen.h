@@ -34,10 +34,13 @@ typedef struct {
     oe_ui_obj_t *eq_col;
     oe_ui_obj_t *b_bass;
     oe_ui_obj_t *sl_bass;
+    oe_ui_obj_t *lbl_bass;
     oe_ui_obj_t *b_mid;
     oe_ui_obj_t *sl_mid;
+    oe_ui_obj_t *lbl_mid;
     oe_ui_obj_t *b_treb;
     oe_ui_obj_t *sl_treb;
+    oe_ui_obj_t *lbl_treb;
     oe_ui_obj_t *eq_nav;
     oe_ui_obj_t *eq_flat;
     oe_ui_obj_t *eq_back;
@@ -96,7 +99,7 @@ void audio_deck_set_hi_res_async(bool v);
 void audio_deck_play_deck_in(void);
 void audio_deck_stop_deck_in(void);
 /** hole (may be NULL) receives the container that holds the children of a <use>. */
-oe_ui_obj_t *audio_deck_part_eq_band_create(oe_ui_obj_t *parent, const char * in_title, const char * in_val_txt, oe_ui_obj_t **hole);
+oe_ui_obj_t *audio_deck_part_eq_band_create(oe_ui_obj_t *parent, const char * in_title, oe_ui_obj_t **hole);
 
 #ifdef __cplusplus
 }

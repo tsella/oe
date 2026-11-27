@@ -17,17 +17,16 @@
     <state-var name="treble" type="int" v="72" min="0" max="100"/>
     <state-var name="hi_res" type="bool" v="true"/>
   </theme>
-  <motion name="deck_in" repeat="1">
-    <step target="vu_bar" prop="value" from="10" to="74" ms="380" ease="ease-out"/>
+  <motion name="deck_in" repeat="forever">
+    <step target="vu_bar" prop="value" from="22" to="88" ms="420" ease="ease-out"/>
+    <step target="vu_bar" prop="value" from="88" to="22" ms="380" delay="420" ease="ease-in"/>
   </motion>
   <part-def name="eq_band">
     <input name="title" type="string" default="BAND"/>
-    <input name="val_txt" type="string" default="0 dB"/>
     <flavor name="hot" border="1" border-color="#E0902C"/>
-    <build base="box" w="286" h="54" bg="$card" radius="14" pad="10" flow="row" main="between" cross="center" border="0">
+    <build base="box" w="286" h="58" bg="$card" radius="14" pad="10" flow="row" main="between" cross="center" border="0">
       <label text="$title" text-color="#B8C4DA" font="16"/>
       <hole/>
-      <label text="$val_txt" text-color="#FFFFFF" font="14"/>
     </build>
   </part-def>
   <page name="now_playing" keep="true" bg="$bg">
@@ -36,9 +35,9 @@
     <label id="track_lbl" x="center" y="84" text="Midnight Pulse" text-color="#FFFFFF" font="20"/>
     <label id="artist_lbl" x="center" y="118" text="Optimi Mastering Lab" text-color="#8A95A8" font="16"/>
     <bar id="vu_bar" x="center" y="158" w="276" h="14" min="0" max="100" link="vu_level" bg="#1B2133" indicator.bg="$accent"/>
-    <label id="vol_lbl" x="center" y="192" text="{muted ? 'MUTED' : fmt('VOL %d%%', volume)}"
+    <label id="vol_lbl" x="center" y="190" text="{muted ? 'MUTED' : fmt('VOL %d%%', volume)}"
            text-color="{muted ? #E05050 : #FFFFFF}" font="28"/>
-    <slider id="vol_sl" x="center" y="242" w="286" h="18" min="0" max="100" link="volume" indicator.bg="$accent"/>
+    <slider id="vol_sl" x="center" y="238" w="286" h="26" min="0" max="100" link="volume" indicator.bg="$accent"/>
     <box id="trans_row" x="center" y="286" w="272" h="52" flow="row" main="between" cross="center" bg="$bg" border="0">
       <button id="mute_btn" w="82" h="44" look="btn" text="{muted ? 'Unmute' : 'Mute'}"><on tap="toggle:muted"/></button>
       <button id="play_btn" w="94" h="48" radius="24" bg="$accent" text-color="#FFFFFF" text="{playing ? 'Pause' : 'Play'}"><on tap="toggle:playing"/></button>
@@ -50,15 +49,18 @@
   </page>
   <page name="eq" bg="$bg">
     <label id="eq_title" x="center" y="48" text="3-Band Parametric EQ" text-color="#FFFFFF" font="20"/>
-    <box id="eq_col" x="center" y="96" w="296" h="210" flow="column" main="between" cross="center" bg="$bg" border="0">
-      <use id="b_bass" part="eq_band" title="BASS" val_txt="+2dB" flavor="hot">
-        <slider id="sl_bass" w="140" h="14" min="0" max="100" link="bass" indicator.bg="$amber"/>
+    <box id="eq_col" x="center" y="94" w="296" h="216" flow="column" main="between" cross="center" bg="$bg" border="0">
+      <use id="b_bass" part="eq_band" title="BASS" flavor="hot">
+        <slider id="sl_bass" w="140" h="26" min="0" max="100" link="bass" indicator.bg="$amber"/>
+        <label id="lbl_bass" text="{fmt('%ddB', (bass - 50) / 5)}" text-color="#FFFFFF" font="14"/>
       </use>
-      <use id="b_mid" part="eq_band" title="MID" val_txt="0dB">
-        <slider id="sl_mid" w="140" h="14" min="0" max="100" link="mid" indicator.bg="$teal"/>
+      <use id="b_mid" part="eq_band" title="MID">
+        <slider id="sl_mid" w="140" h="26" min="0" max="100" link="mid" indicator.bg="$teal"/>
+        <label id="lbl_mid" text="{fmt('%ddB', (mid - 50) / 5)}" text-color="#FFFFFF" font="14"/>
       </use>
-      <use id="b_treb" part="eq_band" title="TREB" val_txt="+4dB">
-        <slider id="sl_treb" w="140" h="14" min="0" max="100" link="treble" indicator.bg="$accent"/>
+      <use id="b_treb" part="eq_band" title="TREB">
+        <slider id="sl_treb" w="140" h="26" min="0" max="100" link="treble" indicator.bg="$accent"/>
+        <label id="lbl_treb" text="{fmt('%ddB', (treble - 50) / 5)}" text-color="#FFFFFF" font="14"/>
       </use>
     </box>
     <box id="eq_nav" x="center" y="340" w="244" h="46" flow="row" main="between" cross="center" bg="$bg" border="0">
