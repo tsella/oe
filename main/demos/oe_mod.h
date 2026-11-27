@@ -42,7 +42,7 @@ typedef struct {
     uint32_t        sample_rate;
     uint32_t        paula_div; // precomputed (3546895ULL << 16) / sample_rate -> fast 32-bit div!
     uint8_t         song_len;
-    uint8_t         num_patterns;
+    uint16_t        num_patterns;
     const uint8_t  *order;     // [128]
     const uint8_t  *patterns;  // [num_patterns * 1024]
     oe_mod_sample_t samples[31];

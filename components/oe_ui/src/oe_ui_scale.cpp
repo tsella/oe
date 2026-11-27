@@ -9,6 +9,7 @@
 // an app without scales links none of it.
 #include "oe_ui.h"
 #include "oe_fonts.h"
+#include "oe_ui_props.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -34,7 +35,7 @@ inline oe_ui_scale_ext_t *ext_of(const oe_ui_obj_t *o) { return oe_ui_scale_ext(
 inline float frac_of(const oe_ui_obj_t *o, int32_t v) {
     int32_t lo = o->data.min_val, hi = o->data.max_val;
     if (hi == lo) return 0.0f;
-    float f = (float)(v - lo) / (float)(hi - lo);
+    float f = (float)((int64_t)v - (int64_t)lo) / (float)((int64_t)hi - (int64_t)lo);
     return f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
 }
 
@@ -184,7 +185,7 @@ void paint(void *surface, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip) {
     const oe_bm_font_t *f = font_of(o);
     int major_idx = 0;
     for (int k = 0; k < n; k++) {
-        const int32_t v = lo + (int32_t)(((int64_t)(hi - lo) * k) / (n - 1)); // Per tick
+        const int32_t v = (int32_t)((int64_t)lo + (((int64_t)hi - (int64_t)lo) * k) / (n - 1)); // Per tick
         const bool major = d.sc_major_every && (k % d.sc_major_every) == 0;
         const oe_ui_scale_section_t *sec = section_at(e, v);
         oe_ui_color_t col = major ? o->style.accent_color : d.sc_minor_col;
@@ -200,7 +201,7 @@ void paint(void *surface, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip) {
             for (int i = 0; i < e->n_ind; i++) {
                 const oe_ui_scale_ind_t &in = e->ind[i];
                 if (in.type != OE_UI_SCALE_IND_TICK_COLOR || v < in.start || v > in.end) continue;
-                float t = in.local ? (in.end > in.start ? (float)(v - in.start) / (float)(in.end - in.start) : 0.0f)
+                float t = in.local ? (in.end > in.start ? (float)((int64_t)v - (int64_t)in.start) / (float)((int64_t)in.end - (int64_t)in.start) : 0.0f)
                                    : frac_of(o, v);
                 col = lerp_col(in.color, in.color_end, t);
                 width += in.width;
@@ -448,4 +449,22 @@ void oe_ui_scale_center(const oe_ui_obj_t *sc, int *cx, int *cy, int *radius) {
     if (cx) *cx = (int)lroundf(g.cx);
     if (cy) *cy = (int)lroundf(g.cy);
     if (radius) *radius = (int)lroundf(g.r_arc);
+}
+
+void oe_ui_prop_scale_needle(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, oe_ui_obj_t *line, int32_t needle_length, int32_t value) {
+    if (!ctx || !o || !line || o->type != OE_UI_TYPE_SCALE || line->type != OE_UI_TYPE_LINE) return;
+    int cx, cy, r, x0, y0, x1, y1;
+    oe_ui_scale_center(o, &cx, &cy, &r);
+    if (o->data.sc_mode == OE_UI_SCALE_ROUND_INNER || o->data.sc_mode == OE_UI_SCALE_ROUND_OUTER) {
+        int len = needle_length > 0 && needle_length < r ? (int)needle_length : r;
+        x0 = cx; y0 = cy;
+        oe_ui_scale_value_point(o, value, len, &x1, &y1, NULL);
+    } else {
+        oe_ui_scale_value_point(o, value, 0, &x0, &y0, NULL);
+        oe_ui_scale_value_point(o, value, (int)needle_length, &x1, &y1, NULL);
+    }
+    oe_ui_set_pos(ctx, line, 0, 0);
+    line->data.line_own[0].x = (int16_t)(x0 - o->abs_x); line->data.line_own[0].y = (int16_t)(y0 - o->abs_y);
+    line->data.line_own[1].x = (int16_t)(x1 - o->abs_x); line->data.line_own[1].y = (int16_t)(y1 - o->abs_y);
+    oe_ui_line_set_points(ctx, line, line->data.line_own, 2);
 }

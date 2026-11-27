@@ -127,11 +127,11 @@ class Parser:
                 self.eat("ID")
                 fn_name = self.eat("ID")
                 self.eat("SYM", "(")
-                while not (self.peek()[0] == "SYM" and self.peek()[1] == ")"):
+                while self.peek()[0] != "EOF" and not (self.peek()[0] == "SYM" and self.peek()[1] == ")"):
                     self.i += 1
                 self.eat("SYM", ")")
                 self.eat("SYM", "{")
-                while not (self.peek()[0] == "SYM" and self.peek()[1] == "}"):
+                while self.peek()[0] != "EOF" and not (self.peek()[0] == "SYM" and self.peek()[1] == "}"):
                     stmts.append(self.parse_stmt())
                 self.eat("SYM", "}")
                 if fn_name != "mainImage":
@@ -258,6 +258,18 @@ class ScalarIR:
             return a, b * len(a)
         raise ValueError(f"Vector length mismatch: {len(a)} vs {len(b)}")
 
+    def broadcast3(self, a, b, c):
+        n = max(len(a), len(b), len(c))
+        res = []
+        for v in (a, b, c):
+            if len(v) == n:
+                res.append(v)
+            elif len(v) == 1:
+                res.append(v * n)
+            else:
+                raise ValueError(f"Vector length mismatch: {len(a)} vs {len(b)} vs {len(c)}")
+        return tuple(res)
+
     def s_bin(self, op, a, b):
         # Constant folding
         if a[0] == "C" and b[0] == "C":
@@ -347,20 +359,27 @@ class ScalarIR:
                 if len(flat) != 3: raise ValueError("vec3 requires 1 or 3 components")
                 return tuple(flat)
             if fn in ("sin", "cos", "abs", "fract", "floor"):
+                if len(args) != 1:
+                    raise ValueError(f"{fn}() takes 1 argument")
                 op = fn.upper()
                 return tuple(self.s_un(op, c) for c in args[0])
             if fn in ("min", "max"):
+                if len(args) != 2:
+                    raise ValueError(f"{fn}() takes 2 arguments")
                 a, b = self.broadcast(args[0], args[1])
                 op = fn.upper()
                 return tuple(self._emit(op, ca, cb) for ca, cb in zip(a, b))
             if fn == "clamp":
+                if len(args) != 3:
+                    raise ValueError("clamp() takes 3 arguments")
                 x, lo, hi = args
                 if len(lo) == 1 and len(hi) == 1 and lo[0] == ("C", 0.0) and hi[0] == ("C", 1.0):
                     return tuple(self.s_un("CLAMP01", c) for c in x)
-                x, lo = self.broadcast(x, lo)
-                x, hi = self.broadcast(x, hi)
+                x, lo, hi = self.broadcast3(x, lo, hi)
                 return tuple(self._emit("MIN", self._emit("MAX", cx, clo), chi) for cx, clo, chi in zip(x, lo, hi))
             if fn == "length":
+                if len(args) != 1:
+                    raise ValueError("length() takes 1 argument")
                 v = args[0]
                 if len(v) == 2:
                     return (self._emit("LEN", v[0], v[1]),)
@@ -368,12 +387,18 @@ class ScalarIR:
                     return (self.s_un("ABS", v[0]),)
                 raise ValueError("length() supports vec2 or float")
             if fn == "distance":
+                if len(args) != 2:
+                    raise ValueError("distance() takes 2 arguments")
                 a, b = self.broadcast(args[0], args[1])
                 d = tuple(self.s_bin("-", ca, cb) for ca, cb in zip(a, b))
                 if len(d) == 2:
                     return (self._emit("LEN", d[0], d[1]),)
-                return (self.s_un("ABS", d[0]),)
+                if len(d) == 1:
+                    return (self.s_un("ABS", d[0]),)
+                raise ValueError("distance() supports vec2 or float")
             if fn == "dot":
+                if len(args) != 2:
+                    raise ValueError("dot() takes 2 arguments")
                 a, b = self.broadcast(args[0], args[1])
                 acc = self.s_bin("*", a[0], b[0])
                 for ca, cb in zip(a[1:], b[1:]):
@@ -384,12 +409,14 @@ class ScalarIR:
                     raise ValueError("atan(y, x) requires 2 scalar args")
                 return (self._emit("ATAN2", args[0][0], args[1][0]),)
             if fn == "step":
+                if len(args) != 2:
+                    raise ValueError("step() takes 2 arguments")
                 e, x = self.broadcast(args[0], args[1])
                 return tuple(self._emit("STEP", ce, cx) for ce, cx in zip(e, x))
             if fn == "smoothstep":
-                e0, e1, x = args
-                e0, x = self.broadcast(e0, x)
-                e1, x = self.broadcast(e1, x)
+                if len(args) != 3:
+                    raise ValueError("smoothstep() takes 3 arguments")
+                e0, e1, x = self.broadcast3(*args)
                 out = []
                 for c0, c1, cx in zip(e0, e1, x):
                     if c0 == ("C", 0.0) and c1 == ("C", 1.0):
@@ -399,9 +426,9 @@ class ScalarIR:
                         out.append(self.s_un("SMOOTH01", t))
                 return tuple(out)
             if fn == "mix":
-                a, b, t = args
-                a, b = self.broadcast(a, b)
-                a, t = self.broadcast(a, t)
+                if len(args) != 3:
+                    raise ValueError("mix() takes 3 arguments")
+                a, b, t = self.broadcast3(*args)
                 return tuple(self._emit("MIX", ca, cb, ct) for ca, cb, ct in zip(a, b, t))
             raise NameError(f"Unsupported GLSL function: {fn}()")
         raise ValueError(f"Unknown AST node: {node}")
@@ -454,6 +481,8 @@ def q8(val: float) -> int:
 
 
 def compile_vm(ir: ScalarIR, scale: int = 3) -> bytes:
+    if scale not in (2, 3, 4):
+        raise ValueError(f"VM target only supports scale 2..4, got {scale}")
     # 1. Dead-code elimination (only keep SSA nodes reachable from out_vals)
     live = set()
     stack = [v[1] for v in ir.out_vals if v[0] == "S"]
@@ -700,7 +729,7 @@ def compile_cpp(ir: ScalarIR, name: str, scale: int = 3) -> str:
         if op == "MUL":
             return [f"{indent}const int32_t t{sid} = ({ref(node[1])} * {ref(node[2])}) >> 8;"]
         if op == "DIV":
-            return [f"{indent}const int32_t d{sid} = {ref(node[2])}; const int32_t t{sid} = ({ref(node[1])} << 8) / (d{sid} ? d{sid} : 1);"]
+            return [f"{indent}const int32_t d{sid} = {ref(node[2])}; const int32_t t{sid} = ({ref(node[1])} * 256) / (d{sid} ? d{sid} : 1);"]
         if op == "NEG":
             return [f"{indent}const int32_t t{sid} = -{ref(node[1])};"]
         if op == "ABS":
@@ -878,11 +907,24 @@ def main():
         ap.error("input .glsl file is required (unless --stop is passed)")
     if args.scale is None:
         args.scale = 4 if args.target == "vm" else 3
+    if args.target == "vm" and args.scale == 1:
+        ap.error("--target vm only supports --scale 2, 3, or 4 (scale 1 requires --target cpp)")
+
+    sym_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    if args.name is not None:
+        sym = args.name
+        if not sym_re.match(sym):
+            raise ValueError(f"Invalid --name {sym!r}: must match ^[A-Za-z_][A-Za-z0-9_]*$")
+    else:
+        sym = re.sub(r"[^A-Za-z0-9_]", "_", os.path.splitext(os.path.basename(args.input))[0])
+        if not sym or sym[0].isdigit():
+            sym = "_" + sym
+        if not sym_re.match(sym):
+            raise ValueError(f"Invalid derived symbol name {sym!r}: must match ^[A-Za-z_][A-Za-z0-9_]*$")
 
     with open(args.input, "r", encoding="utf-8") as f:
         src = f.read()
 
-    sym = args.name or re.sub(r"[^A-Za-z0-9_]", "_", os.path.splitext(os.path.basename(args.input))[0])
     stmts = Parser(tokenize(src)).parse_program()
     ir = ScalarIR()
     ir.lower(stmts)

@@ -62,8 +62,8 @@ static inline bool btn_level_down(const btn_hw_t *b) {
 
 static void IRAM_ATTR btn_isr(void *arg) {
     btn_hw_t *b = (arg != NULL) ? &s_pwr_hw : &s_boot_hw;
-    const uint32_t now = (uint32_t)esp_timer_get_time();
     portENTER_CRITICAL_ISR(&s_btn_mux);
+    const uint32_t now = (uint32_t)esp_timer_get_time();
     if (b->fsm.state == OE_BTN_RELEASED) {
         oe_btn_fsm_press_edge(&b->fsm, now); // The edge itself proves the press: latch now
         gpio_ll_set_intr_type(&GPIO, b->pin, btn_release_type(b));
@@ -76,9 +76,9 @@ static void IRAM_ATTR btn_isr(void *arg) {
 
 // Task context: release once stable, re-arm the press edge, take a latched press
 static bool btn_poll_take(btn_hw_t *b) {
+    portENTER_CRITICAL(&s_btn_mux);
     const bool down = btn_level_down(b);
     const uint32_t now = (uint32_t)esp_timer_get_time();
-    portENTER_CRITICAL(&s_btn_mux);
     if (oe_btn_fsm_poll(&b->fsm, down, now)) {
         gpio_ll_set_intr_type(&GPIO, b->pin, btn_press_type(b));
         // Pressed again between the level read and the re-arm: its edge came too early
@@ -93,8 +93,8 @@ static bool btn_poll_take(btn_hw_t *b) {
 }
 
 static void btn_resync(btn_hw_t *b) {
-    const uint32_t now = (uint32_t)esp_timer_get_time();
     portENTER_CRITICAL(&s_btn_mux);
+    const uint32_t now = (uint32_t)esp_timer_get_time();
     oe_btn_state_t st = oe_btn_fsm_resync(&b->fsm, btn_level_down(b), now);
     gpio_ll_set_intr_type(&GPIO, b->pin, st == OE_BTN_PRESSED ? btn_release_type(b) : btn_press_type(b));
     portEXIT_CRITICAL(&s_btn_mux);

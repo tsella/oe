@@ -56,6 +56,8 @@ def pack_cell(sample: int, note: str, eff: int = 0, param: int = 0) -> bytes:
 
 
 def assemble_mod(title: str, samples: list, patterns: list, order_seq: list) -> bytes:
+    assert len(samples) <= 31, f"ProTracker supports at most 31 samples, got {len(samples)}"
+    assert len(order_seq) <= 128, f"ProTracker supports at most 128 order entries, got {len(order_seq)}"
     out = bytearray()
     out += title.encode("ascii")[:20].ljust(20, b"\x00")
     for i in range(31):
@@ -65,6 +67,10 @@ def assemble_mod(title: str, samples: list, patterns: list, order_seq: list) -> 
             len_w = len(pcm) // 2
             ls_w  = lstart // 2
             ll_w  = max(1, llen // 2) if llen > 2 else 1
+            assert len_w <= 65535, f"Sample {i} ({name!r}) len_w={len_w} exceeds 65535"
+            assert 0 <= vol <= 64, f"Sample {i} ({name!r}) vol={vol} out of 0..64"
+            assert ls_w <= 65535, f"Sample {i} ({name!r}) ls_w={ls_w} exceeds 65535"
+            assert ll_w <= 65535, f"Sample {i} ({name!r}) ll_w={ll_w} exceeds 65535"
             out += nb + struct.pack(">HBBHH", len_w, 0, vol, ls_w, ll_w)
         else:
             out += b"\x00" * 22 + struct.pack(">HBBHH", 0, 0, 0, 0, 1)
@@ -514,7 +520,8 @@ def main():
         ("BREAKBEAT 92",     "k_mod_breakbeat", build_track_breakbeat()),
         ("CYBER TRANCE",     "k_mod_trance",    build_track_trance()),
     ]
-    out_h = "main/demos/sota_mod_data.h"
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out_h = os.path.join(repo_root, "main", "demos", "sota_mod_data.h")
     os.makedirs(os.path.dirname(out_h), exist_ok=True)
     total = 0
     with open(out_h, "w") as f:

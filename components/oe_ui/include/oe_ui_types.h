@@ -191,6 +191,7 @@ typedef enum {
 typedef struct {
     struct oe_ui_obj_s *obj;    // Tileview being swiped (NULL = none)
     uint8_t       phase;        // oe_ui_swipe_phase_t
+    uint8_t       axis;         // 1 horizontal, 2 vertical (saved before tv_axis clears)
     int8_t        dir;          // +1 / -1 along the axis toward the incoming tile, 0 = none yet
     bool          has_in;       // An incoming tile exists in that direction (else black beyond)
     bool          committed;    // DONE: the motion ended on the incoming tile

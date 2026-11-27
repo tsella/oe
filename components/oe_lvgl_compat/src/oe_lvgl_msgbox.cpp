@@ -200,6 +200,7 @@ lv_obj_t *lv_msgbox_add_text(lv_obj_t *mb, const char *text) {
             int cl = 1; // Copy one UTF-8 code point
             uint8_t b0 = (uint8_t)*q;
             if (b0 >= 0xF0) cl = 4; else if (b0 >= 0xE0) cl = 3; else if (b0 >= 0xC0) cl = 2;
+            for (int k = 1; k < cl; k++) if (!q[k]) { cl = k; break; }
             if (n + cl > OE_UI_TEXT_MAX - 1) break;
             memcpy(line + n, q, (size_t)cl);
             line[n + cl] = 0;

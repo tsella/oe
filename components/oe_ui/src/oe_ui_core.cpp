@@ -603,6 +603,17 @@ void oe_ui_obj_delete(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj) {
 void oe_ui_screen_load_raw(oe_ui_ctx_t *ctx, oe_ui_obj_t *screen) {
     if (!ctx || !screen) return;
     if (ctx->swipe.obj && oe_ui_tile_ops) oe_ui_tile_ops->cancel(ctx); // SM-17: the screen changes under it
+    if (ctx->moving_tile) {
+        oe_ui_obj_t *mt = ctx->moving_tile;
+        if (mt->in_use && mt->type == OE_UI_TYPE_TILEVIEW && mt->data.tv_state != OE_UI_TILE_IDLE) {
+            mt->data.anim_val = 0.0f;
+            mt->data.anim_vel = 0.0f;
+            mt->data.tv_state = OE_UI_TILE_IDLE;
+            mt->data.tv_axis  = 0;
+            mt->data.tv_user  = false;
+        }
+        ctx->moving_tile = NULL;
+    }
     // Code Review P0-7: close overlays owned by the outgoing screen so they cannot trap input
     if (ctx->active_dropdown) {
         ctx->active_dropdown->data.dd_open = false;
@@ -1125,6 +1136,15 @@ static void update_arc_from_pt(oe_ui_ctx_t *ctx, oe_ui_obj_t *a, int16_t tx, int
     }
 }
 
+static bool has_visible_modal(const oe_ui_obj_t *node) {
+    if (!is_obj_visible(node)) return false;
+    if (node->flags & OE_UI_FLAG_MODAL_TRAP) return true;
+    for (uint8_t i = 0; i < node->child_count; i++) {
+        if (has_visible_modal(node->children[i])) return true;
+    }
+    return false;
+}
+
 // ============================================================================
 // Explicit Pointer Capture & Gesture FSM (SM-7: INV-U1..U5)
 // ============================================================================
@@ -1135,7 +1155,11 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
     if (tp->just_pressed) {
         // SM-17: a press on a moving tileview catches it (its pixels are not where layout says)
         oe_ui_obj_t *mt = ctx->moving_tile;
-        if (mt && oe_ui_tile_ops && mt->in_use && pt_in_rect(tp->x, tp->y, mt->abs_x, mt->abs_y, mt->w, mt->h)) {
+        bool overlay_up = (ctx->active_keyboard && is_obj_visible(ctx->active_keyboard)) ||
+                          (ctx->active_dropdown && ctx->active_dropdown->data.dd_open) ||
+                          has_visible_modal(ctx->active_screen);
+        if (mt && oe_ui_tile_ops && is_obj_visible(mt) && obj_in_active_screen(ctx, mt) && !overlay_up &&
+            pt_in_rect(tp->x, tp->y, mt->abs_x, mt->abs_y, mt->w, mt->h)) {
             ctx->press_x = tp->x;
             ctx->press_y = tp->y;
             ctx->press_t_us = now_us;
@@ -1226,6 +1250,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                     oe_ui_notify_state(ctx, ctx->captured_obj);
                     oe_ui_invalidate(ctx, ctx->captured_obj);
                 }
+                if (is_grid(ctx->captured_obj) && oe_ui_grid_ops) {
+                    oe_ui_grid_ops->release(ctx, ctx->captured_obj, INT16_MIN, INT16_MIN, false);
+                }
                 ctx->captured_obj = tv;
                 ctx->scroll_obj   = NULL;
                 ctx->ptr_state    = OE_UI_PTR_DRAGGING;
@@ -1242,6 +1269,9 @@ bool oe_ui_process_input(oe_ui_ctx_t *ctx, const oe_touch_sample_t *tp, int64_t 
                 ctx->captured_obj->state &= (uint16_t)~OE_UI_STATE_PRESSED;
                 oe_ui_notify_state(ctx, ctx->captured_obj);
                 oe_ui_invalidate(ctx, ctx->captured_obj);
+                if (is_grid(ctx->captured_obj) && oe_ui_grid_ops) {
+                    oe_ui_grid_ops->release(ctx, ctx->captured_obj, INT16_MIN, INT16_MIN, false);
+                }
                 ctx->captured_obj          = NULL;
                 ctx->ptr_state             = OE_UI_PTR_SCROLLING;
                 ctx->scroll_obj->data.scroll_vy = 0.0f;

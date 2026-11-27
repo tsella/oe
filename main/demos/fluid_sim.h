@@ -20,7 +20,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+// Header inline functions in .iram1 trigger Xtensa COMDAT l32r literal relocations;
+// always_inline places render_band directly inside demo_fluid.cpp's IRAM_ATTR callback.
+#define FLUID_IRAM_ATTR __attribute__((always_inline))
+#else
 #define FLUID_IRAM_ATTR
+#endif
 
 #ifndef FLUID_PROF
 #define FLUID_PROF(phase) // Optional timing hook
@@ -616,6 +622,15 @@ inline void shade_rows(State &s, int y0, int y1) {
                 cb = cb < 0 ? 0 : cb > 255 ? 255 : cb;
                 out[row + x] = (uint16_t)(((cr & 0xF8) << 8) | ((cg & 0xFC) << 3) | (cb >> 3));
             }
+            if constexpr (MODE == MODE_INK) {
+                constexpr uint16_t INK_BG = (uint16_t)(((232 & 0xF8) << 8) | ((232 & 0xFC) << 3) | (238 >> 3));
+                if (lo > 0) out[row + lo - 1] = INK_BG;
+                if (hi + 1 < M) out[row + hi + 1] = INK_BG;
+            }
+        } else if constexpr (MODE == MODE_INK) {
+            constexpr uint16_t INK_BG = (uint16_t)(((232 & 0xF8) << 8) | ((232 & 0xFC) << 3) | (238 >> 3));
+            const int row = y * M;
+            for (int x = 0; x < M; x++) out[row + x] = INK_BG;
         }
         int16_t *t = lt; lt = lc; lc = lb; lb = t; // Roll the luma rows
     }

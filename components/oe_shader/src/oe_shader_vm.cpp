@@ -141,12 +141,15 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
     int32_t u_q16 = ((gx0 - half) * step_q16);
     const int16_t v_q8 = clamp_i16(((gy - half) * step_q16) >> 16);
 
-    int16_t *__restrict r0 = s_regs[0];
-    int16_t *__restrict r1 = s_regs[1];
+    int16_t *r0 = s_regs[0];
+    int16_t *r1 = s_regs[1];
     for (int i = 0; i < n; i++) {
         r0[i] = (int16_t)(u_q16 >> 16);
         r1[i] = v_q8;
         u_q16 += step_q16;
+    }
+    for (int r = 2; r < (int)prog->num_regs; r++) {
+        memset(s_regs[r], 0, (size_t)n * sizeof(int16_t));
     }
 
     // Precompute scalar Q8 uniforms once per row
@@ -167,7 +170,7 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
 
     for (uint16_t pc = 0; pc < n_insns; pc++) {
         const oe_shvm_insn_t ins = insns[pc];
-        int16_t *__restrict d = s_regs[ins.dst];
+        int16_t *d = s_regs[ins.dst];
         switch (ins.op) {
             case OE_SHVM_OP_NOP:
                 break;
@@ -182,84 +185,87 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
                 break;
             }
             case OE_SHVM_OP_MOV: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 if (d != a) memcpy(d, a, (size_t)n * sizeof(int16_t));
                 break;
             }
             case OE_SHVM_OP_ADD: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(a[i] + b[i]);
                 break;
             }
             case OE_SHVM_OP_SUB: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(a[i] - b[i]);
                 break;
             }
             case OE_SHVM_OP_MUL: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(((int32_t)a[i] * b[i]) >> 8);
                 break;
             }
             case OE_SHVM_OP_DIV: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) {
                     int32_t bv = b[i];
                     if (bv == 0) bv = 1;
-                    d[i] = clamp_i16(((int32_t)a[i] << 8) / bv);
+                    d[i] = clamp_i16(((int32_t)a[i] * 256) / bv);
                 }
                 break;
             }
             case OE_SHVM_OP_ADDC: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 const int16_t c = consts[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(a[i] + c);
                 break;
             }
             case OE_SHVM_OP_MULC: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 const int32_t c = consts[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(((int32_t)a[i] * c) >> 8);
                 break;
             }
             case OE_SHVM_OP_NEG: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(-a[i]);
                 break;
             }
             case OE_SHVM_OP_ABS: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                for (int i = 0; i < n; i++) d[i] = (a[i] < 0) ? (int16_t)(-a[i]) : a[i];
+                const int16_t *a = s_regs[ins.a];
+                for (int i = 0; i < n; i++) {
+                    int32_t v = a[i];
+                    d[i] = clamp_i16(v < 0 ? -v : v);
+                }
                 break;
             }
             case OE_SHVM_OP_FRACT: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(a[i] & 255);
                 break;
             }
             case OE_SHVM_OP_FLOOR: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 for (int i = 0; i < n; i++) d[i] = (int16_t)(a[i] & ~255);
                 break;
             }
             case OE_SHVM_OP_MIN: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (a[i] < b[i]) ? a[i] : b[i];
                 break;
             }
             case OE_SHVM_OP_MAX: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (a[i] > b[i]) ? a[i] : b[i];
                 break;
             }
             case OE_SHVM_OP_CLAMP01: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 for (int i = 0; i < n; i++) {
                     int16_t v = a[i];
                     d[i] = (v < 0) ? 0 : ((v > 256) ? 256 : v);
@@ -267,7 +273,7 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
                 break;
             }
             case OE_SHVM_OP_SIN: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 // Q8 radians -> 0..255 LUT index: 256 / (2*pi) ~= 40.7437 (~41/256 * Q8 = (x*41)>>8)
                 for (int i = 0; i < n; i++) {
                     d[i] = (int16_t)(g_oe_sh_sin[((int32_t)a[i] * 41) >> 8 & 255] << 1);
@@ -275,21 +281,21 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
                 break;
             }
             case OE_SHVM_OP_COS: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 for (int i = 0; i < n; i++) {
                     d[i] = (int16_t)(g_oe_sh_sin[((((int32_t)a[i] * 41) >> 8) + 64) & 255] << 1);
                 }
                 break;
             }
             case OE_SHVM_OP_LEN: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
-                for (int i = 0; i < n; i++) d[i] = (int16_t)oe_sh_dist(a[i], b[i]);
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
+                for (int i = 0; i < n; i++) d[i] = clamp_i16(oe_sh_dist(a[i], b[i]));
                 break;
             }
             case OE_SHVM_OP_ATAN2: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 // oe_sh_atan2 returns [0..255] -> Q8 [0..2*pi] (2*pi*256 ~= 1608)
                 for (int i = 0; i < n; i++) {
                     d[i] = (int16_t)(((int32_t)oe_sh_atan2(a[i], b[i]) * 1608) >> 8);
@@ -297,13 +303,13 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
                 break;
             }
             case OE_SHVM_OP_STEP: {
-                const int16_t *__restrict a = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *a = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) d[i] = (b[i] >= a[i]) ? 256 : 0;
                 break;
             }
             case OE_SHVM_OP_SMOOTH01: {
-                const int16_t *__restrict a = s_regs[ins.a];
+                const int16_t *a = s_regs[ins.a];
                 for (int i = 0; i < n; i++) {
                     int32_t t = a[i];
                     if (t <= 0) d[i] = 0;
@@ -314,8 +320,8 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
             }
             case OE_SHVM_OP_MIX: {
                 // d = mix(d, b, t=a)
-                const int16_t *__restrict t = s_regs[ins.a];
-                const int16_t *__restrict b = s_regs[ins.b];
+                const int16_t *t = s_regs[ins.a];
+                const int16_t *b = s_regs[ins.b];
                 for (int i = 0; i < n; i++) {
                     d[i] = (int16_t)(d[i] + (((int32_t)(b[i] - d[i]) * t[i]) >> 8));
                 }
@@ -329,14 +335,14 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
     // Emit packed 32-bit RGB565-BE pixel pairs
     if (prog->out_mode == OE_SHVM_OUT_PALETTE && u->u_pal32) {
         const uint32_t *__restrict pal = u->u_pal32;
-        const int16_t *__restrict idx = s_regs[prog->out_r0];
+        const int16_t *idx = s_regs[prog->out_r0];
         for (int i = 0; i < n; i++) {
             dst_pairs[i] = pal[idx[i] & 255];
         }
     } else {
-        const int16_t *__restrict rr = s_regs[prog->out_r0];
-        const int16_t *__restrict rg = s_regs[prog->out_r1];
-        const int16_t *__restrict rb = s_regs[prog->out_r2];
+        const int16_t *rr = s_regs[prog->out_r0];
+        const int16_t *rg = s_regs[prog->out_r1];
+        const int16_t *rb = s_regs[prog->out_r2];
         for (int i = 0; i < n; i++) {
             int r = rr[i]; if (r < 0) r = 0; else if (r > 255) r = 255;
             int g = rg[i]; if (g < 0) g = 0; else if (g > 255) g = 255;

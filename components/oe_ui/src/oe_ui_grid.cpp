@@ -207,7 +207,7 @@ void bm_release(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y, bool cli
     o->data.bm_pressed = OE_UI_BM_NONE;
     if (i == OE_UI_BM_NONE || !e) return;
     bm_invalidate_btn(ctx, o, i);
-    if (!click && bm_hit(o, x, y) != i) return; // Released off the button
+    if (!click || bm_hit(o, x, y) != i) return; // Released off the button or not a click
     if (e->ctrl[i] & OE_UI_BM_CTRL_CHECKABLE) {
         if (o->data.bm_one_check) { // Radio group: exactly this one
             for (int k = 0; k < e->count; k++) {
@@ -641,10 +641,11 @@ void oe_ui_spinbox_set_range(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t min, int3
     if (!ctx || !o || o->type != OE_UI_TYPE_SPINBOX || min > max) return;
     o->data.min_val = min;
     o->data.max_val = max;
-    if (o->data.sb_step > max - min && max > min) { // LVGL: the step fits the range
-        int32_t s = 1;
-        while (s * 10 <= max - min) s *= 10;
-        o->data.sb_step = s;
+    const int64_t span = (int64_t)max - (int64_t)min;
+    if (span > 0 && (int64_t)o->data.sb_step > span) { // LVGL: the step fits the range
+        int64_t s = 1;
+        while (s * 10 <= span) s *= 10;
+        o->data.sb_step = (int32_t)s;
     }
     oe_ui_spinbox_set_value(ctx, o, o->data.value);
     sb_fit(ctx, o);
@@ -661,10 +662,11 @@ void oe_ui_spinbox_set_value(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t v) {
 
 void oe_ui_spinbox_set_step(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t step) {
     if (!ctx || !o || o->type != OE_UI_TYPE_SPINBOX || step < 1) return;
-    int32_t s = 1;
-    while (s * 10 <= step && s < pow10i(o->data.sb_digits - 1)) s *= 10; // A power of ten within the digits
-    if (s == o->data.sb_step) return;
-    o->data.sb_step = s;
+    const int64_t top = pow10i(o->data.sb_digits - 1);
+    int64_t s = 1;
+    while (s * 10 <= (int64_t)step && s < top) s *= 10; // A power of ten within the digits
+    if ((int32_t)s == o->data.sb_step) return;
+    o->data.sb_step = (int32_t)s;
     oe_ui_invalidate(ctx, o);
 }
 

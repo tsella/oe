@@ -25,6 +25,7 @@ static uint16_t *s_dial_fb      = NULL;  // 466x466 PSRAM GLSL-baked dial (alloc
 static bool      s_dial_done    = false;
 static bool      s_quartz_tick  = false; // BOOT toggles smooth mechanical sweep <-> 1 Hz quartz tick
 static bool      s_chrome_dirty = true;
+static bool      s_first_frame  = false;
 static int32_t   s_boot_base_s  = 10 * 3600 + 9 * 60 + 30; // fallback wall-clock anchor if SNTP unsynced
 
 static constexpr uint16_t COL_HM_LE   = ((0xEC & 0xF8) << 8) | ((0xF4 & 0xFC) << 3) | (0xFF >> 3);
@@ -50,11 +51,13 @@ typedef struct {
     int      half;        // sz / 2
     uint8_t *spr;         // sz * sz 8-bit palette indices (0 = transparent)
     uint32_t pal_swar[32];// pre-weighted SWAR RGB565 (fg * 13) for 40% semi-visible smoked blend
+    uint8_t  hw_lut[64];  // precomputed half-width sqrtf(ro2 - ady*ady) per |dy|
 } clock_gear_asset_t;
 
 typedef struct {
     const uint8_t  *spr;
     const uint32_t *pal_swar;
+    const uint8_t  *hw_lut;
     int32_t         cx, cy;
     int32_t         ro, ro2;
     int32_t         sz, half;
@@ -63,6 +66,8 @@ typedef struct {
 
 static clock_gear_asset_t s_gears[CLOCK_GEAR_COUNT] = {};
 static bool               s_gears_done = false;
+static float              s_phi21 = 0.0f;
+static float              s_phi10 = 0.0f;
 
 static inline uint32_t rgb565_swar_weighted(int r, int g, int b, uint32_t weight32) {
     if (r < 0) r = 0; else if (r > 255) r = 255;
@@ -103,6 +108,13 @@ static void gear_build_palette(uint32_t pal[32],
 static void gear_bake_sprite(clock_gear_asset_t *g, bool is_balance) {
     g->half = (int)ceilf(g->ro) + 2;
     g->sz   = g->half * 2 + 1;
+    const int ro_i = (int)ceilf(g->ro);
+    const int ro2_i = ro_i * ro_i;
+    memset(g->hw_lut, 0, sizeof(g->hw_lut));
+    for (int ady = 0; ady <= ro_i && ady < 64; ady++) {
+        const int rem = ro2_i - ady * ady;
+        g->hw_lut[ady] = (rem > 0) ? (uint8_t)sqrtf((float)rem) : 0;
+    }
     if (!g->spr) {
         g->spr = (uint8_t *)heap_caps_malloc((size_t)g->sz * (size_t)g->sz,
                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -193,31 +205,36 @@ static void glsl_clock_bake_gears(void) {
     // Module m = 4.6 px -> exact pitch radii Rp = N * m / 2
     // Darker, smoked-sapphire metallic palettes so gears are subtly visible beneath the hands
     // Gear 0: Great Wheel (Smoked Antique Brass, 24T, Rp=55.2, center 184,206)
-    s_gears[0] = { 184, 206, 24, 5, 55.2f, 59.4f, 50.4f, 41.5f, 15.0f, 0, 0, NULL, {} };
+    s_gears[0] = { 184, 206, 24, 5, 55.2f, 59.4f, 50.4f, 41.5f, 15.0f, 0, 0, NULL, {}, {} };
     gear_build_palette(s_gears[0].pal_swar, 18, 13, 6, 98, 76, 36);
     gear_bake_sprite(&s_gears[0], false);
 
     // Gear 1: Third Wheel (Smoked Rhodium Steel, 18T, Rp=41.4, meshed with G0 at D=96.6 px, 22 deg)
-    s_gears[1] = { 274, 242, 18, 5, 41.4f, 45.6f, 36.6f, 29.0f, 13.0f, 0, 0, NULL, {} };
+    s_gears[1] = { 274, 242, 18, 5, 41.4f, 45.6f, 36.6f, 29.0f, 13.0f, 0, 0, NULL, {}, {} };
     gear_build_palette(s_gears[1].pal_swar, 14, 18, 26, 80, 94, 114);
     gear_bake_sprite(&s_gears[1], false);
 
     // Gear 2: Escape / Seconds Wheel (Smoked Rose Copper, 14T, Rp=32.2, meshed with G1 at D=73.6 px, 132 deg)
-    s_gears[2] = { 225, 297, 14, 4, 32.2f, 36.4f, 27.4f, 21.0f, 11.0f, 0, 0, NULL, {} };
+    s_gears[2] = { 225, 297, 14, 4, 32.2f, 36.4f, 27.4f, 21.0f, 11.0f, 0, 0, NULL, {}, {} };
     gear_build_palette(s_gears[2].pal_swar, 22, 11, 9, 106, 62, 48);
     gear_bake_sprite(&s_gears[2], false);
 
     // Gear 3: Balance Wheel Regulator (Smoked Blued Steel, 12 timing weights, 3 spokes, 4 Hz Swiss beat)
-    s_gears[3] = { 292, 162, 12, 3, 30.0f, 34.0f, 30.0f, 24.5f, 10.5f, 0, 0, NULL, {} };
+    s_gears[3] = { 292, 162, 12, 3, 30.0f, 34.0f, 30.0f, 24.5f, 10.5f, 0, 0, NULL, {}, {} };
     gear_build_palette(s_gears[3].pal_swar, 12, 22, 40, 58, 94, 138);
     gear_bake_sprite(&s_gears[3], true);
 
+    s_phi21 = atan2f((float)(s_gears[1].cy - s_gears[2].cy),
+                     (float)(s_gears[1].cx - s_gears[2].cx));
+    s_phi10 = atan2f((float)(s_gears[0].cy - s_gears[1].cy),
+                     (float)(s_gears[0].cx - s_gears[1].cx));
     s_gears_done = true;
 }
 
 static inline void gear_prep_draw(clock_gear_draw_t *d, const clock_gear_asset_t *a, float angle_rad) {
     d->spr      = a->spr;
     d->pal_swar = a->pal_swar;
+    d->hw_lut   = a->hw_lut;
     d->cx       = a->cx;
     d->cy       = a->cy;
     d->ro       = (int32_t)ceilf(a->ro);
@@ -235,11 +252,10 @@ static inline void IRAM_ATTR clock_draw_gear_row(uint16_t *__restrict row,
     if (!g->spr) return;
     const int32_t dy = y - g->cy;
     const int32_t ady = dy < 0 ? -dy : dy;
-    if (ady > g->ro) return;
+    if (ady > g->ro || ady >= 64) return;
 
-    const int32_t rem = g->ro2 - dy * dy;
-    if (rem <= 0) return;
-    const int32_t hw = (int32_t)sqrtf((float)rem);
+    const int32_t hw = g->hw_lut[ady];
+    if (hw <= 0) return;
     int gx0 = g->cx - hw;
     int gx1 = g->cx + hw;
     if (gx0 < x0) gx0 = x0;
@@ -532,14 +548,10 @@ static void glsl_clock_fill_ctx(clock_band_ctx_t *c, const demo_sys_ctx_t *sys, 
     // Drive Escape/Seconds wheel (G2, 14T) at 1 rev / 30 s (2x seconds rate, time-locked)
     const float drive_s = (float)(s_quartz_tick ? floor(cont_s) : cont_s);
     const float th2 = drive_s * (6.2831853f / 30.0f);
-    // G1 (18T) meshes with G2 (14T) along phi21 = atan2(242-297, 274-225)
-    const float phi21 = atan2f((float)(s_gears[1].cy - s_gears[2].cy),
-                               (float)(s_gears[1].cx - s_gears[2].cx));
-    const float th1 = phi21 + 3.14159265f + (3.14159265f / 18.0f) - (th2 - phi21) * (14.0f / 18.0f);
-    // G0 (24T) meshes with G1 (18T) along phi10 = atan2(206-242, 184-274)
-    const float phi10 = atan2f((float)(s_gears[0].cy - s_gears[1].cy),
-                               (float)(s_gears[0].cx - s_gears[1].cx));
-    const float th0 = phi10 + 3.14159265f + (3.14159265f / 24.0f) - (th1 - phi10) * (18.0f / 24.0f);
+    // G1 (18T) meshes with G2 (14T) along precomputed s_phi21 = atan2(242-297, 274-225)
+    const float th1 = s_phi21 + 3.14159265f + (3.14159265f / 18.0f) - (th2 - s_phi21) * (14.0f / 18.0f);
+    // G0 (24T) meshes with G1 (18T) along precomputed s_phi10 = atan2(206-242, 184-274)
+    const float th0 = s_phi10 + 3.14159265f + (3.14159265f / 24.0f) - (th1 - s_phi10) * (18.0f / 24.0f);
     // G3 (Balance wheel): 4 Hz (28,800 vph) sinusoidal Swiss mechanical oscillation (±42 deg)
     const float th3 = 0.73f * sinf((float)cont_s * (6.2831853f * 4.0f));
 
@@ -572,6 +584,8 @@ static void glsl_clock_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) 
     }
     demo_draw_chrome(s, &g_demo_glsl_clock, sys->demo_index, sys->demo_count,
                      s_quartz_tick ? "quartz" : "sweep");
+    oe_gfx_mark_full(s);
+    s_first_frame = true;
 }
 
 static void glsl_clock_on_boot(void) {
@@ -581,7 +595,8 @@ static void glsl_clock_on_boot(void) {
 
 static bool glsl_clock_step_render(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                                    bool touch_for_demo, const demo_sys_ctx_t *sys) {
-    (void)s; (void)tp; (void)touch_for_demo;
+    (void)tp; (void)touch_for_demo;
+    if (s_first_frame) { s_first_frame = false; return false; }
     glsl_clock_bake_dial();
     glsl_clock_bake_gears();
     oe_gfx_surface_t *cs = demo_shared_chrome();
@@ -595,6 +610,7 @@ static bool glsl_clock_step_render(oe_gfx_surface_t *s, const oe_touch_sample_t 
     clock_band_ctx_t ctx;
     glsl_clock_fill_ctx(&ctx, sys, (cs && cs->px) ? cs->px : NULL);
     oe_co5300_push_circle_stream(clock_fill_band, &ctx);
+    oe_gfx_clear_dirty(s);
     return true;
 }
 

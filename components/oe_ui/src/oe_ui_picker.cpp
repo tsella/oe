@@ -153,9 +153,10 @@ void settle(oe_ui_ctx_t *ctx, oe_ui_obj_t *o) {
     o->data.anim_vel = 0.0f;
     o->data.pk_state = OE_UI_PICKER_IDLE;
     const bool changed = sel != o->data.value;
+    const bool user = o->data.pk_user;
     o->data.value = sel;
-    if (o->data.pk_user && changed) oe_ui_emit_value_changed(ctx, o, sel);
     o->data.pk_user = false;
+    if (user && changed) oe_ui_emit_value_changed(ctx, o, sel);
 }
 
 void snap_to(oe_ui_obj_t *o, int target) {
@@ -189,7 +190,10 @@ bool tick(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, float dt) {
         float acc = 190.0f * diff - 27.0f * d.anim_vel; // Critically damped (2 * sqrt(190) ~ 27.6)
         d.anim_vel += acc * dt;
         d.anim_val += d.anim_vel * dt;
-        if (fabsf((float)d.pk_target - d.anim_val) < 0.004f && fabsf(d.anim_vel) < 0.05f) settle(ctx, o);
+        if (fabsf((float)d.pk_target - d.anim_val) < 0.004f && fabsf(d.anim_vel) < 0.05f) {
+            settle(ctx, o);
+            if (!o->in_use || o->type != OE_UI_TYPE_PICKER) return false;
+        }
     }
     oe_ui_invalidate(ctx, o);
     return d.pk_state != OE_UI_PICKER_IDLE;

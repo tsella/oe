@@ -48,11 +48,13 @@ static void live_vm_handle_upload(void) {
         return;
     }
     uint8_t blob[OE_SHVM_MAX_BLOB];
-    if (!vrec_read_exact(blob, len, 2000) || !oe_shader_vm_load(&s_live_vm_prog, blob, len)) {
+    oe_shvm_prog_t tmp;
+    if (!vrec_read_exact(blob, len, 2000) || !oe_shader_vm_load(&tmp, blob, len)) {
         const char *e = "\n<<<SHVM_ERR>>>\n";
         vrec_write_all((const uint8_t *)e, strlen(e));
         return;
     }
+    s_live_vm_prog = tmp;
     if (!s_live_vm_pal_ready) {
         oe_shader_build_cosine_palette(s_live_vm_pal32,
                                        0.50f, 0.50f, 0.50f,
@@ -187,7 +189,11 @@ static void IRAM_ATTR btn_wake_isr(void *ctx) {
 static void capture_live_frame(const demo_sys_ctx_t *sys) {
     oe_touch_sample_t empty_tp = {};
     oe_co5300_set_stream_capture(s_fb_cur.px);
-    g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &empty_tp, false, sys);
+    if (s_live_vm_active) {
+        s_live_vm_demo.step_and_render(&s_fb_cur, &empty_tp, false, sys);
+    } else {
+        g_demos[s_cur_idx]->step_and_render(&s_fb_cur, &empty_tp, false, sys);
+    }
     oe_co5300_set_stream_capture(NULL);
 }
 
@@ -199,6 +205,7 @@ static void start_transition(int target_idx, int dir, const demo_sys_ctx_t *sys)
     // slides out the exact live frame (stream demos never write their frames to PSRAM).
     // Transition prep is outside the measured frame budget (slide clock starts after prep).
     capture_live_frame(sys);
+    s_live_vm_active = false;
 
     // Exit current demo cleanly (e.g., guaranteed pop-free ES8311 mute on Demo 8)
     if (g_demos[s_cur_idx]->on_exit) {
@@ -379,9 +386,9 @@ extern "C" void app_main(void) {
             demo_ui_kit_scale_sweep();      // Phase 2 M3 scale card
         } else if ((cmd == 'o' || cmd == 'O') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_roller_fling();     // Phase 2 M4 roller card
-        } else if ((cmd == 'u' || cmd == 'U') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+        } else if (cmd == 'u' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_composites_step();  // Phase 2 M5 list / menu / msgbox card
-        } else if ((cmd == 'z' || cmd == 'Z') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
+        } else if (cmd == 'z' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_tiles_step();       // Phase 2 M6 tabview / tileview + swipe composite
         } else if (cmd == ';' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_grid_step();        // Phase 2 M7 button matrix / spinbox / table
@@ -448,7 +455,7 @@ extern "C" void app_main(void) {
 
         // 4b. Step oe_power Battery Saver FSM (dimming, screen sleep, IMU gating, FPS cap)
         uint32_t frame_budget_us = 16000;
-        bool woke = oe_power_tick(sys.pmic.usb_plugged, g_demos[s_cur_idx]->needs_imu, &frame_budget_us);
+        bool woke = oe_power_tick(sys.pmic.usb_plugged, s_live_vm_active || g_demos[s_cur_idx]->needs_imu, &frame_budget_us);
         if (woke) {
             // P2-4: refresh s_fb_cur with a live frame first, so waking never flashes a stale
             // on_enter() snapshot from a stream demo

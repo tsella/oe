@@ -493,13 +493,7 @@ static inline lv_obj_t *lv_slider_create(lv_obj_t *parent) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     return ctx ? oe_ui_slider_create(ctx, parent, 200, 0, 100, 0) : NULL;
 }
-static inline void lv_slider_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || max_v <= min_v) return;
-    o->data.min_val = min_v;
-    o->data.max_val = max_v;
-    oe_ui_slider_set_value(ctx, o, o->data.value);
-}
+static inline void lv_slider_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) { oe_ui_prop_range(oe_lvgl_get_ctx(), o, min_v, max_v); }
 static inline void lv_slider_set_value(lv_obj_t *o, int32_t val, lv_anim_enable_t anim) {
     (void)anim;
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
@@ -512,13 +506,7 @@ static inline lv_obj_t *lv_arc_create(lv_obj_t *parent) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     return ctx ? oe_ui_arc_create(ctx, parent, 120, 0, 100, 0) : NULL;
 }
-static inline void lv_arc_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || max_v <= min_v) return;
-    o->data.min_val = min_v;
-    o->data.max_val = max_v;
-    oe_ui_arc_set_value(ctx, o, o->data.value);
-}
+static inline void lv_arc_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) { oe_ui_prop_range(oe_lvgl_get_ctx(), o, min_v, max_v); }
 static inline void lv_arc_set_value(lv_obj_t *o, int32_t val) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx && o) oe_ui_arc_set_value(ctx, o, val);
@@ -534,13 +522,7 @@ static inline lv_obj_t *lv_bar_create(lv_obj_t *parent) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     return ctx ? oe_ui_bar_create(ctx, parent, 200, 14, 0, 100, 0) : NULL;
 }
-static inline void lv_bar_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || max_v <= min_v) return;
-    o->data.min_val = min_v;
-    o->data.max_val = max_v;
-    oe_ui_bar_set_value(ctx, o, o->data.value, false);
-}
+static inline void lv_bar_set_range(lv_obj_t *o, int32_t min_v, int32_t max_v) { oe_ui_prop_range(oe_lvgl_get_ctx(), o, min_v, max_v); }
 static inline void lv_bar_set_value(lv_obj_t *o, int32_t val, lv_anim_enable_t anim) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx && o) oe_ui_bar_set_value(ctx, o, val, anim == LV_ANIM_ON);
@@ -577,12 +559,7 @@ static inline void lv_textarea_set_text(lv_obj_t *o, const char *txt) {
 static inline const char *lv_textarea_get_text(const lv_obj_t *o) {
     return oe_ui_text_input_get_text(o);
 }
-static inline void lv_textarea_set_placeholder_text(lv_obj_t *o, const char *txt) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || o->type != OE_UI_TYPE_TEXT_INPUT) return;
-    snprintf(o->data.placeholder, sizeof(o->data.placeholder), "%s", txt ? txt : "");
-    oe_ui_invalidate(ctx, o);
-}
+static inline void lv_textarea_set_placeholder_text(lv_obj_t *o, const char *txt) { oe_ui_prop_placeholder(oe_lvgl_get_ctx(), o, txt); }
 static inline void lv_textarea_set_password_mode(lv_obj_t *o, bool en) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx && o) oe_ui_text_input_set_password(ctx, o, en);
@@ -608,11 +585,7 @@ static inline lv_obj_t *lv_chart_create(lv_obj_t *parent) {
 }
 static inline void lv_chart_set_range(lv_obj_t *o, int axis, int32_t min_v, int32_t max_v) {
     (void)axis;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || o->type != OE_UI_TYPE_CHART || max_v <= min_v) return;
-    o->data.chart_min = (float)min_v;
-    o->data.chart_max = (float)max_v;
-    oe_ui_invalidate(ctx, o);
+    if (o && o->type == OE_UI_TYPE_CHART) oe_ui_prop_range(oe_lvgl_get_ctx(), o, min_v, max_v);
 }
 // LVGL 9 series API. The oe_ui chart draws one line: a series sets its colour and every series
 // feeds that line (several series per chart are a documented gap).
@@ -662,10 +635,7 @@ static inline lv_obj_t *lv_led_create(lv_obj_t *parent) {
     return ctx ? oe_ui_led_create(ctx, parent, 24) : NULL;
 }
 static inline void lv_led_set_color(lv_obj_t *o, lv_color_t c) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || o->type != OE_UI_TYPE_LED) return;
-    o->style.accent_color = c;
-    oe_ui_invalidate(ctx, o);
+    if (o && o->type == OE_UI_TYPE_LED) oe_ui_prop_accent_color(oe_lvgl_get_ctx(), o, c);
 }
 static inline void lv_led_set_brightness(lv_obj_t *o, uint8_t bright) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
@@ -1044,22 +1014,7 @@ static inline void lv_scale_section_set_range(lv_scale_section_t *sec, int32_t m
 // Needles. A line needle is an lv_line child of the scale; its points are set here (from the
 // centre, `needle_length` px long; for linear scales, across the ticks at the value).
 static inline void lv_scale_set_line_needle_value(lv_obj_t *o, lv_obj_t *line, int32_t needle_length, int32_t value) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || !line || o->type != OE_UI_TYPE_SCALE || line->type != OE_UI_TYPE_LINE) return;
-    int cx, cy, r, x0, y0, x1, y1;
-    oe_ui_scale_center(o, &cx, &cy, &r);
-    if (o->data.sc_mode == OE_UI_SCALE_ROUND_INNER || o->data.sc_mode == OE_UI_SCALE_ROUND_OUTER) {
-        int len = needle_length > 0 && needle_length < r ? (int)needle_length : r;
-        x0 = cx; y0 = cy;
-        oe_ui_scale_value_point(o, value, len, &x1, &y1, NULL);
-    } else {
-        oe_ui_scale_value_point(o, value, 0, &x0, &y0, NULL);
-        oe_ui_scale_value_point(o, value, (int)needle_length, &x1, &y1, NULL);
-    }
-    oe_ui_set_pos(ctx, line, 0, 0);
-    line->data.line_own[0].x = x0 - o->abs_x; line->data.line_own[0].y = y0 - o->abs_y;
-    line->data.line_own[1].x = x1 - o->abs_x; line->data.line_own[1].y = y1 - o->abs_y;
-    oe_ui_line_set_points(ctx, line, line->data.line_own, 2);
+    oe_ui_prop_scale_needle(oe_lvgl_get_ctx(), o, line, needle_length, value);
 }
 // An image needle points right at 0 degrees; it is placed with its pivot on the scale's centre
 static inline void lv_scale_set_image_needle_value(lv_obj_t *o, lv_obj_t *img, int32_t value) {
@@ -1412,9 +1367,7 @@ static inline void lv_buttonmatrix_set_button_width(lv_obj_t *o, uint32_t id, ui
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx) oe_ui_btnmatrix_set_width(ctx, o, (uint16_t)id, (uint8_t)width);
 }
-static inline void lv_buttonmatrix_set_one_checked(lv_obj_t *o, bool en) {
-    if (o && o->type == OE_UI_TYPE_BTNMATRIX) o->data.bm_one_check = en;
-}
+static inline void lv_buttonmatrix_set_one_checked(lv_obj_t *o, bool en) { oe_ui_prop_btnmatrix_one_checked(o, en); }
 static inline bool lv_buttonmatrix_get_one_checked(const lv_obj_t *o) {
     return o && o->type == OE_UI_TYPE_BTNMATRIX && o->data.bm_one_check;
 }
@@ -1474,7 +1427,7 @@ static inline void lv_spinbox_set_value(lv_obj_t *o, int32_t v) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx) oe_ui_spinbox_set_value(ctx, o, v);
 }
-static inline void lv_spinbox_set_rollover(lv_obj_t *o, bool b) { if (o && o->type == OE_UI_TYPE_SPINBOX) o->data.sb_rollover = b; }
+static inline void lv_spinbox_set_rollover(lv_obj_t *o, bool b) { oe_ui_prop_spinbox_rollover(o, b); }
 static inline void lv_spinbox_set_digit_format(lv_obj_t *o, uint32_t digit_count, uint32_t sep_pos) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
     if (ctx) oe_ui_spinbox_set_format(ctx, o, (uint8_t)digit_count, (uint8_t)sep_pos);
@@ -1488,6 +1441,7 @@ static inline void lv_spinbox_set_range(lv_obj_t *o, int32_t min, int32_t max) {
     if (ctx) oe_ui_spinbox_set_range(ctx, o, min, max);
 }
 static inline void lv_spinbox_set_cursor_pos(lv_obj_t *o, uint32_t pos) { // Digit from the right
+    if (pos > 9) pos = 9;
     int32_t s = 1;
     while (pos-- > 0) s *= 10;
     lv_spinbox_set_step(o, (uint32_t)s);

@@ -670,7 +670,7 @@ static oe_ui_obj_t *s_c_status = NULL;
 static int          s_c_step   = 0;
 
 static void c_msgbox(const char *what) {
-    if (s_c_mb && s_c_mb->in_use) return;
+    if (s_c_mb && s_c_mb->in_use && s_c_mb->type == OE_UI_TYPE_MODAL) return;
     s_c_mb = lv_msgbox_create(NULL);
     lv_msgbox_add_title(s_c_mb, what);
     lv_msgbox_add_close_button(s_c_mb);
@@ -678,7 +678,7 @@ static void c_msgbox(const char *what) {
     lv_obj_t *ok = lv_msgbox_add_footer_button(s_c_mb, "OK");
     if (ok) lv_obj_add_event_cb(ok, [](lv_event_t *e) {
         (void)e;
-        lv_msgbox_close_async(s_c_mb);
+        if (s_c_mb && s_c_mb->in_use && s_c_mb->type == OE_UI_TYPE_MODAL) lv_msgbox_close_async(s_c_mb);
     }, LV_EVENT_CLICKED, NULL);
 }
 static void c_on_row(lv_event_t *e) {
@@ -704,7 +704,7 @@ void demo_ui_kit_composites_step(void) {
     switch (s_c_step++ % 4) { // Each 'u' advances one step: sub page, msgbox, close, back
         case 0: lv_menu_set_page(s_c_menu, s_c_sub); break;
         case 1: c_msgbox("Serial"); break;
-        case 2: if (s_c_mb && s_c_mb->in_use) lv_msgbox_close(s_c_mb); break;
+        case 2: if (s_c_mb && s_c_mb->in_use && s_c_mb->type == OE_UI_TYPE_MODAL) lv_msgbox_close(s_c_mb); break;
         case 3: lv_menu_set_page(s_c_menu, s_c_root); lv_menu_clear_history(s_c_menu); break;
     }
 }
@@ -961,8 +961,10 @@ static void m_key(uint32_t id) {
 }
 static void m_on_keys(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    const uint32_t *id = (const uint32_t *)lv_event_get_param(e);
+    if (!id) return;
     play_ui_click(1000);
-    m_key(*(uint32_t *)lv_event_get_param(e));
+    m_key(*id);
 }
 void demo_ui_kit_grid_step(void) {
     if (!s_ui || !s_scroll || !s_m_card || !s_m_keys) return;
@@ -1880,7 +1882,9 @@ static bool ui_kit_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
 }
 
 static void ui_kit_on_exit(void) {
-    if (!s_ui || !oe_ui_screen_trans_busy(s_ui)) return;
+    if (!s_ui) return;
+    if (s_ui->swipe.obj && oe_ui_tile_ops) oe_ui_tile_ops->cancel(s_ui);
+    if (!oe_ui_screen_trans_busy(s_ui)) return;
     oe_ui_obj_t *target = (s_ui->scr_trans.has_pend && s_ui->scr_trans.pend && s_ui->scr_trans.pend->in_use)
                               ? s_ui->scr_trans.pend
                               : s_ui->scr_trans.to;

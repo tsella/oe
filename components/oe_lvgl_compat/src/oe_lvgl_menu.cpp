@@ -89,8 +89,11 @@ void on_back(lv_obj_t *btn, lv_event_code_t code, void *arg) {
 void on_load_page(lv_obj_t *obj, lv_event_code_t code, void *arg) {
     if (code != LV_EVENT_CLICKED) return;
     oe_ui_obj_t *page = (oe_ui_obj_t *)arg;
+    if (!page || !page->in_use) return;
     menu_t *m = owner_of(page);
-    if (m && obj->in_use) lv_menu_set_page(m->owner, page);
+    if (m && obj->in_use && page->parent == m->main && page->type == OE_UI_TYPE_SCROLL) {
+        lv_menu_set_page(m->owner, page);
+    }
 }
 
 } // namespace

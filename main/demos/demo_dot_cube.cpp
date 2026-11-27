@@ -19,7 +19,8 @@
 #include "demo_registry.h"
 #include "oe_co5300.h"
 // Band-fill split (background vs sprites), two cycle-counter reads per band
-static uint32_t s_cyc_bg = 0, s_cyc_spr = 0, s_cyc_mark = 0;
+static uint64_t s_cyc_bg = 0, s_cyc_spr = 0;
+static uint32_t s_cyc_mark = 0;
 #define DOTBURST_PROF(k) (s_cyc_mark = esp_cpu_get_cycle_count())
 #include "esp_cpu.h"
 #include "freertos/FreeRTOS.h"
@@ -356,7 +357,7 @@ static void IRAM_ATTR burst_fill_band(uint16_t *dst, int x0, int y0, int w, int 
     uint32_t c0 = esp_cpu_get_cycle_count();
     s_burst->fill_band(dst, x0, y0, w, h);
     uint32_t c1 = esp_cpu_get_cycle_count();
-    s_cyc_bg += s_cyc_mark - c0; s_cyc_spr += c1 - s_cyc_mark;
+    s_cyc_bg += (uint32_t)(s_cyc_mark - c0); s_cyc_spr += (uint32_t)(c1 - s_cyc_mark);
     overlay_chrome(dst, x0, y0, w, h, ctx->chrome_fb);
 }
 
@@ -408,11 +409,15 @@ static void burst_prepare(float dt_next) {
 }
 
 static void render_to_surface(oe_gfx_surface_t *s, const uint16_t *chrome_fb) {
+    if (burst_active()) {
+        s_burst->fill_frame(s->px);
+        overlay_chrome(s->px, 0, 0, OE_DISP_W, OE_DISP_H, chrome_fb);
+        return;
+    }
     dotcube_stream_ctx_t ctx = { chrome_fb };
     for (int y = 0; y < OE_DISP_H; y += 32) {
         int bh = (y + 32 <= OE_DISP_H) ? 32 : (OE_DISP_H - y);
-        if (burst_active()) burst_fill_band(&s->px[y * OE_DISP_W], 0, y, OE_DISP_W, bh, &ctx);
-        else                dotcube_fill_band(&s->px[y * OE_DISP_W], 0, y, OE_DISP_W, bh, &ctx);
+        dotcube_fill_band(&s->px[y * OE_DISP_W], 0, y, OE_DISP_W, bh, &ctx);
     }
 }
 
@@ -596,7 +601,7 @@ const oe_demo_t g_demo_dot_cube = {
     .hint            = "DRAG SPIN | TAP/BOOT MODE",
     .init            = dotcube_init,
     .on_enter        = dotcube_on_enter,
-    .on_exit         = NULL,
+    .on_exit         = burst_drain,
     .on_boot_btn     = dotcube_on_boot,
     .step_and_render = dotcube_step,
     .needs_imu       = false,

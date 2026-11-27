@@ -165,7 +165,7 @@ esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg) {
     dev_cfg.clock_speed_hz = pclk_mhz * 1000 * 1000;
     dev_cfg.spics_io_num   = s_cfg.cs;
     dev_cfg.flags          = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY;
-    dev_cfg.queue_size     = 8;
+    dev_cfg.queue_size     = 3;
 
     ret = spi_bus_add_device(SPI2_HOST, &dev_cfg, &s_spi);
     if (ret != ESP_OK) {

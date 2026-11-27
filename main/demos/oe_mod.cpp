@@ -72,7 +72,9 @@ bool oe_mod_load(oe_mod_player_t *p, const uint8_t *data, size_t size, uint32_t 
     for (int i = 0; i < 128; i++) {
         if (p->order[i] > max_pat) max_pat = p->order[i];
     }
-    p->num_patterns = (uint8_t)(max_pat + 1);
+    if (max_pat >= 128) return false;
+    p->num_patterns = (uint16_t)(max_pat + 1);
+    if (p->num_patterns == 0) return false;
     p->patterns     = data + 1084;
 
     size_t pat_bytes = (size_t)p->num_patterns * 1024u;
@@ -89,13 +91,15 @@ bool oe_mod_load(oe_mod_player_t *p, const uint8_t *data, size_t size, uint32_t 
         uint32_t lstart = (uint32_t)rd_be16(sh + 26) * 2u;
         uint32_t llen   = (uint32_t)rd_be16(sh + 28) * 2u;
 
-        oe_mod_sample_t *s = &p->samples[i];
-        if (len_b > 0 && smp_off + len_b <= size) {
+        if (len_b > 0) {
+            if (len_b > size - smp_off) break;
+            uint32_t eff_len = (len_b > 65535u) ? 65535u : len_b;
+            oe_mod_sample_t *s = &p->samples[i];
             s->data       = (const int8_t *)(data + smp_off);
-            s->length     = len_b;
+            s->length     = eff_len;
             s->volume     = vol;
             s->finetune   = ft;
-            if (llen > 2u && lstart + llen <= len_b) {
+            if (llen > 2u && lstart + llen <= eff_len) {
                 s->loop_start = lstart;
                 s->loop_len   = llen;
             } else {

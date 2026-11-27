@@ -97,6 +97,7 @@ void begin_swipe(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv) {
     memset(&sw, 0, sizeof(sw));
     sw.obj   = tv;
     sw.phase = OE_UI_SWIPE_SYNC;
+    sw.axis  = tv->data.tv_axis;
     sw.r     = r;
     ctx->layout_dirty = true; // The composite owns the motion: tiles go back to rest positions
 }
@@ -133,6 +134,7 @@ void finish(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv) {
     const bool user  = d.tv_user;
     oe_ui_swipe_t &sw = ctx->swipe;
     if (sw.obj == tv) {
+        sw.axis      = d.tv_axis;
         sw.committed = moved;
         sw.final_d   = d.tv_target;
         sw.phase     = (sw.phase == OE_UI_SWIPE_RUN) ? OE_UI_SWIPE_DONE : OE_UI_SWIPE_NONE;
@@ -222,6 +224,9 @@ void release(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, float vx, float vy) {
 
 bool tick(oe_ui_ctx_t *ctx, oe_ui_obj_t *tv, float dt) {
     oe_ui_data_t &d = tv->data;
+    if (d.tv_state == OE_UI_TILE_DRAG && !(ctx->captured_obj == tv && ctx->ptr_state == OE_UI_PTR_DRAGGING)) {
+        release(ctx, tv, 0.0f, 0.0f);
+    }
     if (d.tv_state != OE_UI_TILE_SETTLE) return d.tv_state == OE_UI_TILE_DRAG;
     if (dt > 0.05f) dt = 0.05f;
     const float diff = d.tv_target - d.anim_val;
@@ -320,7 +325,7 @@ void push_composite(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, float d) {
     c.r     = sw.r;
     c.d     = (int)lroundf(d);
     c.dir   = sw.dir ? sw.dir : 1;
-    c.axis  = sw.obj->data.tv_axis ? sw.obj->data.tv_axis : 1;
+    c.axis  = sw.axis ? sw.axis : 1;
     const bool full = sw.r.x0 == 0 && sw.r.y0 == 0 && sw.r.x1 == OE_DISP_W - 1 && sw.r.y1 == OE_DISP_H - 1;
     if (full) oe_co5300_push_circle_stream(compose_cb, &c);   // Skips the round panel's corners
     else      oe_co5300_push_rect_stream(sw.r.x0, sw.r.y0, sw.r.x1, sw.r.y1, compose_cb, &c);

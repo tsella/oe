@@ -9,6 +9,7 @@
 #include "oe_co5300.h"
 #include "oe_es8311.h"
 #include "oe_mod.h"
+#include "oe_shader.h"
 #include "sota_roto_data.h"
 #include "sota_mod_data.h"
 
@@ -219,11 +220,11 @@ static void build_copper_rows(uint8_t bg_mode, uint8_t energy, uint16_t phase) {
     if (bg_mode == 1) {
         // Track 3 (CHIPS & CHORDS): Classic 1992 Amiga vibrant horizontal copper raster bars!
         for (int y = 0; y < OE_DISP_H; y++) {
-            float a1 = (float)(y + phase) * 0.045f;
-            float a2 = (float)(y - (phase >> 1)) * 0.022f;
-            int bar = (int)((sinf(a1) * 0.5f + 0.5f) * 180.0f);
+            int s1 = (int)g_oe_sh_sin[(((y + (int)phase) * 470) >> 8) & 255] + 128;
+            int s2 = (int)g_oe_sh_sin[((((y - (int)(phase >> 1)) * 229) >> 8) + 82) & 255] + 128;
+            int bar = (s1 * 180) >> 8;
             int r = 24 + ((bar * (180 + pulse)) >> 8);
-            int g = 18 + (int)((sinf(a2 + 2.0f) * 0.5f + 0.5f) * (110 + pulse));
+            int g = 18 + ((s2 * (110 + pulse)) >> 8);
             int b = 76 + ((bar * (150 + pulse)) >> 8);
             if (r > 255) r = 255;
             if (g > 255) g = 255;
@@ -235,7 +236,8 @@ static void build_copper_rows(uint8_t bg_mode, uint8_t energy, uint16_t phase) {
         for (int y = 0; y < OE_DISP_H; y++) {
             int dy = y - 233;
             int glow = 233 - (dy < 0 ? -dy : dy); // 0 at edges -> 233 at equator
-            int wave = (int)((sinf((float)(y + phase) * 0.028f) * 0.5f + 0.5f) * (24 + (pulse >> 1)));
+            int sw = (int)g_oe_sh_sin[(((y + (int)phase) * 292) >> 8) & 255] + 128;
+            int wave = (sw * (24 + (pulse >> 1))) >> 8;
             int r = 4 + ((glow * (14 + (pulse >> 2))) >> 8);
             int g = 8 + ((glow * (28 + (pulse >> 1))) >> 8) + (wave >> 1);
             int b = 22 + ((glow * (76 + pulse)) >> 8) + wave;
@@ -488,7 +490,7 @@ static void build_frame_ctx(sota_stream_ctx_t *ctx, int cur_fi, const uint16_t *
         s_chrome_dirty = true;
     }
 
-    uint16_t phase = (uint16_t)(s_time * 95.0f);
+    uint16_t phase = (uint16_t)(uint32_t)(s_time * 95.0f);
     if (bg_mode != 0) {
         build_copper_rows(bg_mode, energy, phase);
     } else if (s_pals[pal_idx].is_blocky_grad) {
@@ -534,6 +536,7 @@ static void render_to_surface(oe_gfx_surface_t *s, const sota_stream_ctx_t *ctx)
 static void sota_init(void) {
     if (s_inited) return;
     s_inited = true;
+    oe_shader_math_init();
     init_palettes();
     for (int i = 0; i < OE_DISP_W; i++) {
         int d = i >> 5;
@@ -602,6 +605,7 @@ static bool sota_step(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
     float bpm_scale = (s_audio_on.load(std::memory_order_relaxed) && live_bpm > 60)
                     ? ((float)live_bpm / 134.0f) : 1.0f;
     s_time += sys->dt_s * bpm_scale;
+    if (s_time >= 1400.0f) s_time -= 1400.0f;
     int cur_fi = (int)(s_time * (float)SOTA_ROTO_FPS) % SOTA_ROTO_FRAMES;
 
     sota_stream_ctx_t ctx;
