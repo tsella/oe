@@ -8,6 +8,7 @@
 // `#include "lvgl.h"` for `oe_lvgl_compat` with minimal or zero refactoring.
 
 #include "oe_ui.h"
+#include "oe_ui_props.h" // The LVGL property rules, shared with oe-studio native output
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
 #endif
@@ -316,19 +317,9 @@ static inline int32_t lv_pct(int32_t x) { return LV_PCT(x); }
 static inline lv_coord_t oe_lvgl_resolve_pct(lv_coord_t v, int16_t ref) {
     return OE_UI_COORD_IS_PCT(v) ? (lv_coord_t)((ref * (v - OE_UI_COORD_PCT_BASE)) / 100) : v;
 }
-static inline void lv_obj_set_size(lv_obj_t *o, lv_coord_t w, lv_coord_t h) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    int16_t pw = o->parent ? o->parent->w : ctx->dirty.width;
-    int16_t ph = o->parent ? o->parent->h : ctx->dirty.height;
-    oe_ui_set_size(ctx, o, oe_lvgl_resolve_pct(w, pw), oe_lvgl_resolve_pct(h, ph));
-}
-static inline void lv_obj_set_width(lv_obj_t *o, lv_coord_t w) {
-    if (o) lv_obj_set_size(o, w, o->h);
-}
-static inline void lv_obj_set_height(lv_obj_t *o, lv_coord_t h) {
-    if (o) lv_obj_set_size(o, o->w, h);
-}
+static inline void lv_obj_set_size(lv_obj_t *o, lv_coord_t w, lv_coord_t h) { oe_ui_prop_size(oe_lvgl_get_ctx(), o, w, h); }
+static inline void lv_obj_set_width(lv_obj_t *o, lv_coord_t w) { oe_ui_prop_width(oe_lvgl_get_ctx(), o, w); }
+static inline void lv_obj_set_height(lv_obj_t *o, lv_coord_t h) { oe_ui_prop_height(oe_lvgl_get_ctx(), o, h); }
 static inline lv_coord_t lv_obj_get_width(const lv_obj_t *o)  { return o ? o->w : 0; }
 static inline lv_coord_t lv_obj_get_height(const lv_obj_t *o) { return o ? o->h : 0; }
 
@@ -339,18 +330,8 @@ void lv_obj_set_x(lv_obj_t *o, int32_t x);
 void lv_obj_set_y(lv_obj_t *o, int32_t y);
 static inline void lv_obj_center(lv_obj_t *o) { lv_obj_align(o, LV_ALIGN_CENTER, 0, 0); }
 
-static inline void lv_obj_add_flag(lv_obj_t *o, uint16_t flag) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if (flag & LV_OBJ_FLAG_HIDDEN) oe_ui_set_visible(ctx, o, false);
-    else { o->flags |= flag; oe_ui_invalidate(ctx, o); }
-}
-static inline void lv_obj_clear_flag(lv_obj_t *o, uint16_t flag) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if (flag & LV_OBJ_FLAG_HIDDEN) oe_ui_set_visible(ctx, o, true);
-    else { o->flags &= (uint16_t)~flag; oe_ui_invalidate(ctx, o); }
-}
+static inline void lv_obj_add_flag(lv_obj_t *o, uint16_t flag) { oe_ui_prop_add_flags(oe_lvgl_get_ctx(), o, flag); }
+static inline void lv_obj_clear_flag(lv_obj_t *o, uint16_t flag) { oe_ui_prop_remove_flags(oe_lvgl_get_ctx(), o, flag); }
 static inline void lv_obj_remove_flag(lv_obj_t *o, uint16_t flag) { lv_obj_clear_flag(o, flag); }
 static inline bool lv_obj_has_flag(const lv_obj_t *o, uint16_t flag) {
     return o ? ((o->flags & flag) == flag) : false;
@@ -358,30 +339,8 @@ static inline bool lv_obj_has_flag(const lv_obj_t *o, uint16_t flag) {
 
 // Programmatic state changes re-cascade state styles (and start style transitions) like input
 // does; the switch/enable helpers already notify for the bits they own.
-static inline void lv_obj_add_state(lv_obj_t *o, uint16_t state) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if ((state & LV_STATE_CHECKED) && (o->type == OE_UI_TYPE_SWITCH || o->type == OE_UI_TYPE_CHECKBOX)) {
-        oe_ui_switch_set_checked(ctx, o, true, false);
-    }
-    if (state & LV_STATE_DISABLED) oe_ui_set_enabled(ctx, o, false);
-    uint16_t before = o->state;
-    o->state |= state;
-    if (o->state != before) oe_ui_notify_state(ctx, o);
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_clear_state(lv_obj_t *o, uint16_t state) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if ((state & LV_STATE_CHECKED) && (o->type == OE_UI_TYPE_SWITCH || o->type == OE_UI_TYPE_CHECKBOX)) {
-        oe_ui_switch_set_checked(ctx, o, false, false);
-    }
-    if (state & LV_STATE_DISABLED) oe_ui_set_enabled(ctx, o, true);
-    uint16_t before = o->state;
-    o->state &= (uint16_t)~state;
-    if (o->state != before) oe_ui_notify_state(ctx, o);
-    oe_ui_invalidate(ctx, o);
-}
+static inline void lv_obj_add_state(lv_obj_t *o, uint16_t state) { oe_ui_prop_add_state(oe_lvgl_get_ctx(), o, state); }
+static inline void lv_obj_clear_state(lv_obj_t *o, uint16_t state) { oe_ui_prop_remove_state(oe_lvgl_get_ctx(), o, state); }
 static inline void lv_obj_remove_state(lv_obj_t *o, uint16_t state) { lv_obj_clear_state(o, state); }
 static inline bool lv_obj_has_state(const lv_obj_t *o, uint16_t state) {
     return o ? ((o->state & state) == state) : false;
@@ -390,87 +349,16 @@ static inline bool lv_obj_has_state(const lv_obj_t *o, uint16_t state) {
 // ----------------------------------------------------------------------------
 // 5. Local Style & Flex Layout Setters
 // ----------------------------------------------------------------------------
-static inline void lv_obj_set_style_bg_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if ((sel & 0xFF0000) == LV_PART_ITEMS &&
-        (o->type == OE_UI_TYPE_BTNMATRIX || o->type == OE_UI_TYPE_TABLE)) { // Buttons / cells
-        if (sel & LV_STATE_CHECKED) o->style.accent_color = c;
-        else o->style.track_color = c;
-    } else if ((sel & 0xFF0000) == LV_PART_INDICATOR || (sel & 0xFF0000) == LV_PART_KNOB ||
-        (sel & 0xFF0000) == LV_PART_SELECTED) { // Roller / dropdown selection
-        o->style.accent_color = c;
-    } else if (o->type == OE_UI_TYPE_SLIDER || o->type == OE_UI_TYPE_BAR ||
-               o->type == OE_UI_TYPE_ARC    || o->type == OE_UI_TYPE_SWITCH) {
-        o->style.track_color = c;
-    } else {
-        o->style.bg_color = c;
-        o->style.has_bg   = true;
-    }
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_bg_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.opacity = opa;
-    o->style.has_bg  = (opa > 0);
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_border_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.border_color = c;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_border_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.border_width = (uint8_t)(w < 0 ? 0 : w);
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_radius(lv_obj_t *o, lv_coord_t r, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.radius = (uint8_t)(r < 0 ? 0 : (r > 255 ? 255 : r));
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_text_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if ((sel & 0xFF0000) == LV_PART_SELECTED && o->type == OE_UI_TYPE_PICKER) o->data.pk_sel_text = c;
-    else o->style.text_color = c;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_text_font(lv_obj_t *o, const lv_font_t *f, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.font = f;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_text_align(lv_obj_t *o, lv_text_align_t a, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.text_align = (oe_ui_text_align_t)a;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_pad_all(lv_obj_t *o, lv_coord_t p, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o) oe_ui_set_padding(ctx, o, (int8_t)p, (int8_t)p);
-}
-static inline void lv_obj_set_style_pad_row(lv_obj_t *o, lv_coord_t g, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    o->style.gap = (int8_t)g;
-    ctx->layout_dirty = true;
-}
+static inline void lv_obj_set_style_bg_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) { oe_ui_prop_bg_color(oe_lvgl_get_ctx(), o, sel & OE_UI_PART_MASK, sel & 0xFFFFu, c); }
+static inline void lv_obj_set_style_bg_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) { (void)sel; oe_ui_prop_bg_opa(oe_lvgl_get_ctx(), o, opa); }
+static inline void lv_obj_set_style_border_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) { (void)sel; oe_ui_prop_border_color(oe_lvgl_get_ctx(), o, c); }
+static inline void lv_obj_set_style_border_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) { (void)sel; oe_ui_prop_border_width(oe_lvgl_get_ctx(), o, w); }
+static inline void lv_obj_set_style_radius(lv_obj_t *o, lv_coord_t r, lv_style_selector_t sel) { (void)sel; oe_ui_prop_radius(oe_lvgl_get_ctx(), o, r); }
+static inline void lv_obj_set_style_text_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) { oe_ui_prop_text_color(oe_lvgl_get_ctx(), o, sel, c); }
+static inline void lv_obj_set_style_text_font(lv_obj_t *o, const lv_font_t *f, lv_style_selector_t sel) { (void)sel; oe_ui_prop_text_font(oe_lvgl_get_ctx(), o, f); }
+static inline void lv_obj_set_style_text_align(lv_obj_t *o, lv_text_align_t a, lv_style_selector_t sel) { (void)sel; oe_ui_prop_text_align(oe_lvgl_get_ctx(), o, (oe_ui_text_align_t)a); }
+static inline void lv_obj_set_style_pad_all(lv_obj_t *o, lv_coord_t p, lv_style_selector_t sel) { (void)sel; oe_ui_prop_pad_all(oe_lvgl_get_ctx(), o, p); }
+static inline void lv_obj_set_style_pad_row(lv_obj_t *o, lv_coord_t g, lv_style_selector_t sel) { (void)sel; oe_ui_prop_pad_gap(oe_lvgl_get_ctx(), o, g); }
 static inline void lv_obj_set_style_pad_column(lv_obj_t *o, lv_coord_t g, lv_style_selector_t sel) {
     lv_obj_set_style_pad_row(o, g, sel);
 }
@@ -564,15 +452,8 @@ void lv_obj_set_style_bg_main_stop(lv_obj_t *o, int32_t frac, lv_style_selector_
 void lv_obj_set_style_bg_grad_stop(lv_obj_t *o, int32_t frac, lv_style_selector_t sel);
 #endif // OE_UI_GRADIENTS
 
-static inline void lv_obj_set_flex_flow(lv_obj_t *o, lv_flex_flow_t flow) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o) oe_ui_set_layout(ctx, o, (oe_ui_layout_t)flow, o->align_main, o->align_cross, o->style.gap);
-}
-static inline void lv_obj_set_flex_align(lv_obj_t *o, lv_flex_align_t main_a, lv_flex_align_t cross_a, lv_flex_align_t track_a) {
-    (void)track_a;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o) oe_ui_set_layout(ctx, o, o->layout, (oe_ui_align_t)main_a, (oe_ui_align_t)cross_a, o->style.gap);
-}
+static inline void lv_obj_set_flex_flow(lv_obj_t *o, lv_flex_flow_t flow) { oe_ui_prop_flex_flow(oe_lvgl_get_ctx(), o, (oe_ui_layout_t)flow); }
+static inline void lv_obj_set_flex_align(lv_obj_t *o, lv_flex_align_t main_a, lv_flex_align_t cross_a, lv_flex_align_t track_a) { (void)track_a; oe_ui_prop_flex_align(oe_lvgl_get_ctx(), o, (oe_ui_align_t)main_a, (oe_ui_align_t)cross_a); }
 
 // ----------------------------------------------------------------------------
 // 6. Widget Constructors & Mutators (LVGL v8 & v9 names)
@@ -821,78 +702,17 @@ static inline bool lv_line_get_y_invert(const lv_obj_t *o) {
     return (o && o->type == OE_UI_TYPE_LINE) ? o->data.line_y_invert : false;
 }
 // Scales: LV_PART_MAIN = main line, LV_PART_INDICATOR = major ticks, LV_PART_ITEMS = minor ticks
-static inline void lv_obj_set_style_line_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    uint8_t v = (uint8_t)(w < 0 ? 0 : (w > 255 ? 255 : w));
-    if (o->type == OE_UI_TYPE_LINE) {
-        oe_ui_line_set_width(ctx, o, v ? v : 1, o->data.line_round);
-    } else if (o->type == OE_UI_TYPE_SCALE) {
-        uint32_t part = sel & 0xFF0000u;
-        if (part == LV_PART_INDICATOR)  o->data.sc_major_w = v;
-        else if (part == LV_PART_ITEMS) o->data.sc_minor_w = v;
-        else                            o->data.sc_main_w  = v;
-        oe_ui_invalidate(ctx, o);
-    }
-}
+static inline void lv_obj_set_style_line_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) { oe_ui_prop_line_width(oe_lvgl_get_ctx(), o, sel, w); }
 // Tick length (LVGL `length` style property) of a scale's major (INDICATOR) / minor (ITEMS) ticks
-static inline void lv_obj_set_style_length(lv_obj_t *o, int32_t len, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || o->type != OE_UI_TYPE_SCALE) return;
-    uint8_t v = (uint8_t)(len < 0 ? 0 : (len > 255 ? 255 : len));
-    if ((sel & 0xFF0000u) == LV_PART_ITEMS) o->data.sc_minor_len = v;
-    else                                    o->data.sc_major_len = v;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_line_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o && o->type == OE_UI_TYPE_LINE) oe_ui_line_set_width(ctx, o, o->data.line_width, en);
-}
-static inline void lv_obj_set_style_line_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if (o->type == OE_UI_TYPE_SCALE) {
-        uint32_t part = sel & 0xFF0000u;
-        if (part == LV_PART_INDICATOR)  o->style.accent_color = c;
-        else if (part == LV_PART_ITEMS) o->data.sc_minor_col  = c;
-        else                            o->style.track_color  = c;
-    } else {
-        o->style.accent_color = c;
-    }
-    oe_ui_invalidate(ctx, o);
-}
+static inline void lv_obj_set_style_length(lv_obj_t *o, int32_t len, lv_style_selector_t sel) { oe_ui_prop_length(oe_lvgl_get_ctx(), o, sel, len); }
+static inline void lv_obj_set_style_line_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) { (void)sel; oe_ui_prop_line_rounded(oe_lvgl_get_ctx(), o, en); }
+static inline void lv_obj_set_style_line_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) { oe_ui_prop_line_color(oe_lvgl_get_ctx(), o, sel, c); }
 
 // Arc styles for lv_arc and lv_spinner: LV_PART_MAIN is the track, LV_PART_INDICATOR the
 // value / moving segment.
-static inline void lv_obj_set_style_arc_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    uint8_t t = (uint8_t)(w < 1 ? 1 : (w > 255 ? 255 : w));
-    if (o->type == OE_UI_TYPE_ARC)          o->data.arc_thickness  = t;
-    else if (o->type == OE_UI_TYPE_SPINNER) o->data.spin_thickness = t;
-    else if (o->type == OE_UI_TYPE_SCALE)   o->data.sc_main_w      = t; // Round scale: main arc
-    else return;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_arc_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    if ((sel & 0xFF0000) == LV_PART_INDICATOR) o->style.accent_color = c;
-    else                                       o->style.track_color  = c;
-    oe_ui_invalidate(ctx, o);
-}
-static inline void lv_obj_set_style_arc_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o) return;
-    uint8_t bit = ((sel & 0xFF0000) == LV_PART_INDICATOR) ? OE_UI_ARC_FLAT_IND : OE_UI_ARC_FLAT_MAIN;
-    uint8_t *f  = (o->type == OE_UI_TYPE_ARC) ? &o->data.arc_flat
-                : (o->type == OE_UI_TYPE_SPINNER) ? &o->data.spin_flat : NULL;
-    if (!f) return;
-    *f = en ? (uint8_t)(*f & ~bit) : (uint8_t)(*f | bit);
-    oe_ui_invalidate(ctx, o);
-}
+static inline void lv_obj_set_style_arc_width(lv_obj_t *o, lv_coord_t w, lv_style_selector_t sel) { (void)sel; oe_ui_prop_arc_width(oe_lvgl_get_ctx(), o, w); }
+static inline void lv_obj_set_style_arc_color(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) { oe_ui_prop_arc_color(oe_lvgl_get_ctx(), o, sel, c); }
+static inline void lv_obj_set_style_arc_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) { oe_ui_prop_arc_rounded(oe_lvgl_get_ctx(), o, sel, en); }
 
 // ----------------------------------------------------------------------------
 // LVGL Pro parity Phase 2, M2: images & image buttons (LVGL 8 lv_img_* and LVGL 9 lv_image_*)
@@ -1079,21 +899,9 @@ static inline bool     lv_img_get_antialias(const lv_obj_t *o)      { return lv_
 
 // Image styles (LVGL 8 img_* and LVGL 9 image_* names). Alpha-only (A1..A8) images are drawn in
 // the recolour colour.
-static inline void lv_obj_set_style_image_recolor(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_recolor(ctx, o, c, o->data.img_recolor_opa);
-}
-static inline void lv_obj_set_style_image_recolor_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_recolor(ctx, o, o->data.img_recolor, opa);
-}
-static inline void lv_obj_set_style_image_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (ctx && o) oe_ui_image_set_opa(ctx, o, opa);
-}
+static inline void lv_obj_set_style_image_recolor(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) { (void)sel; oe_ui_prop_image_recolor(oe_lvgl_get_ctx(), o, c); }
+static inline void lv_obj_set_style_image_recolor_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) { (void)sel; oe_ui_prop_image_recolor_opa(oe_lvgl_get_ctx(), o, opa); }
+static inline void lv_obj_set_style_image_opa(lv_obj_t *o, lv_opa_t opa, lv_style_selector_t sel) { (void)sel; oe_ui_prop_image_opa(oe_lvgl_get_ctx(), o, opa); }
 static inline void lv_obj_set_style_img_recolor(lv_obj_t *o, lv_color_t c, lv_style_selector_t sel) {
     lv_obj_set_style_image_recolor(o, c, sel);
 }
@@ -1490,14 +1298,7 @@ static inline const char *lv_roller_get_options(const lv_obj_t *o) { return oe_u
 static inline uint32_t lv_roller_get_option_count(const lv_obj_t *o) { return oe_ui_picker_get_count(o); }
 static inline uint16_t lv_roller_get_option_cnt(const lv_obj_t *o) { return (uint16_t)oe_ui_picker_get_count(o); } // LVGL 8
 // Row spacing (LVGL `text_line_space`) of a roller
-static inline void lv_obj_set_style_text_line_space(lv_obj_t *o, int32_t space, lv_style_selector_t sel) {
-    (void)sel;
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !o || o->type != OE_UI_TYPE_PICKER) return;
-    o->data.pk_line_space = (int8_t)(space < 0 ? 0 : (space > 100 ? 100 : space));
-    oe_ui_picker_set_visible_rows(ctx, o, o->data.pk_rows); // Refit the height
-    oe_ui_invalidate(ctx, o);
-}
+static inline void lv_obj_set_style_text_line_space(lv_obj_t *o, int32_t space, lv_style_selector_t sel) { (void)sel; oe_ui_prop_text_line_space(oe_lvgl_get_ctx(), o, space); }
 
 // ----------------------------------------------------------------------------
 // LVGL Pro parity Phase 2, M6: tileview and tabview (SM-17). With a back surface

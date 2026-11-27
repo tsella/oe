@@ -27,7 +27,7 @@ const DEFINES = [`-DOE_UI_MAX_OBJECTS=${POOL_MAX}`, '-DOE_LVGL_EXT_SUBJECTS=1', 
 const sizeDefines = (w = 466, h = 466) => [`-DOE_DISP_W=${w}`, `-DOE_DISP_H=${h}`];
 const CXX_SOURCES = [
   'components/oe_gfx/src/oe_gfx.cpp',
-  ...['core', 'widgets', 'image', 'scale_pool', 'render', 'scale', 'picker', 'tile', 'grid', 'grad', 'screen'].map((n) => `components/oe_ui/src/oe_ui_${n}.cpp`),
+  ...['core', 'props', 'widgets', 'image', 'scale_pool', 'render', 'scale', 'picker', 'tile', 'grid', 'grad', 'screen'].map((n) => `components/oe_ui/src/oe_ui_${n}.cpp`),
   ...['compat', 'display', 'list', 'msgbox', 'menu', 'tabview', 'ext_styles', 'ext_grad', 'ext_subjects', 'ext_anim', 'ext_translation'].map((n) => `components/oe_lvgl_compat/src/oe_lvgl_${n}.cpp`),
   'tools/oe_preview/preview_main.cpp',
 ];

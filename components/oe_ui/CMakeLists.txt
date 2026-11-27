@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "src/oe_ui_core.cpp"
+        "src/oe_ui_props.cpp"
         "src/oe_ui_widgets.cpp"
         "src/oe_ui_render.cpp"
         "src/oe_ui_grad.cpp"

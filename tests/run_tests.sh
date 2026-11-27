@@ -35,6 +35,7 @@ FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
   -I"$ROOT_DIR/components/oe_power/include" \
   -I"$ROOT_DIR/components/oe_i2c_bus/include" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_props.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_image.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_scale_pool.cpp" \
@@ -86,6 +87,7 @@ done
   -I"$ROOT_DIR/main/demos" \
   "$ROOT_DIR/components/oe_gfx/src/oe_gfx.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
+  "$ROOT_DIR/components/oe_ui/src/oe_ui_props.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_image.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_scale_pool.cpp" \

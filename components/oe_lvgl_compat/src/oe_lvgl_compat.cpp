@@ -232,53 +232,17 @@ bool oe_lvgl_send_event_from(lv_obj_t *obj, lv_obj_t *target, lv_event_code_t co
 }
 
 void lv_obj_align(lv_obj_t *o, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs) {
-    if (!o || !s_lv_ctx) return;
-    int16_t pw = o->parent ? o->parent->w : s_lv_ctx->dirty.width;
-    int16_t ph = o->parent ? o->parent->h : s_lv_ctx->dirty.height;
-    int16_t x = 0, y = 0;
-
-    switch (align) {
-        case LV_ALIGN_TOP_LEFT:     x = 0;                y = 0;                break;
-        case LV_ALIGN_TOP_MID:      x = (pw - o->w) / 2;  y = 0;                break;
-        case LV_ALIGN_TOP_RIGHT:    x = pw - o->w;        y = 0;                break;
-        case LV_ALIGN_LEFT_MID:     x = 0;                y = (ph - o->h) / 2;  break;
-        case LV_ALIGN_CENTER:       x = (pw - o->w) / 2;  y = (ph - o->h) / 2;  break;
-        case LV_ALIGN_RIGHT_MID:    x = pw - o->w;        y = (ph - o->h) / 2;  break;
-        case LV_ALIGN_BOTTOM_LEFT:  x = 0;                y = ph - o->h;        break;
-        case LV_ALIGN_BOTTOM_MID:   x = (pw - o->w) / 2;  y = ph - o->h;        break;
-        case LV_ALIGN_BOTTOM_RIGHT: x = pw - o->w;        y = ph - o->h;        break;
-        default:                    x = o->x;             y = o->y;             break;
-    }
-    oe_ui_set_pos(s_lv_ctx, o, (int16_t)(x + x_ofs), (int16_t)(y + y_ofs));
+    oe_ui_prop_align(s_lv_ctx, o, (oe_ui_anchor_t)align, x_ofs, y_ofs);
 }
 
-void lv_obj_set_x(lv_obj_t *o, int32_t x) {
-    if (s_lv_ctx && o) oe_ui_set_pos(s_lv_ctx, o, (int16_t)x, o->y);
-}
+void lv_obj_set_x(lv_obj_t *o, int32_t x) { oe_ui_prop_x(s_lv_ctx, o, x); }
 
-void lv_obj_set_y(lv_obj_t *o, int32_t y) {
-    if (s_lv_ctx && o) oe_ui_set_pos(s_lv_ctx, o, o->x, (int16_t)y);
-}
+void lv_obj_set_y(lv_obj_t *o, int32_t y) { oe_ui_prop_y(s_lv_ctx, o, y); }
 
 // Idiomatic LVGL pattern: `btn = lv_btn_create(scr); lbl = lv_label_create(btn); lv_obj_center(lbl);`
 // Creates a non-clickable centered label child so `lv_obj_center(lbl)` never moves `btn`,
 // styling `lbl` never mutates `btn`, and pointer hits pass cleanly through to `btn`.
-lv_obj_t *lv_label_create(lv_obj_t *parent) {
-    if (!s_lv_ctx) return NULL;
-    oe_ui_obj_t *lbl = oe_ui_label_create(s_lv_ctx, parent, "");
-    if (lbl && parent && parent->type == OE_UI_TYPE_BUTTON) {
-        oe_ui_set_size(s_lv_ctx, lbl, parent->w, parent->h);
-        lbl->style.text_align = OE_UI_TEXT_CENTER;
-        lbl->style.text_color = parent->style.text_color;
-    } else if (lbl && parent && parent->layout == OE_UI_LAYOUT_FLEX_ROW) {
-        // In a row (menu containers, toolbars) a label sizes to its text like LVGL's, so the
-        // row packs from the start instead of centring text in a fixed 180 px box
-        lbl->flags |= OE_UI_FLAG_SIZE_CONTENT;
-        lbl->style.text_align = OE_UI_TEXT_AUTO;
-        lbl->w = 2;
-    }
-    return lbl;
-}
+lv_obj_t *lv_label_create(lv_obj_t *parent) { return oe_ui_prop_label_create(s_lv_ctx, parent); }
 
 void lv_label_set_text(lv_obj_t *o, const char *text) {
     if (!s_lv_ctx || !o) return;

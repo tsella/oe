@@ -7,6 +7,7 @@
 //
 // Per-pixel rules (AGENTS.md §4): no integer divide or modulo and no sqrtf in pixel loops;
 // opaque pixels are written without reading the framebuffer.
+#include "oe_ui_props.h"
 #include "oe_ui.h"
 
 #include <math.h>
@@ -812,4 +813,15 @@ void oe_ui_imgbtn_paint(oe_gfx_surface_t *s, const oe_ui_obj_t *o, const oe_gfx_
         sh.alpha_only = r.k == K_A; sh.premul = r.premul;
         if (intersect(lim, part, &q)) draw_plain(s->px, OE_DISP_W, r, x_mid1 + 1, o->abs_y, false, q, sh);
     }
+}
+
+// oe_ui_props.h: image properties live here so they link only with the image widget
+void oe_ui_prop_image_recolor(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, oe_ui_color_t c) {
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_recolor(ctx, o, c, o->data.img_recolor_opa);
+}
+void oe_ui_prop_image_recolor_opa(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, uint8_t opa) {
+    if (ctx && o && o->type == OE_UI_TYPE_IMAGE) oe_ui_image_set_recolor(ctx, o, o->data.img_recolor, opa);
+}
+void oe_ui_prop_image_opa(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, uint8_t opa) {
+    if (ctx && o) oe_ui_image_set_opa(ctx, o, opa);
 }

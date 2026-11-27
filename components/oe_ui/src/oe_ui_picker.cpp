@@ -10,6 +10,7 @@
 //
 // The core reaches this file through oe_ui_picker_ops (set by oe_ui_picker_create), so an app
 // without pickers links none of it.
+#include "oe_ui_props.h"
 #include "oe_ui.h"
 #include "oe_fonts.h"
 
@@ -372,4 +373,12 @@ uint32_t oe_ui_picker_get_option_str(const oe_ui_obj_t *o, uint32_t index, char 
     memcpy(buf, e->text + e->off[index], n);
     buf[n] = 0;
     return n;
+}
+
+// oe_ui_props.h: roller properties live here so they link only with the roller widget
+void oe_ui_prop_text_line_space(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int32_t space) {
+    if (!ctx || !o || o->type != OE_UI_TYPE_PICKER) return;
+    o->data.pk_line_space = (int8_t)(space < 0 ? 0 : (space > 100 ? 100 : space));
+    oe_ui_picker_set_visible_rows(ctx, o, o->data.pk_rows); // Refit the height
+    oe_ui_invalidate(ctx, o);
 }
