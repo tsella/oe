@@ -81,9 +81,15 @@ function localBackend(ws) {
 }
 
 /** HTTP backend: a running `oe-studio serve` on the same workspace. */
-function httpBackend(url, token) {
+function httpBackend(url, token, { onDisconnect } = {}) {
   const call = async (method, route, body) => {
-    const res = await fetch(`${url}${route}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let res;
+    try {
+      res = await fetch(`${url}${route}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    } catch (e) {
+      if (onDisconnect) onDisconnect(e);
+      throw e;
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { const e = new Error(data.error || `HTTP ${res.status}`); e.data = data; throw e; }
     return data;
@@ -116,14 +122,14 @@ function httpBackend(url, token) {
 }
 
 /** Pick the backend: a live server announced in the workspace, else in-process. */
-export async function openBackend(dir) {
+export async function openBackend(dir, opts = {}) {
   const root = fs.realpathSync(dir);
   const lock = lockFile(root);
   if (fs.existsSync(lock)) {
     try {
       const { url, token } = JSON.parse(fs.readFileSync(lock, 'utf8'));
       if (/^http:\/\/127\.0\.0\.1:\d+$/.test(url) && typeof token === 'string') {
-        const be = httpBackend(url, token);
+        const be = httpBackend(url, token, opts);
         await be.list_projects();
         return be;
       }
@@ -196,7 +202,13 @@ export async function handle(msg, ctx) {
 /** Serve MCP over stdio. */
 export function serveStdio(dir, { input = process.stdin, output = process.stdout } = {}) {
   let bePromise = null;
-  const ctx = { backend: () => (bePromise ||= openBackend(dir)) };
+  const resetBackend = () => { bePromise = null; };
+  const ctx = {
+    backend: () => {
+      if (!bePromise) bePromise = openBackend(dir, { onDisconnect: resetBackend }).catch((e) => { bePromise = null; throw e; });
+      return bePromise;
+    },
+  };
   let buf = '';
   let chain = Promise.resolve();
   input.setEncoding('utf8');
@@ -213,6 +225,8 @@ export function serveStdio(dir, { input = process.stdin, output = process.stdout
         try { msg = JSON.parse(line); } catch { output.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`); return; }
         const res = await handle(msg, ctx);
         if (res) output.write(`${JSON.stringify(res)}\n`);
+      }).catch((e) => {
+        process.stderr.write(`oe-studio mcp: ${e?.stack || e}\n`);
       });
     }
   });

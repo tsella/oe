@@ -20,10 +20,19 @@ const MAX_BODY = 4 * 1024 * 1024;
 
 export function createStudioServer({ dir, port = 4466, token = crypto.randomBytes(18).toString('base64url'), quiet = false } = {}) {
   const ws = dir instanceof Workspace ? dir : new Workspace(dir);
-  const clients = new Set();
+  const clients = new Map(); // res -> pingInterval
+  const dropClient = (res) => {
+    const ping = clients.get(res);
+    if (ping) clearInterval(ping);
+    clients.delete(res);
+  };
+  const writeClient = (res, msg) => {
+    if (res.destroyed || res.writableEnded) { dropClient(res); return; }
+    try { res.write(msg); } catch { dropClient(res); }
+  };
   ws.on('change', (ev) => {
     const msg = `event: change\ndata: ${JSON.stringify(ev)}\n\n`;
-    for (const c of clients) c.write(msg);
+    for (const c of [...clients.keys()]) writeClient(c, msg);
   });
 
   const send = (res, status, body, type = 'application/json') => {
@@ -92,10 +101,12 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
         if (!safeEq(given, token)) { send(res, 401, { error: 'missing or wrong token' }); return; }
         if (req.method === 'GET' && url.pathname === '/api/events') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-          res.write(': oe-studio\n\n');
-          clients.add(res);
-          const ping = setInterval(() => res.write(': ping\n\n'), 25000);
-          req.on('close', () => { clearInterval(ping); clients.delete(res); });
+          const ping = setInterval(() => writeClient(res, ': ping\n\n'), 25000);
+          clients.set(res, ping);
+          req.on('close', () => dropClient(res));
+          res.on('close', () => dropClient(res));
+          res.on('error', () => dropClient(res));
+          writeClient(res, ': oe-studio\n\n');
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/asset') {
@@ -111,7 +122,8 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
           else send(res, 200, r.png, 'image/png');
           return;
         }
-        const fn = routes[`${req.method} ${url.pathname}`];
+        const routeKey = `${req.method} ${url.pathname}`;
+        const fn = Object.hasOwn(routes, routeKey) ? routes[routeKey] : null;
         if (!fn) { send(res, 404, { error: `no route ${req.method} ${url.pathname}` }); return; }
         const body = req.method === 'POST' ? await readBody(req) : {};
         send(res, 200, await fn(url.searchParams, body));
@@ -121,8 +133,9 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
       const f = path.resolve(WEB, rel);
       if (!f.startsWith(WEB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { send(res, 404, 'not found', 'text/plain; charset=utf-8'); return; }
+      const ext = path.extname(f);
       res.writeHead(200, {
-        'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        'Content-Type': Object.hasOwn(MIME, ext) ? MIME[ext] : 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
         'Referrer-Policy': 'no-referrer',
       });
@@ -149,7 +162,8 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       });
     },
     close() {
-      for (const c of clients) c.end();
+      for (const [c, ping] of clients) { clearInterval(ping); c.end(); }
+      clients.clear();
       return new Promise((r) => server.close(() => r()));
     },
   };

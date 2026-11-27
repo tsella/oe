@@ -162,7 +162,14 @@ export class Workspace extends EventEmitter {
       out.text = d.text;
       out.outline = an.root ? outline(an.root) : null;
       out.pages = an.model ? an.model.pages.map((p) => p.name) : [];
-      out.vars = an.model ? Object.fromEntries(Object.entries(an.model.vars).map(([k, v]) => [k, v.type])) : {};
+      out.target = an.model?.target || null;
+      out.vars = an.model ? Object.fromEntries(Object.entries(an.model.vars).map(([k, v]) => [k, {
+        name: k,
+        type: v.type,
+        init: v.type === 'color' ? `#${v.init.toString(16).toUpperCase().padStart(6, '0')}` : v.init,
+        ...(v.min !== undefined ? { min: v.min } : {}),
+        ...(v.max !== undefined ? { max: v.max } : {}),
+      }])) : {};
       out.langs = an.model?.strings?.langs || [];
       out.panel = an.model?.panel || null;
       out.assets = an.model ? Object.entries(an.model.assets).map(([name, a]) => ({ name, file: a.file })) : [];
@@ -326,6 +333,20 @@ export class Workspace extends EventEmitter {
     return { files: g.files, stubs: g.stubs, stats: g.stats };
   }
 
+  _ensureInsideRoot(dir, msg) {
+    let anc = dir;
+    const missing = [];
+    while (!fs.existsSync(anc)) {
+      const parent = path.dirname(anc);
+      if (parent === anc) break;
+      missing.unshift(path.basename(anc));
+      anc = parent;
+    }
+    const realAnc = fs.realpathSync(anc);
+    if (realAnc !== this.root && !realAnc.startsWith(this.root + path.sep)) throw new StudioError(msg, 403);
+    return path.join(realAnc, ...missing);
+  }
+
   /** Write the generated C next to the project (or to out, inside the workspace). */
   generate(rel, { out } = {}) {
     const { d, model } = this._model(rel);
@@ -335,8 +356,9 @@ export class Workspace extends EventEmitter {
       dir = path.resolve(this.root, out);
       if (dir !== this.root && !dir.startsWith(this.root + path.sep)) throw new StudioError('out is outside the workspace', 403);
     }
-    fs.mkdirSync(dir, { recursive: true });
-    const real = fs.realpathSync(dir);
+    const safeDir = this._ensureInsideRoot(dir, 'out is outside the workspace');
+    fs.mkdirSync(safeDir, { recursive: true });
+    const real = fs.realpathSync(safeDir);
     if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('out is outside the workspace', 403);
     const g = generate(model);
     const written = [];
@@ -371,7 +393,7 @@ export class Workspace extends EventEmitter {
       const head = fs.readFileSync(f, 'utf8').slice(0, 4096);
       const proj = /<oe-check\b[^>]*\bproject\s*=\s*"([^"]+)"/.exec(head)?.[1];
       if (!proj || path.resolve(path.dirname(f), proj) !== d.abs) continue;
-      const { check, diags } = loadCheck(f, { project: { file: d.abs, text: d.text } });
+      const { check, diags } = loadCheck(f, { project: { file: d.abs, text: d.text }, root: this.root });
       const relf = path.relative(this.root, f).split(path.sep).join('/');
       if (name && check?.name !== name) continue;
       if (!check) { out.push({ name: path.basename(f), file: relf, passed: false, diags }); continue; }
@@ -387,25 +409,31 @@ export class Workspace extends EventEmitter {
    */
   addAsset(rel, { name, data, replace = false, rev } = {}) {
     const d = this.doc(rel);
+    this._checkRev(d, rev);
     if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(name)) throw new StudioError('name must be a C identifier (up to 41 characters)');
     if (typeof data !== 'string' || !data) throw new StudioError('data is the PNG file, base64-encoded');
     const buf = Buffer.from(data, 'base64');
     if (buf.length > 2 * 1024 * 1024) throw new StudioError('images are at most 2 MB');
     let img;
     try { img = decodePng(buf); } catch (e) { throw new StudioError(`not a usable PNG: ${e.message}`); }
-    const panel = this.analysis(d).model?.panel || { w: 466, h: 466 };
+    const st0 = this.state(d);
+    const panel = st0.panel || { w: 466, h: 466 };
     if (img.w > panel.w * 2 || img.h > panel.h * 2) throw new StudioError(`the image is ${img.w}×${img.h}; at most twice the panel (${panel.w * 2}×${panel.h * 2})`);
+    const needsXml = !st0.assets.some((a) => a.name === name);
+    let root = null;
+    if (needsXml) {
+      try { root = parseXml(d.text); } catch { throw new StudioError('fix the XML before adding images'); }
+    }
     const dir = path.join(path.dirname(d.abs), 'assets');
-    fs.mkdirSync(dir, { recursive: true });
-    const real = fs.realpathSync(dir);
+    const safeDir = this._ensureInsideRoot(dir, 'the assets folder is outside the workspace');
+    fs.mkdirSync(safeDir, { recursive: true });
+    const real = fs.realpathSync(safeDir);
     if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('the assets folder is outside the workspace', 403);
     const file = path.join(real, `${name}.png`);
     if (fs.existsSync(file) && !replace) throw new StudioError(`assets/${name}.png already exists`, 409);
     atomicWrite(file, buf);
-    let st = this.state(d);
-    if (!st.assets.some((a) => a.name === name)) {
-      let root;
-      try { root = parseXml(d.text); } catch { throw new StudioError('fix the XML before adding images'); }
+    let st;
+    if (needsXml) {
       const theme = root.children.find((c) => c.type === 'element' && c.name === 'theme');
       const ops = theme
         ? [{ op: 'add', parent: String(root.children.filter((c) => c.type === 'element').indexOf(theme)), xml: `<asset name="${name}" file="assets/${name}.png"/>` }]

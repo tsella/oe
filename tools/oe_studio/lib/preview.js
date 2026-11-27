@@ -190,7 +190,7 @@ export async function preview(model, opts = {}) {
     if (opts.lang) args.push('--lang', String(opts.lang));
     if (opts.ms !== undefined) args.push('--ms', String(Math.max(0, Math.min(60000, Number(opts.ms) | 0))));
     for (const [k, v] of Object.entries(opts.set || {})) {
-      if (!(k in model.vars)) throw new Error(`no state var '${k}'`);
+      if (!Object.hasOwn(model.vars, k)) throw new Error(`no state var '${k}'`);
       args.push('--set', `${k}=${v}`);
     }
     const r = await run(exe, args, { timeout: 30000 });

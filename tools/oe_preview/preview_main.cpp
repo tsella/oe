@@ -252,6 +252,7 @@ int run_script(oe_gfx_surface_t *front) {
             std::printf(",\"busy\":%s}\n", oe_ui_screen_trans_busy(&g_ui) ? "true" : "false");
         } else if (c == "snap" && std::sscanf(rest, "%1023[^\n]", a1) == 1) {
             oe_ui_obj_t *scr = active_screen();
+            if (!scr) { out_err("no active screen"); continue; }
             oe_ui_ctx_t *ctx = &g_ui;
             std::memset(front->px, 0, (size_t)OE_DISP_W * OE_DISP_H * 2);
             oe_ui_update_layout(ctx);

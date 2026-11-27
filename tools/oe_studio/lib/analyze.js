@@ -350,6 +350,7 @@ export function analyze(src, opts = {}) {
   // <include file>: merge <oe-include> files (theme, strings, motions, parts, message boxes).
   // Paths are relative, resolve inside opts.root (default: the project's folder), and may nest.
   model.includes = [];
+  let base = null;
   if (dir) {
     // Includes resolve inside opts.root (the workspace, or the CLI's working folder) when the
     // project is inside it
@@ -359,7 +360,7 @@ export function analyze(src, opts = {}) {
     let repo = pdir;
     while (repo !== path.dirname(repo) && !fs.existsSync(path.join(repo, '.git'))) repo = path.dirname(repo);
     if (!fs.existsSync(path.join(repo, '.git'))) repo = pdir;
-    const base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : repo;
+    base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : repo;
     const expand = (parent, depth, seen) => {
       for (let i = 0; i < parent.children.length; i++) {
         const inc = parent.children[i];
@@ -449,9 +450,17 @@ export function analyze(src, opts = {}) {
         const full = path.join(dir, a.file);
         if (!fs.existsSync(full)) error(n, 'asset-missing', `asset file '${a.file}' not found`);
         else {
-          const head = fs.readFileSync(full).subarray(0, 8);
-          if (!head.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) error(n, 'asset-format', `'${a.file}' is not a PNG file`);
-          asset.path = full;
+          const real = fs.realpathSync(full);
+          if (real !== base && !real.startsWith(base + path.sep)) { error(n, 'asset-path', `asset file '${a.file}' is outside the project`); continue; }
+          let st;
+          try { st = fs.statSync(real); } catch { st = null; }
+          if (!st || !st.isFile()) { error(n, 'asset-format', `'${a.file}' is not a regular file`); continue; }
+          const head = Buffer.alloc(8);
+          let nread = 0;
+          const fd = fs.openSync(real, 'r');
+          try { nread = fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+          if (nread < 8 || !head.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) error(n, 'asset-format', `'${a.file}' is not a PNG file`);
+          asset.path = real;
         }
       }
       model.assets[a.name] = asset;

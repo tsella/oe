@@ -85,7 +85,7 @@ function generateLvgl(model) {
     return `lv_subject_get_int(&${V}.${name})`;
   };
   const varType = (name) => model.vars[name].type;
-  const { exprC } = makeExpr({ P, used, varC, varType, colorC: (v) => `lv_color_hex(${hex6(v)})`, colorEq: (x, y) => `lv_color_eq(${x}, ${y})` });
+  const { exprC, strExprC } = makeExpr({ P, used, varC, varType, colorC: (v) => `lv_color_hex(${hex6(v)})`, colorEq: (x, y) => `lv_color_eq(${x}, ${y})` });
 
   // ---------------- styles (named looks) ----------------
   const styleDefs = [];
@@ -162,11 +162,11 @@ function generateLvgl(model) {
   };
 
   /** Emit `apply` for an attribute value: constant now, or an observer for an expression. */
-  const bind = (o, value, apply, { userData = 'NULL' } = {}) => {
+  const bind = (o, value, apply, { userData = 'NULL', asString = false } = {}) => {
     if (value && typeof value === 'object' && value.k === 'expr') {
       const name = nid('obs_');
       const pre = [];
-      const ex = exprC(value.ast, pre);
+      const ex = asString ? { c: strExprC(value.ast, pre), t: 'string' } : exprC(value.ast, pre);
       observers.push(`static void ${name}(lv_observer_t *obs, lv_subject_t *subj)\n{\n    (void)subj;\n    lv_obj_t *o = lv_observer_get_target_obj(obs);\n${userData !== 'NULL' ? '    void *ud = lv_observer_get_user_data(obs);\n' : ''}${pre.map((s) => `    ${s}\n`).join('')}    ${apply('o', ex.c, ex.t, 'ud')}\n}`);
       fwd.add(`static void ${name}(lv_observer_t *obs, lv_subject_t *subj);`);
       for (const v of value.used) {
@@ -194,7 +194,7 @@ function generateLvgl(model) {
     else if (a.tag !== undefined) {
       if (!tagOk) throw new Error('translated text is only supported on labels');
       lines.push(`lv_label_set_translation_tag(${o}, ${cstr(a.tag)});`);
-    } else bind(o, a.expr, (oo, v) => `${setter}(${oo}, ${v});`);
+    } else bind(o, a.expr, (oo, v) => `${setter}(${oo}, ${v});`, { asString: true });
   };
 
   // textOnly: apply only the text properties of the main part (a button's label)
@@ -215,7 +215,7 @@ function generateLvgl(model) {
         bind(o, p.value, (oo, v) => `${fn}(${oo}, ${t === 'color' ? v : t === 'opa' ? `(lv_opa_t)(${v})` : `(int32_t)(${v})`}, ${sel});`);
         continue;
       }
-      if (p.state && LOOK_PROPS[p.prop].shared && !textOnly) {
+      if (p.state && LOOK_PROPS[p.prop].shared && !textOnly && !(p.value && typeof p.value === 'object' && p.value.k === 'input')) {
         // State-specific inline value: LVGL applies lv_obj_set_style_* selectors per state, the
         // shim's inline setters do not, so it becomes a small per-object style (state-correct on both)
         const key = `${o}|${p.part}|${p.state}`;
@@ -570,7 +570,7 @@ function generateLvgl(model) {
             tableTr.push(`lv_table_set_cell_value((lv_obj_t *)lv_event_get_target(e), ${r}, ${col}, lv_tr(${cstr(text.tag)}));`);
           } else if (text && 'lit' in text) lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, ${cstr(text.lit)});`);
           else if (text && text.k === 'input') lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, in_${text.name});`);
-          else if (text) bind(o, text, (oo, v) => `lv_table_set_cell_value(${oo}, ${r}, ${col}, ${v});`);
+          else if (text) bind(o, text, (oo, v) => `lv_table_set_cell_value(${oo}, ${r}, ${col}, ${v});`, { asString: true });
           if (merge) lines.push(`lv_table_add_cell_ctrl(${o}, ${r}, ${col}, LV_TABLE_CELL_CTRL_MERGE_RIGHT);`);
         }
         break;
@@ -633,7 +633,7 @@ function generateLvgl(model) {
   }
   for (const [pname, part] of Object.entries(model.parts)) {
     if (!part.build) continue;
-    lines.length = 0; post.length = 0; ov = 0; ctxIds = {};
+    lines.length = 0; post.length = 0; ov = 0; ctxIds = {}; stateStyles.clear();
     const params = partParams(part);
     const localIds = new Set();
     const collect = (w) => { if (w.attrs.id) localIds.add(w.attrs.id); w.children.forEach(collect); w.subs.forEach(collect); };
@@ -655,7 +655,7 @@ function generateLvgl(model) {
   const motionPages = {};
   for (const [mname, m] of Object.entries(model.motions)) motionPages[mname] = new Set(m.steps.map((s) => model.ids[s.target]?.page).filter(Boolean));
   for (const pg of model.pages) {
-    lines.length = 0; post.length = 0; ov = 0; ctxIds = {};
+    lines.length = 0; post.length = 0; ov = 0; ctxIds = {}; stateStyles.clear();
     const scr = 'scr';
     lines.push(src(scr, pg));
     applyLooks(scr, { attrs: {}, look: pg.look });
@@ -677,7 +677,7 @@ function generateLvgl(model) {
   const msgboxFns = [];
   const mbNames = Object.keys(model.msgboxes);
   for (const [name, mb] of Object.entries(model.msgboxes)) {
-    lines.length = 0; post.length = 0; ov = 0; ctxIds = {};
+    lines.length = 0; post.length = 0; ov = 0; ctxIds = {}; stateStyles.clear();
     const H = `${P}_mb_${name}`;
     lines.push(`lv_obj_t *mb = lv_msgbox_create(NULL);`, 'if (!mb) return;', `${H} = mb;`, src('mb', mb));
     const part = (kind, t) => {
@@ -690,6 +690,7 @@ function generateLvgl(model) {
     };
     part('title', mb.title);
     part('text', mb.text);
+    const mbPre = [];
     mb.buttons.forEach((b, i) => {
       const v = `mb_b${i}`;
       const a = textArg(b.text);
@@ -697,9 +698,9 @@ function generateLvgl(model) {
       if (a.lit !== undefined) txt = cstr(a.lit);
       else if (a.tag !== undefined) txt = `lv_tr(${cstr(a.tag)})`; // Button text is resolved when the box is shown
       else {
-        const pre = [];
-        txt = exprC(a.expr.ast, pre).c;
-        lines.push(...pre);
+        const n0 = mbPre.length;
+        txt = strExprC(a.expr.ast, mbPre);
+        lines.push(...mbPre.slice(n0));
       }
       lines.push(`lv_obj_t *${v} = lv_msgbox_add_footer_button(mb, ${txt});`, src(v, b));
       attachEvents(v, b.on);

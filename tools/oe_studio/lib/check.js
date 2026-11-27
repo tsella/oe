@@ -43,7 +43,7 @@ export function loadCheck(file, opts = {}) {
   if (projErrors.length) { diags.push(...projErrors); return { check: null, diags }; }
   const model = an.model;
   const name = a.name || path.basename(file).replace(/\.check\.xml$|\.xml$/, '');
-  if (!/^[A-Za-z0-9_.-]+$/.test(name)) err(root, 'name may use letters, digits, _ . -');
+  if (!/^[A-Za-z0-9_.-]+$/.test(name) || name === '.' || name === '..') err(root, 'name may use letters, digits, _ . - (not . or ..)');
   if (a.page && !model.pages.some((p) => p.name === a.page)) err(root, `no page '${a.page}'`);
   if (a.lang && !(model.strings?.langs || []).includes(a.lang)) err(root, `'${a.lang}' is not one of the project's languages`);
 
@@ -79,6 +79,7 @@ export function loadCheck(file, opts = {}) {
       case 'wait': st.ms = ms(s.ms, 0); if (s.ms === undefined) err(n, '<wait> needs ms'); break;
       case 'put':
         if (!s.var || s.value === undefined) { err(n, '<put> needs var and value'); continue; }
+        if (/[\r\n]/.test(s.value)) { err(n, '<put> value cannot contain newlines'); continue; }
         if (!model.vars[s.var]) err(n, `no state var '${s.var}'`);
         st.var = s.var; st.value = s.value;
         break;
@@ -113,7 +114,7 @@ export function loadCheck(file, opts = {}) {
         break;
       }
       case 'snapshot': {
-        if (!s.name || !/^[A-Za-z0-9_.-]+$/.test(s.name)) { err(n, '<snapshot> needs a name (letters, digits, _ . -)'); continue; }
+        if (!s.name || !/^[A-Za-z0-9_.-]+$/.test(s.name) || s.name === '.' || s.name === '..') { err(n, '<snapshot> needs a name (letters, digits, _ . -, not . or ..)'); continue; }
         let tol = 0.001;
         if (s.tolerance !== undefined) {
           const m = /^(\d+(?:\.\d+)?)%$/.exec(s.tolerance);
@@ -129,15 +130,22 @@ export function loadCheck(file, opts = {}) {
   }
   if (!steps.length) err(root, 'a check has at least one step');
   if (new Set(steps.filter((s) => s.op === 'snapshot').map((s) => s.name)).size !== steps.filter((s) => s.op === 'snapshot').length) err(root, 'snapshot names must be unique in a check');
+  if (diags.some((d) => d.level === 'error')) return { check: null, diags };
   return { check: { file, name, projectFile: projFile, model, page: a.page, lang: a.lang, steps }, diags };
 }
 
 /** Spawned runner in script mode with a request/response helper. */
-function runner(exe) {
+function runner(exe, { timeoutMs = 30000 } = {}) {
   const p = spawn(exe, ['--script'], { stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '';
   const queue = [];
   let err = '';
+  let closed = false;
+  let closeErr = null;
+  const failAll = (e) => {
+    if (!closed) { closed = true; closeErr = e; }
+    for (const q of queue.splice(0)) { clearTimeout(q.timer); q.reject(e); }
+  };
   p.stderr.on('data', (d) => { err += d; });
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', (d) => {
@@ -147,15 +155,35 @@ function runner(exe) {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
       const q = queue.shift();
-      if (q) { try { q.resolve(JSON.parse(line)); } catch { q.reject(new Error(`bad runner output: ${line}`)); } }
+      if (q) {
+        clearTimeout(q.timer);
+        try { q.resolve(JSON.parse(line)); } catch { q.reject(new Error(`bad runner output: ${line}`)); }
+      }
     }
   });
-  p.on('close', (code) => { for (const q of queue.splice(0)) q.reject(new Error(`the runner stopped (${code}) ${err.trim()}`)); });
+  p.on('error', (e) => failAll(new Error(`the runner failed to start: ${e.message}`)));
+  p.on('close', (code) => failAll(new Error(`the runner stopped (${code}) ${err.trim()}`)));
   return {
     cmd(line) {
-      return new Promise((resolve, reject) => { queue.push({ resolve, reject }); p.stdin.write(`${line}\n`); });
+      if (/[\r\n]/.test(line)) return Promise.reject(new Error('runner command cannot contain newlines'));
+      if (closed) return Promise.reject(closeErr || new Error('the runner is closed'));
+      return new Promise((resolve, reject) => {
+        const entry = { resolve, reject, timer: null };
+        entry.timer = setTimeout(() => {
+          const i = queue.indexOf(entry);
+          if (i >= 0) queue.splice(i, 1);
+          p.kill();
+          reject(new Error(`runner command timed out after ${timeoutMs} ms`));
+        }, timeoutMs);
+        queue.push(entry);
+        p.stdin.write(`${line}\n`);
+      });
     },
-    close() { p.stdin.end(); p.kill(); },
+    close() {
+      failAll(new Error('the runner was closed'));
+      p.stdin.end();
+      p.kill();
+    },
   };
 }
 

@@ -133,7 +133,15 @@ export function makeExpr(t) {
     pre.push(`char ${tv}[${STR_BUF}]; snprintf(${tv}, sizeof ${tv}, ${cstr(pat)}${finalArgs.map((a) => `, ${a}`).join('')});`);
     return tv;
   };
-  return { exprC };
+  const strExprC = (n, pre) => {
+    const v = exprC(n, pre);
+    if (v.t === 'string') return v.c;
+    const tv = tmp(pre);
+    if (v.t === 'float') { used.add('sbf'); pre.push(`${P}_sb_f(&${tv}_b, ${v.c});`); }
+    else { used.add('sbi'); pre.push(`${P}_sb_i(&${tv}_b, (int32_t)(${v.c}));`); }
+    return tv;
+  };
+  return { exprC, strExprC };
 }
 
 /** The runtime helpers the expressions (and clamped accessors) referenced, in a fixed order. */
@@ -170,8 +178,30 @@ export function studioBlock(P, pages, varEntries, hooks) {
     if (v.type === 'color') return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}(${hooks.mkcolor(`(uint32_t)strtoul(value[0] == '#' ? value + 1 : value, NULL, 16)`)}); return true; }`;
     return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}((int32_t)strtol(value, NULL, 10)); return true; }`;
   });
+  const hasStrVar = varEntries.some(([, v]) => v.type === 'string');
+  const jsonStrFn = hasStrVar ? `static void ${P}_studio_json_str(char *buf, size_t n, const char *s)
+{
+    size_t j = 0;
+    if (n < 3) { if (n) buf[0] = 0; return; }
+    buf[j++] = '"';
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\\\') {
+            if (j + 3 >= n) break;
+            buf[j++] = '\\\\'; buf[j++] = (char)c;
+        } else if (c < 0x20) {
+            if (j + 7 >= n) break;
+            j += (size_t)snprintf(buf + j, n - j, "\\\\u%04x", c);
+        } else {
+            if (j + 2 >= n) break;
+            buf[j++] = (char)c;
+        }
+    }
+    buf[j++] = '"';
+    buf[j] = 0;
+}` : null;
   const gets = varEntries.map(([k, v]) => {
-    if (v.type === 'string') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "\\"%s\\"", ${P}_get_${k}()); return true; }`;
+    if (v.type === 'string') return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_studio_json_str(buf, n, ${P}_get_${k}()); return true; }`;
     if (v.type === 'float') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "%g", (double)${P}_get_${k}()); return true; }`;
     if (v.type === 'bool') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "%s", ${P}_get_${k}() ? "true" : "false"); return true; }`;
     if (v.type === 'color') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "\\"#%06lX\\"", (unsigned long)(${hooks.color(`${P}_get_${k}()`)} & 0xFFFFFFu)); return true; }`;
@@ -179,6 +209,7 @@ export function studioBlock(P, pages, varEntries, hooks) {
   });
   return ['#ifdef OE_STUDIO_PREVIEW',
     `#include <stdlib.h>`,
+    ...(jsonStrFn ? [jsonStrFn] : []),
     `static void ${P}_studio_go(int page) { ${P}_go((${P}_page_t)page, ${hooks.noAnim || 'LV_SCREEN_LOAD_ANIM_NONE'}, 0); }`,
     `static const char *const ${P}_studio_pages[] = { ${[...pages.map(cstr), 'NULL'].join(', ')} };`,
     `static int ${P}_studio_current(void) { return (int)${P}_current(); }`,

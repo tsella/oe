@@ -75,7 +75,7 @@ export function generateNative(model) {
   const colorC = (v) => (typeof v === 'object' && v.k === 'input' ? `in_${v.name}` : `oe_ui_hex(${hex6(v)})`);
   const varType = (name) => model.vars[name].type;
   const varC = (name) => `${S}.${name}`;
-  const { exprC } = makeExpr({ P, used, varC, varType, colorC: (v) => `oe_ui_hex(${hex6(v)})`, colorEq: (x, y) => { used.add('ceq'); return `${P}_color_eq(${x}, ${y})`; } });
+  const { exprC, strExprC } = makeExpr({ P, used, varC, varType, colorC: (v) => `oe_ui_hex(${hex6(v)})`, colorEq: (x, y) => { used.add('ceq'); return `${P}_color_eq(${x}, ${y})`; } });
   const constC = (v) => (v.type === 'color' ? `oe_ui_hex(${hex6(v.v)})` : typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : String(v.v));
   const isExpr = (v) => v && typeof v === 'object' && v.k === 'expr';
   const isInput = (v) => v && typeof v === 'object' && v.k === 'input';
@@ -198,10 +198,10 @@ export function generateNative(model) {
   const register = (into, o, fn, ud = 'NULL') => { into.push(`${P}_bind(${o}, ${fn}, ${ud});`); fnBinds++; stats.bindings++; };
 
   /** Apply an attribute value: now when constant, or through a binding on the vars it reads. */
-  const bind = (o, value, apply, { userData = 'NULL' } = {}) => {
+  const bind = (o, value, apply, { userData = 'NULL', asString = false } = {}) => {
     if (isExpr(value)) {
       const pre = [];
-      const ex = exprC(value.ast, pre);
+      const ex = asString ? { c: strExprC(value.ast, pre), t: 'string' } : exprC(value.ast, pre);
       register(post, o, bindFn(value.used, pre, apply('o', ex.c, ex.t, 'ud')), userData);
       return;
     }
@@ -227,7 +227,7 @@ export function generateNative(model) {
     if (a.input) lines.push(`oe_ui_label_set_text(ctx, ${o}, ${a.input});`);
     else if (a.lit !== undefined) lines.push(`oe_ui_label_set_text(ctx, ${o}, ${cstr(a.lit)});`);
     else if (a.tag !== undefined) register(lines, o, tagFn(a.tag)); // Set now; again on every language change
-    else bind(o, a.expr, (oo, v) => `oe_ui_label_set_text(ctx, ${oo}, ${v});`);
+    else bind(o, a.expr, (oo, v) => `oe_ui_label_set_text(ctx, ${oo}, ${v});`, { asString: true });
   };
 
   /** A cascade function and its P_sites[] slot for this body (identical cascades share both). */
@@ -723,7 +723,7 @@ export function generateNative(model) {
           if (text && 'tag' in text) register(lines, o, bindFn(['__lang'], [], `oe_ui_table_set_cell(ctx, o, ${r}, ${col}, ${P}_tr(${trIdx(text.tag)}));`));
           else if (text && 'lit' in text) lines.push(`oe_ui_table_set_cell(ctx, ${o}, ${r}, ${col}, ${cstr(text.lit)});`);
           else if (text && text.k === 'input') lines.push(`oe_ui_table_set_cell(ctx, ${o}, ${r}, ${col}, in_${text.name});`);
-          else if (text) bind(o, text, (oo, v) => `oe_ui_table_set_cell(ctx, ${oo}, ${r}, ${col}, ${v});`);
+          else if (text) bind(o, text, (oo, v) => `oe_ui_table_set_cell(ctx, ${oo}, ${r}, ${col}, ${v});`, { asString: true });
           if (merge) lines.push(`oe_ui_table_set_cell_ctrl(ctx, ${o}, ${r}, ${col}, OE_UI_TABLE_CTRL_MERGE_RIGHT, true);`);
         }
         break;
@@ -848,6 +848,7 @@ export function generateNative(model) {
     };
     part('title', mb.title);
     part('text', mb.text);
+    const mbPre = [];
     mb.buttons.forEach((b, i) => {
       const v = `mb_b${i}`;
       const a = textArg(b.text);
@@ -855,9 +856,9 @@ export function generateNative(model) {
       if (a.lit !== undefined) txt = cstr(a.lit);
       else if (a.tag !== undefined) txt = `${P}_tr(${trIdx(a.tag)})`; // Button text is resolved when the box is shown
       else {
-        const pre = [];
-        txt = exprC(a.expr.ast, pre).c;
-        lines.push(...pre);
+        const n0 = mbPre.length;
+        txt = strExprC(a.expr.ast, mbPre);
+        lines.push(...mbPre.slice(n0));
       }
       lines.push(`oe_ui_obj_t *${v} = oe_ui_msgbox_add_footer_button(ctx, mb, ${txt});`, src(v, b));
       attachEvents(v, b.on);
