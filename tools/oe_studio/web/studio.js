@@ -126,6 +126,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 /** Ask for one line of text in a modal dialog; resolves to the text, or null when cancelled. */
 function ask(title, { value = '', placeholder = '', ok = 'OK' } = {}) {
   const d = $('#ask');
+  if (d.open) return Promise.resolve(null);
   $('#ask-title').textContent = title;
   const input = $('#ask-input');
   input.hidden = false;
@@ -146,6 +147,7 @@ function ask(title, { value = '', placeholder = '', ok = 'OK' } = {}) {
 async function openFlashDialog() {
   if (!S.path) return;
   const d = $('#ask');
+  if (d.open) return;
   const form = d.querySelector('form');
   const input = $('#ask-input');
   const extra = $('#ask-extra');
@@ -162,12 +164,14 @@ async function openFlashDialog() {
   extra.replaceChildren(el('div', { class: 'flash-row' }, portSel, refreshBtn), statusEl, logEl);
 
   let flashing = false;
+  let closed = false;
   const loadDevices = async () => {
     refreshBtn.disabled = true;
     statusEl.className = 'flash-status';
     statusEl.textContent = 'Scanning serial ports…';
     try {
       const { devices } = await api('GET', '/api/devices');
+      if (closed) return;
       if (devices.length) {
         portSel.replaceChildren(...devices.map((dev) => el('option', { value: dev.port }, `${dev.label} (${dev.port})`)));
         portSel.disabled = false;
@@ -180,13 +184,14 @@ async function openFlashDialog() {
         statusEl.textContent = 'Connect a board over USB and click Refresh.';
       }
     } catch (e) {
+      if (closed) return;
       portSel.replaceChildren(el('option', { value: '' }, 'Error scanning ports'));
       portSel.disabled = true;
       okBtn.disabled = true;
       statusEl.className = 'flash-status fault';
       statusEl.textContent = e.message || String(e);
     } finally {
-      refreshBtn.disabled = flashing;
+      if (!closed) refreshBtn.disabled = flashing;
     }
   };
   refreshBtn.addEventListener('click', () => { loadDevices().catch(fail); });
@@ -206,6 +211,10 @@ async function openFlashDialog() {
     logEl.textContent = '';
     try {
       const res = await api('POST', '/api/flash', { path: S.path, port });
+      if (closed) {
+        toast(res.ok ? `Flashed ${port}` : `Flash failed on ${port}`, !res.ok);
+        return;
+      }
       const out = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
       if (out) { logEl.textContent = out; logEl.hidden = false; }
       if (res.ok) {
@@ -218,19 +227,24 @@ async function openFlashDialog() {
         toast(`Flash failed on ${port}`, true);
       }
     } catch (e) {
-      statusEl.className = 'flash-status fault';
-      statusEl.textContent = e.message || String(e);
+      if (!closed) {
+        statusEl.className = 'flash-status fault';
+        statusEl.textContent = e.message || String(e);
+      }
       fail(e);
     } finally {
       flashing = false;
-      portSel.disabled = !portSel.value;
-      refreshBtn.disabled = false;
-      okBtn.disabled = !portSel.value;
+      if (!closed) {
+        portSel.disabled = !portSel.value;
+        refreshBtn.disabled = false;
+        okBtn.disabled = !portSel.value;
+      }
     }
   };
 
   form.addEventListener('submit', onSubmit);
   d.addEventListener('close', () => {
+    closed = true;
     form.removeEventListener('submit', onSubmit);
     input.hidden = false;
     extra.hidden = true;
@@ -666,7 +680,8 @@ function renderTokens() {
     const propEntries = Array.isArray(rawProps)
       ? rawProps.map((p) => {
           const k = [p.part && p.part !== 'main' ? p.part : null, p.prop, p.state && p.state !== 'default' ? p.state : null].filter(Boolean).join('.');
-          const v = typeof p.val === 'number' && /color|bg/.test(p.prop) ? `#${p.val.toString(16).toUpperCase().padStart(6, '0')}` : String(p.val ?? '');
+          const rawVal = p.value ?? p.val;
+          const v = typeof rawVal === 'number' && /color|bg/.test(p.prop) ? `#${rawVal.toString(16).toUpperCase().padStart(6, '0')}` : String(rawVal ?? '');
           return [k, v];
         })
       : Object.entries(rawProps);
@@ -944,13 +959,15 @@ async function renderPreview() {
 // ---------- Interactive Play mode ----------
 async function handlePlayClick(ev) {
   if (!S.path || !S.page) return;
+  const seq = ++S.previewSeq;
+  const pathAtReq = S.path;
   const rect = $('#screen').getBoundingClientRect();
   const k = scaleK();
   const x = Math.round((ev.clientX - rect.left) / k);
   const y = Math.round((ev.clientY - rect.top) / k);
   try {
     const res = await api('POST', '/api/interact', {
-      path: S.path,
+      path: pathAtReq,
       page: S.page,
       lang: S.lang || undefined,
       set: S.simVars,
@@ -958,6 +975,7 @@ async function handlePlayClick(ev) {
       y,
       history: S.playHistory,
     });
+    if (seq !== S.previewSeq || S.path !== pathAtReq) return;
     if (res.page) S.page = res.page;
     if (res.lang !== undefined) S.lang = res.lang === S.doc?.langs?.[0] ? '' : (res.lang || '');
     if (res.set && typeof res.set === 'object') S.simVars = { ...res.set };
@@ -978,13 +996,15 @@ async function handlePlayClick(ev) {
       toast(`Triggered: ${res.triggered}`);
     }
     if (S.rtlSplit && secondaryLang()) {
-      const q2 = new URLSearchParams({ path: S.path, page: S.page, format: 'json', lang: secondaryLang() });
+      const q2 = new URLSearchParams({ path: pathAtReq, page: S.page, format: 'json', lang: secondaryLang() });
       for (const [kk, vv] of Object.entries(S.simVars)) q2.set(`set.${kk}`, String(vv));
       api('GET', `/api/preview?${q2}`).then((r2) => {
+        if (seq !== S.previewSeq || S.path !== pathAtReq) return;
         if (r2?.png && $('#screen-split')) $('#screen-split').src = `data:image/png;base64,${r2.png}`;
       }).catch(() => {});
     }
   } catch (e) {
+    if (seq !== S.previewSeq || S.path !== pathAtReq) return;
     fail(e);
   }
 }
@@ -1191,19 +1211,22 @@ $('#overlay').addEventListener('pointerup', () => {
     const n = S.nodes.get(r.path);
     if (!n) return;
     const ops = [];
-    const newW = snap(Math.round(r.cur.width));
-    const newH = snap(Math.round(r.cur.height));
+    const newW = Math.max(8, snap(Math.round(r.cur.width)));
+    const newH = Math.max(8, snap(Math.round(r.cur.height)));
     if (newW !== Math.round(r.width)) ops.push({ op: 'set', node: r.path, attr: 'w', value: newW });
     if (newH !== Math.round(r.height)) ops.push({ op: 'set', node: r.path, attr: 'h', value: newH });
-    const dx = Math.round(r.cur.left - r.left);
-    const dy = Math.round(r.cur.top - r.top);
-    if (dx && n.attrs.x !== 'center') {
-      const curX = n.attrs.x === undefined ? Math.round(r.left) : Number(n.attrs.x);
-      if (!Number.isNaN(curX)) ops.push({ op: 'set', node: r.path, attr: 'x', value: snap(curX + dx) });
-    }
-    if (dy && n.attrs.y !== 'center') {
-      const curY = n.attrs.y === undefined ? Math.round(r.top) : Number(n.attrs.y);
-      if (!Number.isNaN(curY)) ops.push({ op: 'set', node: r.path, attr: 'y', value: snap(curY + dy) });
+    const inFlow = Boolean(n.parent && (n.parent.attrs.flow === 'row' || n.parent.attrs.flow === 'column'));
+    if (!inFlow) {
+      const dx = Math.round(r.cur.left - r.left);
+      const dy = Math.round(r.cur.top - r.top);
+      if (dx && n.attrs.x !== 'center') {
+        const curX = n.attrs.x === undefined ? (n.attrs.align ? 0 : Math.round(r.left)) : Number(n.attrs.x);
+        if (!Number.isNaN(curX)) ops.push({ op: 'set', node: r.path, attr: 'x', value: snap(curX + dx) });
+      }
+      if (dy && n.attrs.y !== 'center') {
+        const curY = n.attrs.y === undefined ? (n.attrs.align ? 0 : Math.round(r.top)) : Number(n.attrs.y);
+        if (!Number.isNaN(curY)) ops.push({ op: 'set', node: r.path, attr: 'y', value: snap(curY + dy) });
+      }
     }
     if (ops.length) edit(ops); else renderOverlay();
     return;
@@ -1213,6 +1236,11 @@ $('#overlay').addEventListener('pointerup', () => {
   const { path, snappedDx, snappedDy } = drag;
   drag = null;
   if (snappedDx || snappedDy) moveBy(path, snappedDx, snappedDy);
+});
+
+$('#overlay').addEventListener('pointercancel', () => {
+  if (resize) { resize = null; renderOverlay(); }
+  if (drag) { drag = null; clearGuides(); renderOverlay(); }
 });
 
 function moveBy(path, dx, dy) {
@@ -1237,7 +1265,7 @@ function moveBy(path, dx, dy) {
 document.addEventListener('keydown', (ev) => {
   const typing = ev.target.matches('input, textarea, select');
   const mod = ev.metaKey || ev.ctrlKey;
-  if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); save(); return; }
+  if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); if (!$('#ask')?.open) save(); return; }
   if (typing) return;
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); (ev.shiftKey ? redo : undo)(); return; }
   if (S.playMode) return;
@@ -1628,6 +1656,9 @@ $('#flow').addEventListener('pointerup', async (ev) => {
     toast(`Added a button on ${from} that goes to ${to}`);
   }
 });
+$('#flow').addEventListener('pointercancel', () => {
+  if (link) { link.line.remove(); link = null; }
+});
 new ResizeObserver(() => renderFlow()).observe($('#flow'));
 
 // ---------- source ----------
@@ -1649,11 +1680,16 @@ async function renderCode() {
   const statsBox = $('#code-stats');
   const codeEl = $('#code-pre code');
   if (!filesBox || !codeEl) return;
+  const pathAtReq = S.path;
+  const revAtReq = S.doc?.rev;
   if (!S.exportCache) {
     codeEl.textContent = 'Generating C code preview…';
     try {
-      S.exportCache = await api('GET', `/api/export?path=${encodeURIComponent(S.path)}`);
+      const res = await api('GET', `/api/export?path=${encodeURIComponent(pathAtReq)}`);
+      if (S.path !== pathAtReq || S.doc?.rev !== revAtReq) return;
+      S.exportCache = res;
     } catch (e) {
+      if (S.path !== pathAtReq || S.doc?.rev !== revAtReq) return;
       codeEl.textContent = `Codegen unavailable: ${e.message}`;
       filesBox.replaceChildren();
       statsBox.replaceChildren();
@@ -1680,7 +1716,11 @@ async function renderCode() {
   const chips = [];
   if (st.target) chips.push(el('span', { class: 'chip blue' }, `target:${st.target}`));
   if (st.pages !== undefined) chips.push(el('span', { class: 'chip' }, `${st.pages} pages`));
+  if (st.objects !== undefined) chips.push(el('span', { class: 'chip' }, `${st.objects} objects`));
+  if (st.cascades !== undefined) chips.push(el('span', { class: 'chip' }, `${st.cascades} cascades`));
+  if (st.bindings !== undefined) chips.push(el('span', { class: 'chip' }, `${st.bindings} bindings`));
   if (st.observers !== undefined) chips.push(el('span', { class: 'chip' }, `${st.observers} observers`));
+  if (st.handlers !== undefined) chips.push(el('span', { class: 'chip' }, `${st.handlers} handlers`));
   const text = files[S.codeFile] || '';
   chips.push(el('span', { class: 'chip' }, `${text.split('\n').length} lines`));
   statsBox.replaceChildren(...chips);
@@ -1706,7 +1746,7 @@ function collectStrings() {
   const langs = [...(S.doc?.langs || [])];
   const rows = [];
   for (const n of S.nodes.values()) {
-    if ((n.name === 'str' || n.name === 'string') && (n.attrs.id || n.attrs.key)) {
+    if ((n.name === 's' || n.name === 'str' || n.name === 'string') && (n.attrs.id || n.attrs.key)) {
       const id = n.attrs.id || n.attrs.key;
       const vals = {};
       for (const [k, v] of Object.entries(n.attrs)) {
@@ -1821,7 +1861,7 @@ function renderMotion() {
       S.motionTimer = setInterval(() => {
         S.motionMs = (S.motionMs ?? 0) + stepMs;
         if (S.motionMs > total) {
-          if (cur.repeat && cur.repeat !== '0' && cur.repeat !== 'false') {
+          if (cur.repeat === -1 || cur.repeat === 'forever' || Number(cur.repeat) > 1) {
             S.motionMs = 0;
           } else {
             S.motionMs = total;
@@ -1864,7 +1904,8 @@ function renderMotion() {
   });
 
   const badges = [];
-  if (cur.repeat) badges.push(el('span', { class: 'chip accent' }, `repeat:${cur.repeat}`));
+  if (cur.repeat === -1 || cur.repeat === 'forever') badges.push(el('span', { class: 'chip accent' }, 'repeat:forever'));
+  else if (cur.repeat !== undefined && cur.repeat !== null && cur.repeat !== '' && Number(cur.repeat) > 1) badges.push(el('span', { class: 'chip accent' }, `repeat:${cur.repeat}`));
   if (cur.reverse) badges.push(el('span', { class: 'chip blue' }, 'reverse'));
 
   const pct = (tNow / total) * 100;
@@ -1925,6 +1966,8 @@ function renderProblems() {
 // ---------- checks (Run Checks + Update Goldens) ----------
 async function runChecks({ update = false } = {}) {
   if (!S.path) return;
+  const pathAtReq = S.path;
+  const revAtReq = S.doc?.rev;
   const runBtn = $('#run-checks');
   const updBtn = $('#update-goldens');
   const status = $('#checks-status');
@@ -1937,7 +1980,8 @@ async function runChecks({ update = false } = {}) {
   status.className = 'checks-status';
   summary?.replaceChildren();
   try {
-    const res = await api('POST', '/api/test', { path: S.path, update });
+    const res = await api('POST', '/api/test', { path: pathAtReq, update });
+    if (S.path !== pathAtReq || S.doc?.rev !== revAtReq) return;
     const checks = res.checks || [];
     if (!checks.length) {
       status.textContent = 'No *.check.xml files found in tests/ for this project.';
@@ -1979,6 +2023,7 @@ async function runChecks({ update = false } = {}) {
       );
     }));
   } catch (e) {
+    if (S.path !== pathAtReq || S.doc?.rev !== revAtReq) return;
     status.textContent = e.status === 404 ? 'Checks endpoint (/api/test) is not available on this server.' : e.message;
     status.className = 'checks-status fault';
     list.replaceChildren();
@@ -2070,6 +2115,17 @@ function listen() {
   const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
   es.addEventListener('change', async (m) => {
     const ev = JSON.parse(m.data);
+    if (ev.why === 'delete') {
+      if (ev.path === S.path) {
+        S.path = null;
+        S.doc = null;
+        await loadProjects().catch(() => {});
+      } else {
+        const opt = [...$('#project').options].find((o) => o.value === ev.path);
+        if (opt) opt.remove();
+      }
+      return;
+    }
     if (ev.path === S.path && ev.why === 'asset') clearImgCache();
     if (ev.path === S.path && ev.rev !== S.doc?.rev) await refresh().catch(() => {});
     if (ev.why === 'save' || ev.why === 'edit') {

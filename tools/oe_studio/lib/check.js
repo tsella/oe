@@ -14,6 +14,7 @@ import { buildApp, rgb565ToRgba } from './preview.js';
 import { encodePng, decodePng } from './png.js';
 
 const ANCHORS = ['center', 'left', 'right', 'top', 'bottom'];
+const MAX_FILE = 512 * 1024;
 const STEP_ATTRS = {
   tap: ['on', 'at'], hold: ['on', 'at', 'ms'], drag: ['from', 'to', 'ms'], wait: ['ms'], put: ['var', 'value'],
   lang: ['id'], go: ['page'], expect: ['var', 'on', 'page', 'value', 'text', 'shown'], snapshot: ['name', 'tolerance', 'threshold'],
@@ -37,8 +38,22 @@ export function loadCheck(file, opts = {}) {
   if (!a.project) { err(root, '<oe-check> needs project="path/to/project.xml"'); return { check: null, diags }; }
   const projFile = path.resolve(path.dirname(file), a.project);
   if (!fs.existsSync(projFile)) { err(root, `project '${a.project}' not found`); return { check: null, diags }; }
-  const text = opts.project && path.resolve(opts.project.file) === projFile ? opts.project.text : fs.readFileSync(projFile, 'utf8');
-  const an = analyze(text, { file: projFile, dir: path.dirname(projFile), root: opts.root || process.cwd() });
+  let realProj = projFile;
+  if (opts.root) {
+    const realRoot = fs.realpathSync(opts.root);
+    try { realProj = fs.realpathSync(projFile); } catch { err(root, `project '${a.project}' not found`); return { check: null, diags }; }
+    if (realProj !== realRoot && !realProj.startsWith(realRoot + path.sep)) {
+      err(root, `project '${a.project}' is outside the workspace`);
+      return { check: null, diags };
+    }
+    let st;
+    try { st = fs.statSync(realProj); } catch { err(root, `project '${a.project}' not found`); return { check: null, diags }; }
+    if (!st.isFile()) { err(root, `project '${a.project}' is not a regular file`); return { check: null, diags }; }
+    if (st.size > MAX_FILE) { err(root, `project '${a.project}' is larger than ${MAX_FILE} bytes`); return { check: null, diags }; }
+  }
+  const optProjReal = opts.project?.file ? (fs.existsSync(opts.project.file) ? fs.realpathSync(opts.project.file) : path.resolve(opts.project.file)) : null;
+  const text = opts.project && optProjReal === realProj ? opts.project.text : fs.readFileSync(realProj, 'utf8');
+  const an = analyze(text, { file: realProj, dir: path.dirname(realProj), root: opts.root || process.cwd() });
   const projErrors = an.diags.filter((d) => d.level === 'error');
   if (projErrors.length) { diags.push(...projErrors); return { check: null, diags }; }
   const model = an.model;
@@ -131,7 +146,7 @@ export function loadCheck(file, opts = {}) {
   if (!steps.length) err(root, 'a check has at least one step');
   if (new Set(steps.filter((s) => s.op === 'snapshot').map((s) => s.name)).size !== steps.filter((s) => s.op === 'snapshot').length) err(root, 'snapshot names must be unique in a check');
   if (diags.some((d) => d.level === 'error')) return { check: null, diags };
-  return { check: { file, name, projectFile: projFile, model, page: a.page, lang: a.lang, steps }, diags };
+  return { check: { file, name, projectFile: realProj, model, page: a.page, lang: a.lang, steps }, diags };
 }
 
 /** Spawned runner in script mode with a request/response helper. */

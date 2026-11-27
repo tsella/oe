@@ -49,7 +49,7 @@ export const TOOLS = [
   { name: 'list_tests', description: 'List UI check files (tests/*.check.xml) for a project with their XML source.', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'write_test', description: 'Validate and write a UI check file to tests/<name>.check.xml next to the project.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Check filename stem (1–60 chars: letters, digits, _ or -)' }, xml: { type: 'string', description: 'Complete <oe-check> XML document' } }, ['path', 'name', 'xml']) },
   { name: 'run_tests', description: 'Run the project\'s UI checks (tests/*.check.xml: taps, drags, expected vars / text / values / pages, golden snapshots) against the working copy. update rewrites golden images. Returns each step that failed with its line:col and what was found.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Only the check with this name' }, update: { type: 'boolean' } }, ['path']) },
-  { name: 'generate', description: 'Write the generated LVGL 9 C (<name>_gen.c/.h and _events.c stubs) to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' } }, ['path']) },
+  { name: 'generate', description: 'Write the generated C (<name>_gen.c/.h and _events.c stubs; defaults to native oe_ui target, or LVGL 9 when target="lvgl") to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' } }, ['path']) },
   { name: 'export_code', description: 'Return the generated C/H files and stats in memory without writing to disk.', inputSchema: S({ path: PATH }, ['path']) },
   {
     name: 'preview',
@@ -115,7 +115,12 @@ function httpBackend(url, token, { onDisconnect } = {}) {
   const call = async (method, route, body) => {
     let res;
     try {
-      res = await fetch(`${url}${route}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      res = await fetch(`${url}${route}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(30_000),
+      });
     } catch (e) {
       if (onDisconnect) onDisconnect(e);
       throw e;

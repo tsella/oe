@@ -136,7 +136,13 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
         return;
       }
       if (req.method !== 'GET') { send(res, 405, { error: 'method not allowed' }); return; }
-      const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+      let rel;
+      try {
+        rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+      } catch (e) {
+        if (e instanceof URIError) { send(res, 400, { error: 'malformed URL encoding' }); return; }
+        throw e;
+      }
       const f = path.resolve(WEB, rel);
       if (!f.startsWith(WEB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { send(res, 404, 'not found', 'text/plain; charset=utf-8'); return; }
       const ext = path.extname(f);

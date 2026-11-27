@@ -10,11 +10,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
-const execFileAsync = promisify(execFile);
 const DEVICE_NAME_RE = /^(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
 const PORT_RE = /^\/dev\/(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
 
@@ -64,9 +63,14 @@ const TEMPLATE = (name) => `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 function atomicWrite(file, text) {
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw e;
+  }
 }
 
 /** Set the root element's version attribute without reformatting the rest of the text. */
@@ -86,6 +90,7 @@ export class Workspace extends EventEmitter {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new StudioError(`${dir} is not a directory`);
     this.root = fs.realpathSync(dir);
     this.docs = new Map();
+    this._flashing = false;
   }
 
   /** Resolve a workspace-relative .xml path; refuses anything outside the workspace. */
@@ -603,6 +608,7 @@ export class Workspace extends EventEmitter {
     let nextMs;
 
     const actionsToRun = [];
+    let pre = null;
     if (typeof action === 'string' && action.trim()) {
       for (const raw of action.split(';').map((s) => s.trim()).filter(Boolean)) {
         let m;
@@ -621,7 +627,7 @@ export class Workspace extends EventEmitter {
       const px = Number(x);
       const py = Number(y);
       if (Number.isNaN(px) || Number.isNaN(py)) throw new StudioError('x and y must be numbers', 400);
-      const pre = await this.preview(rel, { page: curPage, lang: curLang, set: nextSet });
+      pre = await this.preview(rel, { page: curPage, lang: curLang, set: nextSet });
       const byPos = new Map();
       const indexWidgets = (w) => {
         if (w.line && w.col) byPos.set(`${w.line}:${w.col}`, w);
@@ -752,7 +758,9 @@ export class Workspace extends EventEmitter {
       }
     }
 
-    const r = await this.preview(rel, { page: nextPage, lang: nextLang, set: nextSet, ms: nextMs });
+    const r = (actionsToRun.length === 0 && pre)
+      ? pre
+      : await this.preview(rel, { page: nextPage, lang: nextLang, set: nextSet, ms: nextMs });
     return {
       page: nextPage,
       lang: nextLang ?? null,
@@ -794,17 +802,20 @@ export class Workspace extends EventEmitter {
       throw new StudioError('the tests folder is outside the workspace', 403);
     }
     const targetFile = path.join(realDir, `${name}.check.xml`);
-    const tmp = `${targetFile}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, xml);
+    const tmp = `${targetFile}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
     let checkRes;
     try {
+      fs.writeFileSync(tmp, xml);
       checkRes = loadCheck(tmp, { project: { file: d.abs, text: d.text }, root: this.root });
       if (!checkRes.check) {
         throw new StudioError('invalid test check', 422, { diags: checkRes.diags });
       }
+      if (checkRes.check.projectFile !== d.abs) {
+        throw new StudioError(`test check must target project '${d.path}'`, 403);
+      }
       fs.renameSync(tmp, targetFile);
     } catch (e) {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
       throw e;
     }
     this.emit('change', { path: d.path, rev: d.rev, why: 'test' });
@@ -907,10 +918,12 @@ export class Workspace extends EventEmitter {
 
   /** Generate C for a project and flash firmware to a connected serial port via idf.py (zero shell). */
   async flash(rel, { port } = {}) {
+    if (this._flashing) {
+      throw new StudioError('a flash operation is already in progress', 409);
+    }
     if (typeof port !== 'string' || !PORT_RE.test(port)) {
       throw new StudioError('invalid serial port (expected /dev/cu.usbmodem*, /dev/cu.usbserial*, /dev/ttyACM*, or /dev/ttyUSB*)', 400);
     }
-    const generated = this.generate(rel);
     if (!fs.existsSync(port)) {
       throw new StudioError(`serial port '${port}' is not connected`, 400);
     }
@@ -918,20 +931,48 @@ export class Workspace extends EventEmitter {
     if (!idf) {
       throw new StudioError('ESP-IDF (idf.py) not found in ~/esp/esp-idf/tools/idf.py or PATH', 503);
     }
-    let cwd = this.root;
-    let cur = this.root;
-    while (cur !== path.dirname(cur)) {
-      if (fs.existsSync(path.join(cur, 'CMakeLists.txt')) && fs.existsSync(path.join(cur, 'main'))) { cwd = cur; break; }
-      if (fs.existsSync(path.join(cur, '.git'))) { cwd = cur; break; }
-      cur = path.dirname(cur);
-    }
-    const env = idf.idfPath ? { ...process.env, IDF_PATH: idf.idfPath } : process.env;
+    this._flashing = true;
     try {
-      const { stdout, stderr } = await execFileAsync(idf.bin, ['-p', port, 'flash'], { cwd, env, timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
-      return { ok: true, port, generated, stdout: stdout || '', stderr: stderr || '' };
-    } catch (e) {
-      if (e.code === 'ENOENT') throw new StudioError(`failed to launch ${idf.bin}: ${e.message}`, 503);
-      return { ok: false, port, generated, stdout: e.stdout || '', stderr: e.stderr || e.message || '' };
+      const generated = this.generate(rel);
+      let cwd = this.root;
+      let cur = this.root;
+      while (cur !== path.dirname(cur)) {
+        if (fs.existsSync(path.join(cur, 'CMakeLists.txt')) && fs.existsSync(path.join(cur, 'main'))) { cwd = cur; break; }
+        if (fs.existsSync(path.join(cur, '.git'))) { cwd = cur; break; }
+        cur = path.dirname(cur);
+      }
+      const env = idf.idfPath ? { ...process.env, IDF_PATH: idf.idfPath } : process.env;
+      const args = ['-p', port, 'flash'];
+      const MAX_OUT = 4 * 1024 * 1024;
+      const res = await new Promise((resolve, reject) => {
+        const child = spawn(idf.bin, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        let stdout = '';
+        let stderr = '';
+        let timedOut = false;
+        const append = (curStr, chunk) => {
+          if (curStr.length >= MAX_OUT) return curStr;
+          return curStr + chunk.toString('utf8').slice(0, MAX_OUT - curStr.length);
+        };
+        child.stdout.on('data', (c) => { stdout = append(stdout, c); });
+        child.stderr.on('data', (c) => { stderr = append(stderr, c); });
+        const timer = setTimeout(() => {
+          timedOut = true;
+          try { process.kill(-child.pid, 'SIGTERM'); } catch { /* ignore */ }
+        }, 180_000);
+        child.on('error', (e) => {
+          clearTimeout(timer);
+          if (e.code === 'ENOENT') reject(new StudioError(`failed to launch ${idf.bin}: ${e.message}`, 503));
+          else resolve({ ok: false, port, generated, stdout, stderr: stderr || e.message || '' });
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          if (code === 0 && !timedOut) resolve({ ok: true, port, generated, stdout, stderr });
+          else resolve({ ok: false, port, generated, stdout, stderr: timedOut ? `${stderr}\nflash timed out after 180s`.trim() : stderr });
+        });
+      });
+      return res;
+    } finally {
+      this._flashing = false;
     }
   }
 

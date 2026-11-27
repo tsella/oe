@@ -338,15 +338,16 @@ export function generateNative(model) {
     if (grad.set) {
       const g = nid('grad_');
       gradDefs.push(`static const oe_ui_grad_t ${g} = { { { { 0, 0, 0 }, 255, ${grad.main} }, { ${rgb(grad.color)}, 255, ${grad.stop} } }, 2, ${GRAD_DIR[grad.dir]}, 0, 1, OE_UI_GRAD_F_MAIN_IS_BG, 0, 0, 0, 0, 0, 0 };`);
-      lines.push(`oe_ui_set_bg_grad(ctx, ${o}, &${g});`);
+      lines.push('#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS', `oe_ui_set_bg_grad(ctx, ${o}, &${g});`, '#endif');
     }
     const fname = w.attrs?.fade;
-    if (!textOnly && fname && model.fades?.[fname]) {
+    if (!textOnly && fname && model.fades && Object.hasOwn(model.fades, fname)) {
       const f = model.fades[fname];
       if (!usedFades.has(fname)) {
         usedFades.add(fname);
         gradDefs.push(`static const oe_ui_grad_t ${P}_fade_${fname} = { { { ${rgb(f.from)}, 255, 0 }, { ${rgb(f.to)}, 255, 255 } }, 2, ${GRAD_DIR[f.dir]}, 0, 1, 0, 0, 0, 0, 0, 0, 0 };`);
       }
+      lines.push(`oe_ui_prop_bg_color(ctx, ${o}, OE_UI_PART_MAIN, 0, ${colorC(f.from)});`);
       lines.push('#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS', `oe_ui_set_bg_grad(ctx, ${o}, &${P}_fade_${fname});`, '#endif');
     }
     return looked;

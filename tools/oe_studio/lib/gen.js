@@ -234,7 +234,7 @@ function generateLvgl(model) {
       lines.push(`${fn}(${o}, ${lookValueC(p.prop, p.value)}, ${sel});`);
     }
     const fname = w.attrs?.fade;
-    if (!textOnly && fname && model.fades?.[fname]) {
+    if (!textOnly && fname && model.fades && Object.hasOwn(model.fades, fname)) {
       const f = model.fades[fname];
       lines.push(`lv_obj_set_style_bg_color(${o}, ${colorC(f.from)}, 0);`);
       lines.push('#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS');

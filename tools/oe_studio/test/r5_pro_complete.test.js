@@ -9,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { analyze, DEFAULT_TARGET } from '../lib/analyze.js';
 import { generate } from '../lib/gen.js';
+import { loadCheck } from '../lib/check.js';
+import { Workspace } from '../lib/workspace.js';
 import { createStudioServer } from '../lib/server.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,12 +24,12 @@ const INC_NATIVE = [
 
 const INC_LVGL = [...INC_NATIVE, `-I${path.join(ROOT, 'components/oe_lvgl_compat/include')}`];
 
-function compileC(files, target) {
+function compileC(files, target, extraFlags = ['-DOE_UI_GRADIENTS=1']) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `oe-r5-${target}-`));
   for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), t);
   const c = Object.keys(files).find((n) => n.endsWith('_gen.c'));
   const flags = [
-    '-Wall', '-Wextra', '-Werror', '-DOE_UI_GRADIENTS=1',
+    '-Wall', '-Wextra', '-Werror', ...extraFlags,
     ...(target === 'lvgl'
       ? ['-DOE_LVGL_EXT_SUBJECTS=1', '-DOE_LVGL_EXT_ANIM=1', '-DOE_LVGL_EXT_TRANSLATION=1', '-DOE_LVGL_EXT_STYLES=1', ...INC_LVGL]
       : INC_NATIVE),
@@ -176,11 +178,11 @@ test('S95 devices & flash: /api/devices scan, strict port validation, and Flash 
       assert.match(r.body.error, /invalid serial port/i);
     }
 
-    // Valid-format but unconnected port returns 400 (and still generates C cleanly)
+    // Valid-format but unconnected port returns 400 BEFORE generating C
     const missing = await req('POST', '/api/flash', { path: 'app.xml', port: '/dev/cu.usbmodem999999999' });
     assert.equal(missing.status, 400);
     assert.match(missing.body.error, /not connected/i);
-    assert.ok(fs.existsSync(path.join(dir, 'gen', 'app_gen.c')), 'generate ran before port check');
+    assert.ok(!fs.existsSync(path.join(dir, 'gen', 'app_gen.c')), 'port check runs before generate');
 
     // Web UI includes Flash button and preserves strict CSP (zero inline scripts/handlers)
     const html = await req('GET', '/');
@@ -188,8 +190,92 @@ test('S95 devices & flash: /api/devices scan, strict port validation, and Flash 
     assert.match(html.body, /id="flash"/);
     assert.doesNotMatch(html.body, /<script(?![^>]*\bsrc=)[^>]*>/i);
     assert.doesNotMatch(html.body, /\son[a-z]+\s*=/i);
+
+    // Malformed percent-encoding returns 400 instead of 500
+    const badUri = await req('GET', '/%E0%A4%A');
+    assert.equal(badUri.status, 400);
   } finally {
     await s.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R4 P0-1: path traversal in loadCheck and writeTest is rejected', () => {
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-r4-p0-'));
+  const wsDir = path.join(outer, 'ws');
+  fs.mkdirSync(wsDir, { recursive: true });
+  const secretXml = path.join(outer, 'outside.xml');
+  fs.writeFileSync(secretXml, '<oe-project name="sec"><page name="home"><label text="Secret"/></page></oe-project>');
+  fs.writeFileSync(path.join(wsDir, 'app.xml'), '<oe-project name="app"><page name="home"><label text="App"/></page></oe-project>');
+  fs.writeFileSync(path.join(wsDir, 'other.xml'), '<oe-project name="other"><page name="home"><label text="Other"/></page></oe-project>');
+  const chkFile = path.join(wsDir, 'escape.check.xml');
+  fs.writeFileSync(chkFile, '<oe-check project="../outside.xml"><wait ms="10"/></oe-check>');
+  try {
+    // loadCheck with opts.root rejects out-of-root project path
+    const res = loadCheck(chkFile, { root: wsDir });
+    assert.equal(res.check, null);
+    assert.ok(res.diags.some((d) => /outside the workspace/i.test(d.msg)));
+
+    const ws = new Workspace(wsDir);
+    // writeTest rejects out-of-root traversal
+    assert.throws(
+      () => ws.writeTest('app.xml', { name: 'esc', xml: '<oe-check project="../../outside.xml"><wait ms="10"/></oe-check>' }),
+      (e) => e.status === 422 && e.diags?.some((d) => /outside the workspace/i.test(d.msg)),
+    );
+    // writeTest rejects targeting a different project inside the workspace
+    assert.throws(
+      () => ws.writeTest('app.xml', { name: 'cross', xml: '<oe-check project="../other.xml"><wait ms="10"/></oe-check>' }),
+      (e) => e.status === 403 && /must target project/i.test(e.message),
+    );
+    // writeTest accepts a valid check targeting the same project
+    const ok = ws.writeTest('app.xml', { name: 'ok', xml: '<oe-check project="../app.xml"><wait ms="10"/></oe-check>' });
+    assert.equal(ok.name, 'ok');
+  } finally {
+    fs.rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test('R4 P1 #3: Object.prototype property names (fade="toString") are rejected', () => {
+  const r = analyze(`<oe-project name="proto">
+    <page name="home" fade="toString">
+      <box fade="constructor" look="valueOf"/>
+    </page>
+  </oe-project>`);
+  const codes = r.diags.filter((d) => d.level === 'error').map((d) => d.code);
+  assert.ok(codes.filter((c) => c === 'undefined-fade').length === 2, `expected 2 undefined-fade errors, got ${codes}`);
+  assert.ok(codes.includes('undefined-look'), `expected undefined-look error, got ${codes}`);
+});
+
+test('R4 P1 #2: native codegen compiles cleanly with OE_UI_GRADIENTS=0 and emits solid fallback', { skip: !haveClang && 'clang not installed' }, () => {
+  const xml = `<oe-project name="nograd">
+    <theme>
+      <fade name="sky" dir="ver" from="#112233" to="#445566"/>
+    </theme>
+    <page name="home" fade="sky">
+      <box w="120" h="80" bg="#102030" bg-grad="#304050" grad-dir="ver"/>
+    </page>
+  </oe-project>`;
+  const r = analyze(xml);
+  assert.deepEqual(r.diags.filter((d) => d.level === 'error'), []);
+  const nat = generate(r.model, { target: 'native' });
+  const nc = nat.files['nograd_gen.c'];
+  assert.match(nc, /oe_ui_prop_bg_color\(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex\(0x112233\)\);/);
+  assert.equal(compileC(nat.files, 'native', ['-DOE_UI_GRADIENTS=0']), '');
+  assert.equal(compileC(nat.files, 'native', ['-DOE_UI_GRADIENTS=1']), '');
+});
+
+test('R4 P1 #4: flash() returns 409 when already flashing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-r4-flash409-'));
+  fs.writeFileSync(path.join(dir, 'app.xml'), '<oe-project name="app"><page name="home"><label text="Hi"/></page></oe-project>');
+  const ws = new Workspace(dir);
+  try {
+    ws._flashing = true;
+    await assert.rejects(
+      () => ws.flash('app.xml', { port: '/dev/cu.usbmodem999999999' }),
+      (e) => e.status === 409 && /already in progress/i.test(e.message),
+    );
+  } finally {
+    ws._flashing = false;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

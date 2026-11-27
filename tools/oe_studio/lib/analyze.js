@@ -43,7 +43,10 @@ export function analyze(src, opts = {}) {
 
   const model = {
     name: 'ui', version: 0, start: null, panel: { w: 466, h: 466, shape: 'round' },
-    values: {}, looks: {}, fades: {}, vars: {}, assets: {}, strings: null, motions: {}, msgboxes: {}, pages: [], parts: {}, ids: {},
+    values: Object.create(null), looks: Object.create(null), fades: Object.create(null),
+    vars: Object.create(null), assets: Object.create(null), strings: null,
+    motions: Object.create(null), msgboxes: Object.create(null), pages: [],
+    parts: Object.create(null), ids: Object.create(null),
   };
   if (root.name !== 'oe-project') {
     error(root, 'root', `root element must be <oe-project>, not <${root.name}>`);
@@ -82,12 +85,12 @@ export function analyze(src, opts = {}) {
 
   const dollar = (a, v, wantTypes, inputs) => {
     const name = v.slice(1);
-    if (inputs && name in inputs) {
+    if (inputs && Object.hasOwn(inputs, name)) {
       const t = inputs[name].type;
       if (!wantTypes.includes(t)) { error(a, 'input-type', `${a.name}: input '${name}' is ${t}, not ${wantTypes.join('/')}`); return undefined; }
       return { k: 'input', name, type: t };
     }
-    const val = model.values[name];
+    const val = Object.hasOwn(model.values, name) ? model.values[name] : null;
     if (!val) { error(a, 'undefined-value', `${a.name}: no <value name="${name}">`); return undefined; }
     if (!wantTypes.includes(val.type)) { error(a, 'value-type', `${a.name}: value '${name}' is ${val.type}, not ${wantTypes.join('/')}`); return undefined; }
     return val.v;
@@ -214,18 +217,18 @@ export function analyze(src, opts = {}) {
       }
       case 'look': {
         const names = v.split(/\s+/).filter(Boolean);
-        for (const n of names) if (!model.looks[n]) { error(a, 'undefined-look', `no <look name="${n}">`); return undefined; }
+        for (const n of names) if (!Object.hasOwn(model.looks, n)) { error(a, 'undefined-look', `no <look name="${n}">`); return undefined; }
         return names;
       }
       case 'fade': {
-        if (!model.fades[v]) { error(a, 'undefined-fade', `no <fade name="${v}">`); return undefined; }
+        if (!Object.hasOwn(model.fades, v)) { error(a, 'undefined-fade', `no <fade name="${v}">`); return undefined; }
         return v;
       }
       case 'asset':
-        if (!model.assets[v]) return bad(`no <asset name="${v}">`);
+        if (!Object.hasOwn(model.assets, v)) return bad(`no <asset name="${v}">`);
         return v;
       case 'ease': {
-        if (v in EASES) return v;
+        if (Object.hasOwn(EASES, v)) return v;
         const m = /^bezier\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/.exec(v);
         if (!m) return bad(`expected ${Object.keys(EASES).join(', ')} or bezier(x1,y1,x2,y2)`);
         const b = m.slice(1).map(Number);
@@ -435,7 +438,7 @@ export function analyze(src, opts = {}) {
   }
 
   const defineOnce = (table, name, node, what) => {
-    if (name in table) { error(node, 'duplicate', `${what} '${name}' is defined twice`); return false; }
+    if (Object.hasOwn(table, name)) { error(node, 'duplicate', `${what} '${name}' is defined twice`); return false; }
     return true;
   };
 
@@ -483,7 +486,7 @@ export function analyze(src, opts = {}) {
     for (const n of tk.filter((x) => x.name === 'state-var')) {
       const { a } = checkAttrs(n, PROJECT['state-var'].attrs);
       if (!a.name || !a.type || !defineOnce(model.vars, a.name, n, 'state var')) continue;
-      if (a.name in model.values) error(n, 'duplicate', `'${a.name}' is already a <value>`);
+      if (Object.hasOwn(model.values, a.name)) error(n, 'duplicate', `'${a.name}' is already a <value>`);
       const raw = attr(n, 'v');
       let init;
       const rec = n.attrs.find((x) => x.name === 'v');
@@ -510,7 +513,7 @@ export function analyze(src, opts = {}) {
   // Strings (several blocks, e.g. from includes, merge when they list the same languages)
   const strs = kids.filter((k) => k.name === 'strings');
   let langs = null;
-  const table = {};
+  const table = Object.create(null);
   for (const sn of strs) {
     const { a } = checkAttrs(sn, PROJECT.strings.attrs);
     const ls = (a.langs || '').split(/\s+/).filter(Boolean);
@@ -523,15 +526,15 @@ export function analyze(src, opts = {}) {
       const id = attr(s, 'id');
       if (!id) { error(s, 'missing-attr', '<s> needs an id'); continue; }
       if (!/^[A-Za-z0-9_.-]+$/.test(id)) error(s, 'type', `string id '${id}' may use letters, digits, _ . -`);
-      if (id in table) { error(s, 'duplicate', `string '${id}' is defined twice`); continue; }
-      const tr = {};
+      if (Object.hasOwn(table, id)) { error(s, 'duplicate', `string '${id}' is defined twice`); continue; }
+      const tr = Object.create(null);
       for (const at of s.attrs) {
         if (at.name === 'id') continue;
         if (!langs.includes(at.name)) { error(at, 'lang', `'${at.name}' is not in langs="${langs.join(' ')}"`); continue; }
         if (Buffer.byteLength(at.value) > 255) error(at, 'string-length', 'translations are at most 255 bytes');
         tr[at.name] = at.value;
       }
-      for (const l of langs) if (!(l in tr)) warn(s, 'translation-missing', `string '${id}' has no '${l}' text (falls back to the id)`);
+      for (const l of langs) if (!Object.hasOwn(tr, l)) warn(s, 'translation-missing', `string '${id}' has no '${l}' text (falls back to the id)`);
       table[id] = tr;
     }
   }
@@ -693,14 +696,14 @@ export function analyze(src, opts = {}) {
     const { a } = checkAttrs(pd, PROJECT['part-def'].attrs);
     if (!a.name || !defineOnce(model.parts, a.name, pd, 'part')) continue;
     if (a.name in WIDGETS) error(pd, 'duplicate', `'${a.name}' is a built-in widget`);
-    const part = { name: a.name, inputs: {}, flavors: {}, build: null, hole: false, line: pd.line };
+    const part = { name: a.name, inputs: Object.create(null), flavors: Object.create(null), build: null, hole: false, line: pd.line };
     const builds = [];
     for (const ch of elements(pd)) {
       if (ch.name === 'input') {
         const inp = checkAttrs(ch, PROJECT.input.attrs).a;
         if (!inp.name || !inp.type) continue;
-        if (inp.name in part.inputs) { error(ch, 'duplicate', `input '${inp.name}' twice`); continue; }
-        if (inp.name in COMMON || inp.name === 'part') { error(ch, 'reserved', `'${inp.name}' is a common attribute name`); continue; }
+        if (Object.hasOwn(part.inputs, inp.name)) { error(ch, 'duplicate', `input '${inp.name}' twice`); continue; }
+        if (Object.hasOwn(COMMON, inp.name) || inp.name === 'part') { error(ch, 'reserved', `'${inp.name}' is a common attribute name`); continue; }
         let def = inp.default;
         if (def !== undefined) {
           const spec = { type: inp.type === 'string' ? 'string' : inp.type };
@@ -711,24 +714,24 @@ export function analyze(src, opts = {}) {
       else if (ch.name === 'flavor') {
         const fl = checkAttrs(ch, PROJECT.flavor.attrs, { look: true, ctx: { noExpr: true } });
         if (!fl.a.name) continue;
-        if (fl.a.name in part.flavors) { error(ch, 'duplicate', `flavor '${fl.a.name}' twice`); continue; }
+        if (Object.hasOwn(part.flavors, fl.a.name)) { error(ch, 'duplicate', `flavor '${fl.a.name}' twice`); continue; }
         part.flavors[fl.a.name] = fl.look;
       } else error(ch, 'unknown-element', `<${ch.name}> is not allowed in <part-def> (input, flavor, build)`);
     }
     if (builds.length !== 1) { error(pd, 'part-build', 'a <part-def> has exactly one <build>'); model.parts[a.name] = part; continue; }
     const b = builds[0];
     const base = attr(b, 'base');
-    if (!WIDGETS[base]) { error(b, 'unknown-element', `base '${base}' is not a widget`); model.parts[a.name] = part; continue; }
+    if (!Object.hasOwn(WIDGETS, base)) { error(b, 'unknown-element', `base '${base}' is not a widget`); model.parts[a.name] = part; continue; }
     model.parts[a.name] = part; // Registered first so a part cannot use itself (checked below)
     const fake = { ...b, name: base, attrs: b.attrs.filter((x) => x.name !== 'base') };
-    const scope = { inputs: part.inputs, local: {}, part: a.name, partRec: part };
+    const scope = { inputs: part.inputs, local: Object.create(null), part: a.name, partRec: part };
     part.build = checkWidget(fake, null, scope);
     const selfUse = (w) => w && (w.part === a.name || w.children.some(selfUse));
     if (selfUse(part.build)) error(b, 'part-recursive', `part '${a.name}' uses itself`);
   }
 
   // Pages
-  const pageNames = {};
+  const pageNames = Object.create(null);
   for (const pn of kids.filter((k) => k.name === 'page')) {
     const r = checkAttrs(pn, PROJECT.page.attrs, { look: true });
     const name = r.a.name;
@@ -753,13 +756,13 @@ export function analyze(src, opts = {}) {
 
   // Deferred references
   for (const r of refs) {
-    if (r.kind === 'page' && !pageNames[r.id]) error(r.a, 'undefined-page', `no <page name="${r.id}">`);
-    if (r.kind === 'motion' && !model.motions[r.id]) error(r.a, 'undefined-motion', `no <motion name="${r.id}">`);
-    if (r.kind === 'msgbox' && !model.msgboxes[r.id]) error(r.a, 'undefined-msgbox', `no <msgbox name="${r.id}">`);
-    if (r.kind === 'string' && !(model.strings && r.id in model.strings.table)) error(r.a, 'undefined-string', `no <s id="${r.id}"> in <strings>`);
+    if (r.kind === 'page' && !Object.hasOwn(pageNames, r.id)) error(r.a, 'undefined-page', `no <page name="${r.id}">`);
+    if (r.kind === 'motion' && !Object.hasOwn(model.motions, r.id)) error(r.a, 'undefined-motion', `no <motion name="${r.id}">`);
+    if (r.kind === 'msgbox' && !Object.hasOwn(model.msgboxes, r.id)) error(r.a, 'undefined-msgbox', `no <msgbox name="${r.id}">`);
+    if (r.kind === 'string' && !(model.strings && Object.hasOwn(model.strings.table, r.id))) error(r.a, 'undefined-string', `no <s id="${r.id}"> in <strings>`);
     if (r.kind === 'lang' && !(model.strings && model.strings.langs.includes(r.id))) error(r.a, 'undefined-lang', `'${r.id}' is not in <strings langs>`);
     if (r.kind === 'id') {
-      const t = ids[r.id];
+      const t = Object.hasOwn(ids, r.id) ? ids[r.id] : null;
       if (!t) error(r.a, 'undefined-id', `no element with id '${r.id}'`);
       else if (!r.kinds.includes('*') && !r.kinds.includes(t.kind)) error(r.a, 'ref-kind', `'${r.id}' is a <${t.kind}>, not ${r.kinds.map((k) => `<${k}>`).join(' or ')}`);
     }
