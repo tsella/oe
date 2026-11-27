@@ -59,7 +59,7 @@ jobs:
       - name: No third-party UI stacks
         run: |
           fail=0
-          for f in main/idf_component.yml dependencies.lock $(git ls-files '*/idf_component.yml'); do
+          for f in oe_demos/idf_component.yml dependencies.lock $(git ls-files '*/idf_component.yml'); do
             [ -f "$f" ] || continue
             if grep -qiE 'lvgl/lvgl|arduino_gfx|arduino-gfx|waveshare' "$f"; then
               echo "::error file=$f::LVGL, Arduino_GFX and Waveshare BSP dependencies are not allowed (docs/DEVELOPING.md)"; fail=1
@@ -76,7 +76,7 @@ jobs:
           SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
         run: |
           changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
-          code=$(printf '%s\n' "$changed" | grep -E '^(components|main|tools)/|^(CMakeLists\.txt|sdkconfig\.defaults|partitions\.csv)$' || true)
+          code=$(printf '%s\n' "$changed" | grep -E '^(components|oe_demos|oe_studio|tools)/|^(CMakeLists\.txt|sdkconfig\.defaults|partitions\.csv)$' || true)
           if [ -z "$code" ]; then echo "No code changes; changelog not required."; exit 0; fi
           if [ "$SKIP" = "true" ]; then echo "skip-changelog label set."; exit 0; fi
           if ! printf '%s\n' "$changed" | grep -qx 'CHANGELOG.md'; then

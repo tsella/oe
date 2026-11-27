@@ -2,7 +2,7 @@
 """
 tools/build_sota_mod.py — Builds 5 distinct standard 4-channel Amiga ProTracker (.MOD "M.K.")
 1992 demoscene tracks with authentic 8-bit Paula sampled instruments and emits
-main/demos/sota_mod_data.h:
+oe_demos/demos/sota_mod_data.h:
   1. STATE OF THE ART (134 BPM, B minor  — 1992 Rave Anthem + Breakbeat + Min7 Stabs)
   2. ACID PROPHECY    (138 BPM, D minor  — Squelchy TB-303 Acid + Tone Portamento)
   3. CHIPS & CHORDS   (128 BPM, C minor  — Classic Amiga Cracktro Chip-MOD Arpeggios)
@@ -521,7 +521,7 @@ def main():
         ("CYBER TRANCE",     "k_mod_trance",    build_track_trance()),
     ]
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_h = os.path.join(repo_root, "main", "demos", "sota_mod_data.h")
+    out_h = os.path.join(repo_root, "oe_demos", "demos", "sota_mod_data.h")
     os.makedirs(os.path.dirname(out_h), exist_ok=True)
     total = 0
     with open(out_h, "w") as f:

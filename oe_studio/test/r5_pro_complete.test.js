@@ -18,7 +18,7 @@ import { parseLookAttr } from '../lib/schema.js';
 import { handle as mcpHandle } from '../lib/mcp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(here, '../../..');
+const ROOT = path.join(here, '../..');
 const haveClang = spawnSync('clang', ['--version']).status === 0;
 
 const INC_NATIVE = [

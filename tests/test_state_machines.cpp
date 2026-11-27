@@ -1538,7 +1538,7 @@ static bool test_T47_bmp_overflow_rejected() {
 }
 
 // ---------------------------------------------------------------------------
-// T101: dot-cube BURST SPHERE engine (main/demos/dot_burst.h). Over the whole 12 s loop with the
+// T101: dot-cube BURST SPHERE engine (oe_demos/demos/dot_burst.h). Over the whole 12 s loop with the
 // board's pool size: no record is ever dropped; each strip of the pool is exactly the stable
 // (depth bucket, record order) sequence of the records that touch it (painter order); frames
 // staged in buffer 1 (the core-1 pipeline) equal one-shot frames in buffer 0; and filling the

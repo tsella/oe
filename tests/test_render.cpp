@@ -3671,7 +3671,7 @@ static bool test_T100_table() {
 // ---------------------------------------------------------------------------
 // T102 (Phase 3 M2): the C that oe-studio generates from examples/oe_xml/watch/watch.xml,
 // compiled as C and driven through the real input and frame path. The generated files are
-// committed; tools/oe_studio's S-suite fails if they are stale.
+// committed; oe_studio's S-suite fails if they are stale.
 // ---------------------------------------------------------------------------
 #include <string>
 #include "../examples/oe_xml/watch/gen/watch_gen.h"

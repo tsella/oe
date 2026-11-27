@@ -13,7 +13,7 @@ import { preview } from '../lib/preview.js';
 import { loadCheck, runCheck, findChecks, compareRgba } from '../lib/check.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(here, '../../..');
+const ROOT = path.join(here, '../..');
 const haveClang = spawnSync('clang', ['--version']).status === 0;
 const skip = !haveClang && 'clang not installed';
 

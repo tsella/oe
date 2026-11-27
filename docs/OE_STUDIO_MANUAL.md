@@ -35,7 +35,7 @@
 
 ### Launch the Web IDE
 ```bash
-node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml
+node oe_studio/bin/oe-studio.js serve examples/oe_xml
 ```
 `oe-studio` prints a tokenized local URL:
 ```text
@@ -52,7 +52,7 @@ Register `oe-studio mcp` in your MCP client (e.g., `.mcp.json`):
   "mcpServers": {
     "oe-studio": {
       "command": "node",
-      "args": ["tools/oe_studio/bin/oe-studio.js", "mcp", "examples/oe_xml"]
+      "args": ["oe_studio/bin/oe-studio.js", "mcp", "examples/oe_xml"]
     }
   }
 }

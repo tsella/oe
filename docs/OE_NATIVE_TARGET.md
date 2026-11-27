@@ -48,7 +48,7 @@ Goldens are shared between targets: the same XML must render the same pixels eit
 
 ## 4. Native Output As Built (N2–N4)
 
-`tools/oe_studio/lib/gen_native.js`; the expression compiler, helpers and preview hooks are shared with the LVGL target (`lib/gen_common.js`), so an expression compiles to the same C on both. Statements are emitted in the LVGL target's order, so both build the same object tree.
+`oe_studio/lib/gen_native.js`; the expression compiler, helpers and preview hooks are shared with the LVGL target (`lib/gen_common.js`), so an expression compiles to the same C on both. Statements are emitted in the LVGL target's order, so both build the same object tree.
 
 | Piece | How it works |
 | :--- | :--- |
@@ -88,6 +88,6 @@ Measured on ESP32-S3 (`xtensa-esp32s3-elf-gcc -O2`, `xtensa-esp32s3-elf-size -A`
 
 ### Standalone Board Integration (Demo 20: `xml-fitness`)
 
-* Registered as Demo 20 (`g_demo_xml_fitness`, id `xml-fitness`, serial shortcut `\`) in `main/demos/demo_xml_fitness.cpp` (`OE_DEMO_COUNT 20`).
+* Registered as Demo 20 (`g_demo_xml_fitness`, id `xml-fitness`, serial shortcut `\`) in `oe_demos/demos/demo_xml_fitness.cpp` (`OE_DEMO_COUNT 20`).
 * Owns its own `EXT_RAM_BSS_ATTR oe_ui_ctx_t` (`112,536 B` in Octal PSRAM) and lazily allocated PSRAM back surface — completely decoupled from `demo_ui_kit` and with **zero `oe_lvgl_compat` headers or symbols**.
 * Drives `fitness_frame(tp, now_us)` directly for 0-frame idle when untouched, animated `today <-> settings` page transitions, and live `en <-> he` BiDi RTL language switching on `BOOT`.

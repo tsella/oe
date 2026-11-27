@@ -1,15 +1,15 @@
 # `oe` XML Dialect v1 — Reference
 
-`oe` XML describes `ws-optimi` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`tools/oe_studio/`](../tools/oe_studio/)) checks it and turns it into plain LVGL 9 C. The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
+`oe` XML describes `ws-optimi` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into plain LVGL 9 C. The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
+node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
 ```
 
 Diagnostics look like compiler messages (`file:line:col: error: … [code]`), and the exit status is 1 when there are errors. Section 10 is generated from the schema the validator uses, so it is always exact.
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # → examples/oe_xml/watch/gen/
+node oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # → examples/oe_xml/watch/gen/
 ```
 
 ---
@@ -211,7 +211,7 @@ for (;;) { lv_tick_inc(16); lv_timer_handler(); }
 ### Preview
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js preview examples/oe_xml/watch/watch.xml --page settings --lang he --set dnd=1 --out s.png --rects s.json
+node oe_studio/bin/oe-studio.js preview examples/oe_xml/watch/watch.xml --page settings --lang he --set dnd=1 --out s.png --rects s.json
 ```
 
 `preview` builds the real `oe_ui`, `oe_gfx` and `oe_lvgl_compat` sources with the generated C for the host (`clang` / `clang++`, or `$CC` / `$CXX`), runs the app the way the board does (`lv_timer_handler`, front and back surfaces, `--ms` of settled frames, 1500 by default), and writes the active screen as a PNG with the round panel's corners transparent. What it shows is what the board draws, pixel for pixel. `--rects` lists every object's screen rectangle with the `line:col` of the XML element that made it (the generated code tags objects only in preview builds; in firmware the tag is `(void)`). Every preview also reports object-pool use against the showcase's 256 and warns when the pool is full, because `oe_ui` then leaves widgets out without an error. The runtime compiles once per source change (≈ 3 s, cached in `$TMPDIR/oe-studio-<uid>`); after that a preview takes about 0.2 s.

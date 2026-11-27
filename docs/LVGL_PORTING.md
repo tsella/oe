@@ -7,7 +7,7 @@
 ## 1. How It Works (Zero Overhead)
 
 * **`lv_obj_t` IS `oe_ui_obj_t`**: No wrapper structs, no extra RAM, no heap allocations.
-* **Drop-in `#include "lvgl.h"`**: `components/oe_lvgl_compat/include/lvgl.h` forwards directly to `oe_lvgl_compat.h`. Remove `lvgl` from `idf_component.yml` and add `oe_lvgl_compat` to `REQUIRES` in `main/CMakeLists.txt`.
+* **Drop-in `#include "lvgl.h"`**: `components/oe_lvgl_compat/include/lvgl.h` forwards directly to `oe_lvgl_compat.h`. Remove `lvgl` from `idf_component.yml` and add `oe_lvgl_compat` to `REQUIRES` in `oe_demos/CMakeLists.txt`.
 * **2 lines in `app_main()`**: Allocate `oe_ui_ctx_t` in PSRAM, call `oe_lvgl_bind_ctx(ui)`, and run your existing LVGL UI creation functions untouched!
 
 ```cpp

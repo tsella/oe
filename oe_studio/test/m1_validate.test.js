@@ -9,7 +9,7 @@ import { parseExpr, typeOf, evalExpr, ExprError } from '../lib/expr.js';
 import { analyze } from '../lib/analyze.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const EXAMPLE = path.join(here, '../../../examples/oe_xml/watch/watch.xml');
+const EXAMPLE = path.join(here, '../../examples/oe_xml/watch/watch.xml');
 
 const wrap = (body, theme = '') => `<oe-project name="t"><theme>${theme}</theme>${body}</oe-project>`;
 const page = (inner, theme = '') => wrap(`<page name="p">${inner}</page>`, theme);
@@ -251,10 +251,10 @@ test('S20 analyze: fuzzed input never throws', () => {
 
 test('S21 docs: docs/OE_XML.md §9 matches the schema', async () => {
   const { schemaMarkdown } = await import('../lib/docs.js');
-  const doc = fs.readFileSync(path.join(here, '../../../docs/OE_XML.md'), 'utf8');
+  const doc = fs.readFileSync(path.join(here, '../../docs/OE_XML.md'), 'utf8');
   const m = /<!-- schema:begin -->\n([\s\S]*)\n<!-- schema:end -->/.exec(doc);
   assert.ok(m, 'schema markers present');
-  assert.equal(m[1], schemaMarkdown().trimEnd(), 'run: node tools/oe_studio/bin/oe-studio.js schema --update-doc docs/OE_XML.md');
+  assert.equal(m[1], schemaMarkdown().trimEnd(), 'run: node oe_studio/bin/oe-studio.js schema --update-doc docs/OE_XML.md');
 });
 
 test('S21b analyze: text in the digit-only 44 / 48 px font is linted', () => {

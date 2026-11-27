@@ -5,7 +5,7 @@ Extracts real dancer silhouettes from the reference MP4 at 25 FPS, detects the e
 palette (HEATWAVE / CYBER ICE / MONO ASH / ACID LIME) and jump cuts, traces closed
 2D contours (including interior holes via even-odd rule), simplifies with
 Douglas-Peucker, and emits:
-  1. main/demos/sota_roto_data.h  (~40-70 KB compact C polygon stream for ESP32-S3)
+  1. oe_demos/demos/sota_roto_data.h  (~40-70 KB compact C polygon stream for ESP32-S3)
   2. Optional visual verification contact sheet PNG
 """
 

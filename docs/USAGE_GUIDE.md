@@ -21,7 +21,7 @@
 | [10](#10-enable-battery-saver-auto-dim-aod--light-sleep) | Auto-dim, 30 FPS cap, CO5300 8-color AOD, IMU gate & Light Sleep | `oe_power`, `oe_co5300`, `oe_qmi8658` |
 | [11](#11-connect-wi-fi-sync-ntp-time--sleep-radio-on-battery) | Connect WPA2/WPA3-transitional Wi-Fi, sync RTC via NTP, sleep on battery | `oe_wifi`, `oe_i2c_bus` |
 | [12](#12-read-battery-telemetry--physical-boot--pwr-buttons) | Read LiPo voltage/SoC/USB status and `BOOT`/`PWR` button presses | `oe_i2c_bus` |
-| [13](#13-add-a-new-demo-to-the-showcase-carousel) | Plug a new interactive demo into `ws-optimi`'s built-in carousel | `main/demos/` |
+| [13](#13-add-a-new-demo-to-the-showcase-carousel) | Plug a new interactive demo into `ws-optimi`'s built-in carousel | `oe_demos/demos/` |
 | [14](#14-unit-test-your-ui--state-machines-on-host-in--1-second) | Test UI/BiDi/FSM logic on macOS/Linux without flashing hardware | `tests/` |
 | [15](#15-bind-widgets-to-shared-state-lvgl-9-subjects) | Keep sliders, arcs, labels and bars in sync with one value, including updates from other tasks | `oe_lvgl_compat` (`SUBJECTS`) |
 | [16](#16-animate-properties-with-lv_anim_t--timelines) | Animate positions with easing, bezier paths, repeats and scrubbable timelines | `oe_lvgl_compat` (`ANIM`) |
@@ -40,7 +40,7 @@
 
 **Minimal Setup**:
 1. Copy the desired folders from `components/oe_*` into your project's `components/` directory (or point `EXTRA_COMPONENT_DIRS` at `/path/to/ws-optimi/components` in your root `CMakeLists.txt`).
-2. Declare only the components you use in `main/CMakeLists.txt`:
+2. Declare only the components you use in `oe_demos/CMakeLists.txt`:
 
 ```cmake
 idf_component_register(
@@ -591,7 +591,7 @@ void poll_hardware_controls(void) {
 **Goal**: Plug a new 60 FPS interactive demo into `ws-optimi`'s 17-demo carousel.
 
 **Minimal Implementation**:
-1. Create `main/demos/demo_my_effect.cpp` implementing `oe_demo_t`:
+1. Create `oe_demos/demos/demo_my_effect.cpp` implementing `oe_demo_t`:
 
 ```cpp
 #include "demo_registry.h"
@@ -626,7 +626,7 @@ const oe_demo_t g_demo_my_effect = {
 };
 ```
 
-2. Register `extern const oe_demo_t g_demo_my_effect;` and increment `OE_DEMO_COUNT` in [`main/demos/demo_registry.h`](../main/demos/demo_registry.h), add `&g_demo_my_effect` to `g_demos[]` in [`main/demos/demo_common.cpp`](../main/demos/demo_common.cpp), and list `"demos/demo_my_effect.cpp"` in [`main/CMakeLists.txt`](../main/CMakeLists.txt).
+2. Register `extern const oe_demo_t g_demo_my_effect;` and increment `OE_DEMO_COUNT` in [`oe_demos/demos/demo_registry.h`](../oe_demos/demos/demo_registry.h), add `&g_demo_my_effect` to `g_demos[]` in [`oe_demos/demos/demo_common.cpp`](../oe_demos/demos/demo_common.cpp), and list `"demos/demo_my_effect.cpp"` in [`oe_demos/CMakeLists.txt`](../oe_demos/CMakeLists.txt).
 
 ---
 
@@ -977,14 +977,14 @@ A button matrix, spinbox or table is **one** pool object however many keys or ce
 **`REQUIRES`**: `oe_lvgl_compat` with subjects, styles, animations and translations as the project uses them. Node ≥ 20 and `clang` on the development machine.
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js serve my_ui          # web studio + API; open the printed link
-node tools/oe_studio/bin/oe-studio.js validate my_ui/app/app.xml
-node tools/oe_studio/bin/oe-studio.js generate my_ui/app/app.xml   # → my_ui/app/gen/app_gen.c/.h
-node tools/oe_studio/bin/oe-studio.js mcp my_ui            # for agents (MCP over stdio)
+node oe_studio/bin/oe-studio.js serve my_ui          # web studio + API; open the printed link
+node oe_studio/bin/oe-studio.js validate my_ui/app/app.xml
+node oe_studio/bin/oe-studio.js generate my_ui/app/app.xml   # → my_ui/app/gen/app_gen.c/.h
+node oe_studio/bin/oe-studio.js mcp my_ui            # for agents (MCP over stdio)
 ```
 
 ```c
-// main/CMakeLists.txt: SRCS "../my_ui/app/gen/app_gen.c"  INCLUDE_DIRS "../my_ui/app/gen"
+// oe_demos/CMakeLists.txt: SRCS "../my_ui/app/gen/app_gen.c"  INCLUDE_DIRS "../my_ui/app/gen"
 #include "app_gen.h"
 
 void ui_start(oe_gfx_surface_t *front, oe_gfx_surface_t *back) {

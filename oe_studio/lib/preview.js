@@ -15,7 +15,7 @@ import { generate } from './gen.js';
 import { encodePng } from './png.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const ROOT = path.resolve(here, '../../..');
+export const ROOT = path.resolve(here, '../..');
 const P = (...x) => path.join(ROOT, ...x);
 
 const INCLUDES = ['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include',

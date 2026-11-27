@@ -1,7 +1,7 @@
-// tools/fluid_video.cpp - render the neon-fluid demo (main/demos/fluid_sim.h) to an MP4 on the host.
+// tools/fluid_video.cpp - render the neon-fluid demo (oe_demos/demos/fluid_sim.h) to an MP4 on the host.
 // The board cannot record video; this drives the same engine with a scripted finger and pipes
 // exact 60 fps frames to ffmpeg.
-//   clang++ -std=c++20 -O2 -Imain/demos tools/fluid_video.cpp -o /tmp/fluid_video
+//   clang++ -std=c++20 -O2 -Ioe_demos/demos tools/fluid_video.cpp -o /tmp/fluid_video
 //   /tmp/fluid_video 900 neon_fluid.mp4 -1 tilt  # frames, output, mode (0 neon, 1 metal, 2 ink,
 //                                                # -1 cycle), optional 'tilt' gravity sweep
 #include <cerrno>

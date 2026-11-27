@@ -1,7 +1,7 @@
 // Host suite for oe-studio's native target (docs/OE_NATIVE_TARGET.md): the C generated from
 // examples/oe_xml/watch/watch.xml with --target native, linked against oe_ui and oe_gfx only (no
 // oe_lvgl_compat in this program), driven through the real input, animation and frame path.
-// The generated files are committed; tools/oe_studio's S-suite fails if they are stale.
+// The generated files are committed; oe_studio's S-suite fails if they are stale.
 #include <cstdio>
 #include <cstring>
 #include <string>

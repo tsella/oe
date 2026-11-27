@@ -32,7 +32,7 @@ def f32(x: float) -> float:
 
 
 def compute_circle_spans():
-    """Exact bit-for-bit replica of demo_helpers_init() in main/demos/demo_common.cpp."""
+    """Exact bit-for-bit replica of demo_helpers_init() in oe_demos/demos/demo_common.cpp."""
     R = f32(233.0)
     R2 = f32(R * R)
     spans = []

@@ -23,7 +23,7 @@ jobs:
       - name: Host tests (-O2 -Wall -Wextra -Werror)
         run: ./tests/run_tests.sh
       - name: Translation glyph coverage (tools/check_translations.py)
-        run: python3 tools/check_translations.py main/demos/*.cpp tests/test_render.cpp
+        run: python3 tools/check_translations.py oe_demos/demos/*.cpp tests/test_render.cpp
 
   host-tests-sanitized:
     name: Host suite (ASan + UBSan)
@@ -46,14 +46,14 @@ jobs:
       - name: Install clang (S23 / S24 compile the generated C)
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: S-suite (node --test)
-        working-directory: tools/oe_studio
+        working-directory: oe_studio
         run: node --test 'test/*.test.js'
       - name: Validate the example projects (S22 also checks examples/oe_xml/*/gen is current)
-        run: node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
+        run: node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
       - name: UI checks against the committed golden images
-        run: node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml
+        run: node oe_studio/bin/oe-studio.js test --all examples/oe_xml
       - name: The same checks and goldens on the native target
-        run: node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml --target native
+        run: node oe_studio/bin/oe-studio.js test --all examples/oe_xml --target native
       - name: Upload UI check differences
         if: failure()
         uses: actions/upload-artifact@v4

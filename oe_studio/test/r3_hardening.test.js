@@ -14,7 +14,7 @@ import { Workspace } from '../lib/workspace.js';
 import { encodePng } from '../lib/png.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(here, '../../..');
+const ROOT = path.resolve(here, '../..');
 const CC = process.env.CC || 'clang';
 const skip = spawnSync(CC, ['--version']).status !== 0 && 'clang not installed';
 

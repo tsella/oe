@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Example oe-dialect project: a three-page watch app. Validate with
-     node tools/oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml -->
+     node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml -->
 <oe-project name="watch" version="1" start="home">
   <panel w="466" h="466" shape="round"/>
   <theme>

@@ -49,7 +49,7 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 
 ### 7. Shade per cell, interpolate per pixel
 * **Trick**: anything expensive (tonemap, bloom, specular from a height field) runs once per simulation cell (44×44); pixels only interpolate the packed results in 2×2 blocks.
-* **Where**: `main/demos/fluid_sim.h`.
+* **Where**: `oe_demos/demos/fluid_sim.h`.
 
 ### 8. Replace per-cell divides with a reciprocal table
 * **Trick**: `x / len` with `len` < 512 becomes `(x * recip[len]) >> 16`, where `recip[i] = 65535 / (i + 1)`. Use 64-bit intermediates when `x` can exceed 2^15.
@@ -125,24 +125,24 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 ### 23. Don't hoard internal SRAM for compute-bound buffers — it starves task stacks
 * **Symptom**: bumping `fluid_worker`'s stack from 3,072 → 4,096 B while `s_p`/`s_div` held 12.7 KB of internal SRAM caused `xTaskCreatePinnedToCore()` to fail silently and fall back to Core 0 (`neon-fluid`: 12.63 → 17.41 ms, 84/84 slow frames).
 * **Trick**: move compute-bound buffers (`s_p`/`s_div`, already proven neutral at 3.4 ms in #10) to PSRAM so internal SRAM stays free for DMA and Core 1 task stacks.
-* **Where**: `main/demos/demo_fluid.cpp` (`fluid_init`).
+* **Where**: `oe_demos/demos/demo_fluid.cpp` (`fluid_init`).
 * **Bought**: restored 12.63 ms avg / 14.96 ms max (0 slow frames) and freed 12.7 KB internal SRAM.
 
 ### 24. USB-Serial/JTAG TX: `vTaskDelay(1)` per 64-byte packet caps throughput at ~60 KB/s
 * **Symptom**: calling `vTaskDelay(1)` whenever `usb_serial_jtag_ll_txfifo_writable()` is false throttles USB-FS to 1 packet per 1 ms tick (59.8 KB/s).
 * **Trick**: spin-poll with `esp_rom_delay_us(15)` for the first 2 ms (USB-FS IN tokens arrive in ~50–150 µs), fall back to `vTaskDelay(1)` on real stalls, and yield `vTaskDelay(1)` once every 32 KB to feed the TWDT.
-* **Where**: `main/video_rec.h` (`vrec_write_all`).
+* **Where**: `oe_demos/video_rec.h` (`vrec_write_all`).
 * **Bought**: 59.8 → 502.5 KB/s (8.4× faster; 300-frame capture dropped from ~400 s to 43.1 s).
 
 ### 25. macOS USB Bulk-IN URB deadlock on exact 64-byte multiples (`len % 64 == 0`)
 * **Symptom**: macOS `AppleUSBCDCACMData` uses 16 KB Bulk-IN URBs that only complete early on a short packet (< 64 B). Because ESP32-S3's `usb_serial_jtag_ll_txfifo_flush()` does not emit a Zero-Length Packet on an empty FIFO, payloads whose length is an exact multiple of 64 B (`61,568`, `101,952`) stall host `read()` at the last 16 KB boundary (`49,152`, `98,304`).
 * **Trick**: append a 1-byte short-packet trailer (`0xAA`) whenever `(len & 63) == 0` (skipped by the next frame's `"OEVF"` sync token).
-* **Where**: `main/video_rec.h` (`vrec_run_session`).
+* **Where**: `oe_demos/video_rec.h` (`vrec_run_session`).
 * **Bought**: eliminated deterministic mid-capture hangs across 900+ consecutive frames (0 errors).
 
 ### 26. Circular PackBits RGB565-BE RLE for AMOLED frame capture
 * **Trick**: encode only visible circular spans (`170.6 kpx` = 341 KB raw vs 434 KB square, −21%) with PackBits RLE (`0..127` run, `128..255` literal) instead of naive 3-byte `[run, hi, lo]` RLE (which expands smooth gradients by +50%).
-* **Where**: `main/video_rec.h` (`vrec_encode_circle_rle`).
+* **Where**: `oe_demos/video_rec.h` (`vrec_encode_circle_rle`).
 * **Bought**: 55.2–72.0 KB/frame on `neon-fluid` (4.7–6.2× smaller than raw, < 0.8% worst-case overhead; 900 frames / 15 s @ 60 FPS in 103 s).
 
 ### 27. Zero-ISR `spi_device_polling_start/end` + cached `CASET` beats async SPI queueing
@@ -157,13 +157,13 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 ### 29. Kill per-scanline `sqrtf()` and integer divides with incremental steppers, Q16.16 DDA & LUTs
 * **Symptom**: `spaceballs-sota` zoomed to `1.92×` on beat cuts, triggering ~8,000 `sqrtf()` calls/frame (`band_fill_disc`/`ellipse`) + ~12,000 divides/frame (`band_fill_tri`) and spiking to 17.5 ms.
 * **Trick**: bit-exact integer incremental stepper (`rem -= 2*dy + 1`) for discs, a 258-entry Q15 `sqrt` LUT for ellipses, split upper/lower Q16.16 DDA edges for triangles, and skip 105 KB PSRAM chrome clears when palette index didn't change.
-* **Where**: `main/demos/demo_spaceballs.cpp`.
+* **Where**: `oe_demos/demos/demo_spaceballs.cpp`.
 * **Bought**: `spaceballs-sota` **13.05 → 11.42 ms** avg (**14.61 → 13.13 ms** max, **−1.63 ms**).
 
 ### 30. Circular-mask culling on Core 1 + precomputed `ix/fx` LUT on Core 0
 * **Trick**: clip `pass_pressure()` to `s.lo[y]..s.hi[y]` and `shade_rows()` to `s.dlo[y]..s.dhi[y]` (skips 22% invisible corner cells on Core 1), precompute `ix[233]`/`fx[233]` (466 B DRAM) for Core 0 `render_band()`, and let `render_band()` inline into `IRAM_ATTR fluid_band()`.
 * **Xtensa linker gotcha**: never put `IRAM_ATTR` on `inline` C++ functions in headers (causes `l32r: literal placed after use`); put `IRAM_ATTR` on the caller in the `.cpp` and let it inline.
-* **Where**: `main/demos/fluid_sim.h`, `main/demos/demo_fluid.cpp`.
+* **Where**: `oe_demos/demos/fluid_sim.h`, `oe_demos/demos/demo_fluid.cpp`.
 * **Bought**: `neon-fluid` **12.63 → 11.38 ms** avg (**14.96 → 13.67 ms** max, **−1.25 ms**).
 
 ### 31. Byte-swap-free 32-bit SWAR RGB565-BE halving + packed-lane `blend_be` + black-AMOLED glyph LUT
@@ -195,18 +195,18 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 ### 35. Count sprite pixels on the host before porting a sprite effect
 * **Symptom**: the first port of the dot-cube BURST SPHERE (3,456 shaded ball sprites) ran at **33 ms** per frame: sprites 19.0 ms, background 7.4 ms, per-dot projection 5.0 ms. The host preview had rendered a whole frame in 0.35 ms, which hid it.
 * **Trick**: count the pixels a frame writes with a host counter hook (`DOTBURST_COUNT`): 233k sprite pixels on average (373k at the burst peak), more than the whole 217k-pixel screen. Budget sprites at ~8–11 cycles per pixel on the board (a 6-instruction zero-overhead loop plus per-row and per-sprite setup). Then cut the pixels: cull dots of a closed shape that face away (per-shape normals, only while the shape is at rest), and shrink flying dots into sparks capped at 6 px.
-* **Where**: `main/demos/dot_burst.h` (`stage_dots`).
+* **Where**: `oe_demos/demos/dot_burst.h` (`stage_dots`).
 * **Bought**: 233k → 123k sprite pixels per frame on average and 373k → ~200k at the peak; sprites 19.0 → 5.2 ms.
 
 ### 36. Bin sprites into the stream's own bands, contiguous and painter-ordered
 * **Trick**: one counting sort, keyed by (strip, depth bucket), scatters 4-byte sprite records into an SRAM pool. Each strip is then a contiguous far-to-near run: no linked lists, and a sprite that straddles two strips is simply stored twice. Make the strips **the CO5300 circle-stream bands** (22, 26, 28, 30, 32 ×8, 30, 28, 26, 20 rows) instead of fixed 32-row strips, so each band walks exactly one strip.
 * **Pitfall**: a band that spans two strips paints the second strip's far sprites over the first strip's near ones where they straddle. The host tool and tests must fill frames in the same bands (`fill_frame()`); `T101` caught this.
-* **Where**: `main/demos/dot_burst.h` (`k_band_h`, `stage_finish`, `fill_band`).
+* **Where**: `oe_demos/demos/dot_burst.h` (`k_band_h`, `stage_finish`, `fill_band`).
 * **Bought**: one visit per sprite instead of about two (with #37: sprites 8.4 → 6.2 ms).
 
 ### 37. Smooth radial backgrounds at 4-pixel granularity
 * **Trick**: a radial gradient (glow, flash, shockwave rings) is a per-frame LUT indexed by `r² >> 8`, with `r²` stepped incrementally and no `sqrtf`. The ring distance `|r − R|` is computed as `(r² − R²) / 2R` per LUT entry. Look up once per **4-pixel group** and store it as two 32-bit pairs, with two dither phases alternating by group and by row. Anchor the groups to absolute x (`4g..4g+3`), not to the band's `x0`, or the circle bands' different chord widths shift the pattern by 2 px between bands (`T101`).
-* **Where**: `main/demos/dot_burst.h` (`fill_band`, `build_bg_lut`).
+* **Where**: `oe_demos/demos/dot_burst.h` (`fill_band`, `build_bg_lut`).
 * **Bought**: background 8.1 ms (per pixel) → 3.5 ms (per pair) → **2.0 ms** (per 4 px) for the full circle. Steps show only at 3× zoom on the steep edges of a shockwave ring.
 
 ### 38. Row-vectorized GLSL bytecode VM in `EXT_RAM_BSS_ATTR` (0 B internal DRAM, 60 FPS hot-reload)
@@ -218,12 +218,12 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 ### 38. Pipeline per-object projection on core 1, one frame ahead
 * **Trick**: an extension of #15. Core 1 projects frame *k+1* (positions, depth keys, per-strip counts and that frame's colour LUTs) into PSRAM staging buffers while core 0 streams frame *k*. Core 0 then only copies 3.7 KB of LUTs into SRAM and runs the counting-sort scatter. The worker's stack lives in PSRAM (`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`) because only ~11 KB of internal SRAM is free once all demos are up; the per-pixel tables go into the shared 32 KB demo arena next to the pool (an engine allocated with `MALLOC_CAP_INTERNAL` fell back to PSRAM).
 * **Pitfall (cold start)**: the first projection after a mode switch takes 6–8 ms on core 0 and made **17–18.7 ms** frames. Neither running it synchronously nor kicking the worker during a real frame (contention, #20: up to 15.7 ms) is safe. Instead, that one frame pushes nothing and returns "drawn": the main loop's frame pacing gives core 1 the time, and the panel holds its image for 16 ms. While a stream capture is armed (swipe snapshot, video), the frame projects synchronously instead.
-* **Where**: `main/demos/demo_dot_cube.cpp` (`burst_worker`, `burst_prepare`, `FRAME_SKIP`).
+* **Where**: `oe_demos/demos/demo_dot_cube.cpp` (`burst_worker`, `burst_prepare`, `FRAME_SKIP`).
 * **Bought**: core-0 prep 5–7 ms → **0.47 ms**, worker wait 0.00 ms (core 1 needs 5.6 ms of its 16 ms); 16 mode toggles in a row with 0 slow frames (max 15.04 ms). The skip frame also redraws the HUD, so the first burst frame doesn't pay for it.
 
 ### 39. Don't unroll a tight zero-overhead loop by hand
 * **Pitfall**: `for (i < n) d[i] = pal[s[i]]` compiles to a 6-instruction Xtensa `loop` with no branch overhead. Unrolling it by two (to issue both loads before the stores) cost the `loop` form and made sprite filling slower: **4.4 → 5.2–5.9 ms** per frame on the same scenes. Check the disassembly (`xtensa-esp32s3-elf-objdump -d`, look for `loop`) before and after.
-* **Where**: `main/demos/dot_burst.h` (`span_copy`).
+* **Where**: `oe_demos/demos/dot_burst.h` (`span_copy`).
 
 ---
 

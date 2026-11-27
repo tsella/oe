@@ -13,7 +13,7 @@ import { parseXml, serializeXml } from '../lib/xml.js';
 import { unifiedDiff } from '../lib/diff.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const EXAMPLE = path.join(here, '../../../examples/oe_xml/watch/watch.xml');
+const EXAMPLE = path.join(here, '../../examples/oe_xml/watch/watch.xml');
 
 let dir, studio, base, token;
 const api = async (method, route, body, { auth = true, headers = {} } = {}) => {

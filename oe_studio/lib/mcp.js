@@ -214,7 +214,7 @@ export async function handle(msg, ctx) {
       const args = msg.params?.arguments || {};
       if (!TOOLS.some((t) => t.name === name)) return error(-32602, `unknown tool ${name}`);
       try {
-        if (name === 'dialect_reference') return reply({ content: [{ type: 'text', text: fs.readFileSync(path.join(here, '../../../docs/OE_XML.md'), 'utf8') }] });
+        if (name === 'dialect_reference') return reply({ content: [{ type: 'text', text: fs.readFileSync(path.join(here, '../../docs/OE_XML.md'), 'utf8') }] });
         if (name === 'schema') {
           const { describe } = await import('./schema.js');
           const sc = describe();

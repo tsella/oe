@@ -1,11 +1,11 @@
 # `oe-studio` — Screen Studio, HTTP API and MCP Server
 
-`oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports C for either target, native `oe_ui` calls or LVGL 9 calls ([`OE_NATIVE_TARGET.md`](OE_NATIVE_TARGET.md)), previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`tools/oe_studio/`](../tools/oe_studio/).
+`oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports C for either target, native `oe_ui` calls or LVGL 9 calls ([`OE_NATIVE_TARGET.md`](OE_NATIVE_TARGET.md)), previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`oe_studio/`](../oe_studio/).
 
 > **New to `oe-studio`?** Start with the goal-driven **[`oe-studio` User Manual](OE_STUDIO_MANUAL.md)** covering the Web IDE, interactive Play mode, Design System tokens, Motion scrubber, RTL Split view, and MCP workflows.
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…
+node oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…
 ```
 
 ## Web Studio
@@ -90,13 +90,13 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' ht
 ## 4. MCP Server
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js mcp examples/oe_xml      # JSON-RPC 2.0 over stdio, one message per line
+node oe_studio/bin/oe-studio.js mcp examples/oe_xml      # JSON-RPC 2.0 over stdio, one message per line
 ```
 
 Register it with an MCP client, for example in a project's `.mcp.json` for Claude Code:
 
 ```json
-{ "mcpServers": { "oe-studio": { "command": "node", "args": ["tools/oe_studio/bin/oe-studio.js", "mcp", "examples/oe_xml"] } } }
+{ "mcpServers": { "oe-studio": { "command": "node", "args": ["oe_studio/bin/oe-studio.js", "mcp", "examples/oe_xml"] } } }
 ```
 
 If `oe-studio serve` is running on the same workspace, the MCP server sends every call through it, so you watch the agent's edits arrive in the browser. It finds the server through `.oe-studio/server.json` and confirms it with a live request; a stale lock, or one that points anywhere but `127.0.0.1`, is ignored. Otherwise it works on the files directly, with the same working-copy and version rules.
@@ -121,11 +121,11 @@ A failed call returns `isError` with the reason, and with the diagnostics when t
 Checks are scenarios written as XML, `<project dir>/tests/*.check.xml`. They run on the real renderer and the same input state machine as the board, with a simulated clock at 16 ms per frame, through the generated app's own frame function (`<name>_frame` natively, `lv_timer_handler` for the LVGL target).
 
 ```bash
-node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml        # every check under the folder
-node tools/oe_studio/bin/oe-studio.js test my_ui/app/tests/login.check.xml --update   # rewrite its golden images
-node tools/oe_studio/bin/oe-studio.js test --all examples/oe_xml/watch --target native   # the same checks and goldens, other target
-node tools/oe_studio/bin/oe-studio.js compare a.png b.png --tolerance 0.5% --diff d.png
-node tools/oe_studio/bin/oe-studio.js preview my_ui/app/app.xml --out live.png --watch   # re-render on every save
+node oe_studio/bin/oe-studio.js test --all examples/oe_xml        # every check under the folder
+node oe_studio/bin/oe-studio.js test my_ui/app/tests/login.check.xml --update   # rewrite its golden images
+node oe_studio/bin/oe-studio.js test --all examples/oe_xml/watch --target native   # the same checks and goldens, other target
+node oe_studio/bin/oe-studio.js compare a.png b.png --tolerance 0.5% --diff d.png
+node oe_studio/bin/oe-studio.js preview my_ui/app/app.xml --out live.png --watch   # re-render on every save
 ```
 
 ```xml

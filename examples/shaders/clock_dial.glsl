@@ -1,5 +1,5 @@
 // Native 466x466 (1:1) GLSL -> C++ Luxury Chronograph Dial Backdrop
-// Compiled via: python3 tools/glslc.py examples/shaders/clock_dial.glsl --target cpp --scale 1 --name glsl_dial -o main/demos/glsl_clock_gen.h
+// Compiled via: python3 tools/glslc.py examples/shaders/clock_dial.glsl --target cpp --scale 1 --name glsl_dial -o oe_demos/demos/glsl_clock_gen.h
 // Baked once on_enter() at full 466x466 resolution (0.00 ms/frame runtime cost!).
 vec3 mainImage(vec2 uv) {
     float r2 = dot(uv, uv);

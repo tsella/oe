@@ -11,7 +11,7 @@ import { generate, eventsStubs, cstr } from '../lib/gen.js';
 import { encodePng, decodePng, PngError } from '../lib/png.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(here, '../../..');
+const ROOT = path.join(here, '../..');
 const EXAMPLE = path.join(ROOT, 'examples/oe_xml/watch/watch.xml');
 
 const gen = (src, dir) => {

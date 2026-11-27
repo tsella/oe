@@ -8,7 +8,7 @@ Best practices for building, configuring, flashing, and debugging firmware using
 
 Waveshare publishes an official managed component in the Espressif Component Registry that handles QSPI display setup, CST9217 touch, AXP2101 PMIC, ES8311/ES7210 audio, and LVGL porting.
 
-### Add the BSP to `main/idf_component.yml`
+### Add the BSP to `oe_demos/idf_component.yml`
 ```yaml
 dependencies:
   idf: ">=5.5.6"

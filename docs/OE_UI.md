@@ -84,7 +84,7 @@ oe_ui_set_default_font(ui, &oe_font_pixel_14); // Crisp 1-bit Pixel 14
 oe_ui_set_default_font(ui, &oe_font_ui_20);    // Large SF Rounded 20
 ```
 
-See **[main/demos/demo_ui_kit.cpp](../main/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 26 primitives, Bayer dithering, and live font switching together.
+See **[oe_demos/demos/demo_ui_kit.cpp](../oe_demos/demos/demo_ui_kit.cpp)** (Demo 9 in the carousel) for a complete interactive showcase exercising all 26 primitives, Bayer dithering, and live font switching together.
 
 ### Gradient backgrounds (`CONFIG_OE_UI_GRADIENTS`)
 

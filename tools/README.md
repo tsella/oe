@@ -9,11 +9,11 @@ Host-side scripts and utilities for capturing live hardware output, generating b
 | [glslc.py](glslc.py) | Shader Compiler | Compile Shadertoy-style GLSL (`vec3 mainImage(vec2 uv)`) into either live-reloadable row-vectorized VM bytecode (`.oesh`, `--push` in ~5 ms) or native `IRAM_ATTR` C++ (`--target cpp`) | None (stdlib Python; POSIX `termios` for `--push`) |
 | [record_video.py](record_video.py) | Capture | Record 60 FPS H.264 MP4s directly from live ESP32-S3 hardware via virtual-clock stepped capture (`'Z'`) | `ffmpeg` (stdlib Python only; no `pyserial`) |
 | [screencap.py](screencap.py) | Capture | Capture a single `466×466` PNG screenshot over USB-Serial/JTAG (`SCREENCAP` protocol) | `Pillow` (no `pyserial`) |
-| [fluid_video.cpp](fluid_video.cpp) | Capture (Host Sim) | Compile and render `main/demos/fluid_sim.h` natively on the host at 60 FPS with scripted touch/tilt into an MP4 | `clang++` (C++20), `ffmpeg` |
-| [dot_burst_video.cpp](dot_burst_video.cpp) | Capture (Host Sim) | Render the dot-cube BURST SPHERE engine (`main/demos/dot_burst.h`) on the host: a 60 FPS MP4 of the 12 s loop, single stills, or a 4×3 contact sheet | `clang++` (C++20), `ffmpeg` |
+| [fluid_video.cpp](fluid_video.cpp) | Capture (Host Sim) | Compile and render `oe_demos/demos/fluid_sim.h` natively on the host at 60 FPS with scripted touch/tilt into an MP4 | `clang++` (C++20), `ffmpeg` |
+| [dot_burst_video.cpp](dot_burst_video.cpp) | Capture (Host Sim) | Render the dot-cube BURST SPHERE engine (`oe_demos/demos/dot_burst.h`) on the host: a 60 FPS MP4 of the 12 s loop, single stills, or a 4×3 contact sheet | `clang++` (C++20), `ffmpeg` |
 | [oe_studio/](oe_studio/) | UI Authoring | `oe` XML toolchain: `oe-studio validate` (file:line:col diagnostics, round-panel safe-area lint) `generate` (plain LVGL 9 C) `preview` (host render to PNG with object rectangles, `--watch`), `test` (UI checks with golden images) and `serve` (web studio + versioned HTTP API) and `mcp` (MCP server for agents), [`docs/OE_STUDIO.md`](../docs/OE_STUDIO.md) ([`docs/OE_XML.md`](../docs/OE_XML.md)) | Node ≥ 20 (no npm packages) |
 | [gen_smooth_fonts.py](gen_smooth_fonts.py) | Asset Generator | Rasterize 4-bit anti-aliased multi-language Unicode bitmap fonts (Latin-Ext, Cyrillic, Hebrew RTL, connected Arabic RTL) into `oe_fonts.h`/`.c` | `Pillow`, macOS system TTFs |
-| [gen_demo_images.py](gen_demo_images.py) | Asset Generator | Generate LVGL-9-format `RGB565A8` and `A8` C image arrays for the `oe-ui-kit` image card (`main/demos/kit_images.c`) | None (stdlib only) |
+| [gen_demo_images.py](gen_demo_images.py) | Asset Generator | Generate LVGL-9-format `RGB565A8` and `A8` C image arrays for the `oe-ui-kit` image card (`oe_demos/demos/kit_images.c`) | None (stdlib only) |
 | [check_translations.py](check_translations.py) | Validation | Verify `lv_translation_add_static()` packs against `oe_fonts.c` glyphs, 63-byte label buffer limits, and `tags × languages` matrix sizes | None (stdlib only) |
 | [gen_bench_chart.py](gen_bench_chart.py) | Charts | Render light & dark SVG charts of the three-way UI stack benchmark (`bench/README.md`) | None (stdlib only) |
 | [gen_benchmark_charts.py](gen_benchmark_charts.py) | Charts | Render the 5 dark-mode PNG benchmark report charts (`01`–`05`) into `docs/benchmarks/charts/` | `matplotlib`, `numpy` |
@@ -23,7 +23,7 @@ Host-side scripts and utilities for capturing live hardware output, generating b
 ## 1. Capture & Recording
 
 ### `record_video.py` — Live Hardware 60 FPS Video Recorder
-Drives the ESP32-S3-Touch-AMOLED-1.75C in deterministic virtual-clock stepped capture mode (`'Z'` over native USB-Serial/JTAG, implemented in [../main/video_rec.h](../main/video_rec.h)). Each frame advances the demo's virtual clock by `1 / fps` seconds, optionally injects emulated touch presses/strokes, captures the exact rendered pixels (stream demos via `oe_co5300_set_stream_capture`, framebuffer demos from `s_fb_cur`), transfers them with circular PackBits RGB565-BE RLE + Adler-32 verification (~500 KB/s), and pipes raw RGB24 frames into `ffmpeg`.
+Drives the ESP32-S3-Touch-AMOLED-1.75C in deterministic virtual-clock stepped capture mode (`'Z'` over native USB-Serial/JTAG, implemented in [../oe_demos/video_rec.h](../oe_demos/video_rec.h)). Each frame advances the demo's virtual clock by `1 / fps` seconds, optionally injects emulated touch presses/strokes, captures the exact rendered pixels (stream demos via `oe_co5300_set_stream_capture`, framebuffer demos from `s_fb_cur`), transfers them with circular PackBits RGB565-BE RLE + Adler-32 verification (~500 KB/s), and pipes raw RGB24 frames into `ffmpeg`.
 
 ```bash
 # Record 30 seconds (1,800 frames @ 60 FPS) of neon-fluid ('a') with 5 random touch strokes
@@ -57,7 +57,7 @@ python3 tools/screencap.py -p /dev/cu.usbmodem1101 -c SHOW_CLOCK -o clock.png
 **Options:** `-p/--port`, `-o/--out` (required), `-c/--cmd` (optional pre-capture command).
 
 ### `fluid_video.cpp` — Host-Side `neon-fluid` Renderer
-Standalone C++20 host driver that compiles the exact simulation engine from [../main/demos/fluid_sim.h](../main/demos/fluid_sim.h) and pipes 60 FPS frames directly to `ffmpeg` (useful for fast offline iteration on fluid tuning without flashing).
+Standalone C++20 host driver that compiles the exact simulation engine from [../oe_demos/demos/fluid_sim.h](../oe_demos/demos/fluid_sim.h) and pipes 60 FPS frames directly to `ffmpeg` (useful for fast offline iteration on fluid tuning without flashing).
 
 ```bash
 clang++ -std=c++20 -O2 -Imain/demos tools/fluid_video.cpp -o /tmp/fluid_video
@@ -67,7 +67,7 @@ clang++ -std=c++20 -O2 -Imain/demos tools/fluid_video.cpp -o /tmp/fluid_video
 **Positional args:** `[frames=600] [out=fluid.mp4] [mode=0]` (`0`=neon, `1`=metal, `2`=ink, `-1`=cycle all three) `[tilt]` (any 4th arg enables a 0.8 g gravity sweep after 2 s).
 
 ### `dot_burst_video.cpp` — Host-Side dot-cube BURST SPHERE Renderer
-Compiles the same engine the board streams (`main/demos/dot_burst.h`) and fills frames through the same `fill_band()` in the CO5300 band rows, masked to the round panel. It also reports host projection / fill times and the peak sort-pool use (silicon numbers come from the board: serial `@` on the demo).
+Compiles the same engine the board streams (`oe_demos/demos/dot_burst.h`) and fills frames through the same `fill_band()` in the CO5300 band rows, masked to the round panel. It also reports host projection / fill times and the peak sort-pool use (silicon numbers come from the board: serial `@` on the demo).
 
 ```bash
 clang++ -std=c++20 -O2 -Imain/demos tools/dot_burst_video.cpp -o /tmp/dot_burst_video
@@ -113,7 +113,7 @@ Analytically renders 4×4 supersampled sprites (`kit_orb` 64×64 `RGB565A8`, `ki
 python3 tools/gen_demo_images.py
 ```
 
-**Output:** [../main/demos/kit_images.c](../main/demos/kit_images.c)
+**Output:** [../oe_demos/demos/kit_images.c](../oe_demos/demos/kit_images.c)
 
 ---
 
@@ -126,8 +126,8 @@ Parses every `lv_translation_add_static(languages, tags, translations)` call in 
 3. The `translations[]` array length does not equal `tags × languages`.
 
 ```bash
-python3 tools/check_translations.py main/demos/demo_ui_kit.cpp
-python3 tools/check_translations.py --fonts ui_15,ui_20 --max-bytes 63 main/demos/*.cpp
+python3 tools/check_translations.py oe_demos/demos/demo_ui_kit.cpp
+python3 tools/check_translations.py --fonts ui_15,ui_20 --max-bytes 63 oe_demos/demos/*.cpp
 ```
 
 ---

@@ -11,7 +11,7 @@ import { encodePng } from '../lib/png.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, '../bin/oe-studio.js');
-const EX = path.join(here, '../../../examples/oe_xml/watch');
+const EX = path.join(here, '../../examples/oe_xml/watch');
 const skip = spawnSync('clang++', ['--version']).status !== 0 && 'clang++ not installed';
 
 function ws() {
@@ -138,7 +138,7 @@ test('S60 cli: test --all, exit codes and compare', { skip }, () => {
 });
 
 test('S61 check: the repository examples pass against their committed goldens', { skip }, () => {
-  const r = spawnSync(process.execPath, [CLI, 'test', '--all', path.join(here, '../../../examples/oe_xml')], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [CLI, 'test', '--all', path.join(here, '../../examples/oe_xml')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 

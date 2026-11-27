@@ -10,7 +10,7 @@ import { createStudioServer, lockFile } from '../lib/server.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, '../bin/oe-studio.js');
-const EXAMPLE = path.join(here, '../../../examples/oe_xml/watch/watch.xml');
+const EXAMPLE = path.join(here, '../../examples/oe_xml/watch/watch.xml');
 const haveClang = spawnSync('clang++', ['--version']).status === 0;
 
 function workspace() {

@@ -51,8 +51,8 @@ Grid coordinates passed to `eval_row` are in cells, so constants tuned for one s
 ---
 
 ## 3. Built-In Full-Screen 466×466 Shader Demos
-1. **Demo 13 — `SHADER: TUNNEL`** ([demo_shader_tunnel.cpp](../main/demos/demo_shader_tunnel.cpp), 3×3 cells): 3D polar warp tunnel, Tron cyber grid, logarithmic galaxy vortex, and Bayer warp — IMU tilt steers the vanishing point live.
-2. **Demo 14 — `SHADER: METABALLS`** ([demo_shader_metaballs.cpp](../main/demos/demo_shader_metaballs.cpp), 3×3 cells): 5 liquid SDF blobs (`g_oe_sh_inv_r2[]`, zero division) with iridescent oil-slick, lava lamp, liquid mercury, and Bayer blob palettes — pulled by IMU gravity & finger attraction.
-3. **Demo 15 — `SHADER: VORONOI`** ([demo_shader_voronoi.cpp](../main/demos/demo_shader_voronoi.cpp), 4×4 cells): 6-site animated Voronoi/Worley cellular distance field (`d2 - d1`) — ocean caustics, bio-forcefield, stained glass, and Bayer cells.
+1. **Demo 13 — `SHADER: TUNNEL`** ([demo_shader_tunnel.cpp](../oe_demos/demos/demo_shader_tunnel.cpp), 3×3 cells): 3D polar warp tunnel, Tron cyber grid, logarithmic galaxy vortex, and Bayer warp — IMU tilt steers the vanishing point live.
+2. **Demo 14 — `SHADER: METABALLS`** ([demo_shader_metaballs.cpp](../oe_demos/demos/demo_shader_metaballs.cpp), 3×3 cells): 5 liquid SDF blobs (`g_oe_sh_inv_r2[]`, zero division) with iridescent oil-slick, lava lamp, liquid mercury, and Bayer blob palettes — pulled by IMU gravity & finger attraction.
+3. **Demo 15 — `SHADER: VORONOI`** ([demo_shader_voronoi.cpp](../oe_demos/demos/demo_shader_voronoi.cpp), 4×4 cells): 6-site animated Voronoi/Worley cellular distance field (`d2 - d1`) — ocean caustics, bio-forcefield, stained glass, and Bayer cells.
 
 Verified by host tests **`T27`–`T28`** (`./tests/run_tests.sh`), IRAM-pinned (`782 B` IRAM `shader_fill_band`), and live **17-demo** ESP32-S3 silicon benchmark (`11.09–12.16 ms`, `0` slow frames).

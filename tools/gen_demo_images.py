@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the oe-ui-kit image card assets (main/demos/kit_images.c).
+"""Generate the oe-ui-kit image card assets (oe_demos/demos/kit_images.c).
 
 The output has exactly the layout of LVGL 9's LVGLImage.py, so the demo exercises the same path a
 ported LVGL project takes: converter-generated C arrays compiled unchanged against oe_lvgl_compat.
@@ -8,7 +8,7 @@ All art is drawn analytically (4x4 supersampled alpha); no dependencies.
 import math
 import os
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "main", "demos", "kit_images.c")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "oe_demos", "demos", "kit_images.c")
 SS = 4  # Supersampling per axis
 
 

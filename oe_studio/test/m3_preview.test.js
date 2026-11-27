@@ -11,7 +11,7 @@ import { preview } from '../lib/preview.js';
 import { decodePng } from '../lib/png.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const EXAMPLE = path.join(here, '../../../examples/oe_xml/watch/watch.xml');
+const EXAMPLE = path.join(here, '../../examples/oe_xml/watch/watch.xml');
 const haveClang = spawnSync('clang++', ['--version']).status === 0;
 const skip = !haveClang && 'clang++ not installed';
 
