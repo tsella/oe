@@ -19,13 +19,17 @@
 #include "oe_wifi.h"
 
 #include "demos/demo_registry.h"
+#include "sdkconfig.h"
+#ifdef CONFIG_OE_ENABLE_SERIAL_DEV_CMDS
 #include "video_rec.h"
+#endif
 #include "oe_shader_vm.h"
 
 // Live USB-Serial/JTAG hot-reloaded GLSL VM shader ('U' + uint16_t len + .oesh blob)
 static EXT_RAM_BSS_ATTR oe_shvm_prog_t s_live_vm_prog;
 static EXT_RAM_BSS_ATTR uint32_t       s_live_vm_pal32[256];
 static bool                            s_live_vm_active = false;
+#ifdef CONFIG_OE_ENABLE_SERIAL_DEV_CMDS
 static bool                            s_live_vm_pal_ready = false;
 
 static void live_vm_handle_upload(void) {
@@ -67,6 +71,7 @@ static void live_vm_handle_upload(void) {
     const char *ok = "\n<<<SHVM_OK>>>\n";
     vrec_write_all((const uint8_t *)ok, strlen(ok));
 }
+#endif // CONFIG_OE_ENABLE_SERIAL_DEV_CMDS
 
 static bool live_vm_step_render(oe_gfx_surface_t *s, const oe_touch_sample_t *tp,
                                 bool touch_for_demo, const demo_sys_ctx_t *sys) {
@@ -321,6 +326,7 @@ extern "C" void app_main(void) {
         ESP_LOGE(TAG, "Failed to start telemetry task");
     }
     int64_t last_log_us  = prev_us;
+    int     overrun_streak = 0;
 
     while (true) {
         int64_t f_start = esp_timer_get_time();
@@ -421,6 +427,7 @@ extern "C" void app_main(void) {
             s_bench_stage_t0 = f_start;
             if (s_cur_idx != 0) start_transition(0, +1, &sys);
             ESP_LOGI(TAG, "[BENCH] Starting automated %d-demo 60 FPS sweep...", OE_DEMO_COUNT);
+#ifdef CONFIG_OE_ENABLE_SERIAL_DEV_CMDS
         } else if (cmd == 'Z' && !s_sliding) {
             const oe_demo_t *rec_demo = s_live_vm_active ? &s_live_vm_demo : g_demos[s_cur_idx];
             vrec_run_session(rec_demo, &s_fb_cur, &s_fb_next, &sys);
@@ -431,6 +438,7 @@ extern "C" void app_main(void) {
             s_cur_perf = {};
             prev_us = esp_timer_get_time();
             continue;
+#endif
         }
 
         // 2. Physical hardware buttons
@@ -600,14 +608,21 @@ extern "C" void app_main(void) {
         // or Roadmap 2.1 + 2.2: Drop CPU 240 MHz -> 80 MHz DFS & sleep until TP_INT IRQ (<15 us wake)!
         int64_t elapsed_us = esp_timer_get_time() - f_start;
         if (!drew) {
+            overrun_streak = 0;
             oe_power_set_cpu_boost(false);
             // Idle: sleep until touch / a button / 100 ms; 10 ms while a button release is pending
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(oe_btn_settling() ? 10 : 100));
             oe_power_set_cpu_boost(true);
         } else if (elapsed_us < (int64_t)frame_budget_us - 500LL) {
+            overrun_streak = 0;
             int ms_left = (int)(((int64_t)frame_budget_us - elapsed_us) / 1000LL);
             if (ms_left >= 2) vTaskDelay(pdMS_TO_TICKS(ms_left - 1));
             else taskYIELD();
+        } else {
+            if (++overrun_streak >= 4) {
+                overrun_streak = 0;
+                vTaskDelay(1); // Prevent IDLE0 TWDT starvation on sustained overrun frames
+            }
         }
     }
 }

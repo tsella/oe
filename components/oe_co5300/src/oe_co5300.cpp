@@ -116,6 +116,13 @@ esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg) {
     if (!cfg) return ESP_ERR_INVALID_ARG;
     const gpio_num_t rst_gpio = cfg->rst;
     const int        pclk_mhz = cfg->pclk_mhz;
+    if (pclk_mhz < 1 || pclk_mhz > 80) return ESP_ERR_INVALID_ARG;
+    if (rst_gpio != GPIO_NUM_NC && !GPIO_IS_VALID_OUTPUT_GPIO(rst_gpio)) return ESP_ERR_INVALID_ARG;
+    if (!GPIO_IS_VALID_OUTPUT_GPIO(cfg->cs) || !GPIO_IS_VALID_OUTPUT_GPIO(cfg->sck) ||
+        !GPIO_IS_VALID_GPIO(cfg->d0) || !GPIO_IS_VALID_GPIO(cfg->d1) ||
+        !GPIO_IS_VALID_GPIO(cfg->d2) || !GPIO_IS_VALID_GPIO(cfg->d3)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (s_state != OE_DISP_ST_UNINIT) return ESP_OK;
     s_cfg = *cfg;
 

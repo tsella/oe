@@ -251,6 +251,14 @@ void oe_i2c_unlock(void) {
     if (s_mutex) xSemaphoreGive(s_mutex);
 }
 
+esp_err_t oe_i2c_bus_recover(void) {
+    if (!s_bus) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = i2c_master_bus_reset(s_bus);
+    oe_i2c_unlock();
+    return err;
+}
+
 void oe_pmic_read_status(oe_pmic_status_t *out) {
     if (!out) return;
     // Code Review P0-5 + P2: Copy cached s_last_pmic under oe_i2c_lock() so callers never
@@ -336,6 +344,7 @@ void oe_pmic_read_telemetry(oe_pmic_telemetry_t *out) {
 }
 
 esp_err_t oe_pmic_set_charge_current_ma(uint16_t ma) {
+    if (ma > 500u) return ESP_ERR_INVALID_ARG; // Safe 3.7V LiPo ceiling
     if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
     uint8_t cur = 0;
@@ -349,6 +358,7 @@ esp_err_t oe_pmic_set_charge_current_ma(uint16_t ma) {
 }
 
 esp_err_t oe_pmic_set_charge_voltage_mv(uint16_t mv) {
+    if (mv > 4200u) return ESP_ERR_INVALID_ARG; // Safe 3.7V LiPo ceiling (4.20V max)
     if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
     uint8_t cur = 0;

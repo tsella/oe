@@ -82,6 +82,8 @@ esp_err_t oe_cst9217_init(gpio_num_t rst_gpio, oe_cst9217_info_t *out_info) {
 esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *out_info) {
     if (!cfg) return ESP_ERR_INVALID_ARG;
     const gpio_num_t rst_gpio = cfg->rst_gpio;
+    if (!GPIO_IS_VALID_GPIO(cfg->int_gpio)) return ESP_ERR_INVALID_ARG;
+    if (rst_gpio != GPIO_NUM_NC && !GPIO_IS_VALID_OUTPUT_GPIO(rst_gpio)) return ESP_ERR_INVALID_ARG;
     if (s_initialized) {
         if (out_info) *out_info = s_info;
         return ESP_OK;

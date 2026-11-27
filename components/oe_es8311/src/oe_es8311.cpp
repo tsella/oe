@@ -532,13 +532,28 @@ typedef struct {
     void                *ctx;
     int                  volume_pct;
     size_t               pcm_count;
+    int                  pcm_slot;
 } aud_cmd_t;
 
 static QueueHandle_t     s_aud_queue = NULL;
 static TaskHandle_t      s_aud_task  = NULL;
 static std::atomic<bool> s_aud_busy{false};
 static EXT_RAM_BSS_ATTR int16_t s_async_pcm[2][OE_ES8311_ASYNC_PCM_MAX]; // Double buffer in PSRAM (saves 8 KB DRAM)
+static portMUX_TYPE      s_async_pcm_mux = portMUX_INITIALIZER_UNLOCKED;
 static int               s_async_pcm_slot = 0;
+static bool              s_async_slot_busy[2] = { false, false };
+
+static void drain_queued_pcm_slot(void) {
+    if (!s_aud_queue) return;
+    aud_cmd_t dropped;
+    if (xQueueReceive(s_aud_queue, &dropped, 0) == pdTRUE) {
+        if (dropped.kind == AUD_CMD_PCM && (dropped.pcm_slot == 0 || dropped.pcm_slot == 1)) {
+            portENTER_CRITICAL(&s_async_pcm_mux);
+            s_async_slot_busy[dropped.pcm_slot] = false;
+            portEXIT_CRITICAL(&s_async_pcm_mux);
+        }
+    }
+}
 
 static void audio_worker(void *arg) {
     (void)arg;
@@ -551,6 +566,11 @@ static void audio_worker(void *arg) {
             oe_es8311_stream_run(cmd.cb, cmd.ctx, cmd.volume_pct);
         } else {
             oe_es8311_play_pcm_mono((const int16_t *)cmd.ctx, cmd.pcm_count, cmd.volume_pct);
+            if (cmd.pcm_slot == 0 || cmd.pcm_slot == 1) {
+                portENTER_CRITICAL(&s_async_pcm_mux);
+                s_async_slot_busy[cmd.pcm_slot] = false;
+                portEXIT_CRITICAL(&s_async_pcm_mux);
+            }
         }
         s_aud_busy.store(uxQueueMessagesWaiting(s_aud_queue) > 0, std::memory_order_release);
     }
@@ -575,28 +595,51 @@ static esp_err_t submit(const aud_cmd_t *cmd) {
     if (err != ESP_OK) return err;
     s_abort.store(true, std::memory_order_release); // Preempt whatever is playing now
     s_aud_busy.store(true, std::memory_order_release);
+    drain_queued_pcm_slot();
     xQueueOverwrite(s_aud_queue, cmd);
     return ESP_OK;
 }
 
 esp_err_t oe_es8311_async_stream(oe_audio_stream_cb_t fill_cb, void *user_ctx, int volume_pct) {
     if (!fill_cb) return ESP_ERR_INVALID_ARG;
-    aud_cmd_t cmd = { AUD_CMD_STREAM, fill_cb, user_ctx, volume_pct, 0 };
+    aud_cmd_t cmd = { AUD_CMD_STREAM, fill_cb, user_ctx, volume_pct, 0, -1 };
     return submit(&cmd);
 }
 
 esp_err_t oe_es8311_async_pcm(const int16_t *mono_pcm, size_t sample_count, int volume_pct) {
     if (!mono_pcm || sample_count == 0) return ESP_ERR_INVALID_ARG;
     if (sample_count > OE_ES8311_ASYNC_PCM_MAX) sample_count = OE_ES8311_ASYNC_PCM_MAX;
-    // Copy into the slot the worker is NOT currently playing from (caller buffer may be stack)
-    s_async_pcm_slot ^= 1;
-    memcpy(s_async_pcm[s_async_pcm_slot], mono_pcm, sample_count * sizeof(int16_t));
-    aud_cmd_t cmd = { AUD_CMD_PCM, NULL, s_async_pcm[s_async_pcm_slot], volume_pct, sample_count };
-    return submit(&cmd);
+    drain_queued_pcm_slot();
+    // Pick a slot the worker is NOT currently playing from (caller buffer may be stack)
+    int slot = -1;
+    portENTER_CRITICAL(&s_async_pcm_mux);
+    int cand = s_async_pcm_slot ^ 1;
+    if (!s_async_slot_busy[cand]) {
+        slot = cand;
+    } else if (!s_async_slot_busy[s_async_pcm_slot]) {
+        slot = s_async_pcm_slot;
+    }
+    if (slot >= 0) {
+        s_async_pcm_slot = slot;
+        s_async_slot_busy[slot] = true;
+    }
+    portEXIT_CRITICAL(&s_async_pcm_mux);
+    if (slot < 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    memcpy(s_async_pcm[slot], mono_pcm, sample_count * sizeof(int16_t));
+    aud_cmd_t cmd = { AUD_CMD_PCM, NULL, s_async_pcm[slot], volume_pct, sample_count, slot };
+    esp_err_t err = submit(&cmd);
+    if (err != ESP_OK) {
+        portENTER_CRITICAL(&s_async_pcm_mux);
+        s_async_slot_busy[slot] = false;
+        portEXIT_CRITICAL(&s_async_pcm_mux);
+    }
+    return err;
 }
 
 void oe_es8311_stop(void) {
-    if (s_aud_queue) xQueueReset(s_aud_queue); // Drop any not-yet-started request
+    drain_queued_pcm_slot(); // Drop any not-yet-started request and release its PCM slot
     s_abort.store(true, std::memory_order_release);
 }
 

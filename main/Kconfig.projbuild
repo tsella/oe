@@ -1,0 +1,11 @@
+menu "Optimi Embedded Showcase"
+
+config OE_ENABLE_SERIAL_DEV_CMDS
+    bool "Enable USB-Serial developer commands ('Z' video recorder, 'U' live GLSL VM upload)"
+    default y
+    help
+        Allows triggering stepped video capture ('Z') and live GLSL shader VM
+        bytecode upload ('U') over USB-Serial/JTAG. Disable for production
+        firmware builds.
+
+endmenu

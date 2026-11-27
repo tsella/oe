@@ -69,7 +69,7 @@ static void populate_sta_config_locked(wifi_config_t *wifi_config) {
     wifi_config->sta.threshold.rssi     = -90;
     // Code Review P1-5: allow open networks when no passphrase is configured
     wifi_config->sta.threshold.authmode = s_active_cred.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    wifi_config->sta.pmf_cfg.capable    = false;
+    wifi_config->sta.pmf_cfg.capable    = true;
     wifi_config->sta.pmf_cfg.required   = false;
     wifi_config->sta.failure_retry_cnt  = 2;
 }
@@ -148,7 +148,7 @@ static void execute_actions(const oe_wifi_step_result_t &res) {
         xSemaphoreGive(s_wifi_mutex);
         esp_wifi_set_mode(WIFI_MODE_STA);
         esp_wifi_set_config(WIFI_IF_STA, &wc);
-        esp_wifi_disable_pmf_config(WIFI_IF_STA);
+        memset(&wc, 0, sizeof(wc));
         esp_wifi_start();
     }
     if (res.actions & OE_WIFI_ACT_APPLY_NEW_CREDS_CONNECT) {
@@ -158,7 +158,7 @@ static void execute_actions(const oe_wifi_step_result_t &res) {
         xSemaphoreGive(s_wifi_mutex);
         esp_wifi_disconnect();
         esp_wifi_set_config(WIFI_IF_STA, &wc);
-        esp_wifi_disable_pmf_config(WIFI_IF_STA);
+        memset(&wc, 0, sizeof(wc));
         esp_wifi_connect();
     } else if (res.actions & OE_WIFI_ACT_CONNECT) {
         esp_wifi_connect();
@@ -229,6 +229,10 @@ static void backoff_timer_cb(void *arg) {
 }
 
 static void sntp_sync_cb(struct timeval *tv) {
+    if (!tv || tv->tv_sec < 1704067200LL || tv->tv_sec > 4102444800LL) {
+        ESP_LOGW(TAG, "Ignoring out-of-range SNTP timestamp: %lld", tv ? (long long)tv->tv_sec : 0LL);
+        return;
+    }
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     s_ntp_synced = true;
     bool ext = s_ext_power;
@@ -364,10 +368,21 @@ static void wifi_manual_scan_task(void *arg) {
             esp_err_t rerr = esp_wifi_scan_get_ap_records(&ap_count, ap_list);
             if (rerr == ESP_OK) {
                 for (int i = 0; i < ap_count; i++) {
-                    const char *ssid = (const char *)ap_list[i].ssid;
-                    if (ssid[0] == '\0' || ssid_list_contains(opts, ssid)) continue;
-                    if (opts[0] != '\0') strlcat(opts, "\n", 1024);
-                    strlcat(opts, ssid, 1024);
+                    char clean_ssid[33];
+                    size_t slen = 0;
+                    for (size_t k = 0; k < 32 && ap_list[i].ssid[k] != '\0'; k++) {
+                        uint8_t ch = ap_list[i].ssid[k];
+                        if (ch >= 0x20u) {
+                            clean_ssid[slen++] = (char)ch;
+                        }
+                    }
+                    clean_ssid[slen] = '\0';
+                    if (slen == 0 || ssid_list_contains(opts, clean_ssid)) continue;
+                    size_t cur_len = strlen(opts);
+                    size_t sep_len = (cur_len > 0) ? 1u : 0u;
+                    if (cur_len + sep_len + slen >= 1024u) continue;
+                    if (sep_len) strlcat(opts, "\n", 1024);
+                    strlcat(opts, clean_ssid, 1024);
                     unique_count++;
                 }
             } else {
@@ -429,19 +444,31 @@ static void wifi_roam_scan_task(void *arg) {
             if (ap_count > 30) ap_count = 30;
             wifi_ap_record_t *ap_list = (wifi_ap_record_t *)calloc(ap_count > 0 ? ap_count : 1, sizeof(wifi_ap_record_t));
             if (ap_list && ap_count > 0 && esp_wifi_scan_get_ap_records(&ap_count, ap_list) == ESP_OK) {
+                bool active_strong = false;
                 xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
                 for (int i = 0; i < ap_count; i++) {
                     const char *ssid = (const char *)ap_list[i].ssid;
                     if (ssid[0] == '\0' || ap_list[i].authmode < WIFI_AUTH_WPA2_PSK) continue;
+                    if (s_active_cred.ssid[0] != '\0' &&
+                        strcmp(ssid, s_active_cred.ssid) == 0 &&
+                        ap_list[i].rssi >= -75) {
+                        active_strong = true;
+                    }
                     char pass_buf[65] = "";
                     if (find_known_pass_locked(ssid, pass_buf, sizeof(pass_buf))) {
-                        strlcpy(matched_ssid, ssid, sizeof(matched_ssid));
-                        strlcpy(matched_pass, pass_buf, sizeof(matched_pass));
-                        matched_rssi = ap_list[i].rssi;
-                        break;
+                        if (ap_list[i].rssi > matched_rssi) {
+                            strlcpy(matched_ssid, ssid, sizeof(matched_ssid));
+                            strlcpy(matched_pass, pass_buf, sizeof(matched_pass));
+                            matched_rssi = ap_list[i].rssi;
+                        }
                     }
+                    memset(pass_buf, 0, sizeof(pass_buf));
                 }
                 xSemaphoreGive(s_wifi_mutex);
+                if (active_strong) {
+                    matched_ssid[0] = '\0';
+                    memset(matched_pass, 0, sizeof(matched_pass));
+                }
             }
             free(ap_list);
         }
@@ -455,6 +482,7 @@ static void wifi_roam_scan_task(void *arg) {
         strlcpy(s_active_cred.pass, matched_pass, sizeof(s_active_cred.pass));
         switched = true;
     }
+    memset(matched_pass, 0, sizeof(matched_pass));
     oe_wifi_ev_params_t p = {};
     p.matched_new_ap = switched;
     p.has_ssid       = (s_active_cred.ssid[0] != '\0');
@@ -519,8 +547,6 @@ esp_err_t oe_wifi_init(const oe_wifi_init_cfg_t *cfg) {
         .skip_unhandled_events = true,
     };
     wifi_init_config_t wcfg = WIFI_INIT_CONFIG_DEFAULT();
-    // Force pure WPA2-PSK negotiation on WPA2/WPA3-transitional APs (prevents reason=15 EAPOL timeout)
-    wcfg.feature_caps &= ~CONFIG_FEATURE_WPA3_SAE_BIT;
 
     if ((err = esp_timer_create(&backoff_args, &s_backoff_timer)) != ESP_OK) goto fail;
     if ((err = esp_timer_create(&sleep_args, &s_sleep_hold_timer)) != ESP_OK) goto fail;
@@ -594,9 +620,9 @@ void oe_wifi_connect_credentials(const char *ssid, const char *pass) {
     if (was_sleeping) {
         esp_wifi_set_mode(WIFI_MODE_STA);
         esp_wifi_set_config(WIFI_IF_STA, &wc);
-        esp_wifi_disable_pmf_config(WIFI_IF_STA);
         start_ok = (esp_wifi_start() == ESP_OK);
     }
+    memset(&wc, 0, sizeof(wc));
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     if (was_sleeping) s_waking = false;
@@ -626,7 +652,7 @@ void oe_wifi_wake(void) {
 
     esp_wifi_set_mode(WIFI_MODE_STA);
     esp_wifi_set_config(WIFI_IF_STA, &wc);
-    esp_wifi_disable_pmf_config(WIFI_IF_STA);
+    memset(&wc, 0, sizeof(wc));
     esp_err_t err = esp_wifi_start();
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);

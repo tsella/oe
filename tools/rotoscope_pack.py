@@ -377,12 +377,13 @@ def main():
     ap.add_argument("--preview", default=None)
     args = ap.parse_args()
 
+    input_mp4 = os.path.abspath(args.input_mp4)
     with tempfile.TemporaryDirectory() as tmp:
         # Extract frames at target FPS cropped to the 4:3 Amiga viewport (center 912x720 -> 233x233)
         # Note: Amiga 4:3 inside 1280x720 has active X in ~[184..1096]. Crop 720x720 square centered
         # (or 840x720 squeezed slightly) so full dancer fills the 466x466 round AMOLED!
         cmd = [
-            "ffmpeg", "-y", "-i", args.input_mp4,
+            "ffmpeg", "-y", "-i", input_mp4,
             "-vf", f"fps={args.fps},crop=848:710:216:5,scale=233:233:flags=area",
             os.path.join(tmp, "f_%04d.png"),
         ]

@@ -65,6 +65,7 @@ i2c_master_bus_handle_t oe_i2c_get_bus(void);
 // Mandatory mutex around all shared I2C_NUM_0 bus transactions (INV-B3).
 bool oe_i2c_lock(uint32_t timeout_ms);
 void oe_i2c_unlock(void);
+esp_err_t oe_i2c_bus_recover(void);
 
 // PMIC & RTC helpers (internally acquire oe_i2c_lock).
 void      oe_pmic_read_status(oe_pmic_status_t *out);

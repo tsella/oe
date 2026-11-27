@@ -207,6 +207,14 @@ static void vrec_run_session(const oe_demo_t *demo,
         int16_t ty = (int16_t)(pkt[5] | ((uint16_t)pkt[6] << 8));
         int16_t vx = (int16_t)(pkt[7] | ((uint16_t)pkt[8] << 8));
         int16_t vy = (int16_t)(pkt[9] | ((uint16_t)pkt[10] << 8));
+        if (tx < 0) tx = 0;
+        else if (tx >= OE_DISP_W) tx = OE_DISP_W - 1;
+        if (ty < 0) ty = 0;
+        else if (ty >= OE_DISP_H) ty = OE_DISP_H - 1;
+        if (vx < -4000) vx = -4000;
+        else if (vx > 4000) vx = 4000;
+        if (vy < -4000) vy = -4000;
+        else if (vy > 4000) vy = 4000;
 
         oe_touch_sample_t tp = {};
         tp.pressed       = (flags & 0x01u) != 0;

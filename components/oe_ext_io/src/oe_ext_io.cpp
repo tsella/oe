@@ -11,8 +11,10 @@ static const char *TAG = "oe_ext_io";
 static bool              s_uart_init      = false;
 static StaticSemaphore_t s_mutex_buf;
 static SemaphoreHandle_t s_mutex          = nullptr;
-static StaticSemaphore_t s_uart_mutex_buf;
-static SemaphoreHandle_t s_uart_mutex     = nullptr;
+static StaticSemaphore_t s_uart_rx_mutex_buf;
+static SemaphoreHandle_t s_uart_rx_mutex  = nullptr;
+static StaticSemaphore_t s_uart_tx_mutex_buf;
+static SemaphoreHandle_t s_uart_tx_mutex  = nullptr;
 static portMUX_TYPE      s_mutex_init_mux = portMUX_INITIALIZER_UNLOCKED;
 
 typedef struct {
@@ -30,10 +32,11 @@ static ext_pwm_slot_t s_pwm_slots[3] = {
 };
 
 static void ensure_mutexes(void) {
-    if (!s_mutex || !s_uart_mutex) {
+    if (!s_mutex || !s_uart_rx_mutex || !s_uart_tx_mutex) {
         portENTER_CRITICAL(&s_mutex_init_mux);
-        if (!s_mutex)      s_mutex      = xSemaphoreCreateMutexStatic(&s_mutex_buf);
-        if (!s_uart_mutex) s_uart_mutex = xSemaphoreCreateMutexStatic(&s_uart_mutex_buf);
+        if (!s_mutex)         s_mutex         = xSemaphoreCreateMutexStatic(&s_mutex_buf);
+        if (!s_uart_rx_mutex) s_uart_rx_mutex = xSemaphoreCreateMutexStatic(&s_uart_rx_mutex_buf);
+        if (!s_uart_tx_mutex) s_uart_tx_mutex = xSemaphoreCreateMutexStatic(&s_uart_tx_mutex_buf);
         portEXIT_CRITICAL(&s_mutex_init_mux);
     }
 }
@@ -50,16 +53,42 @@ static void ext_unlock(void) {
     }
 }
 
-static bool uart_lock(void) {
+static bool uart_rx_lock(void) {
     ensure_mutexes();
-    if (!s_uart_mutex) return false;
-    return xSemaphoreTake(s_uart_mutex, portMAX_DELAY) == pdTRUE;
+    if (!s_uart_rx_mutex) return false;
+    return xSemaphoreTake(s_uart_rx_mutex, portMAX_DELAY) == pdTRUE;
 }
 
-static void uart_unlock(void) {
-    if (s_uart_mutex) {
-        xSemaphoreGive(s_uart_mutex);
+static void uart_rx_unlock(void) {
+    if (s_uart_rx_mutex) {
+        xSemaphoreGive(s_uart_rx_mutex);
     }
+}
+
+static bool uart_tx_lock(void) {
+    ensure_mutexes();
+    if (!s_uart_tx_mutex) return false;
+    return xSemaphoreTake(s_uart_tx_mutex, portMAX_DELAY) == pdTRUE;
+}
+
+static void uart_tx_unlock(void) {
+    if (s_uart_tx_mutex) {
+        xSemaphoreGive(s_uart_tx_mutex);
+    }
+}
+
+static bool uart_lock_both(void) {
+    if (!uart_rx_lock()) return false;
+    if (!uart_tx_lock()) {
+        uart_rx_unlock();
+        return false;
+    }
+    return true;
+}
+
+static void uart_unlock_both(void) {
+    uart_tx_unlock();
+    uart_rx_unlock();
 }
 
 static ext_pwm_slot_t *find_pwm_slot(int gpio) {
@@ -97,11 +126,13 @@ bool oe_ext_gpio_is_safe(int gpio) {
 esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     if (baud_rate <= 0) return ESP_ERR_INVALID_ARG;
     if (rx_buf_size < 256) rx_buf_size = 256;
+    if (rx_buf_size > 16384) rx_buf_size = 16384;
     if (tx_buf_size < 0) tx_buf_size = 0;
+    if (tx_buf_size > 16384) tx_buf_size = 16384;
 
-    if (!uart_lock()) return ESP_ERR_NO_MEM;
+    if (!uart_lock_both()) return ESP_ERR_NO_MEM;
     if (s_uart_init) {
-        uart_unlock();
+        uart_unlock_both();
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -116,7 +147,7 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     esp_err_t err = uart_driver_install(OE_EXT_UART_PORT, rx_buf_size, tx_buf_size, 0, nullptr, 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
-        uart_unlock();
+        uart_unlock_both();
         return err;
     }
 
@@ -128,42 +159,42 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     if (err != ESP_OK) {
         uart_driver_delete(OE_EXT_UART_PORT);
         ESP_LOGE(TAG, "UART0 config/pin failed: %s", esp_err_to_name(err));
-        uart_unlock();
+        uart_unlock_both();
         return err;
     }
 
     s_uart_init = true;
     ESP_LOGI(TAG, "UART0 initialized on TX=%d RX=%d @ %d bps",
              (int)OE_EXT_UART_TX_GPIO, (int)OE_EXT_UART_RX_GPIO, baud_rate);
-    uart_unlock();
+    uart_unlock_both();
     return ESP_OK;
 }
 
 int oe_ext_uart_write(const void *data, size_t len) {
     if (!data || len == 0) return 0;
-    if (!uart_lock()) return -1;
+    if (!uart_tx_lock()) return -1;
     int n = s_uart_init ? uart_write_bytes(OE_EXT_UART_PORT, data, len) : -1;
-    uart_unlock();
+    uart_tx_unlock();
     return n;
 }
 
 int oe_ext_uart_read(void *dst, size_t max_len, uint32_t timeout_ms) {
     if (!dst || max_len == 0) return 0;
-    if (!uart_lock()) return -1;
+    if (!uart_rx_lock()) return -1;
     int n = s_uart_init ? uart_read_bytes(OE_EXT_UART_PORT, dst, max_len, pdMS_TO_TICKS(timeout_ms)) : -1;
-    uart_unlock();
+    uart_rx_unlock();
     return n;
 }
 
 esp_err_t oe_ext_uart_deinit(void) {
-    if (!uart_lock()) return ESP_ERR_NO_MEM;
+    if (!uart_lock_both()) return ESP_ERR_NO_MEM;
     if (!s_uart_init) {
-        uart_unlock();
+        uart_unlock_both();
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = uart_driver_delete(OE_EXT_UART_PORT);
     s_uart_init   = false;
-    uart_unlock();
+    uart_unlock_both();
     return err;
 }
 

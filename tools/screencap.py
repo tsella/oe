@@ -77,6 +77,8 @@ class PosixSerial:
                     chunk = os.read(self.fd, 4096)
                     if chunk:
                         self.buf += chunk
+                        if len(self.buf) > 2_097_152:
+                            raise RuntimeError("Serial readline buffer exceeded 2 MiB")
                 except BlockingIOError:
                     pass
         return b""
@@ -101,6 +103,7 @@ def capture_screen(port: str, out_png: str, pre_cmd: str = None, circular_mask: 
 
         in_frame = False
         b64_chunks = []
+        b64_total_len = 0
         width, height = 466, 466
         t_start = time.time()
 
@@ -117,7 +120,11 @@ def capture_screen(port: str, out_png: str, pre_cmd: str = None, circular_mask: 
                     print(f"[log] {line}")
             else:
                 if line.startswith("B64:"):
-                    b64_chunks.append(line[4:])
+                    b64_part = line[4:]
+                    b64_total_len += len(b64_part)
+                    if b64_total_len > 2_097_152:
+                        raise RuntimeError("SCREENCAP base64 payload exceeded 2 MiB")
+                    b64_chunks.append(b64_part)
                 elif "<<<SCREENCAP_END>>>" in line:
                     print("Frame received!")
                     break

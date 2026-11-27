@@ -401,6 +401,10 @@ esp_err_t oe_es7210_read_pcm(int16_t *dst,
 
     const int channels = oe_mic_mode_channels(s_fsm.mode);
     const size_t frame_bytes = (size_t)channels * sizeof(int16_t);
+    if (frame_bytes == 0 || max_frames > SIZE_MAX / frame_bytes) {
+        xSemaphoreGive(s_mic_mutex);
+        return ESP_ERR_INVALID_ARG;
+    }
     const size_t req_bytes   = max_frames * frame_bytes;
     size_t bytes_read        = 0;
 
@@ -420,8 +424,13 @@ esp_err_t oe_es7210_read_pcm(int16_t *dst,
 
     if (frames > 0) {
         s_fsm.frames_captured += (uint32_t)frames;
+        oe_mic_meter_t local_meter;
         portENTER_CRITICAL(&s_meter_mux);
-        oe_mic_meter_process(&s_meter, dst, frames, channels);
+        local_meter = s_meter;
+        portEXIT_CRITICAL(&s_meter_mux);
+        oe_mic_meter_process(&local_meter, dst, frames, channels);
+        portENTER_CRITICAL(&s_meter_mux);
+        s_meter = local_meter;
         portEXIT_CRITICAL(&s_meter_mux);
     }
 
@@ -461,10 +470,13 @@ static void capture_worker(void *arg) {
         oe_es7210_capture_cb_t cb  = NULL;
         void                  *ctx = NULL;
         portENTER_CRITICAL(&s_meter_mux);
-        oe_mic_meter_process(&s_meter, s_capture_buf, frames, channels);
         snap = s_meter;
-        cb   = s_cap_cb;
-        ctx  = s_cap_ctx;
+        portEXIT_CRITICAL(&s_meter_mux);
+        oe_mic_meter_process(&snap, s_capture_buf, frames, channels);
+        portENTER_CRITICAL(&s_meter_mux);
+        s_meter = snap;
+        cb      = s_cap_cb;
+        ctx     = s_cap_ctx;
         portEXIT_CRITICAL(&s_meter_mux);
 
         if (cb) {

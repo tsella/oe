@@ -345,6 +345,10 @@ static void cb_wifi_join(const oe_ui_event_t *ev) {
         return;
     }
     oe_wifi_connect_credentials(ssid, pass ? pass : "");
+    if (s_wifi_pass) {
+        memset(s_wifi_pass->data.text, 0, sizeof(s_wifi_pass->data.text));
+        oe_ui_text_input_set_text(&s_ctx, s_wifi_pass, "");
+    }
     snprintf(s_wifi_msg, sizeof(s_wifi_msg), "Joining %.18s...", ssid);
     set_lbl(s_wifi_status, s_wifi_msg);
 }
@@ -662,6 +666,10 @@ static void hw_diag_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
 }
 
 static void hw_diag_on_exit(void) {
+    if (s_wifi_pass) {
+        memset(s_wifi_pass->data.text, 0, sizeof(s_wifi_pass->data.text));
+        oe_ui_text_input_set_text(&s_ctx, s_wifi_pass, "");
+    }
     if (s_mic_capturing) {
         oe_es7210_stop_capture();
         s_mic_capturing = false;

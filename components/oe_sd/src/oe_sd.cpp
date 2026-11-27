@@ -59,19 +59,19 @@ static void ensure_fsm_initialized_locked(void) {
     }
 }
 
-// Reject NULL, empty, absolute paths, backslashes, and any ".." path segment.
+// Reject NULL, empty, absolute paths, backslashes, control chars < 0x20, and "." / ".." segments.
 static bool build_safe_path(const char *rel_path, char *out, size_t out_sz) {
     if (!rel_path || !out || out_sz < 16) return false;
     if (rel_path[0] == '\0' || rel_path[0] == '/' || rel_path[0] == '\\') return false;
 
     const char *p = rel_path;
     while (*p != '\0') {
-        if (*p == '\\') return false;
+        if ((unsigned char)*p < 0x20u || *p == '\\') return false;
 
         // Inspect current path segment up to next '/' or NUL
         const char *seg_start = p;
         while (*p != '\0' && *p != '/') {
-            if (*p == '\\') return false;
+            if ((unsigned char)*p < 0x20u || *p == '\\') return false;
             p++;
         }
         size_t seg_len = (size_t)(p - seg_start);
@@ -79,7 +79,8 @@ static bool build_safe_path(const char *rel_path, char *out, size_t out_sz) {
             // Disallow empty segments ("a//b" or trailing "/")
             return false;
         }
-        if (seg_len == 2 && seg_start[0] == '.' && seg_start[1] == '.') {
+        if ((seg_len == 1 && seg_start[0] == '.') ||
+            (seg_len == 2 && seg_start[0] == '.' && seg_start[1] == '.')) {
             return false;
         }
         if (*p == '/') {
@@ -345,14 +346,14 @@ esp_err_t oe_sd_write_file_atomic(const char *rel_path, const void *data, size_t
         return ESP_FAIL;
     }
 
-    // FATFS rename fails with EEXIST if target already exists; unlink and retry.
+    // FATFS rename fails with EEXIST if target already exists; unlink and retry only on EEXIST.
     if (rename(tmp_path, full_path) != 0) {
-        unlink(full_path);
-        if (rename(tmp_path, full_path) != 0) {
+        if (errno != EEXIST || unlink(full_path) != 0 || rename(tmp_path, full_path) != 0) {
+            int e = errno;
             unlink(tmp_path);
             oe_sd_fsm_on_io_error(&s_fsm);
             ESP_LOGE(TAG, "Atomic rename '%s' -> '%s' failed (errno=%d)",
-                     tmp_path, full_path, errno);
+                     tmp_path, full_path, e);
             sd_unlock();
             return ESP_FAIL;
         }
@@ -384,23 +385,6 @@ esp_err_t oe_sd_read_file(const char *rel_path, void *dst, size_t max_len, size_
         return ESP_ERR_INVALID_STATE;
     }
 
-    struct stat st = {};
-    if (stat(full_path, &st) != 0) {
-        int e = errno;
-        if (e == ENOENT) {
-            sd_unlock();
-            return ESP_ERR_NOT_FOUND;
-        }
-        oe_sd_fsm_on_io_error(&s_fsm);
-        sd_unlock();
-        return ESP_FAIL;
-    }
-    if ((size_t)st.st_size > max_len) {
-        if (out_len) *out_len = (size_t)st.st_size;
-        sd_unlock();
-        return ESP_ERR_INVALID_SIZE;
-    }
-
     FILE *f = fopen(full_path, "rb");
     if (!f) {
         int e = errno;
@@ -411,6 +395,25 @@ esp_err_t oe_sd_read_file(const char *rel_path, void *dst, size_t max_len, size_
         oe_sd_fsm_on_io_error(&s_fsm);
         sd_unlock();
         return ESP_FAIL;
+    }
+
+    struct stat st = {};
+    if (fstat(fileno(f), &st) != 0) {
+        fclose(f);
+        oe_sd_fsm_on_io_error(&s_fsm);
+        sd_unlock();
+        return ESP_FAIL;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < 0) {
+        fclose(f);
+        sd_unlock();
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((size_t)st.st_size > max_len) {
+        if (out_len) *out_len = (size_t)st.st_size;
+        fclose(f);
+        sd_unlock();
+        return ESP_ERR_INVALID_SIZE;
     }
 
     size_t nread = 0;

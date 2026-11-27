@@ -20,6 +20,8 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+extern "C" void ble_store_config_init(void);
+
 static const char *TAG = "oe_ble";
 
 #ifndef CONFIG_OE_BLE_DEVICE_NAME
@@ -270,7 +272,7 @@ static const struct ble_gatt_chr_def s_optimi_chrs[] = {
         gatt_optimi_tx_access,
         nullptr,
         nullptr,
-        BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+        BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY,
         0,
         &s_ble.tx_val_handle,
         nullptr,
@@ -280,7 +282,7 @@ static const struct ble_gatt_chr_def s_optimi_chrs[] = {
         gatt_optimi_rx_access,
         nullptr,
         nullptr,
-        BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+        BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_NO_RSP,
         0,
         &s_ble.rx_val_handle,
         nullptr,
@@ -330,11 +332,17 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                     ctx = s_ble.user_ctx;
                     xSemaphoreGive(s_ble.lock);
                 }
-                if (res.actions & OE_BLE_ACT_APPLY_CONN_PARAMS) {
-                    (void)hw_apply_conn_params(event->connect.conn_handle, lp);
-                }
-                if (cb) {
-                    cb(true, event->connect.conn_handle, mtu, ctx);
+                if (res.transitioned) {
+                    if (res.actions & OE_BLE_ACT_APPLY_CONN_PARAMS) {
+                        (void)hw_apply_conn_params(event->connect.conn_handle, lp);
+                    }
+                    if (cb) {
+                        cb(true, event->connect.conn_handle, mtu, ctx);
+                    }
+                } else {
+                    ESP_LOGW(TAG, "Rejecting unexpected BLE connection hdl=%u",
+                             static_cast<unsigned>(event->connect.conn_handle));
+                    (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
                 }
             } else {
                 // Connect attempt failed; resume advertising if FSM is still in ADVERTISING
@@ -365,7 +373,13 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
             void *ctx                = nullptr;
 
             if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                if (event->disconnect.conn.conn_handle != s_ble.fsm.conn_handle) {
+                    xSemaphoreGive(s_ble.lock);
+                    return 0;
+                }
                 s_ble.bas_subscribed = false;
+                memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
+                s_ble.last_tx_len = 0u;
                 res       = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_DISCONNECTED, nullptr);
                 lp        = s_ble.fsm.link_params;
                 addr_type = s_ble.own_addr_type;
@@ -390,6 +404,10 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                 OE_BLE_PWR_BALANCED
             };
             if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                if (event->mtu.conn_handle != s_ble.fsm.conn_handle) {
+                    xSemaphoreGive(s_ble.lock);
+                    return 0;
+                }
                 (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_MTU_UPDATED, &p);
                 xSemaphoreGive(s_ble.lock);
             }
@@ -405,6 +423,10 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
 
         case BLE_GAP_EVENT_SUBSCRIBE: {
             if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                if (event->subscribe.conn_handle != s_ble.fsm.conn_handle) {
+                    xSemaphoreGive(s_ble.lock);
+                    return 0;
+                }
                 if (event->subscribe.attr_handle == s_ble.tx_val_handle) {
                     oe_ble_fsm_set_notify_subscribed(&s_ble.fsm, event->subscribe.cur_notify != 0);
                 } else if (event->subscribe.attr_handle == s_ble.bas_val_handle) {
@@ -413,6 +435,20 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                 xSemaphoreGive(s_ble.lock);
             }
             return 0;
+        }
+
+        case BLE_GAP_EVENT_ENC_CHANGE: {
+            ESP_LOGI(TAG, "Encryption change: status=%d hdl=%u",
+                     event->enc_change.status, event->enc_change.conn_handle);
+            return 0;
+        }
+
+        case BLE_GAP_EVENT_REPEAT_PAIRING: {
+            struct ble_gap_conn_desc desc;
+            if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+                ble_store_util_delete_peer(&desc.peer_id_addr);
+            }
+            return BLE_GAP_REPEAT_PAIRING_RETRY;
         }
 
         case BLE_GAP_EVENT_ADV_COMPLETE: {
@@ -586,8 +622,15 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
         return err;
     }
 
-    ble_hs_cfg.reset_cb = oe_ble_on_reset;
-    ble_hs_cfg.sync_cb  = oe_ble_on_sync;
+    ble_hs_cfg.reset_cb          = oe_ble_on_reset;
+    ble_hs_cfg.sync_cb           = oe_ble_on_sync;
+    ble_hs_cfg.sm_io_cap         = BLE_SM_IO_CAP_NO_IO;
+    ble_hs_cfg.sm_bonding        = 1;
+    ble_hs_cfg.sm_mitm           = 0;
+    ble_hs_cfg.sm_sc             = 1;
+    ble_hs_cfg.sm_our_key_dist   = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_store_config_init();
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
@@ -650,6 +693,8 @@ esp_err_t oe_ble_deinit(void) {
     uint16_t conn_hdl        = OE_BLE_CONN_HANDLE_NONE;
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
         conn_hdl = s_ble.fsm.conn_handle;
+        memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
+        s_ble.last_tx_len = 0u;
         res      = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_DEINIT, nullptr);
         xSemaphoreGive(s_ble.lock);
     }
@@ -971,6 +1016,10 @@ esp_err_t oe_ble_sleep(bool enter) {
 
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
         conn_hdl  = s_ble.fsm.conn_handle;
+        if (enter) {
+            memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
+            s_ble.last_tx_len = 0u;
+        }
         res       = oe_ble_fsm_handle(&s_ble.fsm,
                                       enter ? OE_BLE_EV_SLEEP_ENTER : OE_BLE_EV_SLEEP_EXIT,
                                       nullptr);

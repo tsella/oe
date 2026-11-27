@@ -152,6 +152,8 @@ class PosixSerial:
                     if chunk == b"":
                         raise EOFError("Serial port disconnected")
                     self.buf.extend(chunk)
+                    if len(self.buf) > 1_048_576:
+                        raise RuntimeError(f"Serial buffer exceeded 1 MiB while waiting for {token!r}")
                 except BlockingIOError:
                     pass
         raise TimeoutError(f"Timed out waiting for {token!r} (buffered {len(self.buf)} B)")
@@ -347,8 +349,9 @@ def main():
     lut = build_rgb565_lut()
     dt_us = int(round(1_000_000.0 / args.fps))
 
+    out_path = os.path.abspath(args.out)
     timeline, press_summary = generate_random_presses(args.frames, args.fps, args.presses, args.seed)
-    print(f"Port: {port} | Output: {args.out} | {args.frames} frames @ {args.fps} FPS ({args.frames / args.fps:.2f}s)")
+    print(f"Port: {port} | Output: {out_path} | {args.frames} frames @ {args.fps} FPS ({args.frames / args.fps:.2f}s)")
     if press_summary:
         print(f"Scheduled {len(press_summary)} emulated random presses (seed={args.seed}, no mode switch):")
         for line in press_summary:
@@ -370,7 +373,7 @@ def main():
     ]
     if args.codec == "h265":
         ff_cmd += ["-tag:v", "hvc1"]
-    ff_cmd += ["-movflags", "+faststart", args.out]
+    ff_cmd += ["-movflags", "+faststart", out_path]
 
     ff = None
     capture_err = False
@@ -404,6 +407,10 @@ def main():
                     ser.read_until_token(b"OEVF", timeout=8.0)
                     hdr = ser.read_exact(12, timeout=5.0)
                     frame_idx, payload_len, csum = struct.unpack("<III", hdr)
+                    if payload_len == 0 or payload_len > 400_000:
+                        raise RuntimeError(
+                            f"Invalid frame payload_len={payload_len} on frame {f} (dev={frame_idx})"
+                        )
                     payload = ser.read_exact(payload_len, timeout=8.0)
 
                     actual_csum = zlib.adler32(payload) & 0xFFFFFFFF
@@ -449,9 +456,9 @@ def main():
                 sys.exit(rc)
 
     elapsed = time.monotonic() - t_start
-    mp4_kb = os.path.getsize(args.out) / 1024.0
+    mp4_kb = os.path.getsize(out_path) / 1024.0
     print(
-        f"Done! Saved {args.out} ({mp4_kb:.1f} KB, {args.frames} frames @ {args.fps} FPS) "
+        f"Done! Saved {out_path} ({mp4_kb:.1f} KB, {args.frames} frames @ {args.fps} FPS) "
         f"in {elapsed:.1f}s (avg RLE {total_rle_bytes / args.frames / 1024.0:.1f} KB/f)."
     )
 
