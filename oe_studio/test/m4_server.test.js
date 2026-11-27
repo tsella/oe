@@ -69,8 +69,9 @@ test('S39 diff: unified hunks', () => {
   assert.equal(unifiedDiff('a\nb\nc', 'a\nb\nc'), '');
   const d = unifiedDiff('a\nb\nc\nd', 'a\nB\nc\nd\ne', { from: 'x', to: 'y', context: 1 });
   assert.match(d, /^--- x\n\+\+\+ y\n@@ -1,4 \+1,5 @@\n a\n-b\n\+B\n c\n d\n\+e\n$/);
-  assert.equal(setRootVersion('<oe-project name="a">', 3), '<oe-project version="3" name="a">');
-  assert.equal(setRootVersion("<oe-project version='1' name=\"a\">", 4), '<oe-project version="4" name="a">');
+  assert.equal(setRootVersion('<oe-project name="a">', 3, '0.6.0'), '<oe-project version="3" studio-version="0.6.0" name="a">');
+  assert.equal(setRootVersion("<oe-project version='1' name=\"a\">", 4, '0.6.0'), '<oe-project version="4" studio-version="0.6.0" name="a">');
+  assert.equal(setRootVersion('<oe-project version="1" studio-version="0.5.0" name="a">', 2, '0.6.0'), '<oe-project version="2" studio-version="0.6.0" name="a">');
 });
 
 test('S40 workspace: paths stay inside the workspace', () => {
@@ -130,7 +131,7 @@ test('S43 api: versioned saves, history, diff and restore', async () => {
   const s1 = await api('POST', '/api/save', { path: p, message: 'title lower' });
   assert.equal(s1.status, 200);
   assert.equal(s1.body.version, 2, 'the example was version 1');
-  assert.match(fs.readFileSync(path.join(dir, p), 'utf8'), /<oe-project name="watch" version="2" start="home">/);
+  assert.match(fs.readFileSync(path.join(dir, p), 'utf8'), /<oe-project name="watch" version="2" studio-version="\d+\.\d+\.\d+" start="home">/);
   assert.ok(fs.existsSync(path.join(dir, 'watch/.oe-history/watch/2.xml')));
   const e = await api('POST', '/api/edit', { path: p, ops: [{ op: 'set', node: { id: 'home_title' }, attr: 'y', value: 90 }] });
   const stale = await api('POST', '/api/save', { path: p, baseVersion: 1 });

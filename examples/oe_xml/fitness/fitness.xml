@@ -2,7 +2,7 @@
 <!-- Example oe-dialect project: a fitness face. Shows includes, colour state vars bound to looks,
      a chart fed by an expression, a menu with a sub-page, a message box, translated table cells,
      and a part with a slot and flavors. -->
-<oe-project name="fitness" version="0" start="today">
+<oe-project name="fitness" version="0" studio-version="0.6.0" start="today">
   <include file="../shared/theme.xml"/>
   <theme>
     <state-var name="hr" type="int" v="72" min="30" max="220"/>

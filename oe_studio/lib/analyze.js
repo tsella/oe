@@ -13,7 +13,7 @@ import { parseXml, XmlError, attr, elements } from './xml.js';
 import { boardById, PANEL_MIN, PANEL_MAX } from './boards.js';
 import { parseExpr, typeOf, exprOf, ExprError, isConst, evalExpr } from './expr.js';
 import {
-  WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, parseLookAttr,
+  STUDIO_VERSION, WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, parseLookAttr,
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -427,6 +427,22 @@ export function analyze(src, opts = {}) {
   const top = checkAttrs(root, PROJECT['oe-project'].attrs);
   if (top.a.name) model.name = top.a.name;
   model.version = top.a.version ?? 0;
+  model.studioVersion = top.a['studio-version'] ?? null;
+  if (model.studioVersion) {
+    const parseVer = (s) => /^(\d+)\.(\d+)\.(\d+)/.exec(String(s).trim());
+    const fm = parseVer(model.studioVersion);
+    const sm = parseVer(STUDIO_VERSION);
+    if (!fm) {
+      warn(root, 'studio-version', `studio-version '${model.studioVersion}' is not valid semver (expected e.g. '${STUDIO_VERSION}')`);
+    } else if (sm) {
+      const fNums = [Number(fm[1]), Number(fm[2]), Number(fm[3])];
+      const sNums = [Number(sm[1]), Number(sm[2]), Number(sm[3])];
+      const newer = fNums[0] > sNums[0] || (fNums[0] === sNums[0] && fNums[1] > sNums[1]) || (fNums[0] === sNums[0] && fNums[1] === sNums[1] && fNums[2] > sNums[2]);
+      if (newer) {
+        warn(root, 'studio-version', `project was saved with oe-studio ${model.studioVersion}, which is newer than this oe-studio ${STUDIO_VERSION}; some features may not be supported`);
+      }
+    }
+  }
   model.start = top.a.start ?? null;
   model.target = top.a.target ?? DEFAULT_TARGET;
   if (root.children.some((c) => c.type === 'text')) error(root, 'text', 'text is not allowed directly in <oe-project>');

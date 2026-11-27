@@ -257,6 +257,7 @@ function stageFlashRunner({ genDir, projectName, target }) {
     '#if OE_APP_TARGET_LVGL',
     '    oe_lvgl_bind_ctx(&s_ctx);',
     '    oe_lvgl_bind_display(&s_fb_front, &s_fb_back);',
+    '    lv_tick_set_cb([]() -> uint32_t { return (uint32_t)(esp_timer_get_time() / 1000); });',
     '    OE_APP_INIT();',
     '#else',
     '    OE_APP_INIT(&s_ctx, &s_fb_front, &s_fb_back);',
@@ -294,7 +295,7 @@ import { analyze } from './analyze.js';
 import { generate, eventsStubs } from './gen.js';
 import { apply, outline, EditError } from './edit.js';
 import { unifiedDiff } from './diff.js';
-import { describe, LOOK_PROPS } from './schema.js';
+import { describe, LOOK_PROPS, STUDIO_VERSION } from './schema.js';
 import { decodePng } from './png.js';
 import { parseExpr, evalExpr } from './expr.js';
 import { loadCheck } from './check.js';
@@ -309,7 +310,7 @@ const MAX_FILE = 4 * 1024 * 1024;
 const UNDO_DEPTH = 100;
 
 const TEMPLATE = (name) => `<?xml version="1.0" encoding="UTF-8"?>
-<oe-project name="${name}" version="0">
+<oe-project name="${name}" version="0" studio-version="${STUDIO_VERSION}">
   <panel w="466" h="466" shape="round"/>
   <theme>
     <value name="accent" type="color" v="#36D1DC"/>
@@ -331,14 +332,19 @@ function atomicWrite(file, text) {
   }
 }
 
-/** Set the root element's version attribute without reformatting the rest of the text. */
-export function setRootVersion(text, n) {
+/** Set the root element's version and studio-version attributes without reformatting the rest of the text. */
+export function setRootVersion(text, n, studioVersion = STUDIO_VERSION) {
   const m = /<oe-project\b[^>]*>/.exec(text);
   if (!m) throw new StudioError('no <oe-project> element');
   const tag = m[0];
-  const next = /\sversion\s*=\s*("[^"]*"|'[^']*')/.test(tag)
+  let next = /\sversion\s*=\s*("[^"]*"|'[^']*')/.test(tag)
     ? tag.replace(/(\sversion\s*=\s*)("[^"]*"|'[^']*')/, `$1"${n}"`)
     : tag.replace(/^<oe-project\b/, `<oe-project version="${n}"`);
+  if (studioVersion) {
+    next = /\sstudio-version\s*=\s*("[^"]*"|'[^']*')/.test(next)
+      ? next.replace(/(\sstudio-version\s*=\s*)("[^"]*"|'[^']*')/, `$1"${studioVersion}"`)
+      : next.replace(/(\sversion\s*=\s*(?:"[^"]*"|'[^']*'))/, `$1 studio-version="${studioVersion}"`);
+  }
   return text.slice(0, m.index) + next + text.slice(m.index + tag.length);
 }
 
@@ -568,6 +574,8 @@ export class Workspace extends EventEmitter {
       out.outline = an.root ? outline(an.root) : null;
       out.pages = an.model ? an.model.pages.map((p) => p.name) : [];
       out.target = an.model?.target || null;
+      out.studioVersion = STUDIO_VERSION;
+      out.projectStudioVersion = an.model?.studioVersion ?? null;
       out.vars = an.model ? Object.fromEntries(Object.entries(an.model.vars).map(([k, v]) => [k, {
         name: k,
         type: v.type,
@@ -1049,7 +1057,9 @@ export class Workspace extends EventEmitter {
         }
         if ((w.kind === 'dropdown' || w.kind === 'roller') && w.link && vDef) {
           hitId = w.attrs?.id || null;
-          const opts = typeof w.attrs?.options === 'string' ? w.attrs.options.split('|').filter((s) => s.length > 0) : [];
+          const opts = Array.isArray(w.attrs?.options)
+            ? w.attrs.options
+            : (typeof w.attrs?.options === 'string' ? w.attrs.options.split('|').filter((s) => s.length > 0) : []);
           const count = Math.max(1, opts.length || ((vDef.max ?? 0) - (vDef.min ?? 0) + 1));
           const cur = Number(env[w.link] ?? vDef.init) || 0;
           const step = (w.kind === 'roller' && py < r.y + r.h / 2) ? -1 : 1;
@@ -1060,7 +1070,7 @@ export class Workspace extends EventEmitter {
         }
         if (w.kind === 'spinbox' && w.link && vDef) {
           hitId = w.attrs?.id || null;
-          actionsToRun.push({ k: px < r.x + r.w / 2 ? 'dec' : 'inc', var: w.link, step: 1 });
+          actionsToRun.push({ k: px < r.x + r.w / 2 ? 'dec' : 'inc', var: w.link, step: w.attrs?.step ?? 1 });
           actionsToRun.push(...changes, ...taps);
           break;
         }

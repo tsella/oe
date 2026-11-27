@@ -92,7 +92,7 @@ function parseFragment(xml) {
 /** Apply operations to a parsed tree in place; returns the (possibly new) root. */
 export function apply(root, ops) {
   if (!Array.isArray(ops) || !ops.length) throw new EditError('ops must be a non-empty array');
-  if (ops.length > 500) throw new EditError('at most 500 operations per edit');
+  if (ops.length > 2000) throw new EditError('at most 2000 operations per edit');
   for (const op of ops) {
     if (!op || typeof op !== 'object') throw new EditError('each op is an object');
     switch (op.op) {

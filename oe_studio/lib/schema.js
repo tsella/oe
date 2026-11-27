@@ -22,6 +22,12 @@
 //   fade             name of a <fade> gradient in <theme>
 //   enum             one of `values`
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PKG_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../package.json');
+export const STUDIO_VERSION = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version || '0.6.0';
 export const VERSION = 1;
 
 export const FONTS = { 12: 'lv_font_montserrat_12', 14: 'lv_font_montserrat_14', 16: 'lv_font_montserrat_16',
@@ -179,7 +185,7 @@ export const VAR_TYPES = ['int', 'float', 'string', 'bool', 'color'];
 
 /** Top-level structure. */
 export const PROJECT = {
-  'oe-project': { attrs: { target: { ...e('native', 'lvgl'), desc: 'Generated code: native oe_ui calls, or LVGL 9 calls through oe_lvgl_compat' }, name: { type: 'ident', required: true }, version: { type: 'uint' }, start: { type: 'ident', desc: 'First page (default: the first <page>)' }, xmlns: { type: 'string' } } },
+  'oe-project': { attrs: { target: { ...e('native', 'lvgl'), desc: 'Generated code: native oe_ui calls, or LVGL 9 calls through oe_lvgl_compat' }, name: { type: 'ident', required: true }, version: { type: 'uint' }, 'studio-version': { type: 'string', desc: 'oe-studio version that saved this file (semver, for compatibility checks)' }, start: { type: 'ident', desc: 'First page (default: the first <page>)' }, xmlns: { type: 'string' } } },
   panel: { attrs: { board: { type: 'string', desc: 'Board id (oe-studio boards); w / h / shape must match it' }, w: { type: 'uint', default: 466 }, h: { type: 'uint', default: 466 }, shape: { ...e('round', 'rect'), default: 'round' } } },
   theme: { attrs: {} },
   value: { attrs: { name: { type: 'ident', required: true }, type: { ...e('color', 'int', 'string'), required: true }, v: { type: 'string', required: true } } },
@@ -218,7 +224,7 @@ export function parseLookAttr(name) {
 
 /** Schema summary for clients (the studio inspector and MCP tool descriptions). */
 export function describe() {
-  return { version: VERSION, widgets: WIDGETS, sub: SUB, common: COMMON, look: LOOK_PROPS, parts: Object.keys(PARTS),
+  return { version: VERSION, studioVersion: STUDIO_VERSION, widgets: WIDGETS, sub: SUB, common: COMMON, look: LOOK_PROPS, parts: Object.keys(PARTS),
     states: Object.keys(STATES), events: Object.keys(EVENTS), anims: Object.keys(SCREEN_ANIMS), eases: Object.keys(EASES),
     project: PROJECT, motionProps: MOTION_PROPS, fonts: Object.keys(FONTS).map(Number) };
 }

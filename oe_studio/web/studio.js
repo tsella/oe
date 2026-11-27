@@ -274,6 +274,8 @@ function buildReflowOps(prev, next) {
     let newX = (!parentInFlow && hasX) ? Math.round(oldX * sx) : null;
     let newY = (!parentInFlow && hasY) ? Math.round(oldY * sy) : null;
 
+    const alignedOffset = Boolean(a.align && a.align !== 'top-left');
+
     if (isTopLevel) {
       const estH = newH ?? 32;
       if (next.shape === 'round') {
@@ -281,12 +283,12 @@ function buildReflowOps(prev, next) {
         const cx = pw1 / 2;
         const R = Math.min(pw1, ph1) / 2;
         const rSafe = R * 0.94;
-        if (newY !== null) {
+        if (!alignedOffset && newY !== null) {
           const minY = Math.round(ph1 * 0.07);
           const maxY = Math.max(minY, Math.round(ph1 * 0.93 - estH));
           newY = Math.max(minY, Math.min(maxY, newY));
         }
-        const yMid = newY !== null ? (newY + estH / 2) : cy;
+        const yMid = (!alignedOffset && newY !== null) ? (newY + estH / 2) : cy;
         const dy = Math.abs(yMid - cy);
         const chord = dy < rSafe ? 2 * Math.sqrt(Math.max(0, rSafe * rSafe - dy * dy)) : rSafe * 0.5;
         const maxChordW = Math.max(32, Math.floor(chord - 8));
@@ -294,7 +296,7 @@ function buildReflowOps(prev, next) {
           newW = maxChordW;
           if (uniform && newH !== null) newH = Math.min(newH, newW);
         }
-        if (newX !== null) {
+        if (!alignedOffset && newX !== null) {
           const estW = newW ?? 60;
           const minX = Math.round(cx - maxChordW / 2);
           const maxX = Math.max(minX, Math.round(cx + maxChordW / 2 - estW));
@@ -306,11 +308,11 @@ function buildReflowOps(prev, next) {
         const maxH = Math.max(24, ph1 - pad * 2);
         if (newW !== null && newW > maxW) newW = maxW;
         if (newH !== null && newH > maxH) newH = maxH;
-        if (newX !== null) {
+        if (!alignedOffset && newX !== null) {
           const estW = newW ?? 60;
           newX = Math.max(pad, Math.min(Math.max(pad, pw1 - pad - estW), newX));
         }
-        if (newY !== null) {
+        if (!alignedOffset && newY !== null) {
           newY = Math.max(pad, Math.min(Math.max(pad, ph1 - pad - estH), newY));
         }
       }
@@ -325,7 +327,7 @@ function buildReflowOps(prev, next) {
 
     const childInFlow = Boolean(a.flow && a.flow !== 'none');
     for (const c of n.children || []) {
-      if (S.schema?.widgets?.[c.name] || c.name === 'use' || c.name === 'build') {
+      if (S.schema?.widgets?.[c.name] || S.schema?.sub?.[c.name]?.container || c.name === 'use' || c.name === 'build') {
         reflowNode(c, childInFlow, false);
       }
     }
@@ -339,7 +341,7 @@ function buildReflowOps(prev, next) {
       }
     } else if (n.name === 'part-def') {
       for (const c of n.children || []) {
-        if (c.name === 'build') reflowNode(c, false, true);
+        if (c.name === 'build') reflowNode(c, false, false);
       }
     }
   }
@@ -418,12 +420,13 @@ async function openFlashDialog() {
     statusEl.textContent = `Generating C & flashing ${port}…`;
     logEl.textContent = '';
     let streamed = false;
-    S.onFlashLog = (ev) => {
+    const logHandler = (ev) => {
       if (closed || !ev || ev.port !== port || !ev.chunk) return;
       streamed = true;
       logEl.textContent += ev.chunk;
       logEl.scrollTop = logEl.scrollHeight;
     };
+    S.onFlashLog = logHandler;
     try {
       const res = await api('POST', '/api/flash', { path: S.path, port });
       if (closed) {
@@ -456,7 +459,7 @@ async function openFlashDialog() {
       }
       fail(e);
     } finally {
-      S.onFlashLog = null;
+      if (S.onFlashLog === logHandler) S.onFlashLog = null;
       flashing = false;
       if (!closed && !done) {
         portSel.disabled = !portSel.value;
@@ -519,6 +522,7 @@ async function loadProjects(selectPath) {
 async function openProject(path) {
   clearTimeout(renderBar.src);
   clearTimeout(schedulePreview.t);
+  S.previewSeq++;
   stopMotionPlayback();
   clearImgCache();
   S.path = path;
@@ -980,7 +984,7 @@ async function askNewToken() {
     extra.replaceChildren();
     if (d.returnValue !== 'ok') { resolve(null); return; }
     const name = nameIn.value.trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { toast('Token name must start with a letter or _', true); resolve(null); return; }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast('Token name must be a C identifier (letters, digits, _)', true); resolve(null); return; }
     resolve({ name, type: typeSel.value, value: valIn.value.trim() });
   }, { once: true }));
 }
@@ -1083,7 +1087,7 @@ function renderTokens() {
           if (!ans) return;
           const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
           if (await addToTheme(`<value name="${esc(ans.name)}" type="${esc(ans.type)}" v="${esc(ans.value)}"/>`)) {
-            if (ans.type === 'color') S.openColorToken = ans.name;
+            if (ans.type === 'color') { S.openColorToken = ans.name; renderTokens(); }
             toast(`Added token $${ans.name}`);
           }
         },
@@ -1127,7 +1131,7 @@ function renderTokens() {
           const nm = await ask('New <look> style name', { placeholder: 'e.g. card_dark', ok: 'Add Look' });
           if (!nm) return;
           const name = nm.trim();
-          if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { toast('Look name must start with a letter or _', true); return; }
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast('Look name must be a C identifier (letters, digits, _)', true); return; }
           if (await addToTheme(`<look name="${name}" bg="#151926" radius="14"/>`)) {
             const added = [...S.nodes.values()].find((x) => x.name === 'look' && x.attrs.name === name);
             if (added) select(added.path);
@@ -1180,7 +1184,7 @@ function renderTokens() {
           const nm = await ask('New <part-def> component name', { placeholder: 'e.g. stat_card', ok: 'Add Component' });
           if (!nm) return;
           const name = nm.trim();
-          if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { toast('Component name must start with a letter or _', true); return; }
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast('Component name must be a C identifier (letters, digits, _)', true); return; }
           const xml = `<part-def name="${name}"><input name="title" type="string" default="Label"/><build base="box" w="200" h="64" bg="#151926" radius="14" pad="10"><label text="$title"/><hole/></build></part-def>`;
           if (await edit([{ op: 'add', parent: '', xml }])) {
             const added = [...S.nodes.values()].find((x) => x.name === 'part-def' && x.attrs.name === name);
@@ -1254,7 +1258,7 @@ async function authedImage(img, url) {
 }
 
 async function placeImage(name, cx, cy, w, h) {
-  if (!S.page) return;
+  if (S.playMode || !S.page) return;
   const pn = pageNode(S.page);
   if (!pn) { toast('No active page to place image on', true); return; }
   const x = snap(Math.round(cx - (w || 0) / 2)), y = snap(Math.round(cy - (h || 0) / 2));
@@ -1380,6 +1384,7 @@ function schedulePreview(delay = 120) {
 async function renderPreview() {
   if (!S.path || !S.page) return;
   const seq = ++S.previewSeq;
+  const pathAtReq = S.path;
   const status = $('#stage-status');
   const errs = S.doc.diags.filter((d) => d.level === 'error');
   if (errs.length) {
@@ -1391,7 +1396,7 @@ async function renderPreview() {
   status.textContent = 'Rendering…';
   status.className = 'stage-status';
   try {
-    const q = new URLSearchParams({ path: S.path, page: S.page, format: 'json' });
+    const q = new URLSearchParams({ path: pathAtReq, page: S.page, format: 'json' });
     if (S.lang) q.set('lang', S.lang);
     if (S.motionMs !== null && S.motionMs !== undefined) q.set('ms', String(S.motionMs));
     for (const [k, v] of Object.entries(S.simVars)) q.set(`set.${k}`, String(v));
@@ -1399,14 +1404,14 @@ async function renderPreview() {
     const sec = S.rtlSplit ? secondaryLang() : null;
     const reqs = [api('GET', `/api/preview?${q}`)];
     if (sec) {
-      const q2 = new URLSearchParams({ path: S.path, page: S.page, format: 'json', lang: sec });
+      const q2 = new URLSearchParams({ path: pathAtReq, page: S.page, format: 'json', lang: sec });
       if (S.motionMs !== null && S.motionMs !== undefined) q2.set('ms', String(S.motionMs));
       for (const [k, v] of Object.entries(S.simVars)) q2.set(`set.${k}`, String(v));
       reqs.push(api('GET', `/api/preview?${q2}`).catch(() => null));
     }
 
     const [r, r2] = await Promise.all(reqs);
-    if (seq !== S.previewSeq) return;
+    if (seq !== S.previewSeq || S.path !== pathAtReq) return;
     $('#screen').src = `data:image/png;base64,${r.png}`;
     if (r2 && $('#screen-split')) $('#screen-split').src = `data:image/png;base64,${r2.png}`;
     S.rects = r.rects || [];
@@ -1595,28 +1600,32 @@ let resize = null;
 let playDrag = null;
 
 function flushPlayDrag() {
-  if (!playDrag || playDrag.inFlight || !playDrag.pending) return;
-  const pt = playDrag.pending;
-  playDrag.pending = null;
-  playDrag.inFlight = true;
-  playDrag.lastX = pt.x;
-  playDrag.lastY = pt.y;
+  const cur = playDrag;
+  if (!cur || cur.inFlight || !cur.pending) return;
+  const pt = cur.pending;
+  cur.pending = null;
+  cur.inFlight = true;
+  cur.lastX = pt.x;
+  cur.lastY = pt.y;
   handlePlayInteract(pt.x, pt.y, { drag: true }).finally(() => {
-    if (!playDrag) return;
-    playDrag.inFlight = false;
-    if (playDrag.pending) flushPlayDrag();
+    if (playDrag !== cur) return;
+    cur.inFlight = false;
+    if (cur.pending) flushPlayDrag();
+    else if (cur.released) playDrag = null;
   });
 }
 
 $('#overlay').addEventListener('pointerdown', (ev) => {
   if (S.playMode) {
     const pt = playCoords(ev);
-    playDrag = { pointerId: ev.pointerId, lastX: pt.x, lastY: pt.y, inFlight: true, pending: null };
+    const cur = { pointerId: ev.pointerId, lastX: pt.x, lastY: pt.y, inFlight: true, pending: null, released: false };
+    playDrag = cur;
     try { $('#overlay').setPointerCapture(ev.pointerId); } catch { /* ignore */ }
     handlePlayInteract(pt.x, pt.y, { drag: false }).finally(() => {
-      if (!playDrag) return;
-      playDrag.inFlight = false;
-      if (playDrag.pending) flushPlayDrag();
+      if (playDrag !== cur) return;
+      cur.inFlight = false;
+      if (cur.pending) flushPlayDrag();
+      else if (cur.released) playDrag = null;
     });
     return;
   }
@@ -1714,7 +1723,11 @@ $('#overlay').addEventListener('pointermove', (ev) => {
 });
 
 $('#overlay').addEventListener('pointerup', () => {
-  if (playDrag) { playDrag = null; return; }
+  if (playDrag) {
+    if (playDrag.inFlight && playDrag.pending) playDrag.released = true;
+    else playDrag = null;
+    return;
+  }
   if (resize) {
     const r = resize;
     resize = null;
@@ -2068,11 +2081,12 @@ async function thumb(page) {
   const key = `${page}|${S.lang}|${p.w}x${p.h}:${p.shape}`;
   if (S.thumbs.has(key)) return S.thumbs.get(key);
   const pathAtReq = S.path;
+  const revAtReq = S.doc?.rev;
   const q = new URLSearchParams({ path: pathAtReq, page, format: 'json', ms: '300' });
   if (S.lang) q.set('lang', S.lang);
   try {
     const r = await api('GET', `/api/preview?${q}`);
-    if (S.path !== pathAtReq) return null;
+    if (S.path !== pathAtReq || S.doc?.rev !== revAtReq) return null;
     S.thumbs.set(key, r.png);
     return r.png;
   } catch { return null; }
@@ -2174,6 +2188,7 @@ $('#flow').addEventListener('pointerup', async (ev) => {
   const target = document.elementsFromPoint(ev.clientX, ev.clientY).map((e) => e.closest && e.closest('.node')).find(Boolean);
   const to = target?.dataset.page;
   if (!moved || !to || to === from) { S.page = from; S.sel = null; S.selMulti.clear(); renderBar(); renderLayers(); renderInspector(); schedulePreview(); renderFlow(); return; }
+  if (S.playMode) return;
   const idx = S.doc.pages.indexOf(from), tdx = S.doc.pages.indexOf(to);
   const anim = tdx > idx ? 'move-left' : 'move-right';
   const sel = S.sel && S.nodes.get(S.sel);
@@ -2326,6 +2341,15 @@ function parseCsvRows(text) {
   return rows;
 }
 
+const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+function normalizeLangCode(raw) {
+  const s = String(raw || '').trim();
+  const parts = s.split('-');
+  if (!parts[0]) return '';
+  const norm = parts.length === 1 ? parts[0].toLowerCase() : `${parts[0].toLowerCase()}-${parts.slice(1).join('-')}`;
+  return LANG_RE.test(norm) ? norm : '';
+}
+
 async function importStringsFile(file) {
   if (!file) return;
   const text = await file.text();
@@ -2337,11 +2361,19 @@ async function importStringsFile(file) {
     try { obj = JSON.parse(trimmed); } catch { toast('Invalid JSON file', true); return; }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { toast('Expected a JSON object', true); return; }
     const keys = Object.keys(obj);
-    const looksLangFirst = keys.length > 0 && keys.every((k) => /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})?$/.test(k) && obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k]));
+    const outerAllLangs = keys.length > 0 && keys.every((k) => Boolean(normalizeLangCode(k)) && obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k]));
+    const innerAllLangs = keys.length > 0 && keys.every((k) => {
+      const v = obj[k];
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+      const ik = Object.keys(v);
+      return ik.length > 0 && ik.every((x) => Boolean(normalizeLangCode(x)));
+    });
+    const looksLangFirst = outerAllLangs && !innerAllLangs;
     if (looksLangFirst) {
-      langs = keys;
-      for (const l of langs) {
-        for (const [id, val] of Object.entries(obj[l])) {
+      langs = keys.map(normalizeLangCode);
+      for (let ki = 0; ki < keys.length; ki++) {
+        const l = langs[ki];
+        for (const [id, val] of Object.entries(obj[keys[ki]])) {
           if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) continue;
           if (!entries.has(id)) entries.set(id, {});
           entries.get(id)[l] = String(val ?? '');
@@ -2352,8 +2384,9 @@ async function importStringsFile(file) {
       for (const [id, map] of Object.entries(obj)) {
         if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) || !map || typeof map !== 'object') continue;
         const vals = {};
-        for (const [l, val] of Object.entries(map)) {
-          if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(l)) continue;
+        for (const [rawL, val] of Object.entries(map)) {
+          const l = normalizeLangCode(rawL);
+          if (!l) continue;
           lset.add(l);
           vals[l] = String(val ?? '');
         }
@@ -2369,9 +2402,10 @@ async function importStringsFile(file) {
     const langCols = [];
     for (let c = 0; c < hdr.length; c++) {
       if (c === idIdx) continue;
-      if (/^[A-Za-z][A-Za-z0-9-]*$/.test(hdr[c])) { langCols.push([c, hdr[c]]); langs.push(hdr[c]); }
+      const l = normalizeLangCode(hdr[c]);
+      if (l) { langCols.push([c, l]); langs.push(l); }
     }
-    if (!langCols.length) { toast('CSV header must include language columns (e.g. id,en,he)', true); return; }
+    if (!langCols.length) { toast('CSV header must include 2–3 letter language codes (e.g. id,en,he)', true); return; }
     for (const r of rows.slice(1)) {
       const id = (r[idIdx] || '').trim();
       if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) continue;
@@ -2441,8 +2475,8 @@ function renderStrings() {
     onclick: async () => {
       const raw = await ask('Add language code (e.g. he, es, ar, ru, de, fr)', { placeholder: 'he', ok: 'Add Language' });
       if (!raw) return;
-      const lang = raw.trim().toLowerCase();
-      if (!/^[a-z][a-z0-9-]*$/.test(lang)) { toast('Invalid language code', true); return; }
+      const lang = normalizeLangCode(raw);
+      if (!lang) { toast('Language code must be 2–3 letters (e.g. he, es, pt-BR)', true); return; }
       const sNode = stringsNode();
       const nextLangs = [...new Set([...langs, lang])];
       if (!sNode) {

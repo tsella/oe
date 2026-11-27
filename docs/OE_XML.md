@@ -643,6 +643,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | `target` | `native` \| `lvgl` |  | Generated code: native oe_ui calls, or LVGL 9 calls through oe_lvgl_compat |
 | `name` * | `ident` |  |  |
 | `version` | `uint` |  |  |
+| `studio-version` | `string` |  | oe-studio version that saved this file (semver, for compatibility checks) |
 | `start` | `ident` |  | First page (default: the first <page>) |
 | `xmlns` | `string` |  |  |
 

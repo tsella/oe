@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<oe-project name="espresso_pro" version="2" start="brew" target="native">
+<oe-project name="espresso_pro" version="2" studio-version="0.6.0" start="brew" target="native">
   <panel w="466" h="466" shape="round"/>
   <theme>
     <value name="bg" type="color" v="#0A0807"/>

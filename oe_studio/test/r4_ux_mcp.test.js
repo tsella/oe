@@ -263,6 +263,30 @@ test('S88 workspace: interact handles tap hit-testing, toggle, inc/dec/set, go/b
     const rSwDrag = await ws.interact('demo/demo.xml', { page: 'main', set: rSlDrag.set, x: 233, y: 298, drag: true });
     assert.equal(rSwDrag.hitId, null, 'dragging over a switch does not re-toggle it');
     assert.equal(rSwDrag.set.muted, undefined);
+
+    // Dropdown with options array cycles cleanly + studio-version newer warning + jumpHistory
+    ws.setText('demo/demo.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="ctrl" version="1" studio-version="9.9.0" start="main">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <state-var name="mode" type="int" v="0" min="0" max="2"/>
+  </theme>
+  <page name="main" bg="#111">
+    <dropdown id="mode_dd" x="133" y="200" w="200" h="40" options="Eco|Auto|Turbo" link="mode"/>
+  </page>
+</oe-project>
+`);
+    const stWarn = ws.get('demo/demo.xml');
+    assert.ok(stWarn.diags.some((d) => d.level === 'warning' && d.code === 'studio-version'), 'newer studio-version emits compatibility warning');
+    const rDd = await ws.interact('demo/demo.xml', { page: 'main', x: 233, y: 220 });
+    assert.equal(rDd.hitId, 'mode_dd');
+    assert.equal(rDd.set.mode, 1);
+
+    // jumpHistory jumps cleanly across action stack
+    const stJ = ws.jumpHistory('demo/demo.xml', 0);
+    assert.equal(stJ.canUndo, false);
+    assert.equal(stJ.canRedo, true);
+    assert.equal(stJ.actions[0].current, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
