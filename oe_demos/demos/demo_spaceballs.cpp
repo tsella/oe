@@ -10,7 +10,11 @@
 #include "oe_es8311.h"
 #include "oe_mod.h"
 #include "oe_shader.h"
+#ifndef OE_SOTA_USE_LEGACY_ROTO
+#include "dance_roto_data.h"
+#else
 #include "sota_roto_data.h"
+#endif
 #include "sota_mod_data.h"
 
 #include <atomic>

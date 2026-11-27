@@ -10,6 +10,12 @@ The pre-rasterized bitmap fonts in [`components/oe_gfx/src/oe_fonts.c`](componen
 | `oe_font_mono_15`, `oe_font_pixel_14` | **JetBrains Mono** | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | SIL Open Font License 1.1 |
 | `oe_font_serif_16` | **Noto Serif** | Copyright 2012–2023 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) | SIL Open Font License 1.1 |
 
+### Vectorized Demo Silhouettes
+
+| Asset | Derived From | Creator | License |
+| :--- | :--- | :--- | :--- |
+| [`oe_demos/demos/dance_roto_data.h`](oe_demos/demos/dance_roto_data.h) | Vectorized silhouette contours derived from [Pexels 19192489](https://www.pexels.com/video/a-woman-in-red-standing-in-front-of-a-red-light-19192489/) & [Pexels 7669041](https://www.pexels.com/video/a-woman-dancing-in-pink-background-7669041/) (no raw video redistributed) | Andres Daza; KATRIN BOLOVTSOVA | [Pexels License](https://www.pexels.com/license/) |
+
 ---
 
 ## SIL Open Font License, Version 1.1
