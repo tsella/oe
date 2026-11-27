@@ -7,6 +7,10 @@
 
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#else
+#include <atomic>
 #endif
 #ifndef EXT_RAM_BSS_ATTR
 #define EXT_RAM_BSS_ATTR
@@ -88,6 +92,7 @@ struct Parser {
 
     oe_ui_obj_t *root_screen;
     uint16_t     objects_created;
+    uint32_t     elements_seen;
     bool         page_loaded;
 
     oe_xml_rt_err_t err;
@@ -102,6 +107,49 @@ struct XmlRtScratch {
 };
 
 EXT_RAM_BSS_ATTR XmlRtScratch s_scratch;
+
+#if defined(ESP_PLATFORM)
+static portMUX_TYPE      s_xml_rt_init_mux = portMUX_INITIALIZER_UNLOCKED;
+static StaticSemaphore_t s_xml_rt_mtx_buf;
+static SemaphoreHandle_t s_xml_rt_mtx = nullptr;
+
+struct XmlRtLockGuard {
+    bool locked = false;
+    XmlRtLockGuard() {
+        SemaphoreHandle_t m = s_xml_rt_mtx;
+        if (!m) {
+            portENTER_CRITICAL(&s_xml_rt_init_mux);
+            if (!s_xml_rt_mtx) {
+                s_xml_rt_mtx = xSemaphoreCreateMutexStatic(&s_xml_rt_mtx_buf);
+            }
+            m = s_xml_rt_mtx;
+            portEXIT_CRITICAL(&s_xml_rt_init_mux);
+        }
+        if (m && xSemaphoreTake(m, 0) == pdTRUE) {
+            locked = true;
+        }
+    }
+    ~XmlRtLockGuard() {
+        if (locked && s_xml_rt_mtx) {
+            xSemaphoreGive(s_xml_rt_mtx);
+        }
+    }
+};
+#else
+static std::atomic<bool> s_xml_rt_busy{false};
+
+struct XmlRtLockGuard {
+    bool locked = false;
+    XmlRtLockGuard() {
+        locked = !s_xml_rt_busy.exchange(true, std::memory_order_acquire);
+    }
+    ~XmlRtLockGuard() {
+        if (locked) {
+            s_xml_rt_busy.store(false, std::memory_order_release);
+        }
+    }
+};
+#endif
 
 static inline uint16_t clamp_u16(uint32_t v) {
     return (v > 65535u) ? (uint16_t)65535u : (uint16_t)v;
@@ -1465,6 +1513,10 @@ static bool parse_document(Parser *p) {
             set_err(p, OE_XML_RT_ERR_SYNTAX, lt_line, lt_col);
             return false;
         }
+        if (++p->elements_seen > OE_XML_RT_MAX_ELEMENTS) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, lt_line, lt_col);
+            return false;
+        }
         saw_root = true;
         char open_tag[kMaxTagLen];
         if (!parse_name(p, open_tag, sizeof(open_tag))) return false;
@@ -1580,6 +1632,20 @@ oe_xml_rt_result_t oe_xml_rt_load_page(oe_ui_ctx_t *ctx,
     }
     if (len == 0u) {
         res.err  = OE_XML_RT_ERR_EMPTY;
+        res.line = 1;
+        res.col  = 1;
+        return res;
+    }
+    if (len > OE_XML_RT_MAX_INPUT_BYTES) {
+        res.err  = OE_XML_RT_ERR_BAD_VALUE;
+        res.line = 1;
+        res.col  = 1;
+        return res;
+    }
+
+    XmlRtLockGuard lock;
+    if (!lock.locked) {
+        res.err  = OE_XML_RT_ERR_BAD_VALUE;
         res.line = 1;
         res.col  = 1;
         return res;

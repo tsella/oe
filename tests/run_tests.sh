@@ -81,7 +81,7 @@ for img_c in "$ROOT_DIR/tests/assets/lvgl_v8_images.c" "$ROOT_DIR/tests/assets/l
 done
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -pthread \
   -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
-  -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 -DOE_XML_RUNTIME=1 \
+  -DOE_LVGL_EXT_STYLES=1 -DOE_LVGL_EXT_MEDIA=1 -DOE_UI_GRADIENTS=1 -DOE_XML_RUNTIME=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
@@ -120,6 +120,7 @@ done
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_subjects.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_anim.cpp" \
   "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_translation.cpp" \
+  "$ROOT_DIR/components/oe_lvgl_compat/src/oe_lvgl_ext_media.cpp" \
   "$ROOT_DIR/components/oe_xml_rt/src/oe_xml_rt.cpp" \
   "$ROOT_DIR/tests/test_render.cpp" \
   "$FONTS_OBJ" "${IMG_OBJS[@]}" \

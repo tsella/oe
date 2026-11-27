@@ -94,6 +94,15 @@ struct gif_lzw_scratch_t {
 };
 EXT_RAM_BSS_ATTR gif_lzw_scratch_t s_lzw;
 
+// Shared QR encode scratch buffers in PSRAM (eliminates ~3.4 KB stack frame in qr_encode)
+struct qr_enc_scratch_t {
+    uint8_t cw[100];
+    uint8_t base[OE_QR_MAX_SIZE * OE_QR_MAX_SIZE];
+    uint8_t func[OE_QR_MAX_SIZE * OE_QR_MAX_SIZE];
+    uint8_t trial[OE_QR_MAX_SIZE * OE_QR_MAX_SIZE];
+};
+EXT_RAM_BSS_ATTR qr_enc_scratch_t s_qr_scratch;
+
 // ============================================================================
 // Shared Drawing & Math Helpers
 // ============================================================================
@@ -559,8 +568,8 @@ bool qr_encode(oe_ui_qr_ext_s *e, const uint8_t *data, uint32_t len) {
     const int tot_cw  = data_cw + ec_cw;
 
     // Build byte-mode bitstream
-    uint8_t cw[100];
-    memset(cw, 0, sizeof(cw));
+    uint8_t *cw = s_qr_scratch.cw;
+    memset(cw, 0, sizeof(s_qr_scratch.cw));
     int bit_pos = 0;
     auto push_bits = [&](uint32_t val, int nbits) {
         for (int i = nbits - 1; i >= 0; i--) {
@@ -583,10 +592,10 @@ bool qr_encode(oe_ui_qr_ext_s *e, const uint8_t *data, uint32_t len) {
     qr_rs_compute(cw, data_cw, cw + data_cw, ec_cw);
 
     // Place function patterns
-    uint8_t base[OE_QR_MAX_SIZE * OE_QR_MAX_SIZE];
-    uint8_t func[OE_QR_MAX_SIZE * OE_QR_MAX_SIZE];
-    memset(base, 0, sizeof(base));
-    memset(func, 0, sizeof(func));
+    uint8_t *base = s_qr_scratch.base;
+    uint8_t *func = s_qr_scratch.func;
+    memset(base, 0, sizeof(s_qr_scratch.base));
+    memset(func, 0, sizeof(s_qr_scratch.func));
 
     auto set_func = [&](int x, int y, bool dark) {
         if (x < 0 || y < 0 || x >= sz || y >= sz) return;
@@ -659,7 +668,7 @@ bool qr_encode(oe_ui_qr_ext_s *e, const uint8_t *data, uint32_t len) {
     }
 
     // Evaluate masks 0..7 and pick lowest penalty
-    uint8_t trial[OE_QR_MAX_SIZE * OE_QR_MAX_SIZE];
+    uint8_t *trial = s_qr_scratch.trial;
     int best_mask = 0;
     int best_pen  = 0x7FFFFFFF;
     for (int m = 0; m < 8; m++) {
@@ -970,6 +979,12 @@ bool gif_decode_next_frame(oe_ui_gif_ext_s *e) {
         uint8_t ipacked = e->src[e->pos + 8];
         e->pos += 9;
 
+        if (iw == 0u || ih == 0u || iw > OE_GIF_MAX_DIM || ih > OE_GIF_MAX_DIM ||
+            (uint32_t)iw * (uint32_t)ih > (uint32_t)OE_GIF_MAX_DIM * (uint32_t)OE_GIF_MAX_DIM) {
+            e->valid = false;
+            return false;
+        }
+
         bool has_lct    = (ipacked & 0x80u) != 0;
         bool interlaced = (ipacked & 0x40u) != 0;
         const uint16_t *pal = e->gct;
@@ -1060,8 +1075,14 @@ bool gif_decode_next_frame(oe_ui_gif_ext_s *e) {
             }
         };
 
+        const uint32_t max_codes = total_px + 256u;
+        uint32_t codes_read = 0;
         uint16_t code = 0;
-        while (read_code(&code)) {
+        while (written_px < total_px && read_code(&code)) {
+            if (++codes_read > max_codes) {
+                e->valid = false;
+                return false;
+            }
             if (code == clear_code) {
                 code_size = (uint16_t)(min_cs + 1u);
                 next_code = (uint16_t)(eoi_code + 1u);

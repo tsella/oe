@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <string>
 #include <algorithm>
 #include <atomic>
 #include <thread>
@@ -4034,6 +4035,44 @@ static bool test_T117_xml_rt_streaming_loader_and_fuzz() {
     return true;
 }
 
+static bool test_T118_security_hardening_parsers() {
+    // S1: SVG trailing unknown command OOB read, negative dims, non-finite & huge coords
+    uint16_t buf[16 * 16] = {};
+    lv_color_t white = lv_color_hex(0xFFFFFF);
+    oe_svg_draw_path_buf(buf, 16, 16, "C", 1.0f, 0.0f, 0.0f, white);
+    oe_svg_draw_path_buf(buf, 16, 16, "M 0 0 Q", 1.0f, 0.0f, 0.0f, white);
+    oe_svg_draw_path_buf(buf, -16, 16, "M 0 0 L 10 10", 1.0f, 0.0f, 0.0f, white);
+    oe_svg_draw_path_buf(buf, 16, -16, "M 0 0 L 10 10", 1.0f, 0.0f, 0.0f, white);
+    oe_svg_draw_path_buf(buf, 16, 16, "M 0 0 L 1e9 1e9", 1.0f, 0.0f, 0.0f, white);
+    oe_svg_draw_path_buf(buf, 16, 16, "M NaN Inf L 5 5", 1.0f, 0.0f, 0.0f, white);
+
+    // S2: GIF Image Descriptor iw=65535 decompression bomb rejected cleanly
+    static const uint8_t k_gif_bomb[] = {
+        'G','I','F','8','9','a', 1,0, 1,0, 0x80, 0, 0,
+        255,0,0, 0,255,255,
+        0x2C, 0,0, 0,0, 0xFF,0xFF, 0xFF,0xFF, 0x00,
+        2, 2, 0x44, 0x01, 0x00, 0x3B
+    };
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    auto *scr = oe_ui_screen_create(&ui);
+    oe_ui_screen_load(&ui, scr);
+    lv_obj_t *gif = lv_gif_create(scr);
+    ASSERT_TRUE(!oe_ui_gif_set_src(&ui, gif, k_gif_bomb, sizeof(k_gif_bomb)),
+                "GIF iw=65535 bomb rejected");
+
+    // S3: oe_xml_rt >64KB input cap & >1024 element cap rejected cleanly
+    ASSERT_TRUE(oe_xml_rt_load_page(&ui, "<page/>", OE_XML_RT_MAX_INPUT_BYTES + 1u, nullptr).err != OE_XML_RT_OK,
+                "XML >64KB input rejected");
+    std::string many = "<oe-project><page name=\"p\">";
+    for (int i = 0; i < 1050; i++) many += "<box/>";
+    many += "</page></oe-project>";
+    ASSERT_TRUE(oe_xml_rt_load_page(&ui, many.c_str(), many.size(), "p").err != OE_XML_RT_OK,
+                "XML >1024 elements rejected");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -4096,6 +4135,7 @@ int main() {
     RUN_TEST("T115 lvgl     lv_gif: GIF89a 2-frame decode, hidden=0 frames, malformed reject", test_T115_gif_widget);
     RUN_TEST("T116 oe_xmlrt bytecode VM: arithmetic, div-by-0 guard, bounds", test_T116_xml_rt_bytecode_vm);
     RUN_TEST("T117 oe_xmlrt streaming SAX XML loader: $tokens, widgets, hostile-input fuzz", test_T117_xml_rt_streaming_loader_and_fuzz);
+    RUN_TEST("T118 security SVG OOB/DoS, GIF LZW bomb, XML >64KB/>1024-el DoS guards", test_T118_security_hardening_parsers);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

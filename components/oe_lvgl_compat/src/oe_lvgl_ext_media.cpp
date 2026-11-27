@@ -8,19 +8,18 @@
 #include <string.h>
 #include <stdint.h>
 
-#define OE_BMP_MAX_DIM 4096
+#define OE_BMP_MAX_DIM  4096
+#define OE_SVG_MAX_SEGS 4096
 
 #define OE_LVGL_MAX_CANVASES 4
 static oe_lv_canvas_t s_canvases[OE_LVGL_MAX_CANVASES];
-static uint8_t        s_canvas_cnt = 0;
 
 void oe_lvgl_ext_media_reset(void) {
     memset(s_canvases, 0, sizeof(s_canvases));
-    s_canvas_cnt = 0;
 }
 
 void oe_lvgl_ext_media_on_delete(const lv_obj_t *obj) {
-    for (uint8_t i = 0; i < s_canvas_cnt; i++) {
+    for (uint8_t i = 0; i < OE_LVGL_MAX_CANVASES; i++) {
         if (s_canvases[i].obj == obj) {
             s_canvases[i].obj    = NULL;
             s_canvases[i].buf_be = NULL;
@@ -35,10 +34,17 @@ static inline uint16_t col_to_rgb565_be(lv_color_t c) {
 
 oe_lv_canvas_t *oe_lv_canvas_bind(lv_obj_t *parent, uint16_t *buf_rgb565_be, int16_t w, int16_t h) {
     oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !buf_rgb565_be || w <= 0 || h <= 0 || s_canvas_cnt >= OE_LVGL_MAX_CANVASES) return NULL;
+    if (!ctx || !buf_rgb565_be || w <= 0 || h <= 0) return NULL;
+    oe_lv_canvas_t *c = NULL;
+    for (uint8_t i = 0; i < OE_LVGL_MAX_CANVASES; i++) {
+        if (s_canvases[i].obj == NULL || !s_canvases[i].obj->in_use) {
+            c = &s_canvases[i];
+            break;
+        }
+    }
+    if (!c) return NULL;
     oe_ui_obj_t *card = oe_ui_card_create(ctx, parent, w, h);
     if (!card) return NULL;
-    oe_lv_canvas_t *c = &s_canvases[s_canvas_cnt++];
     c->obj    = card;
     c->buf_be = buf_rgb565_be;
     c->w      = w;
@@ -82,16 +88,77 @@ void oe_lv_canvas_draw_rect(oe_lv_canvas_t *c, int16_t x, int16_t y, int16_t w, 
 }
 
 static void draw_line_buf(uint16_t *buf, int16_t bw, int16_t bh,
-                          int x0, int y0, int x1, int y1, uint16_t be) {
-    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-    for (;;) {
-        if ((unsigned)x0 < (unsigned)bw && (unsigned)y0 < (unsigned)bh) {
-            buf[y0 * bw + x0] = be;
+                          int64_t x0_in, int64_t y0_in, int64_t x1_in, int64_t y1_in,
+                          uint16_t be) {
+    if (!buf || bw <= 0 || bh <= 0) return;
+
+    const double xmin = 0.0;
+    const double ymin = 0.0;
+    const double xmax = (double)(bw - 1);
+    const double ymax = (double)(bh - 1);
+
+    auto outcode = [&](double x, double y) -> uint8_t {
+        uint8_t c = 0;
+        if (x < xmin) c |= 1u;
+        else if (x > xmax) c |= 2u;
+        if (y < ymin) c |= 4u;
+        else if (y > ymax) c |= 8u;
+        return c;
+    };
+
+    double fx0 = (double)x0_in, fy0 = (double)y0_in;
+    double fx1 = (double)x1_in, fy1 = (double)y1_in;
+    uint8_t c0 = outcode(fx0, fy0);
+    uint8_t c1 = outcode(fx1, fy1);
+    bool accept = false;
+
+    for (int iter = 0; iter < 16; iter++) {
+        if ((c0 | c1) == 0u) {
+            accept = true;
+            break;
         }
+        if ((c0 & c1) != 0u) {
+            break;
+        }
+        uint8_t out = c0 ? c0 : c1;
+        double x = 0.0, y = 0.0;
+        if (out & 8u) {
+            x = fx0 + (fx1 - fx0) * (ymax - fy0) / (fy1 - fy0);
+            y = ymax;
+        } else if (out & 4u) {
+            x = fx0 + (fx1 - fx0) * (ymin - fy0) / (fy1 - fy0);
+            y = ymin;
+        } else if (out & 2u) {
+            y = fy0 + (fy1 - fy0) * (xmax - fx0) / (fx1 - fx0);
+            x = xmax;
+        } else {
+            y = fy0 + (fy1 - fy0) * (xmin - fx0) / (fx1 - fx0);
+            x = xmin;
+        }
+        if (out == c0) {
+            fx0 = x; fy0 = y; c0 = outcode(fx0, fy0);
+        } else {
+            fx1 = x; fy1 = y; c1 = outcode(fx1, fy1);
+        }
+    }
+    if (!accept) return;
+
+    int32_t x0 = (int32_t)llround(fx0);
+    int32_t y0 = (int32_t)llround(fy0);
+    int32_t x1 = (int32_t)llround(fx1);
+    int32_t y1 = (int32_t)llround(fy1);
+    if (x0 < 0) x0 = 0; else if (x0 >= bw) x0 = bw - 1;
+    if (y0 < 0) y0 = 0; else if (y0 >= bh) y0 = bh - 1;
+    if (x1 < 0) x1 = 0; else if (x1 >= bw) x1 = bw - 1;
+    if (y1 < 0) y1 = 0; else if (y1 >= bh) y1 = bh - 1;
+
+    int32_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int32_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx + dy;
+    for (;;) {
+        buf[(size_t)y0 * (size_t)bw + (size_t)x0] = be;
         if (x0 == x1 && y0 == y1) break;
-        int e2 = err << 1;
+        int32_t e2 = err << 1;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
     }
@@ -160,9 +227,17 @@ static bool parse_svg_num(const char **pp, float *out) {
     while (*p && (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n')) p++;
     if (!*p || (!isdigit((unsigned char)*p) && *p != '-' && *p != '+' && *p != '.')) return false;
     char *end = NULL;
-    *out = strtof(p, &end);
-    if (end == p) return false;
+    float val = strtof(p, &end);
+    if (end == p || !isfinite(val) || fabsf(val) > 1e6f) return false;
+    *out = val;
     *pp = end;
+    return true;
+}
+
+static bool svg_coord_i64(float v, float scale, float off, int64_t *out) {
+    double d = round((double)v * (double)scale + (double)off);
+    if (!isfinite(d) || d < -1e12 || d > 1e12) return false;
+    *out = (int64_t)d;
     return true;
 }
 
@@ -170,23 +245,27 @@ static bool parse_svg_num(const char **pp, float *out) {
 int oe_svg_draw_path_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
                          const char *svg_d, float scale, float off_x, float off_y,
                          lv_color_t stroke_col) {
-    if (!dst_be || !svg_d) return 0;
+    if (!dst_be || dst_w <= 0 || dst_h <= 0 || !svg_d) return 0;
+    if (!isfinite(scale) || !isfinite(off_x) || !isfinite(off_y)) return 0;
     uint16_t be = col_to_rgb565_be(stroke_col);
     float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f;
     char cmd = 0;
     int segs = 0;
     const char *p = svg_d;
 
-    while (*p) {
+    while (*p && segs < OE_SVG_MAX_SEGS) {
         while (*p && (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n')) p++;
         if (!*p) break;
         if (isalpha((unsigned char)*p)) {
             cmd = *p++;
         }
         if (cmd == 'Z' || cmd == 'z') {
-            draw_line_buf(dst_be, dst_w, dst_h,
-                          (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
-                          (int)roundf(sx * scale + off_x), (int)roundf(sy * scale + off_y), be);
+            int64_t x0, y0, x1, y1;
+            if (!svg_coord_i64(cx, scale, off_x, &x0) || !svg_coord_i64(cy, scale, off_y, &y0) ||
+                !svg_coord_i64(sx, scale, off_x, &x1) || !svg_coord_i64(sy, scale, off_y, &y1)) {
+                break;
+            }
+            draw_line_buf(dst_be, dst_w, dst_h, x0, y0, x1, y1, be);
             cx = sx; cy = sy;
             segs++;
             cmd = 0;
@@ -195,13 +274,17 @@ int oe_svg_draw_path_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
             if (!parse_svg_num(&p, &x) || !parse_svg_num(&p, &y)) break;
             float nx = (cmd == 'm' || cmd == 'l') ? (cx + x) : x;
             float ny = (cmd == 'm' || cmd == 'l') ? (cy + y) : y;
+            if (!isfinite(nx) || !isfinite(ny) || fabsf(nx) > 1e6f || fabsf(ny) > 1e6f) break;
             if (cmd == 'M' || cmd == 'm') {
                 sx = nx; sy = ny;
                 cmd = (cmd == 'm') ? 'l' : 'L';
             } else {
-                draw_line_buf(dst_be, dst_w, dst_h,
-                              (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
-                              (int)roundf(nx * scale + off_x), (int)roundf(ny * scale + off_y), be);
+                int64_t x0, y0, x1, y1;
+                if (!svg_coord_i64(cx, scale, off_x, &x0) || !svg_coord_i64(cy, scale, off_y, &y0) ||
+                    !svg_coord_i64(nx, scale, off_x, &x1) || !svg_coord_i64(ny, scale, off_y, &y1)) {
+                    break;
+                }
+                draw_line_buf(dst_be, dst_w, dst_h, x0, y0, x1, y1, be);
                 segs++;
             }
             cx = nx; cy = ny;
@@ -209,23 +292,35 @@ int oe_svg_draw_path_buf(uint16_t *dst_be, int16_t dst_w, int16_t dst_h,
             float x = 0.0f;
             if (!parse_svg_num(&p, &x)) break;
             float nx = (cmd == 'h') ? (cx + x) : x;
-            draw_line_buf(dst_be, dst_w, dst_h,
-                          (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
-                          (int)roundf(nx * scale + off_x), (int)roundf(cy * scale + off_y), be);
+            if (!isfinite(nx) || fabsf(nx) > 1e6f) break;
+            int64_t x0, y0, x1;
+            if (!svg_coord_i64(cx, scale, off_x, &x0) || !svg_coord_i64(cy, scale, off_y, &y0) ||
+                !svg_coord_i64(nx, scale, off_x, &x1)) {
+                break;
+            }
+            draw_line_buf(dst_be, dst_w, dst_h, x0, y0, x1, y0, be);
             cx = nx;
             segs++;
         } else if (cmd == 'V' || cmd == 'v') {
             float y = 0.0f;
             if (!parse_svg_num(&p, &y)) break;
             float ny = (cmd == 'v') ? (cy + y) : y;
-            draw_line_buf(dst_be, dst_w, dst_h,
-                          (int)roundf(cx * scale + off_x), (int)roundf(cy * scale + off_y),
-                          (int)roundf(cx * scale + off_x), (int)roundf(ny * scale + off_y), be);
+            if (!isfinite(ny) || fabsf(ny) > 1e6f) break;
+            int64_t x0, y0, y1;
+            if (!svg_coord_i64(cx, scale, off_x, &x0) || !svg_coord_i64(cy, scale, off_y, &y0) ||
+                !svg_coord_i64(ny, scale, off_y, &y1)) {
+                break;
+            }
+            draw_line_buf(dst_be, dst_w, dst_h, x0, y0, x0, y1, be);
             cy = ny;
             segs++;
         } else {
-            // Skip unknown command character cleanly
-            p++;
+            // Unsupported command or unexpected token: reset cmd and only advance
+            // over a non-NUL, non-letter character so we never read past '\0' or loop.
+            cmd = 0;
+            if (*p != '\0' && !isalpha((unsigned char)*p)) {
+                p++;
+            }
         }
     }
     return segs;

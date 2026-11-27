@@ -35,6 +35,14 @@ extern "C" {
 #define OE_XML_RT_MAX_TOKENS 24
 #endif
 
+#ifndef OE_XML_RT_MAX_INPUT_BYTES
+#define OE_XML_RT_MAX_INPUT_BYTES 65536u
+#endif
+
+#ifndef OE_XML_RT_MAX_ELEMENTS
+#define OE_XML_RT_MAX_ELEMENTS 1024u
+#endif
+
 typedef enum {
     OE_XML_RT_OK = 0,
     OE_XML_RT_ERR_NULL_ARG,
