@@ -23,7 +23,7 @@ typedef struct {
     uint16_t prev_col;
 } spring_tile_t;
 
-static spring_tile_t s_tiles[SGRID][SGRID];
+static EXT_RAM_BSS_ATTR spring_tile_t s_tiles[SGRID][SGRID];
 static bool          s_settled    = false;
 static bool          s_badge_sent = false;
 static uint8_t       s_wave_hue   = 0;

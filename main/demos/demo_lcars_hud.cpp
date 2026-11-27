@@ -18,7 +18,7 @@ static bool    s_cmd_dirty    = false;
 static char    s_cmd_feedback[32] = "SYS NOMINAL";
 
 static void play_lcars_beep(float f0, float f1) {
-    static int16_t beep_pcm[720];
+    static EXT_RAM_BSS_ATTR int16_t beep_pcm[720];
     const float sr = 16000.0f;
     for (int i = 0; i < 720; i++) {
         float freq = (i < 360) ? f0 : f1;

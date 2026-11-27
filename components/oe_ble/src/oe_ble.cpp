@@ -7,6 +7,7 @@
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
@@ -616,6 +617,10 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     s_ble.last_tx_len    = 0u;
     oe_ble_fsm_init(&s_ble.fsm, c.power_profile, k_default_auto_readv);
 
+    ESP_LOGI(TAG, "nimble_port_init: free internal=%uB (largest=%uB) dma=%uB",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
     err = nimble_port_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));

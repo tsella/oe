@@ -1,6 +1,7 @@
 #pragma once
 
 #include "demo_api.h"
+#include "esp_attr.h"
 
 #ifdef __cplusplus
 extern "C" {

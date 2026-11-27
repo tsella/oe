@@ -13,7 +13,7 @@
 static constexpr int PL_GRID = 233; // 233 * 2 = 466 px full round screen!
 
 static int8_t   s_sin[256];
-static uint16_t s_pal[3][256];
+static EXT_RAM_BSS_ATTR uint16_t s_pal[3][256];
 static bool     s_inited      = false;
 static bool     s_first_frame = false;
 

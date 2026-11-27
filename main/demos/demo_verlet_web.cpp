@@ -37,8 +37,8 @@ typedef struct {
     bool    stretched;
 } verlet_link_t;
 
-static verlet_node_t s_nodes[WEB_NODES];
-static verlet_link_t s_links[MAX_LINKS];
+static EXT_RAM_BSS_ATTR verlet_node_t s_nodes[WEB_NODES];
+static EXT_RAM_BSS_ATTR verlet_link_t s_links[MAX_LINKS];
 static int           s_link_count  = 0;
 static int           s_grab_idx    = -1;
 static int           s_theme       = 0;

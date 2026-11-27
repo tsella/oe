@@ -33,9 +33,9 @@ static const uint8_t k_glyphs[16][7] = {
     { 0x18, 0x18, 0x00, 0x18, 0x18, 0x00, 0x1B },
 };
 
-static uint8_t  s_bright[ROWS][COLS];
-static uint8_t  s_glyph[ROWS][COLS];
-static uint8_t  s_prev_q[ROWS][COLS];   // quantized (lvl<<4)|glyph last drawn
+static EXT_RAM_BSS_ATTR uint8_t  s_bright[ROWS][COLS];
+static EXT_RAM_BSS_ATTR uint8_t  s_glyph[ROWS][COLS];
+static EXT_RAM_BSS_ATTR uint8_t  s_prev_q[ROWS][COLS];   // quantized (lvl<<4)|glyph last drawn
 static float    s_head_y[COLS];
 static float    s_speed[COLS];
 static uint32_t s_rng        = 0x1337BEEFu;

@@ -24,8 +24,8 @@ typedef struct { uint8_t a, b, c; } tri_t;
 static constexpr int MAX_VERTS = 72;
 static constexpr int MAX_TRIS  = 128;
 
-static vec3_t s_verts[MAX_VERTS];
-static tri_t  s_tris[MAX_TRIS];
+static EXT_RAM_BSS_ATTR vec3_t s_verts[MAX_VERTS];
+static EXT_RAM_BSS_ATTR tri_t  s_tris[MAX_TRIS];
 static int    s_nverts = 0;
 static int    s_ntris  = 0;
 

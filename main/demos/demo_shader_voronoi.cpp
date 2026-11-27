@@ -22,7 +22,7 @@ typedef struct {
     int sy[VN_COUNT];
 } voronoi_priv_t;
 
-static uint32_t s_pal[4][256];
+static EXT_RAM_BSS_ATTR uint32_t s_pal[4][256];
 static bool     s_inited       = false;
 static bool     s_first_frame  = false;
 static bool     s_chrome_dirty = true;
