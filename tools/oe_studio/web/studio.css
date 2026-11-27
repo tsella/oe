@@ -1166,6 +1166,33 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .ask::backdrop { background: rgba(15, 18, 24, .48); }
 .ask label { display: grid; gap: 6px; }
 .ask input { padding: 7px 9px; border: 1px solid var(--rule); border-radius: 5px; background: var(--sheet); }
+.ask-extra { display: grid; gap: 8px; margin-top: 8px; }
+.ask-extra[hidden] { display: none; }
+.flash-row { display: flex; gap: 6px; align-items: center; }
+.flash-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--sheet);
+  font: 12px var(--mono);
+}
+.flash-status { font: 11.5px var(--mono); color: var(--muted); }
+.flash-status.ok { color: var(--pass); }
+.flash-status.fault { color: var(--fault); }
+.flash-log {
+  margin: 0;
+  padding: 8px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--sheet);
+  font: 11px/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .ask-actions { display: flex; flex-direction: row-reverse; justify-content: flex-start; gap: 8px; margin-top: 14px; }
 
 @media (max-width: 1100px) {

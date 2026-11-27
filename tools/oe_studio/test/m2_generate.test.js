@@ -18,7 +18,7 @@ const gen = (src, dir) => {
   const r = analyze(src, dir ? { file: path.join(dir, 'p.xml'), dir, root: ROOT } : {});
   const errs = r.diags.filter((d) => d.level === 'error');
   assert.deepEqual(errs, [], 'project validates');
-  return generate(r.model);
+  return generate(r.model, { target: 'lvgl' });
 };
 const wrap = (body, theme = '') => `<oe-project name="t"><theme>${theme}</theme><page name="p">${body}</page></oe-project>`;
 
@@ -201,7 +201,7 @@ test('S31 cli: generate writes the files, the events stubs and a summary', () =>
   void out;
   const files = fs.readdirSync(path.join(dir, 'gen')).sort();
   assert.deepEqual(files, ['app_events.c', 'app_gen.c', 'app_gen.h']);
-  assert.match(fs.readFileSync(path.join(dir, 'gen', 'app_gen.h'), 'utf8'), /void hello_cb\(lv_event_t \*e\);/);
+  assert.match(fs.readFileSync(path.join(dir, 'gen', 'app_gen.h'), 'utf8'), /void hello_cb\(const oe_ui_event_t \*e\);/);
   const bad = spawnSync('node', [cli, 'generate', path.join(dir, 'missing.xml')], { encoding: 'utf8' });
   assert.equal(bad.status, 2);
   fs.writeFileSync(path.join(dir, 'broken.xml'), '<oe-project name="x"><page name="p"><nope/></page></oe-project>');

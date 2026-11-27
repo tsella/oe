@@ -8,8 +8,31 @@
 // a mismatch means someone saved in between, and the save is refused (409) with the newer one.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { EventEmitter } from 'node:events';
+
+const execFileAsync = promisify(execFile);
+const DEVICE_NAME_RE = /^(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
+const PORT_RE = /^\/dev\/(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
+
+function findIdfPy() {
+  const candidates = [];
+  if (process.env.IDF_PATH) candidates.push({ bin: path.join(process.env.IDF_PATH, 'tools', 'idf.py'), idfPath: process.env.IDF_PATH });
+  const homeIdf = path.join(os.homedir(), 'esp', 'esp-idf');
+  candidates.push({ bin: path.join(homeIdf, 'tools', 'idf.py'), idfPath: homeIdf });
+  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    candidates.push({ bin: path.join(dir, 'idf.py'), idfPath: process.env.IDF_PATH || null });
+  }
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c.bin) && fs.statSync(c.bin).isFile()) return c;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
 import { parseXml, serializeXml, XmlError, elements, attr } from './xml.js';
 import { analyze } from './analyze.js';
 import { generate, eventsStubs } from './gen.js';
@@ -869,6 +892,47 @@ export class Workspace extends EventEmitter {
     const real = fs.realpathSync(a.path);
     if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('the asset is outside the workspace', 403);
     return fs.readFileSync(real);
+  }
+
+  /** Scan /dev for connected USB serial ports (macOS & Linux, pure fs, zero shell). */
+  listDevices() {
+    let entries;
+    try { entries = fs.readdirSync('/dev'); } catch { return { devices: [] }; }
+    const devices = entries
+      .filter((name) => DEVICE_NAME_RE.test(name))
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ port: `/dev/${name}`, label: name }));
+    return { devices };
+  }
+
+  /** Generate C for a project and flash firmware to a connected serial port via idf.py (zero shell). */
+  async flash(rel, { port } = {}) {
+    if (typeof port !== 'string' || !PORT_RE.test(port)) {
+      throw new StudioError('invalid serial port (expected /dev/cu.usbmodem*, /dev/cu.usbserial*, /dev/ttyACM*, or /dev/ttyUSB*)', 400);
+    }
+    const generated = this.generate(rel);
+    if (!fs.existsSync(port)) {
+      throw new StudioError(`serial port '${port}' is not connected`, 400);
+    }
+    const idf = findIdfPy();
+    if (!idf) {
+      throw new StudioError('ESP-IDF (idf.py) not found in ~/esp/esp-idf/tools/idf.py or PATH', 503);
+    }
+    let cwd = this.root;
+    let cur = this.root;
+    while (cur !== path.dirname(cur)) {
+      if (fs.existsSync(path.join(cur, 'CMakeLists.txt')) && fs.existsSync(path.join(cur, 'main'))) { cwd = cur; break; }
+      if (fs.existsSync(path.join(cur, '.git'))) { cwd = cur; break; }
+      cur = path.dirname(cur);
+    }
+    const env = idf.idfPath ? { ...process.env, IDF_PATH: idf.idfPath } : process.env;
+    try {
+      const { stdout, stderr } = await execFileAsync(idf.bin, ['-p', port, 'flash'], { cwd, env, timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
+      return { ok: true, port, generated, stdout: stdout || '', stderr: stderr || '' };
+    } catch (e) {
+      if (e.code === 'ENOENT') throw new StudioError(`failed to launch ${idf.bin}: ${e.message}`, 503);
+      return { ok: false, port, generated, stdout: e.stdout || '', stderr: e.stderr || e.message || '' };
+    }
   }
 
   schema() { return describe(); }

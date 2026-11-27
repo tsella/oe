@@ -17,8 +17,8 @@ import {
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// The generator's default target (docs/OE_NATIVE_TARGET.md: becomes 'native' once it renders identically)
-export const DEFAULT_TARGET = 'lvgl';
+// The generator's default target (docs/OE_NATIVE_TARGET.md)
+export const DEFAULT_TARGET = 'native';
 const C_KEYWORDS = new Set(('auto break case char const continue default do double else enum extern float for goto if inline int long ' +
   'register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL').split(' '));
 
@@ -43,7 +43,7 @@ export function analyze(src, opts = {}) {
 
   const model = {
     name: 'ui', version: 0, start: null, panel: { w: 466, h: 466, shape: 'round' },
-    values: {}, looks: {}, vars: {}, assets: {}, strings: null, motions: {}, msgboxes: {}, pages: [], parts: {}, ids: {},
+    values: {}, looks: {}, fades: {}, vars: {}, assets: {}, strings: null, motions: {}, msgboxes: {}, pages: [], parts: {}, ids: {},
   };
   if (root.name !== 'oe-project') {
     error(root, 'root', `root element must be <oe-project>, not <${root.name}>`);
@@ -216,6 +216,10 @@ export function analyze(src, opts = {}) {
         const names = v.split(/\s+/).filter(Boolean);
         for (const n of names) if (!model.looks[n]) { error(a, 'undefined-look', `no <look name="${n}">`); return undefined; }
         return names;
+      }
+      case 'fade': {
+        if (!model.fades[v]) { error(a, 'undefined-fade', `no <fade name="${v}">`); return undefined; }
+        return v;
       }
       case 'asset':
         if (!model.assets[v]) return bad(`no <asset name="${v}">`);
@@ -439,13 +443,18 @@ export function analyze(src, opts = {}) {
   for (const th of kids.filter((k) => k.name === 'theme')) {
     checkAttrs(th, {});
     const tk = elements(th);
-    for (const n of tk) if (!['value', 'look', 'state-var', 'asset'].includes(n.name)) error(n, 'unknown-element', `<${n.name}> is not allowed in <theme>`);
+    for (const n of tk) if (!['value', 'look', 'fade', 'state-var', 'asset'].includes(n.name)) error(n, 'unknown-element', `<${n.name}> is not allowed in <theme>`);
     for (const n of tk.filter((x) => x.name === 'value')) {
       const { a } = checkAttrs(n, PROJECT.value.attrs);
       if (!a.name || !a.type || a.v === undefined || !defineOnce(model.values, a.name, n, 'value')) continue;
       const spec = a.type === 'color' ? { type: 'color' } : a.type === 'int' ? { type: 'int' } : { type: 'string' };
       const v = checkValue(n, { ...n.attrs.find((x) => x.name === 'v') }, spec);
       if (v !== undefined) model.values[a.name] = { type: a.type, v };
+    }
+    for (const n of tk.filter((x) => x.name === 'fade')) {
+      const { a } = checkAttrs(n, PROJECT.fade.attrs);
+      if (!a.name || a.from === undefined || a.to === undefined || !defineOnce(model.fades, a.name, n, 'fade')) continue;
+      model.fades[a.name] = { dir: a.dir || 'ver', from: a.from, to: a.to, line: n.line };
     }
     for (const n of tk.filter((x) => x.name === 'asset')) {
       const { a } = checkAttrs(n, PROJECT.asset.attrs);

@@ -36,6 +36,7 @@
     <button type="button" id="theme-toggle" class="ghost theme-btn" title="Switch color theme" aria-label="Switch color theme">Theme</button>
     <button type="button" id="save" class="primary" title="Save a new version (⌘S)">Save</button>
     <button type="button" id="export" class="ghost" title="Write the C files to gen/">Export C</button>
+    <button type="button" id="flash" class="ghost" title="Generate C and flash firmware to a connected board">Flash</button>
   </header>
 
   <main class="bench">
@@ -194,6 +195,7 @@
   <dialog id="ask" class="ask" closedby="any" aria-labelledby="ask-title">
     <form method="dialog">
       <label><span id="ask-title" class="eyebrow"></span><input id="ask-input" autocomplete="off"></label>
+      <div id="ask-extra" class="ask-extra" hidden></div>
       <div class="ask-actions"><button id="ask-ok" value="ok" class="primary"></button><button type="submit" value="cancel" class="ghost" formnovalidate>Cancel</button></div>
     </form>
   </dialog>

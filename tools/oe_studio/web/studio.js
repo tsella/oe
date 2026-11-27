@@ -128,13 +128,119 @@ function ask(title, { value = '', placeholder = '', ok = 'OK' } = {}) {
   const d = $('#ask');
   $('#ask-title').textContent = title;
   const input = $('#ask-input');
+  input.hidden = false;
   input.value = value;
   input.placeholder = placeholder;
-  $('#ask-ok').textContent = ok;
+  const extra = $('#ask-extra');
+  if (extra) { extra.hidden = true; extra.replaceChildren(); }
+  const okBtn = $('#ask-ok');
+  okBtn.textContent = ok;
+  okBtn.disabled = false;
   d.returnValue = '';
   d.showModal();
   input.select();
   return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'ok' ? input.value : null), { once: true }));
+}
+
+/** Open the #ask modal dialog to pick a serial port and flash firmware via POST /api/flash. */
+async function openFlashDialog() {
+  if (!S.path) return;
+  const d = $('#ask');
+  const form = d.querySelector('form');
+  const input = $('#ask-input');
+  const extra = $('#ask-extra');
+  const okBtn = $('#ask-ok');
+  $('#ask-title').textContent = 'Flash to Device';
+  input.hidden = true;
+  extra.hidden = false;
+  okBtn.textContent = 'Flash';
+
+  const portSel = el('select', { id: 'flash-port', class: 'flash-select', 'aria-label': 'Serial port' });
+  const refreshBtn = el('button', { type: 'button', class: 'ghost' }, 'Refresh');
+  const statusEl = el('div', { class: 'flash-status' }, 'Scanning serial ports…');
+  const logEl = el('pre', { class: 'flash-log', hidden: true });
+  extra.replaceChildren(el('div', { class: 'flash-row' }, portSel, refreshBtn), statusEl, logEl);
+
+  let flashing = false;
+  const loadDevices = async () => {
+    refreshBtn.disabled = true;
+    statusEl.className = 'flash-status';
+    statusEl.textContent = 'Scanning serial ports…';
+    try {
+      const { devices } = await api('GET', '/api/devices');
+      if (devices.length) {
+        portSel.replaceChildren(...devices.map((dev) => el('option', { value: dev.port }, `${dev.label} (${dev.port})`)));
+        portSel.disabled = false;
+        okBtn.disabled = flashing;
+        statusEl.textContent = `${devices.length} serial port${devices.length === 1 ? '' : 's'} detected.`;
+      } else {
+        portSel.replaceChildren(el('option', { value: '' }, 'No serial devices detected'));
+        portSel.disabled = true;
+        okBtn.disabled = true;
+        statusEl.textContent = 'Connect a board over USB and click Refresh.';
+      }
+    } catch (e) {
+      portSel.replaceChildren(el('option', { value: '' }, 'Error scanning ports'));
+      portSel.disabled = true;
+      okBtn.disabled = true;
+      statusEl.className = 'flash-status fault';
+      statusEl.textContent = e.message || String(e);
+    } finally {
+      refreshBtn.disabled = flashing;
+    }
+  };
+  refreshBtn.addEventListener('click', () => { loadDevices().catch(fail); });
+
+  const onSubmit = async (ev) => {
+    if (ev.submitter?.value === 'cancel') return;
+    ev.preventDefault();
+    const port = portSel.value;
+    if (!port || flashing) return;
+    flashing = true;
+    okBtn.disabled = true;
+    refreshBtn.disabled = true;
+    portSel.disabled = true;
+    statusEl.className = 'flash-status';
+    statusEl.textContent = `Generating C & flashing ${port}…`;
+    logEl.hidden = true;
+    logEl.textContent = '';
+    try {
+      const res = await api('POST', '/api/flash', { path: S.path, port });
+      const out = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
+      if (out) { logEl.textContent = out; logEl.hidden = false; }
+      if (res.ok) {
+        statusEl.className = 'flash-status ok';
+        statusEl.textContent = `Flashed ${port} successfully.`;
+        toast(`Flashed ${port}`);
+      } else {
+        statusEl.className = 'flash-status fault';
+        statusEl.textContent = `Flash failed on ${port}.`;
+        toast(`Flash failed on ${port}`, true);
+      }
+    } catch (e) {
+      statusEl.className = 'flash-status fault';
+      statusEl.textContent = e.message || String(e);
+      fail(e);
+    } finally {
+      flashing = false;
+      portSel.disabled = !portSel.value;
+      refreshBtn.disabled = false;
+      okBtn.disabled = !portSel.value;
+    }
+  };
+
+  form.addEventListener('submit', onSubmit);
+  d.addEventListener('close', () => {
+    form.removeEventListener('submit', onSubmit);
+    input.hidden = false;
+    extra.hidden = true;
+    extra.replaceChildren();
+    okBtn.disabled = false;
+  }, { once: true });
+
+  d.returnValue = '';
+  d.showModal();
+  await loadDevices();
 }
 
 // ---------- outline helpers ----------
@@ -267,6 +373,8 @@ function renderBar() {
   const errs = d.diags.filter((x) => x.level === 'error').length;
   $('#problem-count').textContent = d.diags.length ? String(d.diags.length) : '';
   $('#export').disabled = errs > 0;
+  const flashBtn = $('#flash');
+  if (flashBtn) flashBtn.disabled = errs > 0;
 
   // Target badge from state.target or <oe-project target="...">
   const root = S.nodes.get('');
@@ -1948,6 +2056,7 @@ $('#save').addEventListener('click', save);
 $('#export').addEventListener('click', async () => {
   try { const r = await api('POST', '/api/generate', { path: S.path }); toast(`Exported ${r.files.join(', ')} to ${r.dir}/`); } catch (e) { fail(e); }
 });
+$('#flash')?.addEventListener('click', () => { openFlashDialog().catch(fail); });
 $('#project').addEventListener('change', (ev) => openProject(ev.target.value).catch(fail));
 $('#lang').addEventListener('change', (ev) => { S.lang = ev.target.value; S.thumbs.clear(); renderBar(); schedulePreview(); renderFlow(); });
 $('#new-project').addEventListener('click', async () => {

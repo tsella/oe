@@ -19,6 +19,7 @@
 //   list             comma-separated integers
 //   ref:<kinds>      id of an element of one of those kinds
 //   asset            name of an <asset>
+//   fade             name of a <fade> gradient in <theme>
 //   enum             one of `values`
 
 export const VERSION = 1;
@@ -77,6 +78,7 @@ export const COMMON = {
   h: { type: 'size', desc: 'Height: px, N% or content' },
   align: { ...e('top-left', 'top-mid', 'top-right', 'left-mid', 'center', 'right-mid', 'bottom-left', 'bottom-mid', 'bottom-right'), desc: 'Anchor in the parent; x / y offset from it' },
   look: { type: 'look', desc: 'Named looks (space-separated), applied in order' },
+  fade: { type: 'fade', desc: 'Named <fade> gradient background from <theme>' },
   hidden: { type: 'bool', desc: 'Start hidden' },
   'show-if': { type: 'cond', desc: 'Visible while the expression is true' },
   'checked-if': { type: 'cond', desc: 'Checked state while the expression is true' },
@@ -182,13 +184,14 @@ export const PROJECT = {
   theme: { attrs: {} },
   value: { attrs: { name: { type: 'ident', required: true }, type: { ...e('color', 'int', 'string'), required: true }, v: { type: 'string', required: true } } },
   look: { attrs: { name: { type: 'ident', required: true } } },
+  fade: { attrs: { name: { type: 'ident', required: true }, dir: { ...e('ver', 'hor'), default: 'ver', desc: 'Gradient direction' }, from: { type: 'color', required: true, desc: 'Start colour' }, to: { type: 'color', required: true, desc: 'End colour' } }, desc: 'Named two-stop gradient background in <theme>' },
   'state-var': { attrs: { name: { type: 'ident', required: true }, type: { ...e(...VAR_TYPES), required: true }, v: { type: 'string' }, min: { type: 'int' }, max: { type: 'int' } } },
   asset: { attrs: { name: { type: 'ident', required: true }, kind: { ...e('image'), default: 'image' }, file: { type: 'string', required: true } } },
   strings: { attrs: { langs: { type: 'string', required: true } } },
   s: { attrs: { id: { type: 'string', required: true } } },
   motion: { attrs: { name: { type: 'ident', required: true }, repeat: { type: 'string', desc: 'Count or forever' }, reverse: { type: 'bool' } } },
   step: { attrs: { target: { type: 'ref:*', required: true }, prop: { ...e(...MOTION_PROPS), required: true }, from: { type: 'int', required: true }, to: { type: 'int', required: true }, ms: { type: 'uint', required: true }, delay: { type: 'uint' }, ease: { type: 'ease' } } },
-  page: { attrs: { name: { type: 'ident', required: true }, keep: { type: 'bool', desc: 'Created at start and kept (otherwise created on each visit)' }, ...FLEX } },
+  page: { attrs: { name: { type: 'ident', required: true }, keep: { type: 'bool', desc: 'Created at start and kept (otherwise created on each visit)' }, fade: { type: 'fade', desc: 'Named <fade> gradient background from <theme>' }, ...FLEX } },
   'part-def': { attrs: { name: { type: 'ident', required: true } } },
   flavor: { attrs: { name: { type: 'ident', required: true } }, desc: 'Named look properties a <use flavor> applies to the part root' },
   hole: { attrs: {}, desc: 'Where the children of a <use> go (inside a container of the build)' },

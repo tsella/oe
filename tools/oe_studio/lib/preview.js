@@ -27,8 +27,8 @@ const DEFINES = [`-DOE_UI_MAX_OBJECTS=${POOL_MAX}`, '-DOE_LVGL_EXT_SUBJECTS=1', 
 const sizeDefines = (w = 466, h = 466) => [`-DOE_DISP_W=${w}`, `-DOE_DISP_H=${h}`];
 const CXX_SOURCES = [
   'components/oe_gfx/src/oe_gfx.cpp',
-  ...['core', 'props', 'widgets', 'image', 'scale_pool', 'render', 'scale', 'picker', 'tile', 'grid', 'grad', 'screen', 'list', 'msgbox', 'menu', 'tabview'].map((n) => `components/oe_ui/src/oe_ui_${n}.cpp`),
-  ...['compat', 'display', 'list', 'msgbox', 'menu', 'tabview', 'ext_styles', 'ext_grad', 'ext_subjects', 'ext_anim', 'ext_translation'].map((n) => `components/oe_lvgl_compat/src/oe_lvgl_${n}.cpp`),
+  ...['core', 'props', 'widgets', 'image', 'scale_pool', 'render', 'scale', 'picker', 'tile', 'grid', 'grad', 'screen', 'list', 'msgbox', 'menu', 'tabview', 'p3'].map((n) => `components/oe_ui/src/oe_ui_${n}.cpp`),
+  ...['compat', 'display', 'list', 'msgbox', 'menu', 'tabview', 'p3', 'ext_styles', 'ext_grad', 'ext_subjects', 'ext_anim', 'ext_translation'].map((n) => `components/oe_lvgl_compat/src/oe_lvgl_${n}.cpp`),
   'tools/oe_preview/preview_main.cpp',
 ];
 const C_SOURCES = ['components/oe_gfx/src/oe_fonts.c'];
@@ -50,7 +50,7 @@ function run(cmd, args, opts = {}) {
 
 function hashRuntime(size) {
   const h = crypto.createHash('sha256');
-  h.update(JSON.stringify([cc(), cxx(), OPT, DEFINES, size, process.platform, process.arch]));
+  h.update(JSON.stringify([cc(), cxx(), OPT, DEFINES, CXX_SOURCES, size, process.platform, process.arch]));
   const dirs = ['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include', 'components/oe_gfx/src',
     'components/oe_ui/include', 'components/oe_ui/src', 'components/oe_lvgl_compat/include', 'components/oe_lvgl_compat/src', 'tools/oe_preview'];
   for (const d of dirs) {

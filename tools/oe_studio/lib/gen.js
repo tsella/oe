@@ -31,7 +31,7 @@ export const TEXT_PROPS = new Set(['text-color', 'font', 'text-align', 'line-spa
 
 /** Generate C for the model's target (or opts.target): 'native' (oe_ui) or 'lvgl' (LVGL 9). */
 export function generate(model, opts = {}) {
-  const target = opts.target || model.target || 'lvgl';
+  const target = opts.target || model.target || 'native';
   if (target === 'native') return generateNative(model);
   if (target !== 'lvgl') throw new Error(`unknown target '${target}' (native, lvgl)`);
   return generateLvgl(model);
@@ -232,6 +232,15 @@ function generateLvgl(model) {
         continue;
       }
       lines.push(`${fn}(${o}, ${lookValueC(p.prop, p.value)}, ${sel});`);
+    }
+    const fname = w.attrs?.fade;
+    if (!textOnly && fname && model.fades?.[fname]) {
+      const f = model.fades[fname];
+      lines.push(`lv_obj_set_style_bg_color(${o}, ${colorC(f.from)}, 0);`);
+      lines.push('#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS');
+      lines.push(`lv_obj_set_style_bg_grad_color(${o}, ${colorC(f.to)}, 0);`);
+      lines.push(`lv_obj_set_style_bg_grad_dir(${o}, ${GRAD[f.dir]}, 0);`);
+      lines.push('#endif');
     }
   };
   const stateStyles = new Map();
@@ -658,7 +667,7 @@ function generateLvgl(model) {
     lines.length = 0; post.length = 0; ov = 0; ctxIds = {}; stateStyles.clear();
     const scr = 'scr';
     lines.push(src(scr, pg));
-    applyLooks(scr, { attrs: {}, look: pg.look });
+    applyLooks(scr, { attrs: pg.attrs, look: pg.look });
     applyFlex(scr, pg.attrs);
     attachEvents(scr, pg.on);
     const ids = [];

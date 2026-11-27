@@ -159,6 +159,7 @@ export function generateNative(model) {
   const cascFns = []; // Cascade functions (text)
   const sites = []; // Cascade function per site (P_sites[] index)
   const gradDefs = [];
+  const usedFades = new Set();
   const trTags = model.strings ? Object.keys(model.strings.table) : [];
   const tagFns = new Map(); // tag -> label binding fn
 
@@ -338,6 +339,15 @@ export function generateNative(model) {
       const g = nid('grad_');
       gradDefs.push(`static const oe_ui_grad_t ${g} = { { { { 0, 0, 0 }, 255, ${grad.main} }, { ${rgb(grad.color)}, 255, ${grad.stop} } }, 2, ${GRAD_DIR[grad.dir]}, 0, 1, OE_UI_GRAD_F_MAIN_IS_BG, 0, 0, 0, 0, 0, 0 };`);
       lines.push(`oe_ui_set_bg_grad(ctx, ${o}, &${g});`);
+    }
+    const fname = w.attrs?.fade;
+    if (!textOnly && fname && model.fades?.[fname]) {
+      const f = model.fades[fname];
+      if (!usedFades.has(fname)) {
+        usedFades.add(fname);
+        gradDefs.push(`static const oe_ui_grad_t ${P}_fade_${fname} = { { { ${rgb(f.from)}, 255, 0 }, { ${rgb(f.to)}, 255, 255 } }, 2, ${GRAD_DIR[f.dir]}, 0, 1, 0, 0, 0, 0, 0, 0, 0 };`);
+      }
+      lines.push('#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS', `oe_ui_set_bg_grad(ctx, ${o}, &${P}_fade_${fname});`, '#endif');
     }
     return looked;
   };
@@ -815,7 +825,7 @@ export function generateNative(model) {
     beginFn();
     const scr = 'scr';
     lines.push(src(scr, pg));
-    applyLooks(scr, { attrs: {}, look: pg.look });
+    applyLooks(scr, { attrs: pg.attrs, look: pg.look });
     applyFlex(scr, pg.attrs);
     attachEvents(scr, pg.on);
     const ids = [];
@@ -1060,7 +1070,7 @@ static int64_t ${P}_last_us;
 static bool ${P}_have_last;
 static void (*${P}_wake)(void);
 static void (*${P}_watch)(oe_ui_obj_t *obj);
-
+${stats.bindings ? `
 /* Keep o current with fn (called now and whenever a var it reads changes) */
 static void ${P}_bind(oe_ui_obj_t *o, ${P}_bind_fn_t fn, oe_ui_obj_t *ud)
 {
@@ -1075,7 +1085,7 @@ static void ${P}_bind(oe_ui_obj_t *o, ${P}_bind_fn_t fn, oe_ui_obj_t *ud)
         }
     }
     fn(o, ud);
-}`;
+}` : ''}`;
   const sitesDef = `static const ${P}_site_t ${P}_sites[${Math.max(1, sites.length)}] = { ${sites.length ? sites.map((s) => `{ ${s} }`).join(', ') : '{ NULL }'} };
 ${sites.length ? `/* The object's look cascade runs on its state changes (its user_data names the site) */
 static void ${P}_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o->on_event, (void *)&${P}_sites[site]); }

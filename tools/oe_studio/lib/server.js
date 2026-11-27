@@ -91,6 +91,8 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     'POST /api/tests': (q, b) => ws.writeTest(b.path, { name: b.name, xml: b.xml }),
     'POST /api/interact': (q, b) => ws.interact(b.path, { page: b.page, lang: b.lang, set: b.set, x: b.x, y: b.y, action: b.action, history: b.history }),
     'POST /api/delete': (q, b) => ws.deleteProject(b.path),
+    'GET /api/devices': () => ws.listDevices(),
+    'POST /api/flash': (q, b) => ws.flash(b.path, { port: b.port }),
   };
 
   const server = http.createServer(async (req, res) => {

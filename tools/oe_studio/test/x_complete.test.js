@@ -11,7 +11,7 @@ import { generate } from '../lib/gen.js';
 
 const wrap = (body, theme = '', extra = '') => `<oe-project name="t"><theme>${theme}</theme>${extra}<page name="p">${body}</page></oe-project>`;
 const codes = (src, opts) => analyze(src, opts).diags.filter((d) => d.level === 'error').map((d) => d.code);
-const gen = (src, opts) => { const r = analyze(src, opts); assert.deepEqual(r.diags.filter((d) => d.level === 'error'), []); return generate(r.model); };
+const gen = (src, opts) => { const r = analyze(src, opts); assert.deepEqual(r.diags.filter((d) => d.level === 'error'), []); return generate(r.model, { target: 'lvgl' }); };
 const CV = '<state-var name="c" type="color" v="#102030"/><state-var name="n" type="int" v="3"/>';
 
 test('S64 colour vars: typing, bound looks and generated C', () => {
