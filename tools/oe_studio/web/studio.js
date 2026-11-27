@@ -208,10 +208,12 @@ async function openFlashDialog() {
   const input = $('#ask-input');
   const extra = $('#ask-extra');
   const okBtn = $('#ask-ok');
+  const cancelBtn = form.querySelector('button[value="cancel"]');
   $('#ask-title').textContent = 'Flash to Device';
   input.hidden = true;
   extra.hidden = false;
   okBtn.textContent = 'Flash';
+  if (cancelBtn) cancelBtn.hidden = false;
 
   const portSel = el('select', { id: 'flash-port', class: 'flash-select', 'aria-label': 'Serial port' });
   const refreshBtn = el('button', { type: 'button', class: 'ghost' }, 'Refresh');
@@ -222,6 +224,7 @@ async function openFlashDialog() {
   extra.replaceChildren(el('div', { class: 'flash-row' }, portSel, refreshBtn), statusEl, logDetails);
 
   let flashing = false;
+  let done = false;
   let closed = false;
   const loadDevices = async () => {
     refreshBtn.disabled = true;
@@ -257,6 +260,7 @@ async function openFlashDialog() {
   const onSubmit = async (ev) => {
     if (ev.submitter?.value === 'cancel') return;
     ev.preventDefault();
+    if (done) { d.close('ok'); return; }
     const port = portSel.value;
     if (!port || flashing) return;
     flashing = true;
@@ -284,8 +288,12 @@ async function openFlashDialog() {
       else if (!out && !streamed) { logEl.textContent = '(no output)'; }
       logEl.scrollTop = logEl.scrollHeight;
       if (res.ok) {
+        done = true;
         statusEl.className = 'flash-status ok';
         statusEl.textContent = `Flashed ${port} successfully.`;
+        if (cancelBtn) cancelBtn.hidden = true;
+        okBtn.textContent = 'OK';
+        okBtn.disabled = false;
         toast(`Flashed ${port}`);
       } else {
         logDetails.open = true;
@@ -303,7 +311,7 @@ async function openFlashDialog() {
     } finally {
       S.onFlashLog = null;
       flashing = false;
-      if (!closed) {
+      if (!closed && !done) {
         portSel.disabled = !portSel.value;
         refreshBtn.disabled = false;
         okBtn.disabled = !portSel.value;
@@ -319,6 +327,7 @@ async function openFlashDialog() {
     input.hidden = false;
     extra.hidden = true;
     extra.replaceChildren();
+    if (cancelBtn) cancelBtn.hidden = false;
     okBtn.disabled = false;
   }, { once: true });
 
