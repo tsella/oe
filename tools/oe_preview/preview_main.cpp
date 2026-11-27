@@ -2,7 +2,7 @@
 //
 // Linked with the real oe_ui / oe_gfx / oe_lvgl_compat sources (host stubs for ESP-IDF and the
 // panel) and one project's generated C built with -DOE_STUDIO_PREVIEW. It runs the app the way
-// the board does (lv_tick_inc + lv_timer_handler with front and back surfaces), then writes the
+// the board does (through its frame hook, with front and back surfaces), then writes the
 // active screen as big-endian RGB565 and the screen-space rectangle of every tagged object.
 //
 //   preview --page <i> [--lang <code>] [--ms <settle>] [--set name=value]... --out <file.rgb> [--rects <file.json>]
@@ -14,7 +14,6 @@
 #include <string>
 #include <vector>
 
-#include "lvgl.h"
 #include "oe_co5300.h" // Host stub (tests/host_stubs): the panel driver API this file implements
 #include "oe_studio_preview.h"
 
@@ -25,14 +24,16 @@ struct Tag {
 };
 Tag g_tags[OE_UI_MAX_OBJECTS];
 
-void on_delete(lv_obj_t *obj) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !obj) return;
+oe_ui_ctx_t g_ui; // The app's context (each generated app is set up on it)
+
+void on_delete(oe_ui_obj_t *obj) {
+    oe_ui_ctx_t *ctx = &g_ui;
+    if (!obj) return;
     ptrdiff_t i = obj - ctx->pool;
     if (i >= 0 && i < OE_UI_MAX_OBJECTS) g_tags[i] = Tag{};
 }
 
-bool under(const lv_obj_t *o, const lv_obj_t *root) {
+bool under(const oe_ui_obj_t *o, const oe_ui_obj_t *root) {
     for (; o; o = o->parent) if (o == root) return true;
     return false;
 }
@@ -68,7 +69,7 @@ void json_str(FILE *f, const char *s) {
 }
 
 void frames(int n) {
-    for (int i = 0; i < n; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    for (int i = 0; i < n; i++) oe_studio_app.frame(nullptr);
 }
 
 } // namespace
@@ -104,16 +105,16 @@ uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a, const uint16_t *b, u
 }
 }
 
-extern "C" void oe_studio_tag(lv_obj_t *obj, int line, int col) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    if (!ctx || !obj) return;
+extern "C" void oe_studio_tag(oe_ui_obj_t *obj, int line, int col) {
+    oe_ui_ctx_t *ctx = &g_ui;
+    if (!obj) return;
     ptrdiff_t i = obj - ctx->pool;
     if (i >= 0 && i < OE_UI_MAX_OBJECTS) g_tags[i] = Tag{line, col};
 }
 
 // ---------------------------------------------------------------------------
 // Script mode (--script): one command per line on stdin, one JSON result per line on stdout.
-// Drives the app like a user on the board: touch through oe_lvgl_feed_touch, 16 ms per frame.
+// Drives the app like a user on the board: touch and 16 ms frames through the app's frame hook.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -126,41 +127,36 @@ oe_touch_sample_t touch(int x, int y, bool down, bool edge) {
     tp.y = tp.start_y = (int16_t)y;
     return tp;
 }
-void frame_with(const oe_touch_sample_t *tp) {
-    if (tp) oe_lvgl_feed_touch(tp);
-    lv_tick_inc(16);
-    lv_timer_handler();
-}
+void frame_with(const oe_touch_sample_t *tp) { oe_studio_app.frame(tp); }
 
-lv_obj_t *find_tagged(int line, int col) {
-    oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
-    lv_obj_t *scr = lv_screen_active();
-    lv_obj_t *best = nullptr;
+oe_ui_obj_t *active_screen() { return g_ui.active_screen; }
+
+oe_ui_obj_t *find_tagged(int line, int col) {
+    oe_ui_ctx_t *ctx = &g_ui;
+    oe_ui_obj_t *scr = active_screen();
+    oe_ui_obj_t *best = nullptr;
     for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) {
-        lv_obj_t *o = &ctx->pool[i];
+        oe_ui_obj_t *o = &ctx->pool[i];
         if (!o->in_use || g_tags[i].line != line || g_tags[i].col != col) continue;
         if (under(o, scr)) return o;
         if (!best) best = o;
     }
     return best;
 }
-bool hidden(const lv_obj_t *o) {
-    for (const lv_obj_t *p = o; p; p = p->parent) if (p->flags & OE_UI_FLAG_HIDDEN) return true;
+bool hidden(const oe_ui_obj_t *o) {
+    for (const oe_ui_obj_t *p = o; p; p = p->parent) if (p->flags & OE_UI_FLAG_HIDDEN) return true;
     return false;
 }
-const char *text_of(const lv_obj_t *o) {
+const char *text_of(const oe_ui_obj_t *o) {
     if (o->type == OE_UI_TYPE_LABEL || o->type == OE_UI_TYPE_CHECKBOX || o->type == OE_UI_TYPE_TEXT_INPUT) return o->data.text;
     for (uint8_t i = 0; i < o->child_count; i++) if (o->children[i]->type == OE_UI_TYPE_LABEL) return o->children[i]->data.text;
     return o->data.text;
 }
-bool value_of(lv_obj_t *o, long *out) {
+bool value_of(oe_ui_obj_t *o, long *out) {
     switch (o->type) {
-        case OE_UI_TYPE_SLIDER: *out = lv_slider_get_value(o); return true;
-        case OE_UI_TYPE_ARC: *out = lv_arc_get_value(o); return true;
-        case OE_UI_TYPE_BAR: *out = lv_bar_get_value(o); return true;
-        case OE_UI_TYPE_PICKER: *out = (long)lv_roller_get_selected(o); return true;
-        case OE_UI_TYPE_DROPDOWN: *out = (long)lv_dropdown_get_selected(o); return true;
-        case OE_UI_TYPE_SPINBOX: *out = lv_spinbox_get_value(o); return true;
+        case OE_UI_TYPE_SLIDER: case OE_UI_TYPE_ARC: case OE_UI_TYPE_BAR: case OE_UI_TYPE_SPINBOX: *out = o->data.value; return true;
+        case OE_UI_TYPE_PICKER: *out = (long)oe_ui_picker_get_selected(o); return true;
+        case OE_UI_TYPE_DROPDOWN: *out = (long)oe_ui_dropdown_get_selected(o); return true;
         case OE_UI_TYPE_SWITCH: case OE_UI_TYPE_CHECKBOX: *out = (o->state & OE_UI_STATE_CHECKED) ? 1 : 0; return true;
         default: return false;
     }
@@ -169,10 +165,6 @@ void out_err(const char *msg) {
     std::printf("{\"ok\":false,\"error\":");
     json_str(stdout, msg);
     std::printf("}\n");
-}
-const oe_studio_var_t *var_named(const char *name) {
-    for (const oe_studio_var_t *v = oe_studio_app.vars; v->name; v++) if (std::strcmp(v->name, name) == 0) return v;
-    return nullptr;
 }
 
 int run_script(oe_gfx_surface_t *front) {
@@ -232,39 +224,23 @@ int run_script(oe_gfx_surface_t *front) {
             frame_with(nullptr);
             std::printf("{\"ok\":true}\n");
         } else if (c == "set" && std::sscanf(rest, "%1023s %1023[^\n]", a1, a2) >= 1) {
-            const oe_studio_var_t *v = var_named(a1);
-            if (!v) { out_err("no such state var"); continue; }
-            switch (v->type) {
-                case 'f': lv_subject_set_float(v->subject, (float)std::atof(a2)); break;
-                case 's': lv_subject_copy_string(v->subject, a2); break;
-                case 'b': lv_subject_set_int(v->subject, std::strcmp(a2, "true") == 0 || std::strcmp(a2, "1") == 0); break;
-                case 'c': lv_subject_set_color(v->subject, lv_color_hex((uint32_t)std::strtoul(a2[0] == '#' ? a2 + 1 : a2, nullptr, 16))); break;
-                default: lv_subject_set_int(v->subject, (int32_t)std::strtol(a2, nullptr, 10)); break;
-            }
+            if (!oe_studio_app.set_var(a1, a2)) { out_err("no such state var"); continue; }
             frame_with(nullptr);
             std::printf("{\"ok\":true}\n");
         } else if (c == "lang" && std::sscanf(rest, "%1023s", a1) == 1) {
-            lv_translation_set_language(a1);
+            oe_studio_app.set_language(a1);
             frame_with(nullptr);
             std::printf("{\"ok\":true}\n");
         } else if (c == "get" && std::sscanf(rest, "%1023s", a1) == 1) {
-            const oe_studio_var_t *v = var_named(a1);
-            if (!v) { out_err("no such state var"); continue; }
-            std::printf("{\"ok\":true,\"value\":");
-            switch (v->type) {
-                case 'f': std::printf("%g", (double)lv_subject_get_float(v->subject)); break;
-                case 's': json_str(stdout, lv_subject_get_string(v->subject)); break;
-                case 'b': std::printf("%s", lv_subject_get_int(v->subject) ? "true" : "false"); break;
-                case 'c': std::printf("\"#%06lX\"", (unsigned long)(lv_color_to_u32(lv_subject_get_color(v->subject)) & 0xFFFFFFu)); break;
-                default: std::printf("%ld", (long)lv_subject_get_int(v->subject)); break;
-            }
-            std::printf("}\n");
+            char val[1100];
+            if (!oe_studio_app.get_var(a1, val, sizeof val)) { out_err("no such state var"); continue; }
+            std::printf("{\"ok\":true,\"value\":%s}\n", val);
         } else if ((c == "find" || c == "text" || c == "value") && std::sscanf(rest, "%d %d", &line, &col) == 2) {
-            lv_obj_t *o = find_tagged(line, col);
+            oe_ui_obj_t *o = find_tagged(line, col);
             if (!o) { std::printf("{\"ok\":true,\"exists\":false}\n"); continue; }
-            oe_ui_update_layout(oe_lvgl_get_ctx());
+            oe_ui_update_layout(&g_ui);
             std::printf("{\"ok\":true,\"exists\":true,\"shown\":%s,\"onscreen\":%s,\"type\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d",
-                        hidden(o) ? "false" : "true", under(o, lv_screen_active()) ? "true" : "false", type_name(o->type), o->abs_x, o->abs_y, o->w, o->h);
+                        hidden(o) ? "false" : "true", under(o, active_screen()) ? "true" : "false", type_name(o->type), o->abs_x, o->abs_y, o->w, o->h);
             if (c == "text") { std::printf(",\"text\":"); json_str(stdout, text_of(o)); }
             long v;
             if (c == "value") { if (value_of(o, &v)) std::printf(",\"value\":%ld", v); else std::printf(",\"value\":null"); }
@@ -273,10 +249,10 @@ int run_script(oe_gfx_surface_t *front) {
             int cur = oe_studio_app.current();
             std::printf("{\"ok\":true,\"page\":");
             json_str(stdout, cur >= 0 ? oe_studio_app.pages[cur] : "");
-            std::printf(",\"busy\":%s}\n", oe_ui_screen_trans_busy(oe_lvgl_get_ctx()) ? "true" : "false");
+            std::printf(",\"busy\":%s}\n", oe_ui_screen_trans_busy(&g_ui) ? "true" : "false");
         } else if (c == "snap" && std::sscanf(rest, "%1023[^\n]", a1) == 1) {
-            lv_obj_t *scr = lv_screen_active();
-            oe_ui_ctx_t *ctx = oe_lvgl_get_ctx();
+            oe_ui_obj_t *scr = active_screen();
+            oe_ui_ctx_t *ctx = &g_ui;
             std::memset(front->px, 0, (size_t)OE_DISP_W * OE_DISP_H * 2);
             oe_ui_update_layout(ctx);
             oe_ui_render_screen_full(ctx, scr, front);
@@ -324,29 +300,16 @@ int main(int argc, char **argv) {
     while (oe_studio_app.pages[npages]) npages++;
     if (page < 0 || page >= npages) { std::fprintf(stderr, "page %d does not exist (%d pages)\n", page, npages); return 3; }
 
-    static oe_ui_ctx_t ui;
-    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
-    oe_lvgl_bind_ctx(&ui);
-    oe_ui_set_global_dither(&ui, OE_UI_DITHER_NONE);
+    oe_ui_ctx_init(&g_ui, OE_DISP_W, OE_DISP_H);
+    oe_ui_set_global_dither(&g_ui, OE_UI_DITHER_NONE);
     static oe_gfx_surface_t front, back;
     if (!oe_gfx_surface_alloc(&front) || !oe_gfx_surface_alloc(&back)) { std::fprintf(stderr, "out of memory\n"); return 3; }
-    oe_lvgl_bind_display(&front, &back);
-    oe_lvgl_add_delete_listener(on_delete);
-
-    oe_studio_app.init();
+    oe_studio_app.setup(&g_ui, &front, &back);
+    oe_studio_app.watch_delete(on_delete);
     for (auto &kv : sets) {
-        const oe_studio_var_t *v = oe_studio_app.vars;
-        while (v->name && kv.first != v->name) v++;
-        if (!v->name) { std::fprintf(stderr, "no state var '%s'\n", kv.first.c_str()); return 2; }
-        switch (v->type) {
-            case 'f': lv_subject_set_float(v->subject, (float)std::atof(kv.second.c_str())); break;
-            case 's': lv_subject_copy_string(v->subject, kv.second.c_str()); break;
-            case 'b': lv_subject_set_int(v->subject, kv.second == "true" || kv.second == "1"); break;
-            case 'c': lv_subject_set_color(v->subject, lv_color_hex((uint32_t)std::strtoul(kv.second.c_str() + (kv.second[0] == '#'), nullptr, 16))); break;
-            default: lv_subject_set_int(v->subject, (int32_t)std::strtol(kv.second.c_str(), nullptr, 10)); break;
-        }
+        if (!oe_studio_app.set_var(kv.first.c_str(), kv.second.c_str())) { std::fprintf(stderr, "no state var '%s'\n", kv.first.c_str()); return 2; }
     }
-    if (lang) lv_translation_set_language(lang);
+    if (lang) oe_studio_app.set_language(lang);
     frames(4);
     if (script) { // The app starts on its start page; the script navigates and checks
         std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -355,13 +318,13 @@ int main(int argc, char **argv) {
     oe_studio_app.go(page);
     frames(settle_ms / 16 + 1);
 
-    lv_obj_t *scr = lv_screen_active();
+    oe_ui_obj_t *scr = active_screen();
     if (!scr) { std::fprintf(stderr, "no active screen\n"); return 3; }
     // The image is a one-shot full render of the active screen (pixel-identical to the banded
     // partial path, as T102 checks)
     std::memset(front.px, 0, (size_t)OE_DISP_W * OE_DISP_H * 2);
-    oe_ui_update_layout(&ui);
-    oe_ui_render_screen_full(&ui, scr, &front);
+    oe_ui_update_layout(&g_ui);
+    oe_ui_render_screen_full(&g_ui, scr, &front);
     FILE *f = std::fopen(out, "wb");
     if (!f) { std::perror(out); return 3; }
     std::fwrite(front.px, 2, (size_t)OE_DISP_W * OE_DISP_H, f);
@@ -371,16 +334,16 @@ int main(int argc, char **argv) {
         FILE *r = std::fopen(rects, "w");
         if (!r) { std::perror(rects); return 3; }
         int used = 0;
-        for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) used += ui.pool[i].in_use ? 1 : 0;
+        for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) used += g_ui.pool[i].in_use ? 1 : 0;
         std::fprintf(r, "{\"w\":%d,\"h\":%d,\"pool_used\":%d,\"pool_max\":%d,\"page\":", OE_DISP_W, OE_DISP_H, used, OE_UI_MAX_OBJECTS);
         json_str(r, oe_studio_app.pages[page]);
         std::fprintf(r, ",\"objects\":[");
         bool first = true;
         for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) {
-            const lv_obj_t *o = &ui.pool[i];
+            const oe_ui_obj_t *o = &g_ui.pool[i];
             if (!o->in_use || !g_tags[i].line || !under(o, scr)) continue;
             bool hidden = false;
-            for (const lv_obj_t *p = o; p; p = p->parent) if (p->flags & OE_UI_FLAG_HIDDEN) hidden = true;
+            for (const oe_ui_obj_t *p = o; p; p = p->parent) if (p->flags & OE_UI_FLAG_HIDDEN) hidden = true;
             std::fprintf(r, "%s{\"line\":%d,\"col\":%d,\"type\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"hidden\":%s}", first ? "" : ",",
                          g_tags[i].line, g_tags[i].col, type_name(o->type), o->abs_x, o->abs_y, o->w, o->h, hidden ? "true" : "false");
             first = false;

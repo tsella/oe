@@ -21,7 +21,7 @@ import { decodePng } from '../lib/png.js';
 
 const USAGE = `usage:
   oe-studio validate <project.xml> [--json]
-  oe-studio generate <project.xml> [--out <dir>]   (default: <project dir>/gen)
+  oe-studio generate <project.xml> [--out <dir>] [--target native|lvgl]   (default: <project dir>/gen, the project's target)
   oe-studio preview <project.xml> [--page <name>] [--lang <code>] [--ms <n>] [--set var=value]... --out <file.png> [--rects <file.json>] [--watch]
   oe-studio serve [<workspace dir>] [--port <n>]   (default: the current directory, port 4466)
   oe-studio test <file.check.xml>... | --all <dir>  [--update]   (UI tests; --update rewrites golden images)
@@ -52,7 +52,7 @@ if (cmd === 'validate') {
   process.exit(hasErrors(diags) ? 1 : 0);
 } else if (cmd === 'generate') {
   const outIdx = rest.indexOf('--out');
-  const pos = rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--out');
+  const pos = rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--out' && rest[i - 1] !== '--target');
   if (pos.length !== 1 || (outIdx >= 0 && !rest[outIdx + 1])) die(USAGE);
   const file = path.resolve(pos[0]);
   let src;
@@ -62,7 +62,9 @@ if (cmd === 'validate') {
   if (hasErrors(diags)) process.exit(1);
   const out = path.resolve(outIdx >= 0 ? rest[outIdx + 1] : path.join(path.dirname(file), 'gen'));
   fs.mkdirSync(out, { recursive: true });
-  const r = generate(model);
+  const tIdx = rest.indexOf('--target');
+  let r;
+  try { r = generate(model, { target: tIdx >= 0 ? rest[tIdx + 1] : undefined }); } catch (e) { die(e.message, 1); }
   for (const [name, text] of Object.entries(r.files)) fs.writeFileSync(path.join(out, name), text);
   const ev = path.join(out, `${model.name}_events.c`);
   const existing = fs.existsSync(ev) ? fs.readFileSync(ev, 'utf8') : null;

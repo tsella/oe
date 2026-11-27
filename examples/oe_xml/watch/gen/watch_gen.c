@@ -47,6 +47,7 @@ static void watch_sb_i(watch_sb_t *b, int32_t v)
     snprintf(t, sizeof t, "%ld", (long)v);
     watch_sb_s(b, t);
 }
+static int32_t watch_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 lv_obj_t *watch_part_nav_button_create(lv_obj_t *parent, const char * in_label);
 static lv_obj_t *watch_page_home_create(void);
@@ -412,10 +413,50 @@ void watch_init(void)
     watch_load(WATCH_PAGE_HOME, LV_SCREEN_LOAD_ANIM_NONE, 0);
 }
 
+void watch_set_volume(int32_t v) { lv_subject_set_int(&watch_vars.volume, watch_clamp(v, 0, 100)); }
+int32_t watch_get_volume(void) { return lv_subject_get_int(&watch_vars.volume); }
+void watch_set_volume_async(int32_t v) { lv_subject_set_int_async(&watch_vars.volume, watch_clamp(v, 0, 100)); }
+void watch_set_batt(int32_t v) { lv_subject_set_int(&watch_vars.batt, watch_clamp(v, 0, 100)); }
+int32_t watch_get_batt(void) { return lv_subject_get_int(&watch_vars.batt); }
+void watch_set_batt_async(int32_t v) { lv_subject_set_int_async(&watch_vars.batt, watch_clamp(v, 0, 100)); }
+void watch_set_dnd(bool v) { lv_subject_set_int(&watch_vars.dnd, (v ? 1 : 0)); }
+bool watch_get_dnd(void) { return lv_subject_get_int(&watch_vars.dnd) != 0; }
+void watch_set_dnd_async(bool v) { lv_subject_set_int_async(&watch_vars.dnd, (v ? 1 : 0)); }
+void watch_set_brightness(int32_t v) { lv_subject_set_int(&watch_vars.brightness, watch_clamp(v, 10, 255)); }
+int32_t watch_get_brightness(void) { return lv_subject_get_int(&watch_vars.brightness); }
+void watch_set_brightness_async(int32_t v) { lv_subject_set_int_async(&watch_vars.brightness, watch_clamp(v, 10, 255)); }
+void watch_set_timeout(int32_t v) { lv_subject_set_int(&watch_vars.timeout, v); }
+int32_t watch_get_timeout(void) { return lv_subject_get_int(&watch_vars.timeout); }
+void watch_set_timeout_async(int32_t v) { lv_subject_set_int_async(&watch_vars.timeout, v); }
+
 #ifdef OE_STUDIO_PREVIEW
+#include <stdlib.h>
 static void watch_studio_go(int page) { watch_go((watch_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }
 static const char *const watch_studio_pages[] = { "home", "settings", NULL };
-static const oe_studio_var_t watch_studio_vars[] = { { "volume", &watch_vars.volume, 'i' }, { "batt", &watch_vars.batt, 'i' }, { "dnd", &watch_vars.dnd, 'b' }, { "brightness", &watch_vars.brightness, 'i' }, { "timeout", &watch_vars.timeout, 'i' }, { NULL, NULL, 0 } };
 static int watch_studio_current(void) { return (int)watch_current(); }
-const oe_studio_app_t oe_studio_app = { "watch", watch_init, watch_studio_go, watch_studio_pages, watch_studio_vars, watch_studio_current };
+static bool watch_studio_set(const char *name, const char *value)
+{
+    if (strcmp(name, "volume") == 0) { watch_set_volume((int32_t)strtol(value, NULL, 10)); return true; }
+    if (strcmp(name, "batt") == 0) { watch_set_batt((int32_t)strtol(value, NULL, 10)); return true; }
+    if (strcmp(name, "dnd") == 0) { watch_set_dnd(strcmp(value, "true") == 0 || strcmp(value, "1") == 0); return true; }
+    if (strcmp(name, "brightness") == 0) { watch_set_brightness((int32_t)strtol(value, NULL, 10)); return true; }
+    if (strcmp(name, "timeout") == 0) { watch_set_timeout((int32_t)strtol(value, NULL, 10)); return true; }
+    (void)name; (void)value;
+    return false;
+}
+static bool watch_studio_get(const char *name, char *buf, size_t n)
+{
+    if (strcmp(name, "volume") == 0) { snprintf(buf, n, "%ld", (long)watch_get_volume()); return true; }
+    if (strcmp(name, "batt") == 0) { snprintf(buf, n, "%ld", (long)watch_get_batt()); return true; }
+    if (strcmp(name, "dnd") == 0) { snprintf(buf, n, "%s", watch_get_dnd() ? "true" : "false"); return true; }
+    if (strcmp(name, "brightness") == 0) { snprintf(buf, n, "%ld", (long)watch_get_brightness()); return true; }
+    if (strcmp(name, "timeout") == 0) { snprintf(buf, n, "%ld", (long)watch_get_timeout()); return true; }
+    (void)name; (void)buf; (void)n;
+    return false;
+}
+static void watch_studio_setup(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *back) { oe_lvgl_bind_ctx(ctx); oe_lvgl_bind_display(front, back); watch_init(); }
+static void watch_studio_frame(const oe_touch_sample_t *tp) { if (tp) oe_lvgl_feed_touch(tp); lv_tick_inc(16); (void)lv_timer_handler(); }
+static void watch_studio_lang(const char *l) { lv_translation_set_language(l); }
+static void watch_studio_watch(void (*fn)(oe_ui_obj_t *)) { (void)oe_lvgl_add_delete_listener(fn); }
+const oe_studio_app_t oe_studio_app = { "watch", watch_studio_setup, watch_studio_frame, watch_studio_go, watch_studio_current, watch_studio_pages, watch_studio_set, watch_studio_get, watch_studio_lang, watch_studio_watch };
 #endif

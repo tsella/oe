@@ -116,3 +116,15 @@ test('S68 generated C for charts, menus, message boxes and translated cells comp
   assert.match(c, /void t_show_ask\(void\)[\s\S]*lv_msgbox_add_footer_button\(mb, lv_tr\("hi"\)\)/);
   assert.match(c, /t_close_ask\(\); \/\/ A message box belongs to the page it was shown on/);
 });
+
+test('S73 lvgl target: per-widget state looks become per-object styles; target switch', () => {
+  const r = gen(wrap('<button text="x" bg="#111" bg.pressed="#222" border-color.checked="#333"/>'));
+  const c = r.files['t_gen.c'];
+  assert.match(c, /lv_obj_set_style_bg_color\(o0, lv_color_hex\(0x111111\), 0\);/, 'the base value stays inline');
+  assert.match(c, /lv_obj_add_style\(o0, &t_istyle_\d+, LV_STATE_PRESSED\);/);
+  assert.match(c, /lv_style_set_bg_color\(&t_istyle_\d+, lv_color_hex\(0x222222\)\);/);
+  assert.match(c, /lv_obj_add_style\(o0, &t_istyle_\d+, LV_STATE_CHECKED\);/);
+  assert.doesNotMatch(c, /lv_obj_set_style_bg_color\(o0, [^;]*LV_STATE_PRESSED\)/);
+  assert.deepEqual(codes('<oe-project name="t" target="html"><page name="p"/></oe-project>'), ['type']);
+  assert.match(r.files['t_gen.h'], /void t_init\(void\);/);
+});

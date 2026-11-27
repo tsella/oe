@@ -46,6 +46,23 @@ void watch_go(watch_page_t page, lv_screen_load_anim_t anim, uint32_t ms);
 /** Return to the previous page with the reverse animation. */
 void watch_back(void);
 watch_page_t watch_current(void);
+
+/* State vars: set from the UI task; *_async from any task (applied on the next frame). */
+void watch_set_volume(int32_t v);
+int32_t watch_get_volume(void);
+void watch_set_volume_async(int32_t v);
+void watch_set_batt(int32_t v);
+int32_t watch_get_batt(void);
+void watch_set_batt_async(int32_t v);
+void watch_set_dnd(bool v);
+bool watch_get_dnd(void);
+void watch_set_dnd_async(bool v);
+void watch_set_brightness(int32_t v);
+int32_t watch_get_brightness(void);
+void watch_set_brightness_async(int32_t v);
+void watch_set_timeout(int32_t v);
+int32_t watch_get_timeout(void);
+void watch_set_timeout_async(int32_t v);
 void watch_play_intro(void);
 void watch_stop_intro(void);
 lv_obj_t *watch_part_nav_button_create(lv_obj_t *parent, const char * in_label);

@@ -177,7 +177,7 @@ export const VAR_TYPES = ['int', 'float', 'string', 'bool', 'color'];
 
 /** Top-level structure. */
 export const PROJECT = {
-  'oe-project': { attrs: { name: { type: 'ident', required: true }, version: { type: 'uint' }, start: { type: 'ident', desc: 'First page (default: the first <page>)' }, xmlns: { type: 'string' } } },
+  'oe-project': { attrs: { target: { ...e('native', 'lvgl'), desc: 'Generated code: native oe_ui calls, or LVGL 9 calls through oe_lvgl_compat' }, name: { type: 'ident', required: true }, version: { type: 'uint' }, start: { type: 'ident', desc: 'First page (default: the first <page>)' }, xmlns: { type: 'string' } } },
   panel: { attrs: { board: { type: 'string', desc: 'Board id (oe-studio boards); w / h / shape must match it' }, w: { type: 'uint', default: 466 }, h: { type: 'uint', default: 466 }, shape: { ...e('round', 'rect'), default: 'round' } } },
   theme: { attrs: {} },
   value: { attrs: { name: { type: 'ident', required: true }, type: { ...e('color', 'int', 'string'), required: true }, v: { type: 'string', required: true } } },

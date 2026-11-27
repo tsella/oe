@@ -531,10 +531,40 @@ void fitness_init(void)
     fitness_load(FITNESS_PAGE_TODAY, LV_SCREEN_LOAD_ANIM_NONE, 0);
 }
 
+void fitness_set_hr(int32_t v) { lv_subject_set_int(&fitness_vars.hr, fitness_clamp(v, 30, 220)); }
+int32_t fitness_get_hr(void) { return lv_subject_get_int(&fitness_vars.hr); }
+void fitness_set_hr_async(int32_t v) { lv_subject_set_int_async(&fitness_vars.hr, fitness_clamp(v, 30, 220)); }
+void fitness_set_accent(lv_color_t v) { lv_subject_set_color(&fitness_vars.accent, v); }
+lv_color_t fitness_get_accent(void) { return lv_subject_get_color(&fitness_vars.accent); }
+void fitness_set_accent_async(lv_color_t v) { lv_subject_set_color_async(&fitness_vars.accent, v); }
+void fitness_set_haptics(bool v) { lv_subject_set_int(&fitness_vars.haptics, (v ? 1 : 0)); }
+bool fitness_get_haptics(void) { return lv_subject_get_int(&fitness_vars.haptics) != 0; }
+void fitness_set_haptics_async(bool v) { lv_subject_set_int_async(&fitness_vars.haptics, (v ? 1 : 0)); }
+
 #ifdef OE_STUDIO_PREVIEW
+#include <stdlib.h>
 static void fitness_studio_go(int page) { fitness_go((fitness_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }
 static const char *const fitness_studio_pages[] = { "today", "settings", NULL };
-static const oe_studio_var_t fitness_studio_vars[] = { { "hr", &fitness_vars.hr, 'i' }, { "accent", &fitness_vars.accent, 'c' }, { "haptics", &fitness_vars.haptics, 'b' }, { NULL, NULL, 0 } };
 static int fitness_studio_current(void) { return (int)fitness_current(); }
-const oe_studio_app_t oe_studio_app = { "fitness", fitness_init, fitness_studio_go, fitness_studio_pages, fitness_studio_vars, fitness_studio_current };
+static bool fitness_studio_set(const char *name, const char *value)
+{
+    if (strcmp(name, "hr") == 0) { fitness_set_hr((int32_t)strtol(value, NULL, 10)); return true; }
+    if (strcmp(name, "accent") == 0) { fitness_set_accent(lv_color_hex((uint32_t)strtoul(value[0] == '#' ? value + 1 : value, NULL, 16))); return true; }
+    if (strcmp(name, "haptics") == 0) { fitness_set_haptics(strcmp(value, "true") == 0 || strcmp(value, "1") == 0); return true; }
+    (void)name; (void)value;
+    return false;
+}
+static bool fitness_studio_get(const char *name, char *buf, size_t n)
+{
+    if (strcmp(name, "hr") == 0) { snprintf(buf, n, "%ld", (long)fitness_get_hr()); return true; }
+    if (strcmp(name, "accent") == 0) { snprintf(buf, n, "\"#%06lX\"", (unsigned long)(lv_color_to_u32(fitness_get_accent()) & 0xFFFFFFu)); return true; }
+    if (strcmp(name, "haptics") == 0) { snprintf(buf, n, "%s", fitness_get_haptics() ? "true" : "false"); return true; }
+    (void)name; (void)buf; (void)n;
+    return false;
+}
+static void fitness_studio_setup(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *back) { oe_lvgl_bind_ctx(ctx); oe_lvgl_bind_display(front, back); fitness_init(); }
+static void fitness_studio_frame(const oe_touch_sample_t *tp) { if (tp) oe_lvgl_feed_touch(tp); lv_tick_inc(16); (void)lv_timer_handler(); }
+static void fitness_studio_lang(const char *l) { lv_translation_set_language(l); }
+static void fitness_studio_watch(void (*fn)(oe_ui_obj_t *)) { (void)oe_lvgl_add_delete_listener(fn); }
+const oe_studio_app_t oe_studio_app = { "fitness", fitness_studio_setup, fitness_studio_frame, fitness_studio_go, fitness_studio_current, fitness_studio_pages, fitness_studio_set, fitness_studio_get, fitness_studio_lang, fitness_studio_watch };
 #endif

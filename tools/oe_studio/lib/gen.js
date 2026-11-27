@@ -31,6 +31,37 @@ const TALIGN = { auto: 'LV_TEXT_ALIGN_AUTO', left: 'LV_TEXT_ALIGN_LEFT', center:
 const TEXT_PROPS = new Set(['text-color', 'font', 'text-align', 'line-space']);
 const STR_BUF = 64; // Bytes of a string state var and of a computed text (labels hold 63)
 
+/**
+ * The OE_STUDIO_PREVIEW block: the hook table the host preview runner and the UI checks drive
+ * (both targets fill the same oe_studio_app_t). Not compiled into firmware.
+ */
+export function studioBlock(P, pages, varEntries, hooks) {
+  const sets = varEntries.map(([k, v]) => {
+    if (v.type === 'string') return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}(value); return true; }`;
+    if (v.type === 'float') return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}((float)strtod(value, NULL)); return true; }`;
+    if (v.type === 'bool') return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}(strcmp(value, "true") == 0 || strcmp(value, "1") == 0); return true; }`;
+    if (v.type === 'color') return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}(${hooks.mkcolor(`(uint32_t)strtoul(value[0] == '#' ? value + 1 : value, NULL, 16)`)}); return true; }`;
+    return `    if (strcmp(name, ${cstr(k)}) == 0) { ${P}_set_${k}((int32_t)strtol(value, NULL, 10)); return true; }`;
+  });
+  const gets = varEntries.map(([k, v]) => {
+    if (v.type === 'string') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "\\"%s\\"", ${P}_get_${k}()); return true; }`;
+    if (v.type === 'float') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "%g", (double)${P}_get_${k}()); return true; }`;
+    if (v.type === 'bool') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "%s", ${P}_get_${k}() ? "true" : "false"); return true; }`;
+    if (v.type === 'color') return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "\\"#%06lX\\"", (unsigned long)(${hooks.color(`${P}_get_${k}()`)} & 0xFFFFFFu)); return true; }`;
+    return `    if (strcmp(name, ${cstr(k)}) == 0) { snprintf(buf, n, "%ld", (long)${P}_get_${k}()); return true; }`;
+  });
+  return ['#ifdef OE_STUDIO_PREVIEW',
+    `#include <stdlib.h>`,
+    `static void ${P}_studio_go(int page) { ${P}_go((${P}_page_t)page, ${hooks.noAnim || 'LV_SCREEN_LOAD_ANIM_NONE'}, 0); }`,
+    `static const char *const ${P}_studio_pages[] = { ${[...pages.map(cstr), 'NULL'].join(', ')} };`,
+    `static int ${P}_studio_current(void) { return (int)${P}_current(); }`,
+    `static bool ${P}_studio_set(const char *name, const char *value)\n{\n${sets.join('\n')}${sets.length ? '\n' : ''}    (void)name; (void)value;\n    return false;\n}`,
+    `static bool ${P}_studio_get(const char *name, char *buf, size_t n)\n{\n${gets.join('\n')}${gets.length ? '\n' : ''}    (void)name; (void)buf; (void)n;\n    return false;\n}`,
+    hooks.setup, hooks.frame, hooks.lang, hooks.watch,
+    `const oe_studio_app_t oe_studio_app = { ${cstr(P)}, ${P}_studio_setup, ${P}_studio_frame, ${P}_studio_go, ${P}_studio_current, ${P}_studio_pages, ${P}_studio_set, ${P}_studio_get, ${P}_studio_lang, ${P}_studio_watch };`,
+    '#endif', ''];
+}
+
 /** C string literal (UTF-8 kept; quotes, backslashes, control characters and '?' escaped). */
 export function cstr(s) {
   let out = '"';
@@ -48,7 +79,18 @@ export function cstr(s) {
 
 const hex6 = (n) => `0x${n.toString(16).toUpperCase().padStart(6, '0')}`;
 
-export function generate(model) {
+/** Generate C for the model's target (or opts.target): 'native' (oe_ui) or 'lvgl' (LVGL 9). */
+export function generate(model, opts = {}) {
+  const target = opts.target || model.target || 'lvgl';
+  if (target === 'native') return generateNative(model);
+  if (target !== 'lvgl') throw new Error(`unknown target '${target}' (native, lvgl)`);
+  return generateLvgl(model);
+}
+
+let generateNative = () => { throw new Error('the native target is not available yet (docs/OE_NATIVE_TARGET.md)'); };
+export function setNativeGenerator(fn) { generateNative = fn; }
+
+function generateLvgl(model) {
   const P = model.name;
   const PU = P.toUpperCase();
   const V = `${P}_vars`;
@@ -324,9 +366,26 @@ export function generate(model) {
         bind(o, p.value, (oo, v) => `${fn}(${oo}, ${t === 'color' ? v : t === 'opa' ? `(lv_opa_t)(${v})` : `(int32_t)(${v})`}, ${sel});`);
         continue;
       }
+      if (p.state && LOOK_PROPS[p.prop].shared && !textOnly) {
+        // State-specific inline value: LVGL applies lv_obj_set_style_* selectors per state, the
+        // shim's inline setters do not, so it becomes a small per-object style (state-correct on both)
+        const key = `${o}|${p.part}|${p.state}`;
+        let st = stateStyles.get(key);
+        if (!st) {
+          st = nid('istyle_');
+          stateStyles.set(key, st);
+          styleDefs.push(`static lv_style_t ${st};`);
+          styleInit.push(`    lv_style_init(&${st});`);
+          lines.push(`lv_obj_add_style(${o}, &${st}, ${sel});`);
+          stats.styles++;
+        }
+        styleInit.push(`    lv_style_set_${LOOK_PROPS[p.prop].fn}(&${st}, ${lookValueC(p.prop, p.value)});`);
+        continue;
+      }
       lines.push(`${fn}(${o}, ${lookValueC(p.prop, p.value)}, ${sel});`);
     }
   };
+  const stateStyles = new Map();
 
   const sizeC = (s) => (s && 'pct' in s ? `LV_PCT(${s.pct})` : s && 'px' in s ? String(s.px) : s && s.k === 'input' ? `in_${s.name}` : null);
   const applyGeometry = (o, a) => {
@@ -904,11 +963,18 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) lv_anim_delete(${tgt},
   h.push(`/** The page's screen object (created if needed). */`, `lv_obj_t *${P}_page(${P}_page_t page);`);
   h.push(`/** Go to a page with a screen-load animation; remembered for ${P}_back(). */`, `void ${P}_go(${P}_page_t page, lv_screen_load_anim_t anim, uint32_t ms);`);
   h.push(`/** Return to the previous page with the reverse animation. */`, `void ${P}_back(void);`, `${P}_page_t ${P}_current(void);`);
+  if (varEntries.length) h.push('', '/* State vars: set from the UI task; *_async from any task (applied on the next frame). */');
+  const ctype = { int: 'int32_t', float: 'float', bool: 'bool', color: 'lv_color_t', string: 'const char *' };
+  for (const [k, v] of varEntries) {
+    h.push(`void ${P}_set_${k}(${ctype[v.type]} v);`, `${ctype[v.type]} ${P}_get_${k}(void);`);
+    if (v.type !== 'string') h.push(`void ${P}_set_${k}_async(${ctype[v.type]} v);`);
+  }
   for (const m of Object.keys(model.motions)) h.push(`void ${P}_play_${m}(void);`, `void ${P}_stop_${m}(void);`);
   for (const m of Object.keys(model.msgboxes)) h.push(`/** Show / close the message box ${m} (modal over the current page). */`, `void ${P}_show_${m}(void);`, `void ${P}_close_${m}(void);`);
   for (const [pname, part] of Object.entries(model.parts)) if (part.build) h.push(`${part.hole ? '/** hole (may be NULL) receives the container that holds the children of a <use>. */\n' : ''}lv_obj_t *${P}_part_${pname}_create(${['lv_obj_t *parent', ...partParams(part)].join(', ')});`);
   const hTail = ['', '#ifdef __cplusplus', '}', '#endif', '', `#endif // ${PU}_GEN_H`, ''];
 
+  for (const [, v] of varEntries) if (v.type === 'int' && (v.min !== undefined || v.max !== undefined)) used.add('clamp'); // Accessors clamp
   const helpers = [];
   if (used.has('sb') || used.has('sbi') || used.has('sbf')) {
     helpers.push(`typedef struct {\n    char *p;\n    size_t cap, len;\n} ${P}_sb_t;`);
@@ -1053,12 +1119,27 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
   body.push(...pageFns.map((s) => `${s}\n`));
   body.push(...forgetFns.map((s) => `${s}\n`));
   body.push(nav, '', init, '');
-  const vt = { int: 'i', float: 'f', bool: 'b', string: 's', color: 'c' };
-  body.push('#ifdef OE_STUDIO_PREVIEW', `static void ${P}_studio_go(int page) { ${P}_go((${P}_page_t)page, LV_SCREEN_LOAD_ANIM_NONE, 0); }`,
-    `static const char *const ${P}_studio_pages[] = { ${[...pages.map(cstr), 'NULL'].join(', ')} };`,
-    `static const oe_studio_var_t ${P}_studio_vars[] = {${varEntries.map(([k, v]) => ` { ${cstr(k)}, &${V}.${k}, '${vt[v.type]}' },`).join('')} { NULL, NULL, 0 } };`,
-    `static int ${P}_studio_current(void) { return (int)${P}_current(); }`,
-    `const oe_studio_app_t oe_studio_app = { ${cstr(P)}, ${P}_init, ${P}_studio_go, ${P}_studio_pages, ${P}_studio_vars, ${P}_studio_current };`, '#endif', '');
+  // Accessors (the same API as the native target)
+  for (const [k, v] of varEntries) {
+    const S_ = `&${V}.${k}`;
+    if (v.type === 'string') body.push(`void ${P}_set_${k}(const char *v) { lv_subject_copy_string(${S_}, v ? v : ""); }`, `const char *${P}_get_${k}(void) { return lv_subject_get_string(${S_}); }`);
+    else if (v.type === 'float') body.push(`void ${P}_set_${k}(float v) { lv_subject_set_float(${S_}, v); }`, `float ${P}_get_${k}(void) { return lv_subject_get_float(${S_}); }`, `void ${P}_set_${k}_async(float v) { lv_subject_set_float_async(${S_}, v); }`);
+    else if (v.type === 'color') body.push(`void ${P}_set_${k}(lv_color_t v) { lv_subject_set_color(${S_}, v); }`, `lv_color_t ${P}_get_${k}(void) { return lv_subject_get_color(${S_}); }`, `void ${P}_set_${k}_async(lv_color_t v) { lv_subject_set_color_async(${S_}, v); }`);
+    else {
+      const ty = v.type === 'bool' ? 'bool' : 'int32_t';
+      const val = v.type === 'bool' ? '(v ? 1 : 0)' : clampC(k, 'v');
+      body.push(`void ${P}_set_${k}(${ty} v) { lv_subject_set_int(${S_}, ${val}); }`, `${ty} ${P}_get_${k}(void) { return ${v.type === 'bool' ? `lv_subject_get_int(${S_}) != 0` : `lv_subject_get_int(${S_})`}; }`, `void ${P}_set_${k}_async(${ty} v) { lv_subject_set_int_async(${S_}, ${val}); }`);
+    }
+  }
+  body.push('');
+  body.push(...studioBlock(P, pages, varEntries, {
+    setup: `static void ${P}_studio_setup(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *back) { oe_lvgl_bind_ctx(ctx); oe_lvgl_bind_display(front, back); ${P}_init(); }`,
+    frame: `static void ${P}_studio_frame(const oe_touch_sample_t *tp) { if (tp) oe_lvgl_feed_touch(tp); lv_tick_inc(16); (void)lv_timer_handler(); }`,
+    lang: model.strings ? `static void ${P}_studio_lang(const char *l) { lv_translation_set_language(l); }` : `static void ${P}_studio_lang(const char *l) { (void)l; }`,
+    watch: `static void ${P}_studio_watch(void (*fn)(oe_ui_obj_t *)) { (void)oe_lvgl_add_delete_listener(fn); }`,
+    color: (x) => `lv_color_to_u32(${x})`,
+    mkcolor: (x) => `lv_color_hex(${x})`,
+  }));
 
   return {
     files: { [`${P}_gen.h`]: [...h, ...hTail].join('\n'), [`${P}_gen.c`]: body.join('\n') },

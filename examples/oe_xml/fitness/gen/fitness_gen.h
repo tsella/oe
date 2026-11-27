@@ -51,6 +51,17 @@ void fitness_go(fitness_page_t page, lv_screen_load_anim_t anim, uint32_t ms);
 /** Return to the previous page with the reverse animation. */
 void fitness_back(void);
 fitness_page_t fitness_current(void);
+
+/* State vars: set from the UI task; *_async from any task (applied on the next frame). */
+void fitness_set_hr(int32_t v);
+int32_t fitness_get_hr(void);
+void fitness_set_hr_async(int32_t v);
+void fitness_set_accent(lv_color_t v);
+lv_color_t fitness_get_accent(void);
+void fitness_set_accent_async(lv_color_t v);
+void fitness_set_haptics(bool v);
+bool fitness_get_haptics(void);
+void fitness_set_haptics_async(bool v);
 /** Show / close the message box reset (modal over the current page). */
 void fitness_show_reset(void);
 void fitness_close_reset(void);

@@ -639,6 +639,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
+| `target` | `native` \| `lvgl` |  | Generated code: native oe_ui calls, or LVGL 9 calls through oe_lvgl_compat |
 | `name` * | `ident` |  |  |
 | `version` | `uint` |  |  |
 | `start` | `ident` |  | First page (default: the first <page>) |

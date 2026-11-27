@@ -17,6 +17,8 @@ import {
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// The generator's default target (docs/OE_NATIVE_TARGET.md: becomes 'native' once it renders identically)
+export const DEFAULT_TARGET = 'lvgl';
 const C_KEYWORDS = new Set(('auto break case char const continue default do double else enum extern float for goto if inline int long ' +
   'register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL').split(' '));
 
@@ -400,6 +402,7 @@ export function analyze(src, opts = {}) {
   if (top.a.name) model.name = top.a.name;
   model.version = top.a.version ?? 0;
   model.start = top.a.start ?? null;
+  model.target = top.a.target ?? DEFAULT_TARGET;
   if (root.children.some((c) => c.type === 'text')) error(root, 'text', 'text is not allowed directly in <oe-project>');
 
   const kids = elements(root);
