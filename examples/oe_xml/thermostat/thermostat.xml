@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="thermostat" version="3" start="dial" target="native">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <value name="bg" type="color" v="#080B12"/>
+    <value name="surface" type="color" v="#141B29"/>
+    <value name="muted" type="color" v="#8C99B0"/>
+    <look name="pill" radius="22" bg="$surface" bg.pressed="#222E44" text-color="#FFFFFF" border="1" border-color="#28354E"/>
+    <state-var name="target_temp" type="int" v="22" min="16" max="30"/>
+    <state-var name="ambient" type="int" v="20" min="10" max="40"/>
+    <state-var name="eco" type="bool" v="false"/>
+    <state-var name="hvac_mode" type="int" v="0" min="0" max="3"/>
+    <state-var name="night_temp" type="int" v="18" min="14" max="24"/>
+  </theme>
+  <motion name="intro" repeat="1">
+    <step target="temp_big" prop="y" from="108" to="124" ms="320" ease="overshoot"/>
+  </motion>
+  <page name="dial" keep="true" bg="$bg">
+    <on load="play:intro"/>
+    <arc id="temp_arc" x="center" y="center" w="412" h="412" min="16" max="30" bg-start="135" bg-end="405"
+         link="target_temp" arc-width="18" indicator.arc-width="18" arc-color="#1B2336"
+         indicator.arc-color="{target_temp > 23 ? #E0902C : (eco ? #5FD38D : #36D1DC)}" knob.bg="#FFFFFF"/>
+    <label id="zone_lbl" x="center" y="84" text="{eco ? 'ECO LEAF' : (target_temp > ambient ? 'HEATING' : 'COOLING')}"
+           text-color="{target_temp > 23 ? #E0902C : (eco ? #5FD38D : #36D1DC)}" font="16"/>
+    <label id="temp_big" x="center" y="124" text="{fmt('%d', target_temp)}" text-color="#FFFFFF" font="48"/>
+    <label id="temp_unit" x="center" y="178" text="deg C" text-color="$muted" font="14"/>
+    <label id="amb_lbl" x="center" y="254" text="{fmt('Inside %d C', ambient)}" text-color="$muted" font="16"/>
+    <box id="mode_row" x="center" y="282" w="276" h="48" flow="row" main="between" cross="center" bg="#080B12" border="0">
+      <dropdown id="mode_dd" w="132" h="42" options="Auto&#10;Heat&#10;Cool&#10;Off" link="hvac_mode"/>
+      <box id="eco_box" w="128" h="42" flow="row" main="between" cross="center" bg="$surface" radius="21" pad="8" border="0">
+        <label id="eco_txt" text="Eco" text-color="#D7E2F2" font="16"/>
+        <switch id="eco_sw" link="eco"/>
+      </box>
+    </box>
+    <button id="sched_btn" x="center" y="346" w="164" h="44" look="pill" text="Schedule">
+      <on tap="go:schedule move-left 300"/>
+    </button>
+  </page>
+  <page name="schedule" bg="$bg">
+    <label id="sc_title" x="center" y="54" text="Night Setback" text-color="#FFFFFF" font="24"/>
+    <label id="sc_sub" x="center" y="96" text="23:00 – 06:30 Auto-Drop" text-color="$muted" font="16"/>
+    <label id="sc_val" x="center" y="144" text="{fmt('%d', night_temp)}" text-color="#5FD38D" font="44"/>
+    <slider id="sc_sl" x="center" y="212" w="260" h="18" min="14" max="24" link="night_temp" indicator.bg="#5FD38D"/>
+    <box id="sc_presets" x="center" y="266" w="268" h="48" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <button id="p_sleep" w="82" h="42" look="pill" text="17°"><on tap="set:night_temp=17"/></button>
+      <button id="p_comf" w="82" h="42" look="pill" text="19°"><on tap="set:night_temp=19"/></button>
+      <button id="p_warm" w="82" h="42" look="pill" text="21°"><on tap="set:night_temp=21"/></button>
+    </box>
+    <button id="sc_back" x="center" y="352" w="140" h="44" look="pill" text="Back">
+      <on tap="back"/>
+    </button>
+  </page>
+</oe-project>

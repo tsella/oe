@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Espresso Pro smoke test: brew toggle, steam & back navigation, settings page. -->
+<oe-check project="../espresso_pro.xml" name="smoke">
+  <expect page="brew"/>
+  <expect var="brewing" value="false"/>
+  <tap on="brew_btn"/>
+  <expect var="brewing" value="true"/>
+  <tap on="nav_steam"/>
+  <expect page="steam"/>
+  <tap on="st_back"/>
+  <expect page="brew"/>
+  <tap on="nav_set"/>
+  <expect page="settings"/>
+  <expect on="esp_menu" shown="true"/>
+</oe-check>

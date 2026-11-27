@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="espresso_pro" version="2" start="brew" target="native">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <value name="bg" type="color" v="#0A0807"/>
+    <value name="card" type="color" v="#1A1512"/>
+    <value name="crema" type="color" v="#D99B52"/>
+    <value name="steam_col" type="color" v="#60C5E8"/>
+    <look name="chip" radius="20" bg="$card" bg.pressed="#2D231D" text-color="#F6EFE8" border="1" border-color="#352921"/>
+    <state-var name="temp_c" type="int" v="93" min="85" max="98"/>
+    <state-var name="pressure" type="int" v="9" min="0" max="12"/>
+    <state-var name="brewing" type="bool" v="false"/>
+    <state-var name="steam_temp" type="int" v="132" min="115" max="145"/>
+    <state-var name="dose_g" type="int" v="18" min="12" max="24"/>
+    <state-var name="profile_idx" type="int" v="1" min="0" max="3"/>
+    <state-var name="preinfuse" type="bool" v="true"/>
+  </theme>
+  <strings langs="en he">
+    <s id="brew" en="ESPRESSO" he="אספרסו"/>
+    <s id="steam" en="Steam" he="קיטור"/>
+    <s id="profiles" en="Profiles" he="פרופילים"/>
+    <s id="settings" en="Settings" he="הגדרות"/>
+    <s id="descale" en="Descale Cycle" he="ניקוי אבנית"/>
+    <s id="ok" en="Start" he="התחל"/>
+    <s id="cancel" en="Cancel" he="ביטול"/>
+  </strings>
+  <motion name="brew_pulse" repeat="1">
+    <step target="brew_btn" prop="w" from="150" to="176" ms="260" ease="overshoot"/>
+  </motion>
+  <msgbox name="descale" title="Run descale cycle?" text="Ensure 1L solution is in tank.">
+    <msgbox-button id="ds_cancel" text="@cancel"><on tap="close:descale"/></msgbox-button>
+    <msgbox-button id="ds_ok" text="@ok"><on tap="set:brewing=false; close:descale"/></msgbox-button>
+  </msgbox>
+  <part-def name="metric_tile">
+    <input name="title" type="string" default="METRIC"/>
+    <flavor name="active" border="1" border-color="#D99B52"/>
+    <build base="box" w="126" h="74" bg="$card" radius="16" pad="8" flow="column" main="center" cross="center" border="0">
+      <label text="$title" text-color="#A69586" font="14"/>
+      <hole/>
+    </build>
+  </part-def>
+  <page name="brew" keep="true" bg="$bg">
+    <on load="play:brew_pulse"/>
+    <label id="br_hdr" x="center" y="42" text="@brew" text-color="$crema" font="16"/>
+    <box id="br_tiles" x="center" y="82" w="266" h="78" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <use id="t_temp" part="metric_tile" title="BOILER" flavor="active">
+        <label id="temp_val" text="{fmt('%d°C', temp_c)}" text-color="#FFFFFF" font="24"/>
+      </use>
+      <use id="t_bar" part="metric_tile" title="PRESSURE">
+        <label id="bar_val" text="{fmt('%d bar', pressure)}" text-color="$crema" font="24"/>
+      </use>
+    </box>
+    <chart id="press_chart" x="center" y="172" w="286" h="82" min="0" max="12" border="0" bg="$card">
+      <series color="#D99B52" values="1,2,4,7,9,9,9,9,9,8,8,7,6,5" push="{pressure}"/>
+    </chart>
+    <button id="brew_btn" x="center" y="268" w="176" h="52" radius="26" bg="{brewing ? #EF4444 : #D99B52}"
+            text-color="#0A0807" text="{brewing ? 'STOP SHOT' : 'PULL SHOT'}">
+      <on tap="toggle:brewing; play:brew_pulse"/>
+    </button>
+    <box id="br_nav" x="center" y="338" w="288" h="44" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <button id="nav_steam" w="88" h="40" look="chip" text="@steam"><on tap="go:steam move-left 260"/></button>
+      <button id="nav_prof" w="96" h="40" look="chip" text="@profiles"><on tap="go:profiles move-left 260"/></button>
+      <button id="nav_set" w="88" h="40" look="chip" text="@settings"><on tap="go:settings move-left 260"/></button>
+    </box>
+  </page>
+  <page name="steam" bg="$bg">
+    <label id="st_title" x="center" y="54" text="@steam" text-color="$steam_col" font="24"/>
+    <arc id="st_arc" x="center" y="108" w="216" h="216" min="115" max="145" bg-start="135" bg-end="405"
+         link="steam_temp" arc-width="14" indicator.arc-width="14" arc-color="#1E2730" indicator.arc-color="$steam_col"/>
+    <label id="st_unit" x="center" y="242" text="°C" text-color="#A69586" font="16"/>
+    <button id="st_back" x="center" y="346" w="140" h="44" look="chip" text="Back"><on tap="back"/></button>
+  </page>
+  <page name="profiles" bg="$bg">
+    <label id="pr_title" x="center" y="48" text="@profiles" text-color="#FFFFFF" font="24"/>
+    <roller id="pr_roll" x="center" y="96" w="240" h="128" options="Classic 9 Bar&#10;Blooming&#10;Turbo 6 Bar&#10;Lever Decline" link="profile_idx"/>
+    <box id="dose_row" x="center" y="246" w="256" h="54" bg="$card" radius="16" pad="10" flow="row" main="between" cross="center" border="0">
+      <label id="dose_lbl" text="Dose (g)" text-color="#F6EFE8" font="16"/>
+      <spinbox id="dose_sb" w="110" h="40" min="12" max="24" link="dose_g"/>
+    </box>
+    <button id="pr_back" x="center" y="346" w="140" h="44" look="chip" text="Back"><on tap="back"/></button>
+  </page>
+  <page name="settings" bg="$bg">
+    <menu id="esp_menu" root="main" x="center" y="center" w="336" h="336">
+      <menu-page id="main" title="Settings">
+        <menu-section>
+          <menu-item id="pi_item" text="Pre-Infusion"><switch id="pi_sw" link="preinfuse"/></menu-item>
+          <menu-item id="boiler_item" text="Boiler PID" page="boiler"/>
+        </menu-section>
+        <menu-separator/>
+        <menu-item id="ds_item" text="@descale"><on tap="show:descale"/></menu-item>
+        <menu-item id="done_item" text="Back"><on tap="back"/></menu-item>
+      </menu-page>
+      <menu-page id="boiler" title="Boiler PID">
+        <menu-item id="t_item" text="Target °C">
+          <slider id="t_sl" w="120" h="14" min="85" max="98" link="temp_c" indicator.bg="$crema"/>
+        </menu-item>
+      </menu-page>
+    </menu>
+  </page>
+</oe-project>

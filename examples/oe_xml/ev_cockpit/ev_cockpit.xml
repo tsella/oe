@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="ev_cockpit" version="2" start="drive" target="native">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <value name="bg" type="color" v="#05070B"/>
+    <value name="card" type="color" v="#111724"/>
+    <value name="cyan" type="color" v="#36D1DC"/>
+    <value name="green" type="color" v="#4ADE80"/>
+    <value name="warn" type="color" v="#F59E0B"/>
+    <look name="chip" radius="20" bg="$card" bg.pressed="#1E293B" text-color="#FFFFFF" border="1" border-color="#243149"/>
+    <state-var name="speed" type="int" v="48" min="0" max="120"/>
+    <state-var name="soc" type="int" v="82" min="0" max="100"/>
+    <state-var name="power_kw" type="int" v="18" min="0" max="60"/>
+    <state-var name="trip_km" type="int" v="34" min="0" max="999"/>
+    <state-var name="regen" type="bool" v="true"/>
+  </theme>
+  <strings langs="en he">
+    <s id="drive" en="DRIVE" he="נסיעה"/>
+    <s id="battery" en="Battery" he="סוללה"/>
+    <s id="trip" en="Trip" he="מסלול"/>
+    <s id="range" en="Range" he="טווח"/>
+    <s id="eff" en="Efficiency" he="יעילות"/>
+    <s id="regen" en="Regen Braking" he="בלימה רגנרטיבית"/>
+    <s id="back" en="Back" he="חזור"/>
+    <s id="kmh" en="km/h" he="קמ/ש"/>
+    <s id="reset" en="Reset Trip" he="אפס מד"/>
+    <s id="ok" en="Reset" he="אפס"/>
+    <s id="cancel" en="Cancel" he="ביטול"/>
+    <s id="low_batt" en="LOW BATTERY" he="סוללה חלשה"/>
+  </strings>
+  <msgbox name="reset_trip" title="Reset trip counter?" text="Distance returns to 0 km.">
+    <msgbox-button id="rt_cancel" text="@cancel"><on tap="close:reset_trip"/></msgbox-button>
+    <msgbox-button id="rt_ok" text="@ok"><on tap="set:trip_km=0; close:reset_trip"/></msgbox-button>
+  </msgbox>
+  <page name="drive" keep="true" bg="$bg">
+    <arc id="spd_arc" x="center" y="center" w="422" h="422" min="0" max="120" bg-start="135" bg-end="405"
+         link="speed" arc-width="16" indicator.arc-width="16" arc-color="#172033"
+         indicator.arc-color="{speed > 80 ? #F59E0B : #36D1DC}"/>
+    <label id="gear_lbl" x="center" y="74" text="@drive" text-color="$cyan" font="16"/>
+    <label id="spd_val" x="center" y="114" text="{fmt('%d', speed)}" text-color="#FFFFFF" font="48"/>
+    <label id="spd_unit" x="center" y="172" text="@kmh" text-color="#8A95A8" font="16"/>
+    <label id="low_warn" x="center" y="196" text="@low_batt" text-color="#EF4444" font="14" show-if="{soc &lt; 20}"/>
+    <bar id="soc_bar" x="center" y="260" w="236" h="14" min="0" max="100" link="soc" bg="#1A2234"
+         indicator.bg="{soc &lt; 20 ? #EF4444 : #4ADE80}"/>
+    <label id="soc_txt" x="center" y="282" text="{fmt('%d%% - %d km', soc, soc * 3)}" text-color="#D7E2F2" font="16"/>
+    <box id="nav_row" x="center" y="324" w="248" h="48" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <button id="go_batt" w="116" h="44" look="chip" text="@battery"><on tap="go:battery move-left 280"/></button>
+      <button id="go_trip" w="116" h="44" look="chip" text="@trip"><on tap="go:trip move-left 280"/></button>
+    </box>
+  </page>
+  <page name="battery" bg="$bg">
+    <label id="bat_title" x="center" y="52" text="@battery" text-color="#FFFFFF" font="24"/>
+    <label id="bat_kw" x="center" y="92" text="{fmt('%d kW / %d%%', power_kw, soc)}" text-color="$green" font="20"/>
+    <chart id="pwr_chart" x="center" y="138" w="290" h="110" min="0" max="60" border="0" bg="$card">
+      <series color="#36D1DC" values="10,14,18,22,19,25,31,28,24,20,16,22,19,18" push="{power_kw}"/>
+    </chart>
+    <box id="regen_box" x="center" y="272" w="260" h="50" bg="$card" radius="16" pad="12" flow="row" main="between" cross="center" border="0">
+      <label id="regen_lbl" text="@regen" text-color="#FFFFFF" font="16"/>
+      <switch id="regen_sw" link="regen"/>
+    </box>
+    <button id="bat_back" x="center" y="352" w="136" h="44" look="chip" text="@back"><on tap="back"/></button>
+  </page>
+  <page name="trip" bg="$bg">
+    <label id="tr_title" x="center" y="54" text="@trip" text-color="#FFFFFF" font="24"/>
+    <table id="tr_tbl" x="center" y="108" w="280" h="132" cols="150,120">
+      <cell r="0" c="0" text="@trip"/><cell r="0" c="1" text="{fmt('%d km', trip_km)}"/>
+      <cell r="1" c="0" text="@range"/><cell r="1" c="1" text="{fmt('%d km', soc * 3)}"/>
+      <cell r="2" c="0" text="@eff"/><cell r="2" c="1" text="142 Wh/km"/>
+    </table>
+    <box id="tr_btns" x="center" y="278" w="268" h="48" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <button id="tr_rst" w="128" h="44" look="chip" text="@reset"><on tap="show:reset_trip"/></button>
+      <button id="tr_lang" w="128" h="44" look="chip" text="EN / עב"><on tap="lang:he"/></button>
+    </box>
+    <button id="tr_back" x="center" y="352" w="136" h="44" look="chip" text="@back"><on tap="back"/></button>
+  </page>
+</oe-project>

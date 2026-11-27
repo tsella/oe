@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="audio_deck" version="2" start="now_playing" target="native">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <value name="bg" type="color" v="#090A0F"/>
+    <value name="card" type="color" v="#151926"/>
+    <value name="accent" type="color" v="#7B61FF"/>
+    <value name="teal" type="color" v="#36D1DC"/>
+    <value name="amber" type="color" v="#E0902C"/>
+    <look name="btn" radius="20" bg="$card" bg.pressed="#262D42" text-color="#FFFFFF" border="1" border-color="#2B324A"/>
+    <state-var name="volume" type="int" v="68" min="0" max="100"/>
+    <state-var name="muted" type="bool" v="false"/>
+    <state-var name="playing" type="bool" v="true"/>
+    <state-var name="vu_level" type="int" v="74" min="0" max="100"/>
+    <state-var name="bass" type="int" v="60" min="0" max="100"/>
+    <state-var name="mid" type="int" v="50" min="0" max="100"/>
+    <state-var name="treble" type="int" v="72" min="0" max="100"/>
+    <state-var name="hi_res" type="bool" v="true"/>
+  </theme>
+  <motion name="deck_in" repeat="1">
+    <step target="vu_bar" prop="value" from="10" to="74" ms="380" ease="ease-out"/>
+  </motion>
+  <part-def name="eq_band">
+    <input name="title" type="string" default="BAND"/>
+    <input name="val_txt" type="string" default="0 dB"/>
+    <flavor name="hot" border="1" border-color="#E0902C"/>
+    <build base="box" w="286" h="54" bg="$card" radius="14" pad="10" flow="row" main="between" cross="center" border="0">
+      <label text="$title" text-color="#B8C4DA" font="16"/>
+      <hole/>
+      <label text="$val_txt" text-color="#FFFFFF" font="14"/>
+    </build>
+  </part-def>
+  <page name="now_playing" keep="true" bg="$bg">
+    <on load="play:deck_in"/>
+    <label id="dac_tag" x="center" y="48" text="{hi_res ? 'PCM 384kHz / 32-BIT' : 'PCM 48kHz / 16-BIT'}" text-color="$teal" font="14"/>
+    <label id="track_lbl" x="center" y="84" text="Midnight Pulse" text-color="#FFFFFF" font="20"/>
+    <label id="artist_lbl" x="center" y="118" text="Optimi Mastering Lab" text-color="#8A95A8" font="16"/>
+    <bar id="vu_bar" x="center" y="158" w="276" h="14" min="0" max="100" link="vu_level" bg="#1B2133" indicator.bg="$accent"/>
+    <label id="vol_lbl" x="center" y="192" text="{muted ? 'MUTED' : fmt('VOL %d%%', volume)}"
+           text-color="{muted ? #E05050 : #FFFFFF}" font="28"/>
+    <slider id="vol_sl" x="center" y="242" w="286" h="18" min="0" max="100" link="volume" indicator.bg="$accent"/>
+    <box id="trans_row" x="center" y="286" w="272" h="52" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <button id="mute_btn" w="82" h="44" look="btn" text="{muted ? 'Unmute' : 'Mute'}"><on tap="toggle:muted"/></button>
+      <button id="play_btn" w="94" h="48" radius="24" bg="$accent" text-color="#FFFFFF" text="{playing ? 'Pause' : 'Play'}"><on tap="toggle:playing"/></button>
+      <button id="eq_btn" w="82" h="44" look="btn" text="EQ"><on tap="go:eq move-left 280"/></button>
+    </box>
+    <button id="out_btn" x="center" y="358" w="164" h="40" look="btn" text="Input &amp; Output">
+      <on tap="go:output move-top 280"/>
+    </button>
+  </page>
+  <page name="eq" bg="$bg">
+    <label id="eq_title" x="center" y="48" text="3-Band Parametric EQ" text-color="#FFFFFF" font="20"/>
+    <box id="eq_col" x="center" y="96" w="296" h="210" flow="column" main="between" cross="center" bg="$bg" border="0">
+      <use id="b_bass" part="eq_band" title="BASS" val_txt="+2dB" flavor="hot">
+        <slider id="sl_bass" w="140" h="14" min="0" max="100" link="bass" indicator.bg="$amber"/>
+      </use>
+      <use id="b_mid" part="eq_band" title="MID" val_txt="0dB">
+        <slider id="sl_mid" w="140" h="14" min="0" max="100" link="mid" indicator.bg="$teal"/>
+      </use>
+      <use id="b_treb" part="eq_band" title="TREB" val_txt="+4dB">
+        <slider id="sl_treb" w="140" h="14" min="0" max="100" link="treble" indicator.bg="$accent"/>
+      </use>
+    </box>
+    <box id="eq_nav" x="center" y="340" w="244" h="46" flow="row" main="between" cross="center" bg="$bg" border="0">
+      <button id="eq_flat" w="110" h="42" look="btn" text="Flat"><on tap="set:bass=50; set:mid=50; set:treble=50"/></button>
+      <button id="eq_back" w="110" h="42" look="btn" text="Back"><on tap="back"/></button>
+    </box>
+  </page>
+  <page name="output" bg="$bg">
+    <label id="out_title" x="center" y="54" text="Digital Source" text-color="#FFFFFF" font="24"/>
+    <buttonmatrix id="src_mat" x="center" y="114" w="280" h="120" one-checked="true"
+                  items.bg="$card" items.bg.checked="$accent">
+      <row><key text="USB" ctrl="checkable checked"/><key text="OPT" ctrl="checkable"/></row>
+      <row><key text="BT" ctrl="checkable"/><key text="COAX" ctrl="checkable"/></row>
+    </buttonmatrix>
+    <box id="hires_row" x="center" y="264" w="260" h="52" bg="$card" radius="16" pad="12" flow="row" main="between" cross="center" border="0">
+      <label id="hr_lbl" text="Hi-Res Direct" text-color="#FFFFFF" font="16"/>
+      <switch id="hr_sw" link="hi_res"/>
+    </box>
+    <button id="out_back" x="center" y="346" w="140" h="44" look="btn" text="Done">
+      <on tap="back"/>
+    </button>
+  </page>
+</oe-project>

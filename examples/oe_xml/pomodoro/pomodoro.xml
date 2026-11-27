@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="pomodoro" version="4" start="timer" target="native">
+  <panel w="466" h="466" shape="round"/>
+  <theme>
+    <value name="bg" type="color" v="#07090E"/>
+    <value name="card" type="color" v="#141925"/>
+    <value name="accent" type="color" v="#FF6B4A"/>
+    <value name="rest_col" type="color" v="#36D1DC"/>
+    <value name="muted" type="color" v="#8A95A8"/>
+    <look name="chip" radius="24" bg="$card" bg.pressed="#242E42" text-color="#FFFFFF" border="1" border-color="#273147"/>
+    <look name="cta" radius="28" bg="$accent" bg.pressed="#FF8C70" text-color="#07090E"/>
+  </theme>
+  <theme>
+    <state-var name="minutes" type="int" v="25" min="5" max="60"/>
+    <state-var name="running" type="bool" v="false"/>
+    <state-var name="sessions" type="int" v="3" min="0" max="12"/>
+  </theme>
+  <page name="timer" keep="true" bg="$bg">
+    <arc id="ring" x="center" y="center" w="404" h="404" min="5" max="60" bg-start="0" bg-end="360"
+         link="minutes" arc-width="14" indicator.arc-width="14" arc-color="#1C2333"
+         indicator.arc-color="{running ? #FF6B4A : #36D1DC}" knob.bg="#FFFFFF"/>
+    <label id="mode_lbl" x="center" y="82" text="{running ? 'FOCUS ACTIVE' : 'READY TO FOCUS'}"
+           text-color="{running ? #FF6B4A : #36D1DC}" font="16"/>
+    <label id="sess_lbl" x="center" y="108" text="{fmt('Session %d of 4', sessions)}" text-color="$muted" font="16"/>
+    <label id="time_lbl" x="center" y="142" text="{fmt('%02d:00', minutes)}" text-color="#FFFFFF" font="48"/>
+    <box id="ctrl_row" x="center" y="274" w="280" h="58" flow="row" main="between" cross="center" bg="#07090E" border="0">
+      <button id="minus_btn" w="68" h="52" look="chip" text="-5">
+        <on tap="dec:minutes=5"/>
+      </button>
+      <button id="toggle_btn" w="122" h="56" look="cta" text="{running ? 'Pause' : 'Start'}"
+              bg="{running ? #36D1DC : #FF6B4A}">
+        <on tap="toggle:running"/>
+      </button>
+      <button id="plus_btn" w="68" h="52" look="chip" text="+5">
+        <on tap="inc:minutes=5"/>
+      </button>
+    </box>
+    <button id="done_btn" x="center" y="346" w="156" h="40" look="chip" text="Log Session">
+      <on tap="inc:sessions; set:running=false; set:minutes=25"/>
+    </button>
+  </page>
+</oe-project>
