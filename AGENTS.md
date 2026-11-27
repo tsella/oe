@@ -13,6 +13,7 @@ The components are standalone and bare-metal: **no LVGL, no `Arduino_GFX`, no Wa
 | You want to… | Read |
 | :--- | :--- |
 | Wire components into a project, then do a specific task (draw, touch UI, RTL input, transitions, shaders, IMU, audio, power, Wi-Fi, battery and buttons, host tests) | [`docs/USAGE_GUIDE.md`](docs/USAGE_GUIDE.md), a Goal → Minimal Implementation cookbook |
+| Choose hardware/memory/power/radio best practices for your app requirements (BLE, Wi-Fi+BLE coex, DRAM/PSRAM budgeting, battery/deep sleep, audio, storage, security, board-variant differences) | [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md) — start with [`waveshare_esp32_s3_amoled_1_75.md`](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md) (or copy [`TEMPLATE.md`](docs/hw_cookbooks/TEMPLATE.md) for a new board) |
 | Build a retained-mode touch UI | [`docs/OE_UI.md`](docs/OE_UI.md) |
 | Compile existing LVGL v8/v9 screens unchanged | [`docs/LVGL_PORTING.md`](docs/LVGL_PORTING.md) |
 | Design screens and flows in a browser or over MCP, as versioned XML exported to LVGL 9 C | [`docs/OE_XML.md`](docs/OE_XML.md) (dialect), [`docs/OE_STUDIO.md`](docs/OE_STUDIO.md) (studio, API, MCP) |
@@ -36,8 +37,13 @@ The public API lives in each component's `include/` headers. Each header documen
 | `oe_shader` | Full-screen fragment shaders streamed straight to DMA, with no PSRAM framebuffer | `oe_shader` |
 | `oe_qmi8658` | 6-axis IMU: tilt, shake, standby gating | `oe_qmi8658` |
 | `oe_es8311` | Speaker audio: pop-free PCM, chimes, real-time synth stream | `oe_es8311` |
-| `oe_power` | Performance/Balanced/Saver profiles, CPU frequency scaling, auto-dim, AOD, light sleep | `oe_power` |
-| `oe_wifi` | Hardened WPA2/WPA3-transitional STA, SNTP → RTC, radio sleep, roaming | `oe_wifi` |
+| `oe_es7210` | Dual-mic capture & Q15 RMS/VAD meter on shared full-duplex `I2S_NUM_0` | `oe_es7210` |
+| `oe_power` | Performance/Balanced/Saver profiles, CPU frequency scaling, auto-dim, AOD, light/deep sleep | `oe_power` |
+| `oe_wifi` | Hardened WPA2/WPA3-SAE + PMF STA, SNTP → RTC, radio sleep, highest-RSSI roaming | `oe_wifi` |
+| `oe_ble` | NimBLE BLE 5.0 (Core 0, PSRAM host buffers, LE SC + bonding, GATT encryption, power profiles) | `oe_ble` |
+| `oe_sd` | MicroSD 1-bit SDMMC with atomic writes (`-1.75` only; safely returns `ESP_ERR_NOT_SUPPORTED` on `-1.75C`) | `oe_sd` |
+| `oe_ext_io` | Expansion header safe GPIO / ADC / UART (`GPIO 17/18`, plus `GPIO 16` on `-1.75` only) | `oe_ext_io` |
+| `oe_xml_rt` | Optional on-device streaming SAX XML loader + bytecode VM (`CONFIG_OE_XML_RUNTIME`, default `n` = 0 B) | `oe_xml_rt` |
 
 **Setup** ([`USAGE_GUIDE.md` §0](docs/USAGE_GUIDE.md#0-wire-ws-optimi-into-your-esp-idf-project)): point `EXTRA_COMPONENT_DIRS` at `ws-optimi/components`, or copy just the `oe_*` folders you need. Then list them in `REQUIRES` and copy the required `sdkconfig.defaults` lines (ESP-IDF v5.5+).
 
@@ -56,7 +62,7 @@ Breaking these causes boot panics, a blank screen, a hung I²C bus, audio pops o
 5. **CO5300 pixel format**: framebuffers hold **big-endian RGB565**. Use `oe_rgb()`, `oe_rgb_hex()` or `oe_rgb565_be()`, never a raw little-endian `0xRRGGBB → 565` value. The panel needs 2-pixel-aligned windows and has a 6-pixel column offset. `oe_co5300_push_*` already applies both, so pass plain screen coordinates and never add the offset yourself. When you size or track dirty regions, keep in mind that they grow to even bounds (`x0 &= ~1`, `y0 &= ~1`, `x1 |= 1`, `y1 |= 1`).
 6. **Brightness** is `oe_co5300_set_brightness()` (MIPI DCS `0x51`). There's no backlight PWM pin.
 7. **Audio**: `oe_es8311` starts MCLK before it touches codec registers, and it drives `PA_CTRL` (`GPIO 46`) only while sound plays. Don't toggle `GPIO 46` or reconfigure `I2S_NUM_0` yourself.
-8. **Wi-Fi**: use `oe_wifi`. If you run your own stack, keep its router fix: clear `CONFIG_FEATURE_WPA3_SAE_BIT` before `esp_wifi_init()`, call `esp_wifi_disable_pmf_config(WIFI_IF_STA)` after `esp_wifi_set_config()`, and use `tx_power = 52` (13 dBm), `WIFI_BW_HT20`, `WIFI_PS_NONE`.
+8. **Wi-Fi & BLE Coexistence**: use `oe_wifi` and `oe_ble`. Keep WPA3-SAE + `pmf_cfg.capable = true`, cap TX power at `52` (`13 dBm`, `WIFI_BW_HT20`), and when `CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y` is enabled use `WIFI_PS_MIN_MODEM` (never `WIFI_PS_NONE`). See [`docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md`](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md) for the exact `sdkconfig.defaults` DRAM budget so Wi-Fi + BLE coexist without `ESP_ERR_NO_MEM`.
 
 ---
 
@@ -71,7 +77,7 @@ The components meet the frame budget on their own. These rules keep your app cod
 5. **Spend PSRAM to save frame time.** Render static screens, long lists and backgrounds into PSRAM surfaces once, then scroll or transition between them.
 6. **Measure on the board.** Time `render + push` per frame with `esp_timer_get_time()` and log anything over 16 ms. The serial benchmark in this repo's showcase (`b` in `idf.py monitor`) shows the format.
 7. **Use the driver state machines as documented.** Call each API only from the contexts its header and [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) allow. Don't hold `oe_i2c_lock()` across a frame, and don't call blocking driver functions from an ISR.
-8. **Read and keep [`BLACKMAGIC.md`](BLACKMAGIC.md).** It logs the performance tricks and pitfalls that changed measured numbers on this board (code generation, pixel maths, memory, display pipeline). Check it before optimizing. **Whenever you learn a trick or a pitfall that changes a measured number, add it there** with the measurement and where it is used. Re-evaluate entries when the code, toolchain or clocks around them change, and update or delete the ones that no longer hold.
+8. **Read and keep [`BLACKMAGIC.md`](BLACKMAGIC.md) and [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md).** `BLACKMAGIC.md` logs measured rendering/CPU tricks; `docs/hw_cookbooks/` holds per-board, requirement-driven hardware/memory/power/radio cookbooks (built from [`TEMPLATE.md`](docs/hw_cookbooks/TEMPLATE.md)). **Whenever you discover a new DRAM constraint, radio coexistence rule, power optimization, or board-specific quirk, update the board's cookbook in the same PR** with its hardware scope tag.
 
 ## 5. Testing Your App Off-Board
 

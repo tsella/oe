@@ -212,6 +212,7 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 ## Deep-Dive Engineering Guides
 
 * 🤖 **[AGENTS.md — Building Firmware with `ws-optimi`](AGENTS.md)** — Integration rules for you or your coding agent: component picks, init order, hardware rules, and how to keep your app at 60 FPS.
+* 📘 **[Per-Board Hardware Cookbooks (App Requirements → Best Practices)](docs/hw_cookbooks/README.md)** — Requirement-driven living guides built from [`TEMPLATE.md`](docs/hw_cookbooks/TEMPLATE.md), starting with **[Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md)** (BLE 5.0, Wi-Fi+BLE coex, DRAM/PSRAM budgeting, battery & deep sleep, full-duplex audio, storage, and security hardening).
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering display, 0-frame idle UI, multi-language RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 🧙 **[BLACKMAGIC.md — Measured Performance Tricks & Pitfalls](BLACKMAGIC.md)** — Living log of ESP32-S3 + CO5300 optimizations (compiler codegen, packed-lane pixel maths, cost-aware banding, Core 1 offload) with exact board timings.
 * 📊 **[Three-Way UI Stack Benchmark](bench/README.md)** & **[v0.1.0 Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** — Stock BSP + LVGL 8.4 vs. LVGL on `oe_*` vs. `optimi_embedded`, plus ELF sizes and charts.
