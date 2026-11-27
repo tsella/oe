@@ -553,9 +553,8 @@ static void sota_on_enter(oe_gfx_surface_t *s, const demo_sys_ctx_t *sys) {
     s_last_pal     = -1;
     s_chrome_dirty = true;
 
-    if (!sys->bench_mode) {
-        start_music(s_track_idx);
-    }
+    // Muted by default; tap bottom half (or press BOOT) to start/cycle MOD tracks.
+    stop_music();
 
     sota_stream_ctx_t ctx;
     build_frame_ctx(&ctx, 18, NULL); // Start on an iconic active dancer pose
