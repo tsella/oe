@@ -229,4 +229,4 @@ idf.py -p /dev/cu.usbmodem* build flash monitor
 
 Contributions are welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first: it covers setup, the 16 ms frame and zero-frame idle laws, required tests and hardware numbers, and how to submit a pull request. Every PR runs the CI and PR policy checks and needs maintainer review before merge.
 
-Released under the **[MIT License](LICENSE)**.
+Released under the **[MIT License](LICENSE)**. Pre-rasterized bitmap fonts in [`components/oe_gfx/src/oe_fonts.c`](components/oe_gfx/src/oe_fonts.c) are generated from SIL OFL 1.1 open-source typefaces — see **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)**.
