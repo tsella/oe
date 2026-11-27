@@ -61,6 +61,7 @@ const S = {
   playHistory: [],
   openColorToken: null,
   rtlSplit: false,
+  splitLang: '',
   motionName: null,
   motionMs: null,
   motionPlaying: false,
@@ -529,6 +530,7 @@ async function openProject(path) {
   S.playMode = false;
   S.playHistory = [];
   S.rtlSplit = false;
+  S.splitLang = '';
   S.motionName = null;
   S.motionMs = null;
   S.exportCache = null;
@@ -579,6 +581,7 @@ function secondaryLang() {
   const langs = S.doc?.langs || [];
   if (langs.length < 2) return null;
   const cur = S.lang || langs[0];
+  if (S.splitLang && S.splitLang !== cur && langs.includes(S.splitLang)) return S.splitLang;
   const rtlPref = langs.find((l) => l !== cur && /^(he|ar|fa|ur)\b/i.test(l));
   return rtlPref || langs.find((l) => l !== cur) || null;
 }
@@ -649,14 +652,24 @@ function renderBar() {
       : 'Click to select · Shift-click multi-select · Drag or resize handles · Arrow keys nudge · Delete removes · Drag PNG from Assets.';
   }
 
-  // RTL Split button visibility
+  // RTL Split button & secondary language selector
   const rtlBtn = $('#rtl-split');
+  const splitSel = $('#split-lang');
   const sec = secondaryLang();
   if (rtlBtn) {
     if (!sec) S.rtlSplit = false;
     rtlBtn.hidden = !sec;
     rtlBtn.setAttribute('aria-pressed', S.rtlSplit ? 'true' : 'false');
     if (sec) rtlBtn.textContent = `Split (${sec.toUpperCase()})`;
+  }
+  if (splitSel) {
+    const curPrim = S.lang || d.langs[0] || '';
+    const others = (d.langs || []).filter((l) => l !== curPrim);
+    splitSel.hidden = !(S.rtlSplit && others.length >= 1);
+    if (others.length) {
+      splitSel.replaceChildren(...others.map((l) => el('option', { value: l }, l.toUpperCase())));
+      splitSel.value = sec && others.includes(sec) ? sec : others[0];
+    }
   }
   const splitCol = $('#split-col');
   const primTag = $('#primary-lang-tag');
@@ -774,6 +787,11 @@ $('#rtl-split')?.addEventListener('click', () => {
   S.rtlSplit = !S.rtlSplit;
   renderBar();
   applyZoom();
+  if (S.rtlSplit) schedulePreview();
+});
+$('#split-lang')?.addEventListener('change', (ev) => {
+  S.splitLang = ev.target.value;
+  renderBar();
   if (S.rtlSplit) schedulePreview();
 });
 if ($('#stage-viewport')) {
@@ -2463,7 +2481,30 @@ function renderStrings() {
   const thead = el('thead', {},
     el('tr', {},
       el('th', { scope: 'col' }, 'String ID'),
-      ...langs.map((l) => el('th', { scope: 'col' }, l.toUpperCase())),
+      ...langs.map((l, idx) => el('th', { scope: 'col' },
+        el('span', { class: 'str-th-wrap' },
+          el('span', {}, l.toUpperCase()),
+          idx === 0
+            ? el('span', { class: 'chip accent', title: 'Project default language' }, 'primary')
+            : el('button', {
+                type: 'button',
+                class: 'ghost str-prim-btn',
+                title: `Make ${l.toUpperCase()} the project default (primary) language`,
+                onclick: async () => {
+                  const sNode = stringsNode();
+                  if (!sNode) return;
+                  const reordered = [l, ...langs.filter((x) => x !== l)];
+                  if (await edit([{ op: 'set', node: sNode.path, attr: 'langs', value: reordered.join(' ') }])) {
+                    S.lang = '';
+                    if (S.splitLang === l) S.splitLang = '';
+                    renderBar();
+                    schedulePreview();
+                    toast(`Primary language: ${l.toUpperCase()}`);
+                  }
+                },
+              }, 'Set primary'),
+        ),
+      )),
       el('th', { scope: 'col', style: 'width:32px' }, ''),
     ),
   );
