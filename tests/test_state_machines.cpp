@@ -19,6 +19,11 @@
 #include "oe_shader_math.h"
 #include "oe_power_fsm.h"
 #include "oe_btn_fsm.h"
+#include "oe_ble_fsm.h"
+#include "oe_es7210_fsm.h"
+#include "oe_sd_fsm.h"
+#include "oe_pmic_fsm.h"
+#include "oe_qmi8658_fsm.h"
 #include "dot_burst.h"
 
 static int g_pass = 0;
@@ -1672,6 +1677,111 @@ static bool test_T87_button_debounce_fsm() {
     return true;
 }
 
+static bool test_T106_ble_fsm_lifecycle_and_backpressure() {
+    oe_ble_fsm_t f;
+    oe_ble_fsm_init(&f, OE_BLE_PWR_BALANCED, true);
+    ASSERT_TRUE(f.state == OE_BLE_ST_UNINIT, "starts UNINIT");
+    auto r = oe_ble_fsm_handle(&f, OE_BLE_EV_INIT_OK, nullptr);
+    ASSERT_TRUE(r.transitioned && f.state == OE_BLE_ST_IDLE, "INIT_OK -> IDLE");
+    r = oe_ble_fsm_handle(&f, OE_BLE_EV_START_ADV, nullptr);
+    ASSERT_TRUE(f.state == OE_BLE_ST_ADVERTISING && (r.actions & OE_BLE_ACT_START_ADV), "START_ADV");
+    oe_ble_ev_params_t p = {}; p.conn_handle = 7; p.mtu = 247;
+    r = oe_ble_fsm_handle(&f, OE_BLE_EV_CONNECTED, &p);
+    ASSERT_TRUE(oe_ble_fsm_is_connected(&f) && f.conn_handle == 7, "CONNECTED");
+    oe_ble_fsm_handle(&f, OE_BLE_EV_MTU_UPDATED, &p);
+    ASSERT_TRUE(oe_ble_fsm_max_payload(&f) == 244, "MTU 247 -> payload 244");
+    oe_ble_fsm_set_notify_subscribed(&f, true);
+    ASSERT_TRUE(oe_ble_fsm_can_notify(&f, 100000), "first notify allowed");
+    oe_ble_fsm_record_tx(&f, 100000, 20, true);
+    ASSERT_TRUE(!oe_ble_fsm_can_notify(&f, 105000), "rate-limited within interval");
+    ASSERT_TRUE(oe_ble_fsm_can_notify(&f, 200000), "allowed after interval");
+    p.profile = OE_BLE_PWR_SAVER;
+    r = oe_ble_fsm_handle(&f, OE_BLE_EV_SET_PROFILE, &p);
+    ASSERT_TRUE((r.actions & OE_BLE_ACT_APPLY_CONN_PARAMS) && f.link_params.conn_latency == 4, "SAVER profile");
+    r = oe_ble_fsm_handle(&f, OE_BLE_EV_DISCONNECTED, nullptr);
+    ASSERT_TRUE(f.state == OE_BLE_ST_ADVERTISING && (r.actions & OE_BLE_ACT_START_ADV), "auto-readvertise");
+    r = oe_ble_fsm_handle(&f, OE_BLE_EV_SLEEP_ENTER, nullptr);
+    ASSERT_TRUE(oe_ble_fsm_is_sleeping(&f), "SLEEPING");
+    r = oe_ble_fsm_handle(&f, OE_BLE_EV_SLEEP_EXIT, nullptr);
+    ASSERT_TRUE(f.state == OE_BLE_ST_ADVERTISING, "resumes ADV after sleep");
+    return true;
+}
+
+static bool test_T107_es7210_fsm_gain_vad_and_aec() {
+    ASSERT_TRUE(oe_es7210_gain_db_to_reg(0.0f) == 0x10, "0 dB -> 0x10");
+    ASSERT_TRUE(oe_es7210_gain_db_to_reg(24.0f) == (0x10 | 0x08), "24 dB -> 0x18");
+    ASSERT_TRUE(oe_es7210_gain_db_to_reg(99.0f) == (0x10 | 0x0E), "clamps at 37.5 dB");
+    oe_mic_fsm_t f;
+    oe_mic_fsm_init(&f);
+    ASSERT_TRUE(oe_mic_fsm_mark_ready(&f, OE_MIC_MODE_AEC_TDM_4CH, 0x07, oe_es7210_gain_db_to_reg(24.0f)), "ready");
+    ASSERT_TRUE(oe_mic_fsm_begin_capture(&f) && f.state == OE_MIC_ST_CAPTURING, "capturing");
+    ASSERT_TRUE(oe_mic_fsm_set_mute(&f, true) && f.state == OE_MIC_ST_MUTED, "muted");
+    ASSERT_TRUE(oe_mic_fsm_set_mute(&f, false) && f.state == OE_MIC_ST_CAPTURING, "unmuted");
+    oe_mic_meter_t m;
+    oe_mic_meter_init(&m);
+    int16_t quiet[64] = {};
+    oe_mic_meter_process(&m, quiet, 64, 1);
+    ASSERT_TRUE(!m.vad_active && m.rms == 0, "quiet -> VAD off");
+    int16_t loud[64];
+    for (int i = 0; i < 64; i++) loud[i] = (i & 1) ? 12000 : -12000;
+    oe_mic_meter_process(&m, loud, 64, 1);
+    ASSERT_TRUE(m.vad_active && m.peak_abs == 12000 && m.rms > 11000, "loud -> VAD active");
+    int16_t tdm[8] = { 10, 20, 30, 40, 11, 21, 31, 41 };
+    int16_t m1[2], m2[2], ref[2];
+    size_t n = oe_es7210_deinterleave_aec(tdm, 2, 4, m1, m2, ref);
+    ASSERT_TRUE(n == 2 && m1[0] == 10 && m2[0] == 20 && ref[0] == 30 && ref[1] == 31, "AEC deinterleave");
+    return true;
+}
+
+static bool test_T108_sd_fsm_variant_guard_and_fault_recovery() {
+    oe_sd_fsm_t cased;
+    oe_sd_fsm_init(&cased, false); // -1.75C has no SD slot
+    ASSERT_TRUE(!oe_sd_fsm_is_supported(&cased) && !oe_sd_fsm_can_mount(&cased), "-1.75C unsupported");
+    ASSERT_TRUE(!oe_sd_fsm_on_mount_ok(&cased, 1024, 512), "refuses mount on -1.75C");
+
+    oe_sd_fsm_t bare;
+    oe_sd_fsm_init(&bare, true); // bare -1.75
+    ASSERT_TRUE(oe_sd_fsm_can_mount(&bare), "bare can mount");
+    ASSERT_TRUE(oe_sd_fsm_on_mount_ok(&bare, 32768000, 16000000) && oe_sd_fsm_is_mounted(&bare), "mounted");
+    ASSERT_TRUE(oe_sd_fsm_on_write_ok(&bare, 4096) && bare.write_bytes == 4096, "write tracked");
+    oe_sd_fsm_on_io_error(&bare);
+    oe_sd_fsm_on_io_error(&bare);
+    oe_sd_fsm_on_io_error(&bare);
+    ASSERT_TRUE(bare.state == OE_SD_ST_FAULT, "3 consecutive IO errors -> FAULT");
+    ASSERT_TRUE(oe_sd_fsm_recover(&bare) && bare.state == OE_SD_ST_UNMOUNTED, "recover -> UNMOUNTED");
+    return true;
+}
+
+static bool test_T109_pmic_fsm_encoders_irq_and_hysteresis() {
+    ASSERT_TRUE(oe_axp2101_ichg_ma_to_reg(100) == 0x04, "100mA -> 0x04");
+    ASSERT_TRUE(oe_axp2101_ichg_ma_to_reg(500) == 0x0B, "500mA -> 0x0B");
+    ASSERT_TRUE(oe_axp2101_ichg_ma_to_reg(2000) == 0x10, "clamp 1000mA -> 0x10");
+    ASSERT_TRUE(oe_axp2101_vchg_mv_to_reg(4200) == 0x03, "4200mV -> 0x03");
+    auto ev = oe_axp2101_decode_irq(0x80, 0x88, 0x10);
+    ASSERT_TRUE(ev.batt_low && ev.vbus_insert && ev.pwr_short && ev.chg_done, "IRQ bits decoded");
+    oe_batt_health_fsm_t h;
+    oe_batt_health_fsm_init(&h);
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 50, 35.0f, true) == OE_BATT_OK, "50% -> OK");
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 15, 35.0f, true) == OE_BATT_LOW, "15% -> LOW");
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 18, 35.0f, true) == OE_BATT_LOW, "18% holds LOW hysteresis");
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 20, 35.0f, true) == OE_BATT_OK, "20% clears LOW");
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 5, 35.0f, true) == OE_BATT_CRITICAL, "5% -> CRITICAL");
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 50, 66.0f, true) == OE_BATT_THERMAL_THROTTLE, "66C -> THERMAL");
+    ASSERT_TRUE(oe_batt_health_fsm_step(&h, 50, 58.0f, true) == OE_BATT_OK, "58C clears THERMAL");
+    return true;
+}
+
+static bool test_T110_qmi8658_fsm_wom_and_gestures() {
+    ASSERT_TRUE(oe_qmi8658_wom_mg_to_reg(0) == 1 && oe_qmi8658_wom_mg_to_reg(500) == 255, "WoM clamp");
+    oe_imu_gesture_fsm_t g;
+    oe_imu_gesture_fsm_init(&g);
+    // Rest posture (arm down) -> viewing posture held >= 120ms => RAISE_WAKE
+    ASSERT_TRUE(oe_imu_gesture_fsm_step(&g, 0.95f, 0.0f, 0.1f, 100) == OE_IMU_GESTURE_NONE, "rest");
+    ASSERT_TRUE(oe_imu_gesture_fsm_step(&g, 0.0f, 0.1f, 0.98f, 150) == OE_IMU_GESTURE_NONE, "holding");
+    ASSERT_TRUE(oe_imu_gesture_fsm_step(&g, 0.0f, 0.1f, 0.98f, 300) == OE_IMU_GESTURE_RAISE_WAKE, "raise-to-wake");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -1723,6 +1833,11 @@ int main() {
     RUN_TEST("T47 lvgl_ext  BMP INT32_MIN / overflow headers rejected (P0-6)", test_T47_bmp_overflow_rejected);
     RUN_TEST("T87 oe_btn    debounce FSM: bouncy presses report once, no stuck-down, wraparound (SM-15)", test_T87_button_debounce_fsm);
     RUN_TEST("T101 dotburst sort == stable (strip, depth) order, no drops over the loop, pipelined == one-shot, clipped bands", test_T101_dot_burst_engine);
+    RUN_TEST("T106 oe_ble   NimBLE FSM lifecycle, MTU, power profiles & notify backpressure", test_T106_ble_fsm_lifecycle_and_backpressure);
+    RUN_TEST("T107 oe_es7210 gain encoder, Q15 RMS/VAD meter & 4-ch AEC deinterleave", test_T107_es7210_fsm_gain_vad_and_aec);
+    RUN_TEST("T108 oe_sd    -1.75C variant guard, mount lifecycle & 3-error fault recovery", test_T108_sd_fsm_variant_guard_and_fault_recovery);
+    RUN_TEST("T109 oe_pmic  AXP2101 charge encoders, IRQ decode & battery/thermal hysteresis", test_T109_pmic_fsm_encoders_irq_and_hysteresis);
+    RUN_TEST("T110 oe_qmi   QMI8658 WoM clamp & raise-to-wake gesture FSM", test_T110_qmi8658_fsm_wom_and_gestures);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

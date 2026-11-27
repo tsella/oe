@@ -34,6 +34,10 @@ FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
   -I"$ROOT_DIR/components/oe_shader/include" \
   -I"$ROOT_DIR/components/oe_power/include" \
   -I"$ROOT_DIR/components/oe_i2c_bus/include" \
+  -I"$ROOT_DIR/components/oe_ble/include" \
+  -I"$ROOT_DIR/components/oe_es7210/include" \
+  -I"$ROOT_DIR/components/oe_sd/include" \
+  -I"$ROOT_DIR/components/oe_qmi8658/include" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_core.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_props.cpp" \
   "$ROOT_DIR/components/oe_ui/src/oe_ui_widgets.cpp" \
