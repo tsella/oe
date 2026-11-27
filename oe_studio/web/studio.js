@@ -59,6 +59,7 @@ const S = {
   selMulti: new Set(),
   playMode: false,
   playHistory: [],
+  openColorToken: null,
   rtlSplit: false,
   motionName: null,
   motionMs: null,
@@ -624,6 +625,23 @@ function renderBar() {
   $('#mode-edit')?.setAttribute('aria-pressed', S.playMode ? 'false' : 'true');
   $('#mode-play')?.setAttribute('aria-pressed', S.playMode ? 'true' : 'false');
   $('#bezel')?.classList.toggle('play-mode', S.playMode);
+  const railWidgets = $('#rail-widgets');
+  if (railWidgets) {
+    railWidgets.classList.toggle('play-locked', S.playMode);
+    const filter = $('#palette-filter');
+    if (filter) filter.disabled = S.playMode;
+    for (const b of railWidgets.querySelectorAll('#palette button')) b.disabled = S.playMode;
+    let note = railWidgets.querySelector('.play-lock-note');
+    if (S.playMode && !note) {
+      note = el('p', { class: 'play-lock-note' }, 'Play mode active — switch to Edit mode to add widgets.');
+      railWidgets.prepend(note);
+    } else if (!S.playMode && note) {
+      note.remove();
+    }
+  }
+  for (const b of document.querySelectorAll('.ds-insert')) b.disabled = S.playMode;
+  const uploadIn = $('#upload');
+  if (uploadIn) uploadIn.disabled = S.playMode;
   const hint = $('#stage-hint');
   if (hint) {
     hint.textContent = S.playMode
@@ -880,6 +898,73 @@ function collectParts() {
   return out;
 }
 
+function hexToRgb(hex) {
+  const h = toHex6(hex).slice(1);
+  return [parseInt(h.slice(0, 2), 16) || 0, parseInt(h.slice(2, 4), 16) || 0, parseInt(h.slice(4, 6), 16) || 0];
+}
+function rgbToHex(r, g, b) {
+  const c = (v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).toUpperCase().padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+function themeNode() {
+  return [...S.nodes.values()].find((n) => n.name === 'theme' && n.parent?.name === 'oe-project') || null;
+}
+async function addToTheme(xml) {
+  const th = themeNode();
+  const ops = th
+    ? [{ op: 'add', parent: th.path, xml }]
+    : [{ op: 'add', parent: '', index: 0, xml: `<theme>${xml}</theme>` }];
+  return edit(ops);
+}
+async function askNewToken() {
+  const d = $('#ask');
+  if (d.open) return null;
+  $('#ask-title').textContent = 'Add Design Token (<value>)';
+  const input = $('#ask-input');
+  input.hidden = true;
+  const extra = $('#ask-extra');
+  extra.hidden = false;
+  const okBtn = $('#ask-ok');
+  okBtn.textContent = 'Add Token';
+  okBtn.disabled = false;
+
+  const nameIn = el('input', { type: 'text', placeholder: 'e.g. primary', 'aria-label': 'Token name' });
+  const typeSel = el('select', { class: 'flash-select', 'aria-label': 'Token type' },
+    el('option', { value: 'color' }, 'color'),
+    el('option', { value: 'int' }, 'int'),
+    el('option', { value: 'string' }, 'string'),
+  );
+  const valIn = el('input', { type: 'text', value: '#7B61FF', 'aria-label': 'Token value' });
+  const swIn = el('input', { type: 'color', value: '#7B61FF', 'aria-label': 'Token color' });
+  swIn.addEventListener('input', () => { valIn.value = swIn.value.toUpperCase(); });
+  valIn.addEventListener('input', () => { if (isExactHexColor(valIn.value)) swIn.value = toHex6(valIn.value); });
+  typeSel.addEventListener('change', () => {
+    const isC = typeSel.value === 'color';
+    swIn.hidden = !isC;
+    if (isC && !isExactHexColor(valIn.value)) { valIn.value = '#7B61FF'; swIn.value = '#7B61FF'; }
+    else if (typeSel.value === 'int' && !/^-?\d+$/.test(valIn.value)) valIn.value = '12';
+    else if (typeSel.value === 'string' && valIn.value.startsWith('#')) valIn.value = 'text';
+  });
+
+  extra.replaceChildren(
+    el('label', { class: 'panel-field' }, el('span', { class: 'panel-lbl' }, 'Name (referenced as $name)'), nameIn),
+    el('label', { class: 'panel-field' }, el('span', { class: 'panel-lbl' }, 'Type'), typeSel),
+    el('label', { class: 'panel-field' }, el('span', { class: 'panel-lbl' }, 'Value'), el('div', { class: 'color-field' }, swIn, valIn)),
+  );
+  d.returnValue = '';
+  d.showModal();
+  nameIn.focus();
+  return new Promise((resolve) => d.addEventListener('close', () => {
+    input.hidden = false;
+    extra.hidden = true;
+    extra.replaceChildren();
+    if (d.returnValue !== 'ok') { resolve(null); return; }
+    const name = nameIn.value.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { toast('Token name must start with a letter or _', true); resolve(null); return; }
+    resolve({ name, type: typeSel.value, value: valIn.value.trim() });
+  }, { once: true }));
+}
+
 function renderTokens() {
   const host = $('#tokens-panel');
   if (!host || !S.doc) return;
@@ -900,25 +985,90 @@ function renderTokens() {
       if (t.path && txt.value !== valStr) edit([{ op: 'set', node: t.path, attr: attrKey, value: txt.value }]);
     });
     let ctrl = txt;
+    let rgbPanel = null;
     if (isCol && isExactHexColor(valStr)) {
-      const sw = el('input', { type: 'color', value: toHex6(valStr), 'aria-label': `${t.name} color` });
-      sw.addEventListener('change', () => {
-        txt.value = sw.value;
-        if (t.path) edit([{ op: 'set', node: t.path, attr: attrKey, value: sw.value }]);
+      const open = S.openColorToken === t.name;
+      const sw = el('button', {
+        type: 'button',
+        class: 'ds-swatch',
+        style: `background:${toHex6(valStr)}`,
+        title: `Edit $${t.name} RGB color`,
+        'aria-label': `Edit ${t.name} RGB color`,
+        'aria-expanded': open ? 'true' : 'false',
+        onclick: () => {
+          S.openColorToken = S.openColorToken === t.name ? null : t.name;
+          renderTokens();
+        },
       });
       ctrl = el('div', { class: 'color-field' }, sw, txt);
+      if (open) {
+        const rgb = hexToRgb(valStr);
+        const commitHex = () => {
+          const hx = rgbToHex(rgb[0], rgb[1], rgb[2]);
+          txt.value = hx;
+          sw.style.background = hx;
+          if (t.path && hx.toUpperCase() !== toHex6(valStr).toUpperCase()) {
+            edit([{ op: 'set', node: t.path, attr: attrKey, value: hx }]);
+          }
+        };
+        const mkChan = (label, cls, idx) => {
+          const range = el('input', { type: 'range', min: '0', max: '255', value: String(rgb[idx]), 'aria-label': `${t.name} ${label}` });
+          const num = el('input', { type: 'number', min: '0', max: '255', value: String(rgb[idx]), 'aria-label': `${t.name} ${label} value` });
+          const syncLive = (v) => {
+            rgb[idx] = Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
+            range.value = String(rgb[idx]);
+            num.value = String(rgb[idx]);
+            const hx = rgbToHex(rgb[0], rgb[1], rgb[2]);
+            txt.value = hx;
+            sw.style.background = hx;
+          };
+          range.addEventListener('input', () => syncLive(range.value));
+          range.addEventListener('change', () => { syncLive(range.value); commitHex(); });
+          num.addEventListener('change', () => { syncLive(num.value); commitHex(); });
+          return el('div', { class: `rgb-row ${cls}` }, el('span', {}, label), range, num);
+        };
+        rgbPanel = el('div', { class: 'rgb-panel' },
+          mkChan('R', 'r', 0),
+          mkChan('G', 'g', 1),
+          mkChan('B', 'b', 2),
+        );
+      }
     }
     return el('div', { class: 'ds-card' },
       el('div', { class: 'ds-row' },
         el('span', { class: 'ds-name', title: `$${t.name}` }, `$${t.name}`),
         el('span', { class: 'sim-type', style: 'margin-left:auto' }, t.type || 'value'),
+        t.path ? el('button', {
+          type: 'button',
+          class: 'ds-del',
+          title: `Delete $${t.name}`,
+          'aria-label': `Delete ${t.name}`,
+          onclick: () => edit([{ op: 'remove', node: t.path }]),
+        }, '×') : null,
       ),
       ctrl,
+      rgbPanel,
     );
   }) : [el('div', { class: 'layers-empty' }, 'No <value> tokens defined.')];
 
   sections.push(el('section', { class: 'ds-section' },
-    el('div', { class: 'ds-head' }, el('h3', { class: 'eyebrow' }, 'Design Tokens'), el('span', { class: 'ds-count' }, String(tokens.length))),
+    el('div', { class: 'ds-head' },
+      el('h3', { class: 'eyebrow' }, 'Design Tokens'),
+      el('span', { class: 'ds-count' }, String(tokens.length)),
+      el('button', {
+        type: 'button',
+        class: 'ghost ds-add',
+        onclick: async () => {
+          const ans = await askNewToken();
+          if (!ans) return;
+          const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+          if (await addToTheme(`<value name="${esc(ans.name)}" type="${esc(ans.type)}" v="${esc(ans.value)}"/>`)) {
+            if (ans.type === 'color') S.openColorToken = ans.name;
+            toast(`Added token $${ans.name}`);
+          }
+        },
+      }, '+ Add'),
+    ),
     ...tokCards,
   ));
 
@@ -935,6 +1085,7 @@ function renderTokens() {
       : Object.entries(rawProps);
     return el('div', {
       class: `ds-card${lk.path ? ' clickable' : ''}`,
+      title: 'Click to edit style properties in the right-hand Selection Inspector',
       onclick: () => { if (lk.path) select(lk.path); },
     },
       el('div', { class: 'ds-row' },
@@ -946,7 +1097,25 @@ function renderTokens() {
   }) : [el('div', { class: 'layers-empty' }, 'No <look> styles defined.')];
 
   sections.push(el('section', { class: 'ds-section' },
-    el('div', { class: 'ds-head' }, el('h3', { class: 'eyebrow' }, 'Looks'), el('span', { class: 'ds-count' }, String(looks.length))),
+    el('div', { class: 'ds-head' },
+      el('h3', { class: 'eyebrow' }, 'Looks'),
+      el('span', { class: 'ds-count' }, String(looks.length)),
+      el('button', {
+        type: 'button',
+        class: 'ghost ds-add',
+        onclick: async () => {
+          const nm = await ask('New <look> style name', { placeholder: 'e.g. card_dark', ok: 'Add Look' });
+          if (!nm) return;
+          const name = nm.trim();
+          if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { toast('Look name must start with a letter or _', true); return; }
+          if (await addToTheme(`<look name="${name}" bg="#151926" radius="14"/>`)) {
+            const added = [...S.nodes.values()].find((x) => x.name === 'look' && x.attrs.name === name);
+            if (added) select(added.path);
+            toast(`Added look "${name}" — edit its attributes in the Inspector`);
+          }
+        },
+      }, '+ Add'),
+    ),
     ...lookCards,
   ));
 
@@ -957,13 +1126,23 @@ function renderTokens() {
       ...(pt.hasHole ? [el('span', { class: 'chip blue' }, '<hole/>')] : []),
       ...(pt.inputs || []).slice(0, 4).map((i) => el('span', { class: 'chip' }, `$${i.name}`)),
     ];
-    return el('div', { class: 'ds-card' },
+    return el('div', {
+      class: `ds-card${pt.path ? ' clickable' : ''}`,
+      title: 'Click to inspect & edit component in the right-hand Selection Inspector',
+      onclick: () => {
+        if (!pt.path) return;
+        const n = S.nodes.get(pt.path);
+        const build = n?.children?.find((c) => c.name === 'build');
+        select(build ? build.path : pt.path);
+      },
+    },
       el('div', { class: 'ds-row' },
         el('span', { class: 'ds-name', title: pt.name }, pt.name),
         el('button', {
           type: 'button',
           class: 'ghost ds-insert',
-          onclick: () => insertPart(pt),
+          disabled: S.playMode,
+          onclick: (ev) => { ev.stopPropagation(); insertPart(pt); },
         }, 'Insert'),
       ),
       chips.length ? el('div', { class: 'ds-chips' }, chips) : null,
@@ -971,7 +1150,27 @@ function renderTokens() {
   }) : [el('div', { class: 'layers-empty' }, 'No <part-def> components defined.')];
 
   sections.push(el('section', { class: 'ds-section' },
-    el('div', { class: 'ds-head' }, el('h3', { class: 'eyebrow' }, 'Components'), el('span', { class: 'ds-count' }, String(parts.length))),
+    el('div', { class: 'ds-head' },
+      el('h3', { class: 'eyebrow' }, 'Components'),
+      el('span', { class: 'ds-count' }, String(parts.length)),
+      el('button', {
+        type: 'button',
+        class: 'ghost ds-add',
+        onclick: async () => {
+          const nm = await ask('New <part-def> component name', { placeholder: 'e.g. stat_card', ok: 'Add Component' });
+          if (!nm) return;
+          const name = nm.trim();
+          if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { toast('Component name must start with a letter or _', true); return; }
+          const xml = `<part-def name="${name}"><input name="title" type="string" default="Label"/><build base="box" w="200" h="64" bg="#151926" radius="14" pad="10"><label text="$title"/><hole/></build></part-def>`;
+          if (await edit([{ op: 'add', parent: '', xml }])) {
+            const added = [...S.nodes.values()].find((x) => x.name === 'part-def' && x.attrs.name === name);
+            const build = added?.children?.find((c) => c.name === 'build');
+            if (build || added) select((build || added).path);
+            toast(`Added component "${name}"`);
+          }
+        },
+      }, '+ Add'),
+    ),
     ...partCards,
   ));
 
@@ -979,6 +1178,7 @@ function renderTokens() {
 }
 
 async function insertPart(part) {
+  if (S.playMode) return;
   if (!S.page) { toast('Add a page first', true); return; }
   let parent = pageNode(S.page);
   if (!parent) { toast('No active page', true); return; }
@@ -1100,11 +1300,12 @@ function renderPalette() {
     $('#palette').replaceChildren(el('div', { class: 'layers-empty' }, `No widgets matching "${q}".`));
     return;
   }
-  $('#palette').replaceChildren(...entries.map(([k, spec]) => el('button', { type: 'button', title: spec.desc, onclick: () => addWidget(k) }, k, el('small', {}, spec.desc))));
+  $('#palette').replaceChildren(...entries.map(([k, spec]) => el('button', { type: 'button', title: spec.desc, disabled: S.playMode, onclick: () => addWidget(k) }, k, el('small', {}, spec.desc))));
 }
 $('#palette-filter')?.addEventListener('input', renderPalette);
 
 async function addWidget(kind) {
+  if (S.playMode) return;
   if (!S.page) { toast('Add a page first', true); return; }
   const spec = S.schema.widgets[kind];
   let parent = pageNode(S.page);
