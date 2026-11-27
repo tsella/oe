@@ -11,8 +11,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { cacheDir } from './preview.js';
+
+const STUDIO_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 const DEVICE_NAME_RE = /^(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
 const PORT_RE = /^\/dev\/(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
@@ -100,6 +104,190 @@ function findIdfPy() {
     } catch { /* ignore */ }
   }
   return null;
+}
+
+function writeIfChanged(file, text) {
+  try {
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false;
+  } catch { /* rewrite */ }
+  atomicWrite(file, text);
+  return true;
+}
+
+function stageFlashRunner({ genDir, projectName, target }) {
+  const componentsDir = path.join(STUDIO_REPO_ROOT, 'components');
+  if (!fs.existsSync(componentsDir)) {
+    throw new StudioError(`ws-optimi components directory not found at ${componentsDir}`, 503);
+  }
+  const runnerDir = path.join(cacheDir(), 'flash_runner');
+  const mainDir = path.join(runnerDir, 'main');
+  fs.mkdirSync(mainDir, { recursive: true });
+
+  const cmakeRoot = [
+    'cmake_minimum_required(VERSION 3.16)',
+    `set(EXTRA_COMPONENT_DIRS "${componentsDir.replace(/\\/g, '/')}")`,
+    'include($ENV{IDF_PATH}/tools/cmake/project.cmake)',
+    'project(oe_studio_app)',
+    '',
+  ].join('\n');
+  writeIfChanged(path.join(runnerDir, 'CMakeLists.txt'), cmakeRoot);
+
+  const sdkDefaults = [
+    'CONFIG_IDF_TARGET="esp32s3"',
+    'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y',
+    'CONFIG_COMPILER_OPTIMIZATION_PERF=y',
+    'CONFIG_ESPTOOLPY_FLASHMODE_QIO=y',
+    'CONFIG_ESPTOOLPY_FLASHFREQ_80M=y',
+    'CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y',
+    'CONFIG_SPIRAM=y',
+    'CONFIG_SPIRAM_MODE_OCT=y',
+    'CONFIG_SPIRAM_SPEED_80M=y',
+    'CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y',
+    'CONFIG_SPIRAM_RODATA=y',
+    'CONFIG_SPIRAM_USE_MALLOC=y',
+    'CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y',
+    'CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y',
+    'CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y',
+    'CONFIG_ESP32S3_DATA_CACHE_64KB=y',
+    'CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y',
+    'CONFIG_FREERTOS_HZ=1000',
+    'CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192',
+    'CONFIG_SPI_MASTER_IN_IRAM=y',
+    'CONFIG_SPI_MASTER_ISR_IN_IRAM=y',
+    'CONFIG_OE_UI_MAX_OBJECTS=256',
+    'CONFIG_OE_UI_GRADIENTS=y',
+    'CONFIG_OE_LVGL_EXT_STYLES=y',
+    'CONFIG_OE_LVGL_EXT_GRID=y',
+    'CONFIG_OE_LVGL_EXT_MULTI_CB=y',
+    'CONFIG_OE_LVGL_EXT_MEDIA=y',
+    'CONFIG_OE_LVGL_EXT_SUBJECTS=y',
+    'CONFIG_OE_LVGL_EXT_ANIM=y',
+    'CONFIG_OE_LVGL_EXT_TRANSLATION=y',
+    '',
+  ].join('\n');
+  writeIfChanged(path.join(runnerDir, 'sdkconfig.defaults'), sdkDefaults);
+
+  for (const f of fs.readdirSync(mainDir)) {
+    if (/_(gen\.[ch]|events\.c)$/.test(f)) {
+      try { fs.unlinkSync(path.join(mainDir, f)); } catch { /* ignore */ }
+    }
+  }
+  const genC = `${projectName}_gen.c`;
+  const genH = `${projectName}_gen.h`;
+  const evC = `${projectName}_events.c`;
+  const srcs = ['"main.cpp"', `"${genC}"`];
+  for (const f of [genC, genH]) {
+    const srcPath = path.join(genDir, f);
+    if (!fs.existsSync(srcPath)) throw new StudioError(`generated file '${f}' missing`, 500);
+    atomicWrite(path.join(mainDir, f), fs.readFileSync(srcPath));
+  }
+  const evSrc = path.join(genDir, evC);
+  if (fs.existsSync(evSrc)) {
+    atomicWrite(path.join(mainDir, evC), fs.readFileSync(evSrc));
+    srcs.push(`"${evC}"`);
+  }
+
+  const isLvgl = target === 'lvgl' ? 1 : 0;
+  const appEntry = [
+    '#pragma once',
+    `#include "${genH}"`,
+    `#define OE_APP_NAME "${projectName}"`,
+    `#define OE_APP_TARGET_LVGL ${isLvgl}`,
+    `#define OE_APP_INIT ${projectName}_init`,
+    `#define OE_APP_FRAME ${projectName}_frame`,
+    '',
+  ].join('\n');
+  writeIfChanged(path.join(mainDir, 'app_entry.h'), appEntry);
+
+  const cmakeMain = [
+    'idf_component_register(',
+    `    SRCS ${srcs.join(' ')}`,
+    '    INCLUDE_DIRS "."',
+    '    REQUIRES oe_i2c_bus oe_co5300 oe_cst9217 oe_gfx oe_ui oe_lvgl_compat nvs_flash esp_timer',
+    ')',
+    '',
+  ].join('\n');
+  writeIfChanged(path.join(mainDir, 'CMakeLists.txt'), cmakeMain);
+
+  const mainCpp = [
+    '#include "app_entry.h"',
+    '#include "oe_i2c_bus.h"',
+    '#include "oe_co5300.h"',
+    '#include "oe_cst9217.h"',
+    '#include "oe_gfx.h"',
+    '#include "oe_ui.h"',
+    '#if OE_APP_TARGET_LVGL',
+    '#include "lvgl.h"',
+    '#endif',
+    '#include "esp_attr.h"',
+    '#include "esp_log.h"',
+    '#include "esp_timer.h"',
+    '#include "nvs_flash.h"',
+    '#include "freertos/FreeRTOS.h"',
+    '#include "freertos/task.h"',
+    '',
+    'static const char *TAG = "oe_studio_app";',
+    'static EXT_RAM_BSS_ATTR oe_ui_ctx_t s_ctx;',
+    'static oe_gfx_surface_t s_fb_front = {};',
+    'static oe_gfx_surface_t s_fb_back  = {};',
+    '',
+    'extern "C" void app_main(void) {',
+    '    esp_err_t nvs_err = nvs_flash_init();',
+    '    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {',
+    '        ESP_ERROR_CHECK(nvs_flash_erase());',
+    '        nvs_err = nvs_flash_init();',
+    '    }',
+    '    ESP_ERROR_CHECK(nvs_err);',
+    '',
+    '    oe_board_info_t binfo = {};',
+    '    ESP_ERROR_CHECK(oe_i2c_bus_init(&binfo));',
+    '    ESP_ERROR_CHECK(oe_co5300_init(binfo.lcd_rst_gpio, 80));',
+    '    oe_co5300_set_brightness(215);',
+    '',
+    '    oe_cst9217_info_t tp_info = {};',
+    '    ESP_ERROR_CHECK(oe_cst9217_init(binfo.tp_rst_gpio, &tp_info));',
+    '    oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());',
+    '',
+    '    if (!oe_gfx_surface_alloc(&s_fb_front) || !oe_gfx_surface_alloc(&s_fb_back)) {',
+    '        ESP_LOGE(TAG, "Failed to allocate PSRAM framebuffers");',
+    '        return;',
+    '    }',
+    '',
+    '    oe_ui_ctx_init(&s_ctx, OE_DISP_W, OE_DISP_H);',
+    '#if OE_APP_TARGET_LVGL',
+    '    oe_lvgl_bind_ctx(&s_ctx);',
+    '    oe_lvgl_bind_display(&s_fb_front, &s_fb_back);',
+    '    OE_APP_INIT();',
+    '#else',
+    '    OE_APP_INIT(&s_ctx, &s_fb_front, &s_fb_back);',
+    '#endif',
+    '    ESP_LOGI(TAG, "oe-studio app \'%s\' running (target=%s)", OE_APP_NAME, OE_APP_TARGET_LVGL ? "lvgl" : "native");',
+    '',
+    '    while (true) {',
+    '        int64_t t0 = esp_timer_get_time();',
+    '        oe_touch_sample_t tp = {};',
+    '        oe_cst9217_poll(&tp);',
+    '#if OE_APP_TARGET_LVGL',
+    '        oe_lvgl_feed_touch(&tp);',
+    '        uint32_t wait_ms = lv_timer_handler();',
+    '        bool active = (wait_ms < LV_NO_TIMER_READY) || tp.pressed;',
+    '#else',
+    '        bool active = OE_APP_FRAME(&tp, t0);',
+    '#endif',
+    '        if (active) {',
+    '            int64_t elapsed_ms = (esp_timer_get_time() - t0) / 1000;',
+    '            int64_t sleep_ms = 16 - elapsed_ms;',
+    '            vTaskDelay(pdMS_TO_TICKS(sleep_ms > 1 ? sleep_ms : 1));',
+    '        } else {',
+    '            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));',
+    '        }',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  writeIfChanged(path.join(mainDir, 'main.cpp'), mainCpp);
+
+  return runnerDir;
 }
 import { parseXml, serializeXml, XmlError, elements, attr } from './xml.js';
 import { analyze } from './analyze.js';
@@ -1024,7 +1212,7 @@ export class Workspace extends EventEmitter {
     return { devices };
   }
 
-  /** Generate C for a project and flash firmware to a connected serial port via idf.py (zero shell). */
+  /** Generate C for a project and flash it as a standalone ESP-IDF app via idf.py (zero shell). */
   async flash(rel, { port } = {}) {
     if (this._flashing) {
       throw new StudioError('a flash operation is already in progress', 409);
@@ -1041,14 +1229,15 @@ export class Workspace extends EventEmitter {
     }
     this._flashing = true;
     try {
+      const { model } = this._model(rel);
       const generated = this.generate(rel);
-      let cwd = this.root;
-      let cur = this.root;
-      while (cur !== path.dirname(cur)) {
-        if (fs.existsSync(path.join(cur, 'CMakeLists.txt')) && fs.existsSync(path.join(cur, 'main'))) { cwd = cur; break; }
-        if (fs.existsSync(path.join(cur, '.git'))) { cwd = cur; break; }
-        cur = path.dirname(cur);
-      }
+      const target = model.target || 'native';
+      this.emit('flash-log', { port, stream: 'stdout', chunk: `Staging standalone ESP-IDF firmware for '${model.name}' (${target} target)...\n` });
+      const cwd = stageFlashRunner({
+        genDir: path.resolve(this.root, generated.dir),
+        projectName: model.name,
+        target,
+      });
       const idfEnv = resolveIdfEnv(idf);
       const execBin = idfEnv.pyBin || idf.bin;
       const args = idfEnv.pyBin ? [idf.bin, '-p', port, 'flash'] : ['-p', port, 'flash'];
