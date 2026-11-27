@@ -74,6 +74,7 @@ const S = {
   byLC: new Map(),
   thumbs: new Map(),
   previewSeq: 0,
+  settings: null,
 };
 
 function toast(msg, fault = false) {
@@ -119,10 +120,12 @@ applyTheme();
 
 // ---------- modal dialog (with Safari closedby="any" fallback) ----------
 if (!('closedBy' in HTMLDialogElement.prototype)) {
-  const dlg = $('#ask');
-  dlg?.addEventListener('click', (ev) => {
-    if (ev.target === dlg) dlg.close('cancel');
-  });
+  for (const id of ['#ask', '#settings-dlg']) {
+    const dlg = $(id);
+    dlg?.addEventListener('click', (ev) => {
+      if (ev.target === dlg) dlg.close('cancel');
+    });
+  }
 }
 
 /** Ask for one line of text in a modal dialog; resolves to the text, or null when cancelled. */
@@ -618,6 +621,12 @@ function renderBar() {
   const v = $('#version');
   v.textContent = `v${d.version} · rev ${d.rev}`;
   v.classList.toggle('dirty', Boolean(d.dirty));
+  const vMeta = [
+    d.projectStudioVersion ? `studio ${d.projectStudioVersion}` : null,
+    d.updatedBy ? `updated by ${d.updatedBy}` : (d.author ? `author ${d.author}` : null),
+    d.updatedAt ? new Date(d.updatedAt).toLocaleString() : null,
+  ].filter(Boolean);
+  v.title = vMeta.length ? vMeta.join(' · ') : '';
   const errs = d.diags.filter((x) => x.level === 'error').length;
   $('#problem-count').textContent = d.diags.length ? String(d.diags.length) : '';
   $('#export').disabled = errs > 0;
@@ -2755,7 +2764,12 @@ async function renderHistory() {
   if (!history.length) { ol.replaceChildren(el('li', {}, 'No saved versions yet.')); $('#diff').textContent = ''; return; }
   ol.replaceChildren(...history.map((h) => el('li', { tabindex: 0, onclick: (ev) => showDiff(h.n, ev.currentTarget) },
     el('b', {}, `v${h.n}`), ` ${h.message || ''}`,
-    el('span', {}, `${new Date(h.time).toLocaleString()} · ${h.bytes} bytes`),
+    el('span', {}, [
+      new Date(h.time).toLocaleString(),
+      h.author ? `by ${h.author}` : null,
+      h.studioVersion ? `studio ${h.studioVersion}` : null,
+      `${h.bytes} bytes`,
+    ].filter(Boolean).join(' · ')),
     el('button', { type: 'button', class: 'ghost', onclick: async (ev) => { ev.stopPropagation(); try { apply(await api('POST', '/api/restore', { path: S.path, n: h.n })); toast(`Loaded v${h.n}. Save to keep it.`); } catch (e) { fail(e); } } }, 'Load this version'))));
 }
 async function showDiff(n, li) {
@@ -2917,6 +2931,125 @@ $('#save').addEventListener('click', save);
 $('#export').addEventListener('click', async () => {
   try { const r = await api('POST', '/api/generate', { path: S.path }); toast(`Exported ${r.files.join(', ')} to ${r.dir}/`); } catch (e) { fail(e); }
 });
+// ---------- Settings (Developer Identity & XML Revision Tracking) ----------
+function formatIdentity(name, email) {
+  const n = (name || '').trim();
+  const e = (email || '').trim();
+  if (n && e) return `${n} <${e}>`;
+  return n || e || '';
+}
+
+function updateSettingsBtn() {
+  const btn = $('#settings');
+  if (!btn) return;
+  const s = S.settings;
+  const id = formatIdentity(s?.authorName, s?.authorEmail);
+  btn.title = id
+    ? `Settings · Developer: ${id}${s?.trackRevisions === false ? ' (revision tracking off)' : ''}`
+    : 'Developer identity & XML revision tracking';
+}
+
+async function loadSettings() {
+  try {
+    const res = await api('GET', '/api/settings');
+    S.settings = res.settings;
+    updateSettingsBtn();
+    return res;
+  } catch { return null; }
+}
+
+async function openSettingsDialog() {
+  const dlg = $('#settings-dlg');
+  if (!dlg || dlg.open) return;
+  const data = await api('GET', '/api/settings');
+  S.settings = data.settings;
+  updateSettingsBtn();
+
+  const nameIn = $('#set-author-name');
+  const emailIn = $('#set-author-email');
+  const trackIn = $('#set-track-revs');
+  const stampIn = $('#set-stamp-meta');
+  const previewEl = $('#set-identity-preview');
+  const gitBtn = $('#set-use-git');
+  const tbody = $('#set-rev-tbody');
+
+  nameIn.value = data.settings.authorName || '';
+  emailIn.value = data.settings.authorEmail || '';
+  trackIn.checked = data.settings.trackRevisions !== false;
+  stampIn.checked = data.settings.stampXmlMetadata !== false;
+
+  const syncPreview = () => {
+    const stamp = formatIdentity(nameIn.value, emailIn.value);
+    previewEl.textContent = stamp ? `XML & history stamp: ${stamp}` : 'No developer identity set (saves will be anonymous).';
+    if (gitBtn) {
+      const hasDetected = Boolean(data.detected?.name || data.detected?.email);
+      gitBtn.hidden = !hasDetected || (nameIn.value.trim() === (data.detected?.name || '') && emailIn.value.trim() === (data.detected?.email || ''));
+    }
+  };
+  nameIn.oninput = syncPreview;
+  emailIn.oninput = syncPreview;
+  if (gitBtn) {
+    gitBtn.onclick = () => {
+      if (data.detected?.name) nameIn.value = data.detected.name;
+      if (data.detected?.email) emailIn.value = data.detected.email;
+      syncPreview();
+    };
+  }
+  syncPreview();
+
+  const revs = data.revisions || [];
+  if (!revs.length) {
+    tbody.replaceChildren(el('tr', {}, el('td', { colspan: '7', class: 'none' }, 'No XML projects in this workspace.')));
+  } else {
+    tbody.replaceChildren(...revs.map((r) => el('tr', {},
+      el('td', { class: 'mono', title: r.path }, r.path, r.dirty ? el('span', { class: 'dirty-dot', title: 'Unsaved changes' }, '●') : null),
+      el('td', { class: 'mono' }, `v${r.version}`),
+      el('td', { class: 'mono' }, r.studioVersion || '—'),
+      el('td', { class: 'mono' }, String(r.historyCount)),
+      el('td', { class: 'author-cell', title: r.lastAuthor || '' }, r.lastAuthor || '—'),
+      el('td', { class: 'mono' }, r.lastTime ? new Date(r.lastTime).toLocaleDateString() : '—'),
+      el('td', {}, el('button', {
+        type: 'button',
+        class: 'ghost str-prim-btn',
+        onclick: async () => {
+          dlg.close('cancel');
+          if (r.path !== S.path) await openProject(r.path).catch(fail);
+          const histTab = $('.drawer-tabs [data-tab="history"]');
+          histTab?.click();
+        },
+      }, 'History')),
+    )));
+  }
+
+  const closeBtn = $('#settings-close');
+  if (closeBtn) closeBtn.onclick = () => dlg.close('cancel');
+
+  const form = $('#settings-form');
+  const onSubmit = async (ev) => {
+    if (ev.submitter?.value !== 'ok') return;
+    ev.preventDefault();
+    try {
+      const saved = await api('POST', '/api/settings', {
+        authorName: nameIn.value,
+        authorEmail: emailIn.value,
+        trackRevisions: trackIn.checked,
+        stampXmlMetadata: stampIn.checked,
+      });
+      S.settings = saved.settings;
+      updateSettingsBtn();
+      dlg.close('ok');
+      const id = formatIdentity(saved.settings.authorName, saved.settings.authorEmail);
+      toast(id ? `Settings saved (${id})` : 'Settings saved');
+    } catch (e) { fail(e); }
+  };
+  form.addEventListener('submit', onSubmit);
+  dlg.addEventListener('close', () => form.removeEventListener('submit', onSubmit), { once: true });
+  dlg.returnValue = '';
+  dlg.showModal();
+  nameIn.focus();
+}
+
+$('#settings')?.addEventListener('click', () => { openSettingsDialog().catch(fail); });
 $('#flash')?.addEventListener('click', () => { openFlashDialog().catch(fail); });
 $('#project').addEventListener('change', (ev) => openProject(ev.target.value).catch(fail));
 $('#lang').addEventListener('change', (ev) => { S.lang = ev.target.value; S.thumbs.clear(); renderBar(); schedulePreview(); renderFlow(); });
@@ -2931,6 +3064,10 @@ function listen() {
   const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
   es.addEventListener('change', async (m) => {
     const ev = JSON.parse(m.data);
+    if (ev.why === 'settings') {
+      loadSettings().catch(() => {});
+      return;
+    }
     if (ev.why === 'delete') {
       if (ev.path === S.path) {
         S.path = null;
@@ -2961,6 +3098,7 @@ function listen() {
     S.schema = await api('GET', '/api/schema');
     S.boards = (await api('GET', '/api/boards')).boards;
     renderPalette();
+    await loadSettings();
     await loadProjects();
     listen();
   } catch (e) {

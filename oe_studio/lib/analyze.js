@@ -428,6 +428,9 @@ export function analyze(src, opts = {}) {
   if (top.a.name) model.name = top.a.name;
   model.version = top.a.version ?? 0;
   model.studioVersion = top.a['studio-version'] ?? null;
+  model.author = top.a.author ?? null;
+  model.updatedBy = top.a['updated-by'] ?? null;
+  model.updatedAt = top.a['updated-at'] ?? null;
   if (model.studioVersion) {
     const parseVer = (s) => /^(\d+)\.(\d+)\.(\d+)/.exec(String(s).trim());
     const fm = parseVer(model.studioVersion);

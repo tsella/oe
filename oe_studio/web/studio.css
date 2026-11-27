@@ -1382,6 +1382,95 @@ button, select, input, textarea { font: inherit; color: inherit; }
 }
 .ask-actions { display: flex; flex-direction: row-reverse; justify-content: flex-start; gap: 8px; margin-top: 14px; }
 
+/* ---------- Settings Dialog ---------- */
+.settings-dlg {
+  width: min(740px, 95vw);
+  max-height: 88vh;
+  overflow: auto;
+}
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.settings-x { padding: 2px 8px; font-size: 16px; line-height: 1; }
+.settings-body { display: grid; gap: 16px; }
+.settings-sec {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--sheet);
+}
+.settings-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.settings-dlg .settings-grid input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--plate);
+  color: var(--ink);
+  font: 12.5px var(--body);
+}
+.settings-preview {
+  font: 11.5px var(--mono);
+  color: var(--muted);
+}
+.settings-check {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.settings-check input { margin: 0; accent-color: var(--kapton); width: auto; padding: 0; }
+.settings-check code { font: 11.5px var(--mono); color: var(--kapton-ink); }
+.settings-revs-wrap {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--plate);
+}
+.settings-revs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.settings-revs-table th,
+.settings-revs-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+}
+.settings-revs-table th {
+  position: sticky;
+  top: 0;
+  background: var(--sheet);
+  font: 700 10px var(--label);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.settings-revs-table td.mono { font-family: var(--mono); }
+.settings-revs-table td.author-cell { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.settings-revs-table tr:last-child td { border-bottom: 0; }
+.settings-revs-table .dirty-dot { color: var(--kapton); font-weight: 700; margin-left: 4px; }
+@media (max-width: 640px) {
+  .settings-grid { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 1100px) {
   body { grid-template-rows: auto auto auto; height: auto; }
   .bench { grid-template-columns: 1fr; }

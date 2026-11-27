@@ -428,3 +428,64 @@ test('S91 mcp (httpBackend) & server routes: /api/tests, /api/interact, /api/del
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('S96 settings: developer identity, XML metadata stamping, revision tracking & /api/settings', async () => {
+  const dir = makeWorkspace();
+  const studio = createStudioServer({ dir, port: 0, quiet: true });
+  const { port } = await studio.listen();
+  const req = async (method, p, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}${p}`, {
+      method,
+      headers: { Authorization: `Bearer ${studio.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    assert.equal(res.status, 200, `${method} ${p} failed`);
+    return res.json();
+  };
+  try {
+    const s0 = await req('GET', '/api/settings');
+    assert.equal(s0.settings.authorName, '');
+    assert.equal(s0.settings.trackRevisions, true);
+    assert.equal(s0.settings.stampXmlMetadata, true);
+    assert.equal(s0.revisions.length, 1);
+    assert.equal(s0.revisions[0].path, 'demo/demo.xml');
+
+    const s1 = await req('POST', '/api/settings', {
+      authorName: 'Ada Lovelace',
+      authorEmail: 'ada@example.com',
+      trackRevisions: true,
+      stampXmlMetadata: true,
+    });
+    assert.equal(s1.settings.authorName, 'Ada Lovelace');
+    assert.equal(s1.settings.authorEmail, 'ada@example.com');
+
+    // Save stamps author, updated-by, updated-at on XML and records author in history
+    const saved = await req('POST', '/api/save', { path: 'demo/demo.xml', message: 'initial identity test', baseVersion: 1 });
+    assert.equal(saved.version, 2);
+    assert.equal(saved.author, 'Ada Lovelace <ada@example.com>');
+    assert.equal(saved.updatedBy, 'Ada Lovelace <ada@example.com>');
+    assert.ok(saved.updatedAt);
+    assert.equal(saved.diags.filter((d) => d.level === 'error').length, 0);
+
+    const hist = await req('GET', '/api/history?path=demo/demo.xml');
+    assert.equal(hist.history.length, 1);
+    assert.equal(hist.history[0].author, 'Ada Lovelace');
+    assert.equal(hist.history[0].email, 'ada@example.com');
+    assert.ok(hist.history[0].studioVersion);
+
+    const s2 = await req('GET', '/api/settings');
+    assert.equal(s2.revisions[0].version, 2);
+    assert.equal(s2.revisions[0].historyCount, 1);
+    assert.equal(s2.revisions[0].lastAuthor, 'Ada Lovelace <ada@example.com>');
+
+    // Disabling trackRevisions saves XML without creating a new .oe-history snapshot
+    await req('POST', '/api/settings', { trackRevisions: false });
+    const savedNoTrack = await req('POST', '/api/save', { path: 'demo/demo.xml', message: 'no track', baseVersion: 2 });
+    assert.equal(savedNoTrack.version, 2);
+    const hist2 = await req('GET', '/api/history?path=demo/demo.xml');
+    assert.equal(hist2.history.length, 1);
+  } finally {
+    await studio.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

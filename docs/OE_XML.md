@@ -644,6 +644,9 @@ LVGL: `lv_table_create` · children: `<cell>`
 | `name` * | `ident` |  |  |
 | `version` | `uint` |  |  |
 | `studio-version` | `string` |  | oe-studio version that saved this file (semver, for compatibility checks) |
+| `author` | `string` |  | Developer identity who created this project |
+| `updated-by` | `string` |  | Developer identity who last saved this file |
+| `updated-at` | `string` |  | ISO-8601 timestamp of the last save |
 | `start` | `ident` |  | First page (default: the first <page>) |
 | `xmlns` | `string` |  |  |
 

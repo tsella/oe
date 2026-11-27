@@ -332,8 +332,19 @@ function atomicWrite(file, text) {
   }
 }
 
-/** Set the root element's version and studio-version attributes without reformatting the rest of the text. */
-export function setRootVersion(text, n, studioVersion = STUDIO_VERSION) {
+function escXmlAttrVal(v) {
+  return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\r\n]+/g, ' ');
+}
+
+function setTagAttr(tag, name, value, { onlyIfMissing = false } = {}) {
+  const re = new RegExp(`(\\s${name}\\s*=\\s*)("[^"]*"|'[^']*')`);
+  const esc = escXmlAttrVal(value);
+  if (re.test(tag)) return onlyIfMissing ? tag : tag.replace(re, `$1"${esc}"`);
+  return tag.replace(/\s*(\/?>)$/, ` ${name}="${esc}"$1`);
+}
+
+/** Set the root element's version, studio-version, and optional author metadata without reformatting the rest of the text. */
+export function setRootVersion(text, n, studioVersion = STUDIO_VERSION, meta = null) {
   const m = /<oe-project\b[^>]*>/.exec(text);
   if (!m) throw new StudioError('no <oe-project> element');
   const tag = m[0];
@@ -342,10 +353,27 @@ export function setRootVersion(text, n, studioVersion = STUDIO_VERSION) {
     : tag.replace(/^<oe-project\b/, `<oe-project version="${n}"`);
   if (studioVersion) {
     next = /\sstudio-version\s*=\s*("[^"]*"|'[^']*')/.test(next)
-      ? next.replace(/(\sstudio-version\s*=\s*)("[^"]*"|'[^']*')/, `$1"${studioVersion}"`)
-      : next.replace(/(\sversion\s*=\s*(?:"[^"]*"|'[^']*'))/, `$1 studio-version="${studioVersion}"`);
+      ? next.replace(/(\sstudio-version\s*=\s*)("[^"]*"|'[^']*')/, `$1"${escXmlAttrVal(studioVersion)}"`)
+      : next.replace(/(\sversion\s*=\s*(?:"[^"]*"|'[^']*'))/, `$1 studio-version="${escXmlAttrVal(studioVersion)}"`);
+  }
+  if (meta && typeof meta === 'object') {
+    if (meta.author) next = setTagAttr(next, 'author', meta.author, { onlyIfMissing: true });
+    if (meta.updatedBy) next = setTagAttr(next, 'updated-by', meta.updatedBy);
+    if (meta.updatedAt) next = setTagAttr(next, 'updated-at', meta.updatedAt);
   }
   return text.slice(0, m.index) + next + text.slice(m.index + tag.length);
+}
+
+const DEFAULT_SETTINGS = {
+  authorName: '',
+  authorEmail: '',
+  trackRevisions: true,
+  stampXmlMetadata: true,
+};
+
+function sanitizeIdentityField(v, maxLen) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[\x00-\x1f\x7f<>"]/g, '').trim().slice(0, maxLen);
 }
 
 export class Workspace extends EventEmitter {
@@ -576,6 +604,9 @@ export class Workspace extends EventEmitter {
       out.target = an.model?.target || null;
       out.studioVersion = STUDIO_VERSION;
       out.projectStudioVersion = an.model?.studioVersion ?? null;
+      out.author = an.model?.author ?? null;
+      out.updatedBy = an.model?.updatedBy ?? null;
+      out.updatedAt = an.model?.updatedAt ?? null;
       out.vars = an.model ? Object.fromEntries(Object.entries(an.model.vars).map(([k, v]) => [k, {
         name: k,
         type: v.type,
@@ -776,7 +807,126 @@ export class Workspace extends EventEmitter {
     return this.state(d);
   }
 
-  save(rel, { message = '', baseVersion } = {}) {
+  _settingsFile() {
+    const dir = this._ensureInsideRoot(path.join(this.root, '.oe-studio'), 'the settings folder is outside the workspace');
+    return path.join(dir, 'settings.json');
+  }
+
+  _readSettings() {
+    const f = this._settingsFile();
+    if (!fs.existsSync(f)) return { ...DEFAULT_SETTINGS };
+    try {
+      const real = fs.realpathSync(f);
+      if (real !== this.root && !real.startsWith(this.root + path.sep)) return { ...DEFAULT_SETTINGS };
+      const raw = JSON.parse(fs.readFileSync(real, 'utf8'));
+      if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
+      return {
+        authorName: sanitizeIdentityField(raw.authorName, 120),
+        authorEmail: sanitizeIdentityField(raw.authorEmail, 160),
+        trackRevisions: raw.trackRevisions !== undefined ? Boolean(raw.trackRevisions) : DEFAULT_SETTINGS.trackRevisions,
+        stampXmlMetadata: raw.stampXmlMetadata !== undefined ? Boolean(raw.stampXmlMetadata) : DEFAULT_SETTINGS.stampXmlMetadata,
+      };
+    } catch { return { ...DEFAULT_SETTINGS }; }
+  }
+
+  _detectIdentity() {
+    if (this._detectedIdentity) return this._detectedIdentity;
+    const gitGet = (key) => {
+      try {
+        return sanitizeIdentityField(execFileSync('git', ['config', '--get', key], {
+          cwd: this.root,
+          encoding: 'utf8',
+          timeout: 2000,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }), 160);
+      } catch { return ''; }
+    };
+    let name = gitGet('user.name');
+    const email = gitGet('user.email');
+    if (!name) {
+      try { name = sanitizeIdentityField(os.userInfo().username, 120); } catch { name = ''; }
+    }
+    this._detectedIdentity = { name, email };
+    return this._detectedIdentity;
+  }
+
+  _formatAuthor(s) {
+    const name = sanitizeIdentityField(s?.authorName || '', 120);
+    const email = sanitizeIdentityField(s?.authorEmail || '', 160);
+    if (name && email) return `${name} <${email}>`;
+    return name || email || '';
+  }
+
+  /** Summary of every project's XML revision status across the workspace. */
+  revisionSummary() {
+    return this.list().map((p) => {
+      const idx = this.historyIndex(p.path);
+      const last = idx.length ? idx[idx.length - 1] : null;
+      let studioVersion = null;
+      let xmlAuthor = null;
+      let xmlUpdatedBy = null;
+      let xmlUpdatedAt = null;
+      let bytes = 0;
+      try {
+        const { abs } = this.file(p.path);
+        const st = fs.statSync(abs);
+        bytes = st.size;
+        const head = fs.readFileSync(abs, 'utf8').slice(0, 4096);
+        const rootTag = /<oe-project\b[^>]*>/.exec(head)?.[0] || '';
+        studioVersion = /\sstudio-version\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
+        xmlAuthor = /\sauthor\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
+        xmlUpdatedBy = /\supdated-by\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
+        xmlUpdatedAt = /\supdated-at\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
+      } catch { /* ignore */ }
+      const lastAuthor = last?.author
+        ? (last.email ? `${last.author} <${last.email}>` : last.author)
+        : (xmlUpdatedBy || xmlAuthor || '');
+      return {
+        path: p.path,
+        name: p.name,
+        version: p.version,
+        studioVersion,
+        dirty: p.dirty,
+        historyCount: idx.length,
+        lastAuthor,
+        lastTime: last?.time || xmlUpdatedAt || null,
+        lastMessage: last?.message || '',
+        bytes: last?.bytes || bytes,
+      };
+    });
+  }
+
+  getSettings() {
+    return {
+      settings: this._readSettings(),
+      detected: this._detectIdentity(),
+      revisions: this.revisionSummary(),
+    };
+  }
+
+  updateSettings(patch = {}) {
+    const cur = this._readSettings();
+    const next = {
+      authorName: patch.authorName !== undefined ? sanitizeIdentityField(patch.authorName, 120) : cur.authorName,
+      authorEmail: patch.authorEmail !== undefined ? sanitizeIdentityField(patch.authorEmail, 160) : cur.authorEmail,
+      trackRevisions: patch.trackRevisions !== undefined ? Boolean(patch.trackRevisions) : cur.trackRevisions,
+      stampXmlMetadata: patch.stampXmlMetadata !== undefined ? Boolean(patch.stampXmlMetadata) : cur.stampXmlMetadata,
+    };
+    const f = this._settingsFile();
+    const dir = path.dirname(f);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const realDir = fs.realpathSync(dir);
+    if (realDir !== this.root && !realDir.startsWith(this.root + path.sep)) {
+      throw new StudioError('the settings folder is outside the workspace', 403);
+    }
+    const target = path.join(realDir, 'settings.json');
+    atomicWrite(target, `${JSON.stringify(next, null, 2)}\n`);
+    try { fs.chmodSync(target, 0o600); } catch { /* ignore */ }
+    this.emit('change', { path: null, why: 'settings' });
+    return this.getSettings();
+  }
+
+  save(rel, { message = '', baseVersion, author } = {}) {
     const d = this.doc(rel);
     const disk = this.diskVersion(d.path);
     const base = baseVersion ?? d.baseVersion;
@@ -785,16 +935,36 @@ export class Workspace extends EventEmitter {
       if (e instanceof XmlError) throw new StudioError(`not saved: the text is not well-formed XML (${e.message})`);
       throw e;
     }
-    const n = disk + 1;
-    const text = setRootVersion(d.text, n);
-    const hdir = this.historyDir(d.path);
-    fs.mkdirSync(hdir, { recursive: true });
-    const realHdir = fs.realpathSync(hdir);
-    if (realHdir !== this.root && !realHdir.startsWith(this.root + path.sep)) throw new StudioError('the history folder is outside the workspace', 403);
-    atomicWrite(path.join(realHdir, `${n}.xml`), text);
-    const idx = this.historyIndex(d.path);
-    idx.push({ n, time: new Date().toISOString(), message: String(message).slice(0, 500), bytes: Buffer.byteLength(text) });
-    atomicWrite(path.join(realHdir, 'index.json'), `${JSON.stringify(idx, null, 1)}\n`);
+    const settings = this._readSettings();
+    const authorName = author !== undefined ? sanitizeIdentityField(author, 120) : settings.authorName;
+    const authorEmail = author !== undefined ? '' : settings.authorEmail;
+    const authorDisplay = this._formatAuthor({ authorName, authorEmail });
+    const now = new Date().toISOString();
+    const meta = (settings.stampXmlMetadata && authorDisplay)
+      ? { author: authorDisplay, updatedBy: authorDisplay, updatedAt: now }
+      : null;
+
+    const n = settings.trackRevisions ? disk + 1 : Math.max(1, disk);
+    const text = setRootVersion(d.text, n, STUDIO_VERSION, meta);
+    if (settings.trackRevisions) {
+      const hdir = this.historyDir(d.path);
+      fs.mkdirSync(hdir, { recursive: true });
+      const realHdir = fs.realpathSync(hdir);
+      if (realHdir !== this.root && !realHdir.startsWith(this.root + path.sep)) throw new StudioError('the history folder is outside the workspace', 403);
+      atomicWrite(path.join(realHdir, `${n}.xml`), text);
+      const idx = this.historyIndex(d.path);
+      const entry = {
+        n,
+        time: now,
+        message: String(message).slice(0, 500),
+        bytes: Buffer.byteLength(text),
+        studioVersion: STUDIO_VERSION,
+      };
+      if (authorName) entry.author = authorName;
+      if (authorEmail) entry.email = authorEmail;
+      idx.push(entry);
+      atomicWrite(path.join(realHdir, 'index.json'), `${JSON.stringify(idx, null, 1)}\n`);
+    }
     atomicWrite(d.abs, text);
     if (text !== d.text) { d.text = text; d.rev++; }
     d.savedText = d.text;

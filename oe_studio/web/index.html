@@ -33,6 +33,7 @@
       <button type="button" id="redo" class="ghost" title="Redo (⇧⌘Z)">Redo</button>
     </div>
     <span id="version" class="version" aria-live="polite"></span>
+    <button type="button" id="settings" class="ghost" title="Developer identity &amp; XML revision tracking" aria-label="Settings">⚙ Settings</button>
     <button type="button" id="theme-toggle" class="ghost theme-btn" title="Switch color theme" aria-label="Switch color theme">Theme</button>
     <button type="button" id="save" class="primary" title="Save a new version (⌘S)">Save</button>
     <button type="button" id="export" class="ghost" title="Write the C files to gen/">Export C</button>
@@ -214,6 +215,54 @@
       <label><span id="ask-title" class="eyebrow"></span><input id="ask-input" autocomplete="off"></label>
       <div id="ask-extra" class="ask-extra" hidden></div>
       <div class="ask-actions"><button id="ask-ok" value="ok" class="primary"></button><button type="submit" value="cancel" class="ghost" formnovalidate>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="settings-dlg" class="ask settings-dlg" closedby="any" aria-labelledby="settings-title">
+    <form method="dialog" id="settings-form">
+      <div class="settings-head">
+        <span id="settings-title" class="eyebrow">Settings</span>
+        <button type="button" id="settings-close" class="ghost settings-x" aria-label="Close settings">×</button>
+      </div>
+      <div class="settings-body">
+        <section class="settings-sec">
+          <div class="settings-sec-head">
+            <span class="panel-lbl">Developer Identity</span>
+            <button type="button" id="set-use-git" class="ghost str-prim-btn" hidden>Use git identity</button>
+          </div>
+          <div class="settings-grid">
+            <label class="panel-field"><span class="panel-lbl">Name</span><input id="set-author-name" type="text" maxlength="120" placeholder="e.g. Jane Doe" autocomplete="name"></label>
+            <label class="panel-field"><span class="panel-lbl">Email</span><input id="set-author-email" type="email" maxlength="160" placeholder="e.g. jane@example.com" autocomplete="email"></label>
+          </div>
+          <div id="set-identity-preview" class="settings-preview"></div>
+        </section>
+        <section class="settings-sec">
+          <div class="settings-sec-head">
+            <span class="panel-lbl">XML Revision Tracking</span>
+          </div>
+          <label class="settings-check"><input id="set-track-revs" type="checkbox"><span>Track XML file revisions in <code>.oe-history/</code> and bump <code>version</code> on save</span></label>
+          <label class="settings-check"><input id="set-stamp-meta" type="checkbox"><span>Stamp <code>author</code>, <code>updated-by</code>, and <code>updated-at</code> on <code>&lt;oe-project&gt;</code></span></label>
+          <div class="settings-revs-wrap">
+            <table class="settings-revs-table" aria-label="Workspace XML revisions">
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Ver</th>
+                  <th>Studio</th>
+                  <th>Saved</th>
+                  <th>Last Author</th>
+                  <th>Updated</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="set-rev-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <div class="ask-actions">
+        <button type="submit" id="settings-save" value="ok" class="primary">Save Settings</button>
+        <button type="submit" value="cancel" class="ghost" formnovalidate>Close</button>
+      </div>
     </form>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
