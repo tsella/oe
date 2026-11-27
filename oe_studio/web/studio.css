@@ -881,8 +881,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
 .flow { width: 100%; height: calc(100% - 22px); min-height: 150px; display: block; }
 .flow .node { cursor: grab; }
-.flow .node circle.rim { fill: var(--oled); stroke: #4a4f58; stroke-width: 3; }
-.flow .node.cur circle.rim { stroke: var(--kapton); }
+.flow .node .rim { fill: var(--oled); stroke: #4a4f58; stroke-width: 3; }
+.flow .node.cur .rim { stroke: var(--kapton); }
 .flow .node text { font: 600 11px var(--label); letter-spacing: .08em; text-transform: uppercase; fill: var(--ink); text-anchor: middle; }
 .flow .wire { fill: none; stroke: var(--kapton); stroke-width: 2; }
 .flow .wire-label { font: 10px var(--mono); fill: var(--kapton-ink); }

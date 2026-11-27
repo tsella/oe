@@ -1032,7 +1032,10 @@ async function renderPreview() {
     $('#screen').src = `data:image/png;base64,${r.png}`;
     if (r2 && $('#screen-split')) $('#screen-split').src = `data:image/png;base64,${r2.png}`;
     S.rects = r.rects || [];
-    if (!Object.keys(S.simVars).length && S.motionMs === null) S.thumbs.set(`${S.page}|${S.lang}`, r.png);
+    if (!Object.keys(S.simVars).length && S.motionMs === null) {
+      const p = panelOf();
+      S.thumbs.set(`${S.page}|${S.lang}|${p.w}x${p.h}:${p.shape}`, r.png);
+    }
     const simCount = Object.keys(S.simVars).length;
     const msTag = S.motionMs !== null ? ` · t=${S.motionMs}ms` : '';
     status.textContent = `${r.page} · ${S.rects.length} objects${msTag}${simCount ? ` · ${simCount} simulated` : ''}${r.pool?.full ? ' · POOL FULL' : ''}`;
@@ -1683,7 +1686,8 @@ function flowEdges() {
   return edges;
 }
 async function thumb(page) {
-  const key = `${page}|${S.lang}`;
+  const p = panelOf();
+  const key = `${page}|${S.lang}|${p.w}x${p.h}:${p.shape}`;
   if (S.thumbs.has(key)) return S.thumbs.get(key);
   const pathAtReq = S.path;
   const q = new URLSearchParams({ path: pathAtReq, page, format: 'json', ms: '300' });
@@ -1702,7 +1706,20 @@ function renderFlow() {
   if (!pages.length) { g.replaceChildren(); return; }
   const W = g.clientWidth || 800, H = Math.max(g.clientHeight || 180, 160);
   g.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  const R = Math.min(48, H / 2 - 26);
+  const panel = panelOf();
+  const isRound = panel.shape === 'round';
+  const maxH = Math.max(48, Math.min(96, H - 52));
+  const maxW = Math.max(56, Math.min(136, (W / Math.max(1, pages.length)) - 32));
+  let nw, nh;
+  if (isRound) {
+    nw = nh = Math.min(maxH, maxW);
+  } else {
+    const ar = Math.max(0.25, Math.min(4, (panel.w || 466) / Math.max(1, panel.h || 466)));
+    nh = maxH;
+    nw = nh * ar;
+    if (nw > maxW) { nw = maxW; nh = nw / ar; }
+  }
+  const rx = nw / 2, ry = nh / 2;
   const pos = {};
   pages.forEach((p, i) => { pos[p] = { x: ((i + 0.5) * W) / pages.length, y: H / 2 - 8 }; });
   const kids = [svg('defs')];
@@ -1713,12 +1730,12 @@ function renderFlow() {
     if (!a || !b) return;
     const k = `${e.from}>${e.to}`;
     const nth = (pairN[k] = (pairN[k] ?? -1) + 1);
-    const bend = (a.x < b.x ? -1 : 1) * (R + 14 + nth * 22);
-    const d = `M ${a.x} ${a.y - R * 0.3} C ${a.x} ${a.y + bend}, ${b.x} ${b.y + bend}, ${b.x} ${b.y - R * 0.3}`;
+    const bend = (a.x < b.x ? -1 : 1) * (ry + 14 + nth * 22);
+    const d = `M ${a.x} ${a.y - ry * 0.3} C ${a.x} ${a.y + bend}, ${b.x} ${b.y + bend}, ${b.x} ${b.y - ry * 0.3}`;
     const id = `w${i}`;
     kids.push(svg('path', { d, class: 'wire', 'marker-end': 'url(#arrow)' }));
     const [l, r] = a.x <= b.x ? [a, b] : [b, a];
-    kids.push(svg('path', { id, d: `M ${l.x} ${l.y - R * 0.3} C ${l.x} ${l.y + bend}, ${r.x} ${r.y + bend}, ${r.x} ${r.y - R * 0.3}`, fill: 'none', stroke: 'none' }));
+    kids.push(svg('path', { id, d: `M ${l.x} ${l.y - ry * 0.3} C ${l.x} ${l.y + bend}, ${r.x} ${r.y + bend}, ${r.x} ${r.y - ry * 0.3}`, fill: 'none', stroke: 'none' }));
     const t = svg('text', { class: 'wire-label', dy: bend > 0 ? 14 : -4 });
     const tp = svg('textPath', { href: `#${id}`, startOffset: '50%', 'text-anchor': 'middle' });
     tp.textContent = e.label;
@@ -1733,12 +1750,17 @@ function renderFlow() {
     const { x, y } = pos[p];
     const gN = svg('g', { class: `node${p === S.page ? ' cur' : ''}`, 'data-page': p, transform: `translate(${x},${y})`, tabindex: 0, role: 'button', 'aria-label': `Page ${p}` });
     const clip = svg('clipPath', { id: `c-${p}` });
-    clip.append(svg('circle', { r: R }));
+    if (isRound) {
+      clip.append(svg('circle', { r: ry }));
+      gN.append(svg('circle', { class: 'rim', r: ry + 2 }));
+    } else {
+      clip.append(svg('rect', { x: -rx, y: -ry, width: nw, height: nh, rx: 6, ry: 6 }));
+      gN.append(svg('rect', { class: 'rim', x: -rx - 2, y: -ry - 2, width: nw + 4, height: nh + 4, rx: 8, ry: 8 }));
+    }
     kids[0].append(clip);
-    gN.append(svg('circle', { class: 'rim', r: R + 2 }));
-    const img = svg('image', { x: -R, y: -R, width: 2 * R, height: 2 * R, 'clip-path': `url(#c-${p})` });
+    const img = svg('image', { x: -rx, y: -ry, width: nw, height: nh, preserveAspectRatio: 'xMidYMid slice', 'clip-path': `url(#c-${p})` });
     gN.append(img);
-    const label = svg('text', { y: R + 18 });
+    const label = svg('text', { y: ry + 18 });
     label.textContent = p;
     gN.append(label);
     kids.push(gN);
