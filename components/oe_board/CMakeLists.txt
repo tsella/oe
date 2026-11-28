@@ -46,8 +46,10 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT BOOTLOADER_BUILD)
     idf_build_set_property(COMPILE_OPTIONS "${OE_BOARD_GEN_DIR}/oe_board_config.h" APPEND)
 endif()
 
+include("${OE_BOARD_GEN_DIR}/board_reqs.cmake")
+
 idf_component_register(
     SRCS "${OE_BOARD_PATH}/board.cpp"
     INCLUDE_DIRS "include" "${OE_BOARD_GEN_DIR}"
-    REQUIRES oe_hal oe_i2c_bus oe_co5300 oe_cst9217 oe_qmi8658 oe_es8311 oe_power
+    REQUIRES ${OE_BOARD_REQUIRES}
 )

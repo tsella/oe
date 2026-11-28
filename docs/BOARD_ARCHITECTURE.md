@@ -75,7 +75,8 @@ Every board lives in `boards/<id>/` with a `board.yaml` validated against [`boar
 1. Validates `boards/<id>/board.yaml` against `boards/board.schema.json`.
 2. Emits `oe_board_config.h` (compile-time `#define` constants for `OE_DISP_W`, `OE_DISP_H`, `OE_DISP_SHAPE_ROUND`, `OE_DISP_PIXFMT`, `OE_DISP_X_GAP`, `OE_DISP_ROW_OFFSET`, `OE_DISP_ALIGN_PX`, `OE_DISP_ROTATION`, `OE_BOARD_HAS_*`, pin macros, IMU mount, and RF config) and propagates it globally to all components via `-include oe_board_config.h`.
 3. Emits `variants.inc` (static `.rodata` variant pin table consumed by `boards/<id>/board.cpp`).
-4. Optionally generates `boards/<id>/README.md` via `--markdown <path>`.
+4. Emits `board_reqs.cmake` (`OE_BOARD_REQUIRES`) from `board.yaml`'s `components:` list so `oe_board` only pulls in drivers actually populated on the target board.
+5. Optionally generates `boards/<id>/README.md` via `--markdown <path>`.
 
 ---
 
