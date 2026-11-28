@@ -398,11 +398,7 @@ static void cb_wifi_join(const oe_ui_event_t *ev) {
 static void cb_ble_toggle(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     if (!s_ble_inited) {
-        if (oe_ble_format_mac_name("BT_OE_", s_ble_name, sizeof(s_ble_name)) != ESP_OK) {
-            snprintf(s_ble_name, sizeof(s_ble_name), "BT_OE_0000");
-        }
         oe_ble_cfg_t cfg = OE_BLE_CFG_DEFAULT();
-        cfg.device_name   = s_ble_name;
         cfg.power_profile = OE_BLE_PWR_PERF;
         cfg.appearance    = OE_BLE_APPEARANCE_HEADSET;
         esp_err_t err = oe_ble_init(&cfg);
@@ -411,6 +407,7 @@ static void cb_ble_toggle(const oe_ui_event_t *ev) {
             set_lbl(s_io_status, s_io_msg);
             return;
         }
+        oe_ble_get_device_name(s_ble_name, sizeof(s_ble_name));
         s_ble_inited = true;
     }
     oe_ble_state_t st = oe_ble_get_state();

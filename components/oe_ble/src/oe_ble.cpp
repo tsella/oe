@@ -35,7 +35,7 @@ extern "C" void      oe_ble_ext_on_notify_rx(uint16_t attr_hdl, const uint8_t *d
 static const char *TAG = "oe_ble";
 
 #ifndef CONFIG_OE_BLE_DEVICE_NAME
-#define CONFIG_OE_BLE_DEVICE_NAME "Optimi-1.75C"
+#define CONFIG_OE_BLE_DEVICE_NAME "BT_OE_"
 #endif
 
 #ifndef CONFIG_OE_BLE_HOST_TASK_STACK_SIZE
@@ -676,11 +676,20 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     const oe_ble_cfg_t def = OE_BLE_CFG_DEFAULT();
     const oe_ble_cfg_t &c  = cfg ? *cfg : def;
 
-    const char *name = (c.device_name && c.device_name[0] != '\0')
-                           ? c.device_name
-                           : CONFIG_OE_BLE_DEVICE_NAME;
-    strncpy(s_ble.device_name, name, sizeof(s_ble.device_name) - 1);
-    s_ble.device_name[sizeof(s_ble.device_name) - 1] = '\0';
+    if (c.device_name && c.device_name[0] != '\0') {
+        strncpy(s_ble.device_name, c.device_name, sizeof(s_ble.device_name) - 1);
+        s_ble.device_name[sizeof(s_ble.device_name) - 1] = '\0';
+    } else {
+#ifdef CONFIG_OE_BLE_APPEND_MAC4
+        if (oe_ble_format_mac_name(CONFIG_OE_BLE_DEVICE_NAME, s_ble.device_name, sizeof(s_ble.device_name)) != ESP_OK) {
+            strncpy(s_ble.device_name, CONFIG_OE_BLE_DEVICE_NAME, sizeof(s_ble.device_name) - 1);
+            s_ble.device_name[sizeof(s_ble.device_name) - 1] = '\0';
+        }
+#else
+        strncpy(s_ble.device_name, CONFIG_OE_BLE_DEVICE_NAME, sizeof(s_ble.device_name) - 1);
+        s_ble.device_name[sizeof(s_ble.device_name) - 1] = '\0';
+#endif
+    }
 
     s_ble.tx_power_dbm   = c.tx_power_dbm;
     s_ble.rx_cb          = c.rx_cb;
@@ -1006,6 +1015,48 @@ esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) 
     return ESP_OK;
 }
 
+esp_err_t oe_ble_set_device_name(const char *name) {
+    if (!name || name[0] == '\0') return ESP_ERR_INVALID_ARG;
+    if (!s_ble.initialized || !s_ble.lock) return ESP_ERR_INVALID_STATE;
+
+    oe_ble_link_params_t lp = {};
+    char copy[32]           = {};
+    uint8_t addr_type       = BLE_OWN_ADDR_PUBLIC;
+    bool was_adv            = false;
+
+    if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+        strncpy(s_ble.device_name, name, sizeof(s_ble.device_name) - 1);
+        s_ble.device_name[sizeof(s_ble.device_name) - 1] = '\0';
+        memcpy(copy, s_ble.device_name, sizeof(copy));
+        was_adv   = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING);
+        lp        = s_ble.fsm.link_params;
+        addr_type = s_ble.own_addr_type;
+        xSemaphoreGive(s_ble.lock);
+    }
+
+    (void)ble_svc_gap_device_name_set(copy);
+    if (was_adv) {
+        (void)ble_gap_adv_stop();
+        return hw_start_adv(lp, copy, addr_type);
+    }
+    return ESP_OK;
+}
+
+esp_err_t oe_ble_get_device_name(char *out, size_t out_len) {
+    if (!out || out_len == 0u) return ESP_ERR_INVALID_ARG;
+    if (!s_ble.initialized || !s_ble.lock) {
+        out[0] = '\0';
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+        strncpy(out, s_ble.device_name, out_len - 1);
+        out[out_len - 1] = '\0';
+        xSemaphoreGive(s_ble.lock);
+        return ESP_OK;
+    }
+    return ESP_ERR_TIMEOUT;
+}
+
 bool oe_ble_is_audio_subscribed(void) {
     if (!s_ble.initialized || !s_ble.lock) return false;
     bool sub = false;
@@ -1243,6 +1294,16 @@ esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) 
     (void)prefix;
     (void)out;
     (void)out_len;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t oe_ble_set_device_name(const char *name) {
+    (void)name;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t oe_ble_get_device_name(char *out, size_t out_len) {
+    if (out && out_len > 0u) out[0] = '\0';
     return ESP_ERR_NOT_SUPPORTED;
 }
 

@@ -19,6 +19,33 @@ Every optional capability is **disabled by default (`default n`)** in `component
 
 ---
 
+## 1b. Configuring the Bluetooth Identifier (Device Name)
+
+Implementers can set the advertised BLE identifier in **three ways** (highest precedence first):
+
+1. **Runtime update** (even while advertising — refreshes the ADV PDU live):
+   ```c
+   oe_ble_set_device_name("ACME_Watch");
+   // Read back active identifier:
+   char id[32];
+   oe_ble_get_device_name(id, sizeof(id));
+   ```
+2. **At init time** via `oe_ble_cfg_t.device_name` (literal or MAC-suffixed):
+   ```c
+   oe_ble_cfg_t cfg = OE_BLE_CFG_DEFAULT();
+   cfg.device_name = "MyGadget"; // or oe_ble_format_mac_name("MY_", buf, sizeof(buf))
+   oe_ble_init(&cfg);
+   ```
+3. **Compile-time via Kconfig** (`sdkconfig.defaults` or `idf.py menuconfig`):
+   ```ini
+   CONFIG_OE_BLE_DEVICE_NAME="ACME_"
+   CONFIG_OE_BLE_APPEND_MAC4=y   # advertises "ACME_DDBA"; set =n for exact literal name
+   ```
+
+> **ADV PDU Name Budget:** With GAP Appearance (`0x0842`) enabled, names up to **15 bytes** fit untruncated (13 bytes when `CONFIG_OE_BLE_HID=y` also advertises `0x1812`); longer names are automatically truncated in the ADV packet while remaining full-length in the GAP Device Name characteristic.
+
+---
+
 ## 2. Opt-In Capabilities (`default n`)
 
 Enable any subset in `sdkconfig.defaults` or `idf.py menuconfig` → **Optimi Embedded (oe_ble) Bluetooth 5.0 LE Driver → Optional BLE Capabilities**, and query at runtime with `oe_ble_get_capabilities()`.

@@ -2,10 +2,20 @@
 menu "Optimi Embedded (oe_ble) Bluetooth 5.0 LE Driver"
 
     config OE_BLE_DEVICE_NAME
-        string "Default BLE GAP device name"
-        default "Optimi-1.75C"
+        string "Default BLE GAP device name (or prefix when APPEND_MAC4=y)"
+        default "BT_OE_"
         help
-            Default advertised GAP name when oe_ble_cfg_t.device_name is NULL or empty.
+            Default advertised GAP identifier when oe_ble_cfg_t.device_name is NULL or empty.
+            When CONFIG_OE_BLE_APPEND_MAC4=y, the last 4 hex digits of the BT MAC are
+            appended automatically (e.g. "BT_OE_DDBA"). Override at runtime via
+            oe_ble_cfg_t.device_name or oe_ble_set_device_name().
+
+    config OE_BLE_APPEND_MAC4
+        bool "Append last 4 BT MAC hex digits to default BLE device name"
+        default y
+        help
+            When enabled and oe_ble_cfg_t.device_name is NULL/empty, appends the last
+            4 uppercase hex digits of ESP_MAC_BT to CONFIG_OE_BLE_DEVICE_NAME.
 
     config OE_BLE_POWER_PROFILE_DEFAULT
         int "Default BLE power profile (0=Perf, 1=Balanced, 2=Saver)"

@@ -67,7 +67,7 @@ typedef struct {
 } oe_ble_cfg_t;
 
 #define OE_BLE_CFG_DEFAULT() { \
-    "Optimi-1.75C",            \
+    NULL,                      \
     OE_BLE_PWR_BALANCED,       \
     0,                         \
     NULL,                      \
@@ -77,8 +77,15 @@ typedef struct {
     OE_BLE_APPEARANCE_HEADSET  \
 }
 
-// Format "<prefix><LAST4_BT_MAC_HEX>" (e.g. "BT_OE_DDB8") into out.
+// Format "<prefix><LAST4_BT_MAC_HEX>" (e.g. "BT_OE_DDBA") into out.
 esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len);
+
+// Set or update the BLE advertised GAP identifier at runtime (1..31 bytes).
+// Updates the GAP Device Name characteristic and refreshes advertising live if active.
+esp_err_t oe_ble_set_device_name(const char *name);
+
+// Copy the active BLE advertised GAP identifier into out.
+esp_err_t oe_ble_get_device_name(char *out, size_t out_len);
 
 // Idempotent NimBLE host + GATT services init (pinned to Core 0).
 // Returns ESP_ERR_NOT_SUPPORTED when CONFIG_BT_ENABLED/CONFIG_BT_NIMBLE_ENABLED are disabled.
