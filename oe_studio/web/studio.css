@@ -1508,7 +1508,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 /* 75-icon Phosphor Fill Symbol Picker in Inspector */
 .sym-picker { margin: 10px 0 6px; padding: 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); display: grid; gap: 6px; }
 .sym-picker-hdr { font: 600 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.sym-filter { width: 100%; padding: 4px 7px; font: 12px var(--sans); border: 1px solid var(--rule); border-radius: 4px; background: var(--plate); color: var(--ink); }
+.sym-filter { width: 100%; padding: 4px 7px; font: 12px var(--body); border: 1px solid var(--rule); border-radius: 4px; background: var(--plate); color: var(--ink); }
 .sym-list { max-height: 220px; overflow: auto; display: grid; gap: 8px; padding-right: 2px; }
 .sym-group-hdr { display: flex; justify-content: space-between; font: 600 10.5px var(--mono); color: var(--muted); margin-bottom: 4px; }
 .sym-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }

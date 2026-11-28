@@ -54,7 +54,8 @@ static oe_ui_ctx_t *espresso_pro_ctx;
 static oe_gfx_surface_t *espresso_pro_fb, *espresso_pro_bb;
 static int64_t espresso_pro_last_us;
 static bool espresso_pro_have_last;
-static void (*espresso_pro_wake)(void);
+typedef void (*espresso_pro_wake_fn_t)(void);
+static espresso_pro_wake_fn_t espresso_pro_wake;
 static void (*espresso_pro_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -107,8 +108,8 @@ static void espresso_pro_b_3(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void espresso_pro_b_4(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void espresso_pro_b_5(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void espresso_pro_b_6(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void espresso_pro_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void espresso_pro_casc_8(oe_ui_obj_t *o);
+static void espresso_pro_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud);
+static void espresso_pro_casc_9(oe_ui_obj_t *o);
 static void espresso_pro_ev_0(const oe_ui_event_t *e);
 static void espresso_pro_ev_10(const oe_ui_event_t *e);
 static void espresso_pro_ev_12(const oe_ui_event_t *e);
@@ -126,7 +127,7 @@ static void espresso_pro_ev_7(const oe_ui_event_t *e);
 void espresso_pro_close_descale(void);
 void espresso_pro_show_descale(void);
 
-static const espresso_pro_site_t espresso_pro_sites[1] = { { espresso_pro_casc_8 } };
+static const espresso_pro_site_t espresso_pro_sites[1] = { { espresso_pro_casc_9 } };
 /* The object's look cascade runs on its state changes (its user_data names the site) */
 static void espresso_pro_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o->on_event, (void *)&espresso_pro_sites[site]); }
 /* Event handler; the look site stays */
@@ -157,6 +158,8 @@ void espresso_pro_stop_brew_pulse(void)
     if (espresso_pro_ui.brew_btn) (void)oe_ui_anim_stop(espresso_pro_ctx, espresso_pro_ui.brew_btn, espresso_pro_ex_w);
 }
 
+static uint8_t espresso_pro_in_ev;
+
 static oe_ui_obj_t *espresso_pro_mb_descale;
 void espresso_pro_show_descale(void)
 {
@@ -177,12 +180,14 @@ void espresso_pro_show_descale(void)
 }
 void espresso_pro_close_descale(void)
 {
-    if (!espresso_pro_mb_descale) return;
-    oe_ui_msgbox_close(espresso_pro_ctx, espresso_pro_mb_descale);
+    oe_ui_obj_t *mb = espresso_pro_mb_descale;
+    if (!mb) return;
     espresso_pro_mb_descale = NULL;
+    if (espresso_pro_in_ev) oe_ui_msgbox_close_async(espresso_pro_ctx, mb);
+    else oe_ui_msgbox_close(espresso_pro_ctx, mb);
 }
 
-static void espresso_pro_casc_8(oe_ui_obj_t *o)
+static void espresso_pro_casc_9(oe_ui_obj_t *o)
 {
     oe_ui_ctx_t *const ctx = espresso_pro_ctx;
     oe_ui_prop_radius(ctx, o, 20);
@@ -226,25 +231,25 @@ static void espresso_pro_b_3(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 static void espresso_pro_b_4(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = espresso_pro_ctx;
-    oe_ui_chart_push(ctx, o, (float)(int32_t)(espresso_pro_st.pressure));
+    oe_ui_chart_push(ctx, o, (float)(espresso_pro_st.pressure));
     (void)ctx; (void)ud;
 }
 
 static void espresso_pro_b_5(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = espresso_pro_ctx;
-    oe_ui_prop_bg_color(ctx, o, OE_UI_PART_MAIN, 0, ((espresso_pro_st.brewing) ? oe_ui_hex(0xEF4444) : oe_ui_hex(0xD99B52)));
+    oe_ui_label_set_text(ctx, o, ((espresso_pro_st.brewing) ? "STOP SHOT" : "PULL SHOT"));
     (void)ctx; (void)ud;
 }
 
 static void espresso_pro_b_6(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = espresso_pro_ctx;
-    oe_ui_label_set_text(ctx, o, ((espresso_pro_st.brewing) ? "STOP SHOT" : "PULL SHOT"));
+    oe_ui_prop_bg_color(ctx, o, OE_UI_PART_MAIN, 0, ((espresso_pro_st.brewing) ? oe_ui_hex(0xEF4444) : oe_ui_hex(0xD99B52)));
     (void)ctx; (void)ud;
 }
 
-static void espresso_pro_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud)
+static void espresso_pro_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = espresso_pro_ctx;
     oe_ui_label_set_text(ctx, o, espresso_pro_tr(1));
@@ -294,7 +299,7 @@ static void espresso_pro_b_22(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     oe_ui_ctx_t *const ctx = espresso_pro_ctx;
     {
         bool want = (espresso_pro_st.preinfuse ? 1 : 0) != 0;
-        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);
+        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);
     }
     (void)ctx; (void)ud;
 }
@@ -313,12 +318,12 @@ static void espresso_pro_b_26(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     (void)ctx; (void)ud;
 }
 
-static void espresso_pro_notify_lang_(void)
+static void espresso_pro__notify_lang(void)
 {
     uint16_t i;
     for (i = 0; i < ESPRESSO_PRO_BINDS; i++) {
         espresso_pro_bind_fn_t f = espresso_pro_binds[i].fn;
-        if (f == espresso_pro_b_1 || f == espresso_pro_b_9 || f == espresso_pro_b_11 || f == espresso_pro_b_13 || f == espresso_pro_b_24) f(espresso_pro_binds[i].o, espresso_pro_binds[i].ud);
+        if (f == espresso_pro_b_1 || f == espresso_pro_b_8 || f == espresso_pro_b_11 || f == espresso_pro_b_13 || f == espresso_pro_b_24) f(espresso_pro_binds[i].o, espresso_pro_binds[i].ud);
     }
 }
 
@@ -387,6 +392,7 @@ static void espresso_pro_notify_preinfuse(void)
 
 static void espresso_pro_ev_0(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_SCREEN_LOADED:
         espresso_pro_play_brew_pulse();
@@ -394,11 +400,13 @@ static void espresso_pro_ev_0(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_7(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_set_brewing(!espresso_pro_st.brewing);
@@ -407,11 +415,13 @@ static void espresso_pro_ev_7(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_10(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_go(ESPRESSO_PRO_PAGE_STEAM, OE_UI_SCR_ANIM_MOVE_LEFT, 260);
@@ -419,11 +429,13 @@ static void espresso_pro_ev_10(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_12(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_go(ESPRESSO_PRO_PAGE_PROFILES, OE_UI_SCR_ANIM_MOVE_LEFT, 260);
@@ -431,11 +443,13 @@ static void espresso_pro_ev_12(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_14(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_go(ESPRESSO_PRO_PAGE_SETTINGS, OE_UI_SCR_ANIM_MOVE_LEFT, 260);
@@ -443,23 +457,28 @@ static void espresso_pro_ev_14(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_16(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         espresso_pro_set_steam_temp((int32_t)(e->value));
+        if (e->target && e->target->data.value != espresso_pro_st.steam_temp) oe_ui_slider_set_value(espresso_pro_ctx, e->target, espresso_pro_st.steam_temp);
         break;
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_17(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_back();
@@ -467,35 +486,43 @@ static void espresso_pro_ev_17(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_19(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         espresso_pro_set_profile_idx((int32_t)(e->value));
+        if (e->target && espresso_pro_st.profile_idx >= 0 && e->target->data.value != espresso_pro_st.profile_idx) oe_ui_picker_set_selected(espresso_pro_ctx, e->target, (uint32_t)espresso_pro_st.profile_idx, false);
         break;
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_21(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         espresso_pro_set_dose_g((int32_t)(e->target->data.value));
+        if (e->target && e->target->data.value != espresso_pro_st.dose_g) oe_ui_spinbox_set_value(espresso_pro_ctx, e->target, espresso_pro_st.dose_g);
         break;
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_23(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         espresso_pro_set_preinfuse((e->value != 0) ? true : false);
@@ -503,11 +530,13 @@ static void espresso_pro_ev_23(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_25(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_show_descale();
@@ -515,23 +544,28 @@ static void espresso_pro_ev_25(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_27(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         espresso_pro_set_temp_c((int32_t)(e->value));
+        if (e->target && e->target->data.value != espresso_pro_st.temp_c) oe_ui_slider_set_value(espresso_pro_ctx, e->target, espresso_pro_st.temp_c);
         break;
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_28(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_close_descale();
@@ -539,11 +573,13 @@ static void espresso_pro_ev_28(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
 static void espresso_pro_ev_29(const oe_ui_event_t *e)
 {
+    espresso_pro_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         espresso_pro_set_brewing((false) ? true : false);
@@ -552,6 +588,7 @@ static void espresso_pro_ev_29(const oe_ui_event_t *e)
     default:
         break;
     }
+    espresso_pro_in_ev--;
     (void)e;
 }
 
@@ -650,10 +687,10 @@ static oe_ui_obj_t *espresso_pro_page_brew_create(void)
     espresso_pro_ui.brew_btn = o7;
     oe_ui_prop_size(ctx, o7, 176, 52);
     oe_ui_prop_align(ctx, o7, OE_UI_ANCHOR_TOP_MID, 0, 268);
-    oe_ui_prop_radius(ctx, o7, 26);
-    oe_ui_prop_text_color(ctx, o7, OE_UI_PART_MAIN, oe_ui_hex(0x0A0807));
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
+    oe_ui_prop_radius(ctx, o7, 26);
+    oe_ui_prop_text_color(ctx, o7, OE_UI_PART_MAIN, oe_ui_hex(0x0A0807));
     oe_ui_prop_text_color(ctx, o7_l, OE_UI_PART_MAIN, oe_ui_hex(0x0A0807));
     espresso_pro_on(o7, espresso_pro_ev_7);
     oe_ui_obj_t *o8 = oe_ui_card_create(ctx, scr, 120, 60);
@@ -669,40 +706,37 @@ static oe_ui_obj_t *espresso_pro_page_brew_create(void)
     ESPRESSO_PRO_SRC(o9, 61, 7);
     espresso_pro_ui.nav_steam = o9;
     oe_ui_prop_size(ctx, o9, 88, 40);
-    espresso_pro_site(o9, 0);
-    espresso_pro_casc_8(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
-    espresso_pro_bind(o9_l, espresso_pro_b_9, NULL);
+    espresso_pro_bind(o9_l, espresso_pro_b_8, NULL);
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    espresso_pro_casc_8(o9); // Now its label exists too
+    espresso_pro_site(o9, 0);
+    espresso_pro_casc_9(o9);
     espresso_pro_on(o9, espresso_pro_ev_10);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, o8, "", 120, 44);
     ESPRESSO_PRO_SRC(o10, 62, 7);
     espresso_pro_ui.nav_prof = o10;
     oe_ui_prop_size(ctx, o10, 96, 40);
-    espresso_pro_site(o10, 0);
-    espresso_pro_casc_8(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     espresso_pro_bind(o10_l, espresso_pro_b_11, NULL);
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    espresso_pro_casc_8(o10); // Now its label exists too
+    espresso_pro_site(o10, 0);
+    espresso_pro_casc_9(o10);
     espresso_pro_on(o10, espresso_pro_ev_12);
     oe_ui_obj_t *o11 = oe_ui_button_create(ctx, o8, "", 120, 44);
     ESPRESSO_PRO_SRC(o11, 63, 7);
     espresso_pro_ui.nav_set = o11;
     oe_ui_prop_size(ctx, o11, 88, 40);
-    espresso_pro_site(o11, 0);
-    espresso_pro_casc_8(o11);
     oe_ui_obj_t *o11_l = oe_ui_prop_label_create(ctx, o11);
     espresso_pro_bind(o11_l, espresso_pro_b_13, NULL);
     oe_ui_prop_align(ctx, o11_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    espresso_pro_casc_8(o11); // Now its label exists too
+    espresso_pro_site(o11, 0);
+    espresso_pro_casc_9(o11);
     espresso_pro_on(o11, espresso_pro_ev_14);
     espresso_pro_bind(o3, espresso_pro_b_2, NULL);
     espresso_pro_bind(o5, espresso_pro_b_3, NULL);
     espresso_pro_bind(o6, espresso_pro_b_4, NULL);
-    espresso_pro_bind(o7, espresso_pro_b_5, NULL);
-    espresso_pro_bind(o7_l, espresso_pro_b_6, NULL);
+    espresso_pro_bind(o7_l, espresso_pro_b_5, NULL);
+    espresso_pro_bind(o7, espresso_pro_b_6, NULL);
     return scr;
 }
 
@@ -717,7 +751,7 @@ static oe_ui_obj_t *espresso_pro_page_steam_create(void)
     ESPRESSO_PRO_SRC(o0, 67, 5);
     espresso_pro_ui.st_title = o0;
     oe_ui_prop_align(ctx, o0, OE_UI_ANCHOR_TOP_MID, 0, 54);
-    espresso_pro_bind(o0, espresso_pro_b_9, NULL);
+    espresso_pro_bind(o0, espresso_pro_b_8, NULL);
     oe_ui_prop_text_color(ctx, o0, OE_UI_PART_MAIN, oe_ui_hex(0x60C5E8));
     oe_ui_prop_text_font(ctx, o0, &oe_font_ui_26);
     oe_ui_obj_t *o1 = oe_ui_arc_create(ctx, scr, 120, 0, 100, 0);
@@ -744,12 +778,11 @@ static oe_ui_obj_t *espresso_pro_page_steam_create(void)
     espresso_pro_ui.st_back = o3;
     oe_ui_prop_size(ctx, o3, 140, 44);
     oe_ui_prop_align(ctx, o3, OE_UI_ANCHOR_TOP_MID, 0, 346);
-    espresso_pro_site(o3, 0);
-    espresso_pro_casc_8(o3);
     oe_ui_obj_t *o3_l = oe_ui_prop_label_create(ctx, o3);
     oe_ui_label_set_text(ctx, o3_l, "Back");
     oe_ui_prop_align(ctx, o3_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    espresso_pro_casc_8(o3); // Now its label exists too
+    espresso_pro_site(o3, 0);
+    espresso_pro_casc_9(o3);
     espresso_pro_on(o3, espresso_pro_ev_17);
     espresso_pro_bind(o1, espresso_pro_b_15, NULL);
     return scr;
@@ -805,12 +838,11 @@ static oe_ui_obj_t *espresso_pro_page_profiles_create(void)
     espresso_pro_ui.pr_back = o5;
     oe_ui_prop_size(ctx, o5, 140, 44);
     oe_ui_prop_align(ctx, o5, OE_UI_ANCHOR_TOP_MID, 0, 346);
-    espresso_pro_site(o5, 0);
-    espresso_pro_casc_8(o5);
     oe_ui_obj_t *o5_l = oe_ui_prop_label_create(ctx, o5);
     oe_ui_label_set_text(ctx, o5_l, "Back");
     oe_ui_prop_align(ctx, o5_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    espresso_pro_casc_8(o5); // Now its label exists too
+    espresso_pro_site(o5, 0);
+    espresso_pro_casc_9(o5);
     espresso_pro_on(o5, espresso_pro_ev_17);
     espresso_pro_bind(o1, espresso_pro_b_18, NULL);
     espresso_pro_bind(o4, espresso_pro_b_20, NULL);
@@ -934,10 +966,30 @@ static void espresso_pro_page_settings_forget(void)
     espresso_pro_ui.t_sl = NULL;
 }
 
+static oe_ui_obj_t *(*const espresso_pro_page_create_fn[ESPRESSO_PRO_PAGE__COUNT])(void) = { espresso_pro_page_brew_create, espresso_pro_page_steam_create, espresso_pro_page_profiles_create, espresso_pro_page_settings_create };
+static void (*const espresso_pro_page_forget_fn[ESPRESSO_PRO_PAGE__COUNT])(void) = { espresso_pro_page_brew_forget, espresso_pro_page_steam_forget, espresso_pro_page_profiles_forget, espresso_pro_page_settings_forget };
+static const bool espresso_pro_page_keep[ESPRESSO_PRO_PAGE__COUNT] = { true, false, false, false };
+static oe_ui_obj_t *espresso_pro_page_obj[ESPRESSO_PRO_PAGE__COUNT];
+static int espresso_pro_cur = -1;
+#define ESPRESSO_PRO_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} espresso_pro_hist[ESPRESSO_PRO_HISTORY];
+static uint8_t espresso_pro_hist_n;
+
 static void espresso_pro_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < ESPRESSO_PRO_PAGE__COUNT; p++) {
+        if (espresso_pro_page_obj[p] == obj) {
+            if (!espresso_pro_page_keep[p]) espresso_pro_page_forget_fn[p]();
+            espresso_pro_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < ESPRESSO_PRO_BINDS; i++) {
         if (espresso_pro_binds[i].o == obj || espresso_pro_binds[i].ud == obj) memset(&espresso_pro_binds[i], 0, sizeof espresso_pro_binds[i]);
     }
@@ -967,19 +1019,6 @@ static bool espresso_pro_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_c
     if (__atomic_exchange_n(&espresso_pro_af_preinfuse, 0, __ATOMIC_ACQUIRE)) espresso_pro_set_preinfuse(__atomic_load_n(&espresso_pro_av_preinfuse, __ATOMIC_RELAXED) != 0);
     return false;
 }
-
-static oe_ui_obj_t *(*const espresso_pro_page_create_fn[ESPRESSO_PRO_PAGE__COUNT])(void) = { espresso_pro_page_brew_create, espresso_pro_page_steam_create, espresso_pro_page_profiles_create, espresso_pro_page_settings_create };
-static void (*const espresso_pro_page_forget_fn[ESPRESSO_PRO_PAGE__COUNT])(void) = { espresso_pro_page_brew_forget, espresso_pro_page_steam_forget, espresso_pro_page_profiles_forget, espresso_pro_page_settings_forget };
-static const bool espresso_pro_page_keep[ESPRESSO_PRO_PAGE__COUNT] = { true, false, false, false };
-static oe_ui_obj_t *espresso_pro_page_obj[ESPRESSO_PRO_PAGE__COUNT];
-static int espresso_pro_cur = -1;
-#define ESPRESSO_PRO_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} espresso_pro_hist[ESPRESSO_PRO_HISTORY];
-static uint8_t espresso_pro_hist_n;
 
 static oe_ui_scr_anim_t espresso_pro_reverse(oe_ui_scr_anim_t a)
 {
@@ -1014,13 +1053,8 @@ static void espresso_pro_load(espresso_pro_page_t page, oe_ui_scr_anim_t anim, u
     const int from = espresso_pro_cur;
     espresso_pro_close_descale(); // A message box belongs to the page it was shown on
     oe_ui_obj_t *scr = espresso_pro_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !espresso_pro_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !espresso_pro_page_keep[from]) {
-        espresso_pro_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        espresso_pro_page_obj[from] = NULL;
-        del = true;
-    }
     espresso_pro_cur = (int)page;
     (void)oe_ui_screen_load_anim(espresso_pro_ctx, scr, anim, ms, 0, del);
 }
@@ -1059,7 +1093,15 @@ void espresso_pro_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface
     memset(espresso_pro_binds, 0, sizeof espresso_pro_binds);
     memset(espresso_pro_page_obj, 0, sizeof espresso_pro_page_obj);
     memset(&espresso_pro_ui, 0, sizeof espresso_pro_ui);
-
+    espresso_pro_in_ev = 0;
+    espresso_pro_mb_descale = NULL;
+    __atomic_store_n(&espresso_pro_af_temp_c, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&espresso_pro_af_pressure, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&espresso_pro_af_brewing, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&espresso_pro_af_steam_temp, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&espresso_pro_af_dose_g, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&espresso_pro_af_profile_idx, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&espresso_pro_af_preinfuse, 0, __ATOMIC_RELAXED);
     espresso_pro_st = espresso_pro_st0;
     espresso_pro_lang = 0;
     if (!ctx) return;
@@ -1081,10 +1123,10 @@ bool espresso_pro_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = espresso_pro_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !espresso_pro_fb) return false;
-    dt_ms = espresso_pro_have_last ? (now_us - espresso_pro_last_us) / 1000 : 16;
+    dt_s = (espresso_pro_have_last && now_us > espresso_pro_last_us) ? (float)(now_us - espresso_pro_last_us) * 1e-6f : 0.016f;
     espresso_pro_last_us = now_us;
     espresso_pro_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -1098,7 +1140,7 @@ bool espresso_pro_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, espresso_pro_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, espresso_pro_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(espresso_pro_fb)) {
         int rects = 0;
         oe_gfx_flush(espresso_pro_fb, &rects);
@@ -1108,7 +1150,7 @@ bool espresso_pro_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *espresso_pro_front(void) { return espresso_pro_fb; }
-void espresso_pro_set_wake(void (*fn)(void)) { espresso_pro_wake = fn; }
+void espresso_pro_set_wake(void (*fn)(void)) { __atomic_store_n(&espresso_pro_wake, fn, __ATOMIC_RELEASE); }
 
 void espresso_pro_set_language(const char *lang)
 {
@@ -1117,7 +1159,7 @@ void espresso_pro_set_language(const char *lang)
         if (lang && strcmp(lang, espresso_pro_tr_langs[i]) == 0) {
             if (espresso_pro_lang == i) return;
             espresso_pro_lang = i;
-            espresso_pro_notify_lang_();
+            espresso_pro__notify_lang();
             return;
         }
     }
@@ -1134,9 +1176,11 @@ void espresso_pro_set_temp_c(int32_t v)
 int32_t espresso_pro_get_temp_c(void) { return espresso_pro_st.temp_c; }
 void espresso_pro_set_temp_c_async(int32_t v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_temp_c, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_temp_c, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void espresso_pro_set_pressure(int32_t v)
 {
@@ -1148,9 +1192,11 @@ void espresso_pro_set_pressure(int32_t v)
 int32_t espresso_pro_get_pressure(void) { return espresso_pro_st.pressure; }
 void espresso_pro_set_pressure_async(int32_t v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_pressure, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_pressure, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void espresso_pro_set_brewing(bool v)
 {
@@ -1161,9 +1207,11 @@ void espresso_pro_set_brewing(bool v)
 bool espresso_pro_get_brewing(void) { return espresso_pro_st.brewing; }
 void espresso_pro_set_brewing_async(bool v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_brewing, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_brewing, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void espresso_pro_set_steam_temp(int32_t v)
 {
@@ -1175,9 +1223,11 @@ void espresso_pro_set_steam_temp(int32_t v)
 int32_t espresso_pro_get_steam_temp(void) { return espresso_pro_st.steam_temp; }
 void espresso_pro_set_steam_temp_async(int32_t v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_steam_temp, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_steam_temp, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void espresso_pro_set_dose_g(int32_t v)
 {
@@ -1189,9 +1239,11 @@ void espresso_pro_set_dose_g(int32_t v)
 int32_t espresso_pro_get_dose_g(void) { return espresso_pro_st.dose_g; }
 void espresso_pro_set_dose_g_async(int32_t v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_dose_g, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_dose_g, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void espresso_pro_set_profile_idx(int32_t v)
 {
@@ -1203,9 +1255,11 @@ void espresso_pro_set_profile_idx(int32_t v)
 int32_t espresso_pro_get_profile_idx(void) { return espresso_pro_st.profile_idx; }
 void espresso_pro_set_profile_idx_async(int32_t v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_profile_idx, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_profile_idx, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void espresso_pro_set_preinfuse(bool v)
 {
@@ -1216,9 +1270,11 @@ void espresso_pro_set_preinfuse(bool v)
 bool espresso_pro_get_preinfuse(void) { return espresso_pro_st.preinfuse; }
 void espresso_pro_set_preinfuse_async(bool v)
 {
+    espresso_pro_wake_fn_t w;
     __atomic_store_n(&espresso_pro_av_preinfuse, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&espresso_pro_af_preinfuse, (uint8_t)1, __ATOMIC_RELEASE);
-    if (espresso_pro_wake) espresso_pro_wake();
+    w = __atomic_load_n(&espresso_pro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

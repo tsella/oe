@@ -10,21 +10,56 @@
 // is parsed and type-checked, and widgets are linted against the round panel's safe area.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseXml, XmlError, attr, elements } from './xml.js';
 import { boardById, PANEL_MIN, PANEL_MAX } from './boards.js';
 import { parseExpr, typeOf, exprOf, ExprError, isConst, evalExpr } from './expr.js';
 import {
-  STUDIO_VERSION, WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, SYMBOLS, parseLookAttr,
+  STUDIO_VERSION, WIDGETS, WIDGET_SPECS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, SYMBOLS, parseLookAttr,
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_FILE = 4 * 1024 * 1024;
 const MAX_INCLUDES = 64;
+const FLT_MAX = 3.402823e38;
+const GRAD_PROPS = new Set(['bg-grad', 'grad-dir', 'main-stop', 'grad-stop']);
+const BEZIER_NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)`;
+const BEZIER_RE = new RegExp(`^bezier\\(\\s*(${BEZIER_NUM})\\s*,\\s*(${BEZIER_NUM})\\s*,\\s*(${BEZIER_NUM})\\s*,\\s*(${BEZIER_NUM})\\s*\\)$`);
 // The generator's default target (docs/OE_NATIVE_TARGET.md)
 export const DEFAULT_TARGET = 'native';
-const C_KEYWORDS = new Set(('auto break case char const continue default do double else enum extern float for goto if inline int long ' +
-  'register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL').split(' '));
+const C_KEYWORDS = new Set((
+  'auto break case char const continue default do double else enum extern float for goto if inline int long ' +
+  'register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while ' +
+  'bool true false NULL ' +
+  '_Alignas _Alignof _Atomic _BitInt _Bool _Complex _Decimal128 _Decimal32 _Decimal64 _Generic _Imaginary _Noreturn _Static_assert _Thread_local ' +
+  'alignas alignof and and_eq asm bitand bitor catch char8_t char16_t char32_t class compl concept const_cast ' +
+  'consteval constexpr constinit co_await co_return co_yield decltype delete dynamic_cast explicit export friend ' +
+  'mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public reinterpret_cast ' +
+  'requires static_assert static_cast template this thread_local throw try typeid typename typeof typeof_unqual ' +
+  'using virtual wchar_t xor xor_eq'
+).split(' '));
+
+function splitActions(s) {
+  const out = [];
+  let start = 0, q = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '\\') i++;
+      else if (c === q) q = null;
+    } else if (c === "'" || c === '"') {
+      q = c;
+    } else if (c === ';') {
+      const seg = s.slice(start, i).trim();
+      if (seg) out.push(seg);
+      start = i + 1;
+    }
+  }
+  const tail = s.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
 
 export function analyze(src, opts = {}) {
   const diags = [];
@@ -58,8 +93,8 @@ export function analyze(src, opts = {}) {
   }
 
   // ---------- attribute checking ----------
-  const varTypes = () => Object.fromEntries(Object.entries(model.vars).map(([k, v]) => [k, v.type]));
-  const refs = []; // Deferred id references: { node, attr, id, kinds }
+  const varTypeMap = Object.create(null);
+  const refs = []; // Deferred id references: { node, a, kind, id, kinds, local, menu }
 
   const checkExpr = (node, a, text, want) => {
     let ast;
@@ -72,7 +107,7 @@ export function analyze(src, opts = {}) {
     const used = new Set();
     let t;
     try {
-      t = typeOf(ast, varTypes(), used);
+      t = typeOf(ast, varTypeMap, used);
     } catch (e) {
       if (e instanceof ExprError) { error(a, 'expr', `${a.name}: ${e.message}`); return null; }
       throw e;
@@ -84,18 +119,32 @@ export function analyze(src, opts = {}) {
     if (want === 'color' && t !== 'color') { error(a, 'expr-type', `${a.name}: expression is ${t}, a colour is needed`); return null; }
     if (want !== 'color' && want !== 'string' && t === 'color') { error(a, 'expr-type', `${a.name}: expression is a colour`); return null; }
     if (isConst(ast)) {
-      try { return { k: 'const', v: evalExpr(ast), type: t }; } catch (e) {
+      let val;
+      try { val = evalExpr(ast); } catch (e) {
         error(a, 'expr', `${a.name}: ${e.message}`);
         return null;
       }
+      if (typeof val === 'number' && (!Number.isFinite(val) || Math.abs(val) > FLT_MAX)) {
+        error(a, 'expr', `${a.name}: expression overflows float range`);
+        return null;
+      }
+      return { k: 'const', v: val, type: t };
     }
     return { k: 'expr', ast, type: t, src: text, used: [...used] };
   };
 
-  const dollar = (a, v, wantTypes, inputs) => {
+  const dollar = (node, a, v, wantTypes, spec, ctx) => {
     const name = v.slice(1);
-    if (inputs && Object.hasOwn(inputs, name)) {
-      const t = inputs[name].type;
+    if (ctx.disallowInputs && Object.hasOwn(ctx.disallowInputs, name)) {
+      error(a, 'input-unsupported', `${a.name}: <${node.name}> cannot use part input '$${name}'`);
+      return undefined;
+    }
+    if (ctx.inputs && Object.hasOwn(ctx.inputs, name)) {
+      if (spec.noInput) {
+        error(a, 'input-unsupported', `${a.name}: <${node.name}> '${a.name}' cannot use part input '$${name}'`);
+        return undefined;
+      }
+      const t = ctx.inputs[name].type;
       if (!wantTypes.includes(t)) { error(a, 'input-type', `${a.name}: input '${name}' is ${t}, not ${wantTypes.join('/')}`); return undefined; }
       return { k: 'input', name, type: t };
     }
@@ -112,11 +161,25 @@ export function analyze(src, opts = {}) {
     const v = a.value;
     const t = spec.type;
     const bad = (what) => { error(a, 'type', `${a.name}="${v}": ${what}`); return undefined; };
+    if (v.startsWith('$$') && (t === 'string' || t === 'text')) {
+      return t === 'text' ? { lit: v.slice(1) } : v.slice(1);
+    }
     if (v.startsWith('$') && ['int', 'uint', 'num', 'px', 'color', 'string', 'text', 'bool', 'size'].includes(t)) {
       const want = t === 'color' ? ['color'] : ['string', 'text'].includes(t) ? ['string'] : t === 'bool' ? ['bool'] : ['int'];
-      const r = dollar(a, v, want, ctx.inputs);
+      const r = dollar(node, a, v, want, spec, ctx);
       if (r === undefined || typeof r === 'object') return r;
-      if (t === 'size' || t === 'px') return t === 'size' ? { px: r } : r;
+      if (t === 'int' || t === 'uint' || t === 'px') {
+        if ((t === 'uint' || t === 'px') && r < 0) return bad('must not be negative');
+        if (spec.min !== undefined && r < spec.min) return bad(`must be at least ${spec.min}`);
+        if (spec.max !== undefined && r > spec.max) return bad(`must be at most ${spec.max}`);
+        if (Math.abs(r) > 0x7fffffff) return bad('out of range');
+        return r;
+      }
+      if (t === 'size') {
+        if (r < 0) return bad('expected px, N% or content');
+        if (r > 4096) return bad('larger than any panel');
+        return { px: r };
+      }
       if (t === 'text') return { lit: String(r) };
       return r;
     }
@@ -125,6 +188,7 @@ export function analyze(src, opts = {}) {
         const n = parseInt10(v);
         if (Number.isNaN(n)) return bad('expected an integer');
         if ((t === 'uint' || t === 'px') && n < 0) return bad('must not be negative');
+        if (spec.min !== undefined && n < spec.min) return bad(`must be at least ${spec.min}`);
         if (spec.max !== undefined && n > spec.max) return bad(`must be at most ${spec.max}`);
         if (Math.abs(n) > 0x7fffffff) return bad('out of range');
         return n;
@@ -133,7 +197,7 @@ export function analyze(src, opts = {}) {
         const ex = exprOf(v);
         if (ex !== null) return checkExpr(node, a, ex, 'num');
         const n = Number(v);
-        if (!/^-?\d+(\.\d+)?$/.test(v)) return bad('expected a number or {expression}');
+        if (!/^-?\d+(\.\d+)?$/.test(v) || !Number.isFinite(n) || Math.abs(n) > FLT_MAX) return bad('expected a number or {expression}');
         return n;
       }
       case 'bool':
@@ -163,7 +227,8 @@ export function analyze(src, opts = {}) {
       case 'color': {
         const m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(v);
         if (!m) return bad('expected #RGB, #RRGGBB or $value');
-        const h = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+        const d = m[1];
+        const h = d.length === 3 ? d[0] + d[0] + d[1] + d[1] + d[2] + d[2] : d;
         return parseInt(h, 16);
       }
       case 'opa': {
@@ -238,17 +303,19 @@ export function analyze(src, opts = {}) {
         return v;
       case 'ease': {
         if (Object.hasOwn(EASES, v)) return v;
-        const m = /^bezier\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/.exec(v);
+        const m = BEZIER_RE.exec(v);
         if (!m) return bad(`expected ${Object.keys(EASES).join(', ')} or bezier(x1,y1,x2,y2)`);
         const b = m.slice(1).map(Number);
+        if (b.some((x) => !Number.isFinite(x))) return bad('bezier values must be finite numbers');
         if (b[0] < 0 || b[0] > 1 || b[2] < 0 || b[2] > 1) return bad('bezier x values must be in 0..1');
+        if (b[1] < -4 || b[1] > 5 || b[3] < -4 || b[3] > 5) return bad('bezier y values must be in -4..5');
         return { bezier: b };
       }
       case 'actions': return parseActions(node, a);
       default:
         if (t.startsWith('ref:')) {
           if (!IDENT.test(v)) return bad('expected an id');
-          refs.push({ node, a, kind: 'id', id: v, kinds: t.slice(4).split('|') });
+          refs.push({ node, a, kind: 'id', id: v, kinds: t.slice(4).split('|'), local: ctx.local || null, menu: t === 'ref:menu-page' ? ctx.menu : null });
           return v;
         }
     }
@@ -271,16 +338,50 @@ export function analyze(src, opts = {}) {
         const lp = parseLookAttr(a.name);
         if (lp) {
           const lspec = LOOK_PROPS[lp.prop];
+          if (model.target === 'native' && GRAD_PROPS.has(lp.prop)) {
+            if (node.name === 'flavor') {
+              error(a, 'native-grad', `${a.name}: gradient properties in <flavor> require target="lvgl"`);
+              continue;
+            }
+            if (lp.state || (lp.part && lp.part !== 'main')) {
+              error(a, 'native-grad', `${a.name}: state-specific or part gradient properties require target="lvgl"`);
+              continue;
+            }
+          }
           const ex = exprOf(a.value);
           if (ex !== null) {
             if (ctx.noExpr) { error(a, 'look-expr', `${a.name}: a shared <look> is fixed; bind {expressions} on the widget`); continue; }
             if (!['color', 'opa', 'px', 'uint'].includes(lspec.type)) { error(a, 'look-expr', `${a.name}: '${lp.prop}' takes a fixed value`); continue; }
             const r = checkExpr(node, a, ex, lspec.type === 'color' ? 'color' : 'num');
-            if (r) lookOut.push({ ...lp, value: r.k === 'const' ? r.v : r, line: a.line, col: a.col });
+            if (r) {
+              if (r.k === 'const') {
+                const cv = typeof r.v === 'boolean' ? Number(r.v) : r.v;
+                if (lspec.type !== 'color') {
+                  if (!Number.isInteger(cv)) { error(a, 'type', `${a.name}="${a.value}": expected an integer`); continue; }
+                  if (cv < 0) { error(a, 'type', `${a.name}="${a.value}": must not be negative`); continue; }
+                  const max = lspec.type === 'opa' ? 255 : lspec.max;
+                  if (max !== undefined && cv > max) { error(a, 'type', `${a.name}="${a.value}": must be at most ${max}`); continue; }
+                  if (cv > 0x7fffffff) { error(a, 'type', `${a.name}="${a.value}": out of range`); continue; }
+                }
+                lookOut.push({ ...lp, value: cv, line: a.line, col: a.col });
+              } else {
+                if (model.target === 'native' && GRAD_PROPS.has(lp.prop)) {
+                  error(a, 'native-grad', `${a.name}: bound gradient properties require target="lvgl"`);
+                  continue;
+                }
+                lookOut.push({ ...lp, value: r, line: a.line, col: a.col });
+              }
+            }
             continue;
           }
           const r = checkValue(node, a, lspec, ctx);
-          if (r !== undefined) lookOut.push({ ...lp, value: r, line: a.line, col: a.col });
+          if (r !== undefined) {
+            if (model.target === 'native' && GRAD_PROPS.has(lp.prop) && typeof r === 'object' && r.k === 'input') {
+              error(a, 'native-grad', `${a.name}: $input gradient properties require target="lvgl"`);
+              continue;
+            }
+            lookOut.push({ ...lp, value: r, line: a.line, col: a.col });
+          }
           continue;
         }
       }
@@ -301,10 +402,14 @@ export function analyze(src, opts = {}) {
   // ---------- actions ----------
   const parseActions = (node, a) => {
     const out = [];
-    for (const raw of a.value.split(';').map((x) => x.trim()).filter(Boolean)) {
+    for (const raw of splitActions(a.value)) {
       const bad = (m) => error(a, 'action', `${a.name}="${raw}": ${m}`);
       let m;
-      if ((m = /^call:([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) { out.push({ k: 'call', fn: m[1] }); continue; }
+      if ((m = /^call:([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw))) {
+        if (C_KEYWORDS.has(m[1]) || m[1] === 'main') { bad(`callback '${m[1]}' is a reserved C/C++ identifier`); continue; }
+        out.push({ k: 'call', fn: m[1] });
+        continue;
+      }
       if ((m = /^go:([A-Za-z_][A-Za-z0-9_]*)(?:\s+([a-z-]+))?(?:\s+(\d+))?$/.exec(raw))) {
         const anim = m[2] || 'none';
         if (!Object.hasOwn(SCREEN_ANIMS, anim)) { bad(`unknown animation '${anim}' (${Object.keys(SCREEN_ANIMS).join(', ')})`); continue; }
@@ -332,6 +437,7 @@ export function analyze(src, opts = {}) {
         if (!v) { bad(`no <state-var name="${m[2]}">`); continue; }
         if (v.type !== 'int' && v.type !== 'float') { bad(`${m[1]} needs an int or float var`); continue; }
         const step = m[3] ? Number(m[3]) : 1;
+        if (!Number.isFinite(step) || Math.abs(step) > FLT_MAX) { bad('step out of range'); continue; }
         if (v.type === 'int' && !Number.isInteger(step)) { bad('an int var steps by an integer'); continue; }
         out.push({ k: m[1], var: m[2], step });
         continue;
@@ -364,25 +470,35 @@ export function analyze(src, opts = {}) {
   };
 
   // ---------- top level ----------
-  // Includes and every later step work on a copy: the returned tree stays exactly the file, so
-  // the studio's outline paths and line:col references match what an edit will see
+  // Includes work on a copy so the returned tree stays the file's outline and line:col positions
   const fileRoot = root;
-  root = structuredClone(root);
+  const hasIncludes = root.children.some((c) => c.type === 'element' && c.name === 'include');
+  if (hasIncludes) root = structuredClone(root);
 
   // <include file>: merge <oe-include> files (theme, strings, motions, parts, message boxes).
   // Paths are relative, resolve inside opts.root (default: the project's folder), and may nest.
   model.includes = [];
-  let base = null;
-  if (dir) {
-    // Includes resolve inside opts.root (the workspace, or the CLI's working folder) when the
-    // project is inside it
+  const dirExists = Boolean(dir && fs.existsSync(dir));
+  let baseInfo = null;
+  const resolveBase = () => {
+    if (baseInfo) return baseInfo;
     const pdir = fs.realpathSync(dir);
     const rootReal = opts.root && fs.existsSync(opts.root) ? fs.realpathSync(opts.root) : null;
-    // ...otherwise inside the repository the project lives in (nearest .git), else its folder
+    let homeReal = null;
+    try { const h = os.homedir(); if (h && fs.existsSync(h)) homeReal = fs.realpathSync(h); } catch { /* ignore */ }
     let repo = pdir;
-    while (repo !== path.dirname(repo) && !fs.existsSync(path.join(repo, '.git'))) repo = path.dirname(repo);
-    if (!fs.existsSync(path.join(repo, '.git'))) repo = pdir;
-    base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : repo;
+    while (repo !== path.dirname(repo) && repo !== homeReal && !fs.existsSync(path.join(repo, '.git'))) {
+      const parent = path.dirname(repo);
+      if (parent === homeReal) break;
+      repo = parent;
+    }
+    if (repo === homeReal || !fs.existsSync(path.join(repo, '.git'))) repo = pdir;
+    const base = rootReal && (pdir === rootReal || pdir.startsWith(rootReal + path.sep)) ? rootReal : repo;
+    baseInfo = { pdir, rootReal, repo, base };
+    return baseInfo;
+  };
+  if (hasIncludes && dirExists) {
+    const { pdir, rootReal, repo, base } = resolveBase();
     let totalIncludes = 0;
     const expand = (parent, depth, seen) => {
       for (let i = 0; i < parent.children.length; i++) {
@@ -421,8 +537,10 @@ export function analyze(src, opts = {}) {
       }
     };
     expand(root, 0, new Set([fs.existsSync(path.resolve(file)) ? fs.realpathSync(path.resolve(file)) : file]));
-  } else if (elements(root).some((k) => k.name === 'include')) {
-    for (const k of elements(root).filter((x) => x.name === 'include')) error(k, 'include', 'includes need the project folder (validate the file from disk)');
+  } else if (hasIncludes) {
+    for (const k of elements(root).filter((x) => x.name === 'include')) {
+      error(k, 'include', dir ? `'${attr(k, 'file') || ''}' not found` : 'includes need the project folder (validate the file from disk)');
+    }
     root.children = root.children.filter((c) => !(c.type === 'element' && c.name === 'include'));
   }
 
@@ -488,6 +606,7 @@ export function analyze(src, opts = {}) {
     for (const n of tk.filter((x) => x.name === 'value')) {
       const { a } = checkAttrs(n, PROJECT.value.attrs);
       if (!a.name || !a.type || a.v === undefined || !defineOnce(model.values, a.name, n, 'value')) continue;
+      if (Object.hasOwn(model.vars, a.name)) { error(n, 'duplicate', `'${a.name}' is already a <state-var>`); continue; }
       const spec = a.type === 'color' ? { type: 'color' } : a.type === 'int' ? { type: 'int' } : { type: 'string' };
       const v = checkValue(n, { ...n.attrs.find((x) => x.name === 'v') }, spec);
       if (v !== undefined) model.values[a.name] = { type: a.type, v };
@@ -503,14 +622,17 @@ export function analyze(src, opts = {}) {
       if (path.isAbsolute(a.file) || a.file.split(/[\\/]/).includes('..')) { error(n, 'asset-path', 'asset files must be relative paths inside the project'); continue; }
       const asset = { kind: a.kind || 'image', file: a.file, line: n.line };
       if (dir) {
-        const full = path.join(dir, a.file);
-        if (!fs.existsSync(full)) error(n, 'asset-missing', `asset file '${a.file}' not found`);
+        const fromDir = n.inc ? path.dirname(n.inc) : dir;
+        const full = path.resolve(fromDir, a.file);
+        if (!dirExists || !fs.existsSync(full)) error(n, 'asset-missing', `asset file '${a.file}' not found`);
         else {
+          const { base } = resolveBase();
           const real = fs.realpathSync(full);
           if (real !== base && !real.startsWith(base + path.sep)) { error(n, 'asset-path', `asset file '${a.file}' is outside the project`); continue; }
           let st;
           try { st = fs.statSync(real); } catch { st = null; }
           if (!st || !st.isFile()) { error(n, 'asset-format', `'${a.file}' is not a regular file`); continue; }
+          if (st.size > MAX_FILE) { error(n, 'asset-size', `asset file '${a.file}' exceeds 4 MB`); continue; }
           const head = Buffer.alloc(8);
           let nread = 0;
           const fd = fs.openSync(real, 'r');
@@ -524,27 +646,39 @@ export function analyze(src, opts = {}) {
     for (const n of tk.filter((x) => x.name === 'state-var')) {
       const { a } = checkAttrs(n, PROJECT['state-var'].attrs);
       if (!a.name || !a.type || !defineOnce(model.vars, a.name, n, 'state var')) continue;
-      if (Object.hasOwn(model.values, a.name)) error(n, 'duplicate', `'${a.name}' is already a <value>`);
+      if (a.name === 'language' || a.name === 'wake' || a.name === 'lang_') {
+        error(n, 'reserved', `state var '${a.name}' collides with generated runtime API`);
+        continue;
+      }
+      if ((a.name.endsWith('_async') && Object.hasOwn(model.vars, a.name.slice(0, -6))) || Object.hasOwn(model.vars, `${a.name}_async`)) {
+        error(n, 'duplicate', `state var '${a.name}' collides with async setter`);
+        continue;
+      }
+      if (Object.hasOwn(model.values, a.name)) { error(n, 'duplicate', `'${a.name}' is already a <value>`); continue; }
       const raw = attr(n, 'v');
       let init;
       const rec = n.attrs.find((x) => x.name === 'v');
       if (a.type === 'int') init = raw === undefined ? 0 : checkValue(n, rec, { type: 'int' });
-      else if (a.type === 'float') { init = raw === undefined ? 0 : Number(raw); if (raw !== undefined && !/^-?\d+(\.\d+)?$/.test(raw)) { error(rec, 'type', 'expected a number'); init = 0; } }
-      else if (a.type === 'bool') init = raw === undefined ? false : checkValue(n, rec, { type: 'bool' });
+      else if (a.type === 'float') {
+        init = raw === undefined ? 0 : Number(raw);
+        if (raw !== undefined && (!/^-?\d+(\.\d+)?$/.test(raw) || !Number.isFinite(init) || Math.abs(init) > FLT_MAX)) {
+          error(rec, 'type', 'expected a number');
+          init = 0;
+        }
+      } else if (a.type === 'bool') init = raw === undefined ? false : checkValue(n, rec, { type: 'bool' });
       else if (a.type === 'color') init = raw === undefined ? 0 : checkValue(n, rec, { type: 'color' });
       else { init = raw ?? ''; if (Buffer.byteLength(init) > 63) error(rec, 'string-length', 'string vars hold at most 63 bytes'); }
       if ((a.min !== undefined || a.max !== undefined) && a.type !== 'int') error(n, 'range', 'min / max apply to int vars');
       if (a.min !== undefined && a.max !== undefined && a.min > a.max) error(n, 'range', 'min is greater than max');
       if (a.type === 'int' && typeof init === 'number' && ((a.min !== undefined && init < a.min) || (a.max !== undefined && init > a.max))) error(n, 'range', 'initial value is outside min..max');
       model.vars[a.name] = { type: a.type, init: init ?? 0, min: a.min, max: a.max, line: n.line };
+      varTypeMap[a.name] = a.type;
     }
     for (const n of tk.filter((x) => x.name === 'look')) {
-      const name = attr(n, 'name');
-      if (!name || !IDENT.test(name)) { error(n, 'missing-attr', '<look> needs a name (C identifier)'); continue; }
-      if (!defineOnce(model.looks, name, n, 'look')) continue;
-      const { look } = checkAttrs(n, { name: PROJECT.look.attrs.name }, { look: true, ctx: { noExpr: true } });
+      const { a: la, look } = checkAttrs(n, { name: PROJECT.look.attrs.name }, { look: true, ctx: { noExpr: true } });
+      if (!la.name || !defineOnce(model.looks, la.name, n, 'look')) continue;
       for (const lp of look) if (!LOOK_PROPS[lp.prop].shared) error(lp, 'look-inline', `'${lp.prop}' cannot be in a shared <look>; set it on the widget`);
-      model.looks[name] = { props: look, line: n.line };
+      model.looks[la.name] = { props: look, line: n.line };
     }
   }
 
@@ -554,7 +688,9 @@ export function analyze(src, opts = {}) {
   const table = Object.create(null);
   for (const sn of strs) {
     const { a } = checkAttrs(sn, PROJECT.strings.attrs);
-    const ls = (a.langs || '').split(/\s+/).filter(Boolean);
+    if (a.langs === undefined) continue;
+    const ls = a.langs.split(/\s+/).filter(Boolean);
+    if (ls.length < 1 || ls.length > 64) { error(sn, 'lang', '<strings langs> must list 1 to 64 language codes'); continue; }
     for (const l of ls) if (!/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(l)) error(sn, 'lang', `'${l}' is not a language code (en, he, pt-BR …)`);
     if (new Set(ls).size !== ls.length) error(sn, 'lang', 'a language is listed twice');
     if (langs && ls.join(' ') !== langs.join(' ')) { error(sn, 'lang', `every <strings> block lists the same languages ("${langs.join(' ')}")`); continue; }
@@ -614,58 +750,77 @@ export function analyze(src, opts = {}) {
       return null;
     }
     const w = { kind: node.name, line: node.line, col: node.col, children: [], subs: [], on: [], node };
+    const childScope = node.name === 'menu' ? { ...scope, menu: w } : scope;
     if (isUse) {
       const pname = attr(node, 'part');
-      const part = model.parts[pname];
+      const part = Object.hasOwn(model.parts, pname) ? model.parts[pname] : null;
       if (!part) { error(node, 'undefined-part', `no <part-def name="${pname}">`); return null; }
       const specs = { ...COMMON, part: PROJECT.use.attrs.part, flavor: PROJECT.use.attrs.flavor };
       for (const [k, inp] of Object.entries(part.inputs)) specs[k] = { type: inp.type === 'string' ? 'string' : inp.type === 'bool' ? 'bool' : inp.type };
-      const { a } = checkAttrs(node, specs, { ctx: scope });
+      const { a } = checkAttrs(node, specs, { ctx: childScope });
       w.attrs = a;
       w.look = [];
       w.part = pname;
       w.inputs = Object.fromEntries(Object.keys(part.inputs).map((k) => [k, a[k] ?? part.inputs[k].default]));
-      if (a.flavor !== undefined && !part.flavors[a.flavor]) error(node.attrs.find((x) => x.name === 'flavor'), 'undefined-flavor', `part '${pname}' has no <flavor name="${a.flavor}">`);
+      if (a.flavor !== undefined && !Object.hasOwn(part.flavors, a.flavor)) error(node.attrs.find((x) => x.name === 'flavor'), 'undefined-flavor', `part '${pname}' has no <flavor name="${a.flavor}">`);
       w.flavor = a.flavor;
       w.slot = !!part.hole;
     } else {
-      const specs = { ...COMMON, ...spec.attrs };
-      if (spec.link) specs.link = { type: 'string', desc: 'Two-way bound state var' };
-      const r = checkAttrs(node, specs, { look: true, ctx: scope });
+      const r = checkAttrs(node, WIDGET_SPECS[node.name], { look: true, ctx: childScope });
       w.attrs = r.a;
       w.look = r.look;
     }
     if (w.attrs.id) {
       if (scope.local) {
         if (scope.local[w.attrs.id]) error(node, 'duplicate-id', `id '${w.attrs.id}' is used twice in this part`);
-        scope.local[w.attrs.id] = w;
+        else scope.local[w.attrs.id] = w;
       } else if (ids[w.attrs.id]) error(node, 'duplicate-id', `id '${w.attrs.id}' is already used at line ${ids[w.attrs.id].line}`);
       else ids[w.attrs.id] = w;
       w.page = scope.page;
     }
     // link
     const la = node.attrs.find((x) => x.name === 'link');
-    if (la) {
-      if (spec?.link) {
-        const v = model.vars[la.value];
-        if (!v) error(la, 'undefined-var', `no <state-var name="${la.value}">`);
-        else if (spec.link === 'bool' ? !['bool', 'int'].includes(v.type) : v.type !== 'int') error(la, 'link-type', `<${node.name}> links to ${spec.link === 'bool' ? 'a bool or int' : 'an int'} var; '${la.value}' is ${v.type}`);
-        else w.link = la.value;
+    if (la && spec?.link) {
+      const v = Object.hasOwn(model.vars, la.value) ? model.vars[la.value] : null;
+      if (!v) error(la, 'undefined-var', `no <state-var name="${la.value}">`);
+      else if (spec.link === 'bool' ? !['bool', 'int'].includes(v.type) : v.type !== 'int') error(la, 'link-type', `<${node.name}> links to ${spec.link === 'bool' ? 'a bool or int' : 'an int'} var; '${la.value}' is ${v.type}`);
+      else w.link = la.value;
+    }
+    if (spec && Object.hasOwn(spec.attrs, 'min') && Object.hasOwn(spec.attrs, 'max')) {
+      const hasMin = node.attrs.some((x) => x.name === 'min');
+      const hasMax = node.attrs.some((x) => x.name === 'max');
+      const mn = hasMin ? w.attrs.min : spec.attrs.min.default;
+      const mx = hasMax ? w.attrs.max : spec.attrs.max.default;
+      if (typeof mn === 'number' && typeof mx === 'number') {
+        const strict = node.name === 'chart' || node.name === 'scale';
+        if (strict ? mn >= mx : mn > mx) {
+          error(node, 'range', `<${node.name}> min (${mn}) must be ${strict ? 'less than' : 'at most'} max (${mx})`);
+        }
       }
     }
     const subs = spec?.children || [];
     for (const ch of node.children) {
       if (ch.type === 'text') { error(ch, 'text', `text inside <${node.name}>: use the text attribute`); continue; }
       if (ch.type !== 'element') continue;
-      if (ch.name === 'on') { w.on.push(checkOn(ch, scope)); continue; }
-      if (subs.includes(ch.name)) { w.subs.push(checkSub(ch, node.name, scope)); continue; }
-      if (ch.name === 'hole') { markHole(w, ch, scope, !!spec?.container); continue; }
-      if (spec?.container || (isUse && w.slot)) { const c = checkWidget(ch, node.name, scope); if (c) w.children.push(c); continue; }
+      if (ch.name === 'on') { w.on.push(checkOn(ch, childScope)); continue; }
+      if (subs.includes(ch.name)) { w.subs.push(checkSub(ch, node.name, childScope)); continue; }
+      if (ch.name === 'hole') { markHole(w, ch, childScope, !!spec?.container); continue; }
+      if (spec?.container || (isUse && w.slot)) { const c = checkWidget(ch, node.name, childScope); if (c) w.children.push(c); continue; }
       if (isUse) { error(ch, 'misplaced', `part '${w.part}' has no <hole/> for children`); continue; }
       error(ch, 'misplaced', `<${ch.name}> is not allowed inside <${node.name}>${subs.length ? ` (expected ${subs.map((x) => `<${x}>`).join(', ')}, <on>)` : ''}`);
     }
     if (node.name === 'keyboard' && !w.attrs.target) warn(node, 'keyboard-target', 'keyboard has no target textarea');
     if (node.name === 'chart' && w.subs.length > 1) error(w.subs[1].node, 'chart-series', 'a chart has one <series> (the oe_ui chart draws a single line)');
+    if (node.name === 'tileview') {
+      const seenTiles = new Set();
+      for (const s of w.subs) {
+        if (typeof s.attrs.col === 'number' && typeof s.attrs.row === 'number') {
+          const key = `${s.attrs.col},${s.attrs.row}`;
+          if (seenTiles.has(key)) error(s.node, 'duplicate', `duplicate <tile col="${s.attrs.col}" row="${s.attrs.row}"> in <tileview>`);
+          seenTiles.add(key);
+        }
+      }
+    }
     return w;
   };
 
@@ -675,9 +830,19 @@ export function analyze(src, opts = {}) {
     const sr = checkAttrs(node, spec.attrs, { look: !!spec.container, ctx: scope });
     s.attrs = sr.a;
     s.look = sr.look;
+    if (node.name === 'menu-page') s.menu = scope.menu;
+    if (node.name === 'key' && typeof s.attrs.text === 'string') {
+      const ta = node.attrs.find((x) => x.name === 'text') || node;
+      if (s.attrs.text === '') error(ta, 'type', '<key> text must not be empty');
+      else if (/[\r\n]/.test(s.attrs.text)) error(ta, 'type', '<key> text must not contain newlines');
+    }
     if (s.attrs.id) {
-      if (ids[s.attrs.id]) error(node, 'duplicate-id', `id '${s.attrs.id}' is already used at line ${ids[s.attrs.id].line}`);
-      else if (!scope.local) { ids[s.attrs.id] = s; s.page = scope.page; }
+      if (scope.local) {
+        if (scope.local[s.attrs.id]) error(node, 'duplicate-id', `id '${s.attrs.id}' is used twice in this part`);
+        else scope.local[s.attrs.id] = s;
+      } else if (ids[s.attrs.id]) error(node, 'duplicate-id', `id '${s.attrs.id}' is already used at line ${ids[s.attrs.id].line}`);
+      else ids[s.attrs.id] = s;
+      s.page = scope.page;
     }
     for (const ch of node.children) {
       if (ch.type === 'text') { error(ch, 'text', `text inside <${node.name}>`); continue; }
@@ -688,6 +853,9 @@ export function analyze(src, opts = {}) {
       if (spec.container) { const c = checkWidget(ch, node.name, scope); if (c) s.children.push(c); continue; }
       error(ch, 'misplaced', `<${ch.name}> is not allowed inside <${node.name}>`);
     }
+    if (model.target === 'native' && scope.local && node.name === 'menu-item' && s.attrs.page && s.on.length) {
+      error(node, 'native-unsupported', '<menu-item> with both page and <on> inside a <part-def> requires target="lvgl"');
+    }
     return s;
   };
 
@@ -696,7 +864,8 @@ export function analyze(src, opts = {}) {
     checkAttrs(node, {});
     if (!scope.partRec) { error(node, 'misplaced', '<hole/> belongs in a <part-def> build'); return; }
     if (!container) { error(node, 'misplaced', `<hole/> must be inside a container (<${w.kind}> holds no children)`); return; }
-    if (scope.partRec.hole) { error(node, 'duplicate', 'a part has one <hole/>'); return; }
+    if (scope.partRec.holeChecked) { error(node, 'duplicate', 'a part has one <hole/>'); return; }
+    scope.partRec.holeChecked = true;
     scope.partRec.hole = true;
     w.hole = true;
   };
@@ -729,52 +898,100 @@ export function analyze(src, opts = {}) {
     model.msgboxes[a.name] = box;
   }
 
-  // Parts: before pages (pages use them)
+  // Parts: two-pass so parts can reference later parts and self/mutual recursion is caught
+  const hasHoleXml = (el) => el.children.some((c) => c.type === 'element' && (c.name === 'hole' || hasHoleXml(c)));
+  const pendingPartBuilds = [];
   for (const pd of kids.filter((k) => k.name === 'part-def')) {
     const { a } = checkAttrs(pd, PROJECT['part-def'].attrs);
     if (!a.name || !defineOnce(model.parts, a.name, pd, 'part')) continue;
     if (Object.hasOwn(WIDGETS, a.name)) error(pd, 'duplicate', `'${a.name}' is a built-in widget`);
     const part = { name: a.name, inputs: Object.create(null), flavors: Object.create(null), build: null, hole: false, line: pd.line };
     const builds = [];
+    const flavors = [];
     for (const ch of elements(pd)) {
       if (ch.name === 'input') {
         const inp = checkAttrs(ch, PROJECT.input.attrs).a;
         if (!inp.name || !inp.type) continue;
         if (Object.hasOwn(part.inputs, inp.name)) { error(ch, 'duplicate', `input '${inp.name}' twice`); continue; }
-        if (Object.hasOwn(COMMON, inp.name) || inp.name === 'part') { error(ch, 'reserved', `'${inp.name}' is a common attribute name`); continue; }
-        let def = inp.default;
-        if (def !== undefined) {
-          const spec = { type: inp.type === 'string' ? 'string' : inp.type };
-          def = checkValue(ch, ch.attrs.find((x) => x.name === 'default'), spec);
-        } else def = inp.type === 'int' ? 0 : inp.type === 'bool' ? false : inp.type === 'color' ? 0xffffff : '';
-        part.inputs[inp.name] = { type: inp.type, default: def };
+        if (Object.hasOwn(COMMON, inp.name) || inp.name === 'part' || inp.name === 'flavor') { error(ch, 'reserved', `'${inp.name}' is a reserved <use> attribute name`); continue; }
+        part.inputs[inp.name] = { type: inp.type, default: undefined, _node: ch, _rawDef: inp.default };
       } else if (ch.name === 'build') builds.push(ch);
-      else if (ch.name === 'flavor') {
-        const fl = checkAttrs(ch, PROJECT.flavor.attrs, { look: true, ctx: { noExpr: true } });
-        if (!fl.a.name) continue;
-        if (Object.hasOwn(part.flavors, fl.a.name)) { error(ch, 'duplicate', `flavor '${fl.a.name}' twice`); continue; }
-        part.flavors[fl.a.name] = fl.look;
-      } else error(ch, 'unknown-element', `<${ch.name}> is not allowed in <part-def> (input, flavor, build)`);
+      else if (ch.name === 'flavor') flavors.push(ch);
+      else error(ch, 'unknown-element', `<${ch.name}> is not allowed in <part-def> (input, flavor, build)`);
+    }
+    for (const [, inp] of Object.entries(part.inputs)) {
+      if (inp._rawDef !== undefined) {
+        const spec = { type: inp.type === 'string' ? 'string' : inp.type };
+        inp.default = checkValue(inp._node, inp._node.attrs.find((x) => x.name === 'default'), spec, { disallowInputs: part.inputs });
+      } else {
+        inp.default = inp.type === 'int' ? 0 : inp.type === 'bool' ? false : inp.type === 'color' ? 0xffffff : '';
+      }
+      delete inp._node;
+      delete inp._rawDef;
+    }
+    for (const ch of flavors) {
+      const fl = checkAttrs(ch, PROJECT.flavor.attrs, { look: true, ctx: { noExpr: true, disallowInputs: part.inputs } });
+      if (!fl.a.name) continue;
+      if (Object.hasOwn(part.flavors, fl.a.name)) { error(ch, 'duplicate', `flavor '${fl.a.name}' twice`); continue; }
+      part.flavors[fl.a.name] = fl.look;
     }
     if (builds.length !== 1) { error(pd, 'part-build', 'a <part-def> has exactly one <build>'); model.parts[a.name] = part; continue; }
     const b = builds[0];
     const base = attr(b, 'base');
     if (!Object.hasOwn(WIDGETS, base)) { error(b, 'unknown-element', `base '${base}' is not a widget`); model.parts[a.name] = part; continue; }
-    model.parts[a.name] = part; // Registered first so a part cannot use itself (checked below)
+    part.hole = hasHoleXml(b);
+    model.parts[a.name] = part;
+    pendingPartBuilds.push({ name: a.name, part, b, base });
+  }
+  for (const { name: pname, part, b, base } of pendingPartBuilds) {
     const fake = { ...b, name: base, attrs: b.attrs.filter((x) => x.name !== 'base') };
-    const scope = { inputs: part.inputs, local: Object.create(null), part: a.name, partRec: part };
+    const scope = { inputs: part.inputs, local: Object.create(null), part: pname, partRec: part };
     part.build = checkWidget(fake, null, scope);
-    const selfUse = (w) => w && (w.part === a.name || w.children.some(selfUse));
-    if (selfUse(part.build)) error(b, 'part-recursive', `part '${a.name}' uses itself`);
+    part.hole = !!part.holeChecked;
+    delete part.holeChecked;
+    part._buildNode = b;
+  }
+  const directUses = Object.create(null);
+  const gatherUses = (n, set) => {
+    if (!n) return;
+    if (n.kind === 'use' && n.part) set.add(n.part);
+    for (const c of n.children || []) gatherUses(c, set);
+    for (const s of n.subs || []) gatherUses(s, set);
+  };
+  for (const [pname, part] of Object.entries(model.parts)) {
+    const set = new Set();
+    gatherUses(part.build, set);
+    directUses[pname] = set;
+  }
+  const reaches = (from, target, seen = new Set()) => {
+    for (const u of directUses[from] || []) {
+      if (u === target) return true;
+      if (!seen.has(u) && directUses[u]) {
+        seen.add(u);
+        if (reaches(u, target, seen)) return true;
+      }
+    }
+    return false;
+  };
+  for (const [pname, part] of Object.entries(model.parts)) {
+    if (part.build && reaches(pname, pname)) {
+      error(part._buildNode, 'part-recursive', directUses[pname].has(pname) ? `part '${pname}' uses itself` : `part '${pname}' is mutually recursive`);
+      part.build = null;
+    }
+    delete part._buildNode;
   }
 
   // Pages
   const pageNames = Object.create(null);
+  const pageUpper = new Set();
   for (const pn of kids.filter((k) => k.name === 'page')) {
     const r = checkAttrs(pn, PROJECT.page.attrs, { look: true });
     const name = r.a.name;
     if (!name) continue;
-    if (pageNames[name]) { error(pn, 'duplicate', `page '${name}' is defined twice`); continue; }
+    const upper = name.toUpperCase();
+    if (upper === '_COUNT') { error(pn, 'reserved', `page name '${name}' is reserved`); continue; }
+    if (pageNames[name] || pageUpper.has(upper)) { error(pn, 'duplicate', `page '${name}' is defined twice`); continue; }
+    pageUpper.add(upper);
     const page = { name, keep: r.a.keep ?? false, attrs: r.a, look: r.look, children: [], on: [], line: pn.line, col: pn.col };
     pageNames[name] = page;
     const scope = { page: name };
@@ -788,9 +1005,9 @@ export function analyze(src, opts = {}) {
     model.pages.push(page);
   }
   if (!model.pages.length) error(root, 'no-pages', 'the project has no <page>');
-  if (model.start && !pageNames[model.start]) error(root, 'undefined-page', `start page '${model.start}' does not exist`);
+  if (model.start && !Object.hasOwn(pageNames, model.start)) error(root, 'undefined-page', `start page '${model.start}' does not exist`);
   if (!model.start && model.pages.length) model.start = model.pages[0].name;
-  if (model.start && pageNames[model.start]) pageNames[model.start].keep = true; // The start page always exists
+  if (model.start && Object.hasOwn(pageNames, model.start)) pageNames[model.start].keep = true; // The start page always exists
 
   // Deferred references
   for (const r of refs) {
@@ -800,16 +1017,19 @@ export function analyze(src, opts = {}) {
     if (r.kind === 'string' && !(model.strings && Object.hasOwn(model.strings.table, r.id))) error(r.a, 'undefined-string', `no <s id="${r.id}"> in <strings>`);
     if (r.kind === 'lang' && !(model.strings && model.strings.langs.includes(r.id))) error(r.a, 'undefined-lang', `'${r.id}' is not in <strings langs>`);
     if (r.kind === 'id') {
-      const t = Object.hasOwn(ids, r.id) ? ids[r.id] : null;
+      const tbl = r.local || ids;
+      const t = Object.hasOwn(tbl, r.id) ? tbl[r.id] : null;
       if (!t) error(r.a, 'undefined-id', `no element with id '${r.id}'`);
       else if (!r.kinds.includes('*') && !r.kinds.includes(t.kind)) error(r.a, 'ref-kind', `'${r.id}' is a <${t.kind}>, not ${r.kinds.map((k) => `<${k}>`).join(' or ')}`);
+      else if (r.menu && t.menu !== r.menu) error(r.a, 'menu-page', `<menu-page id="${r.id}"> belongs to a different <menu>`);
     }
   }
-  // Motion targets must live on a page (not in a part); a 'value' step needs a valued widget
+  // Motion targets must live on a page (not in a part or msgbox); a 'value' step needs a valued widget
   for (const [mname, m] of Object.entries(model.motions)) {
     for (const s of m.steps) {
-      const t = ids[s.target];
+      const t = Object.hasOwn(ids, s.target) ? ids[s.target] : null;
       if (!t) continue;
+      if (!t.page) { error(s.node, 'motion-target', `motion target '${s.target}' (<${t.kind}>) is not on a <page>`); continue; }
       if (s.prop === 'value' && !['slider', 'arc', 'bar'].includes(t.kind)) error(s.node, 'motion-prop', `'value' animates sliders, arcs and bars; '${s.target}' is a <${t.kind}>`);
       if (s.ms + s.delay > 60000) error(s.node, 'motion-time', 'a step ends after at most 60 s');
       void mname;
@@ -820,18 +1040,21 @@ export function analyze(src, opts = {}) {
   const objChildren = (w) => {
     let n = w.children.length;
     if (w.kind === 'button' && w.attrs.text !== undefined) n++;
-    if (['list', 'tileview', 'tabview'].includes(w.kind)) n += w.subs.length;
+    if (['list', 'tileview', 'tabview', 'menu'].includes(w.kind)) n += w.subs.length;
     if (w.kind === 'scale') n += w.subs.filter((s) => s.kind === 'needle').length;
     return n;
+  };
+  const checkSubKids = (s) => {
+    const sn = s.children.length + s.subs.length;
+    if (sn > MAX_CHILDREN) error(s, 'too-many-children', `<${s.kind}> has ${sn} child objects; at most ${MAX_CHILDREN}`);
+    s.children.forEach(checkKids);
+    s.subs.forEach(checkSubKids);
   };
   const checkKids = (w) => {
     const n = objChildren(w);
     if (n > MAX_CHILDREN) error(w, 'too-many-children', `<${w.kind}> has ${n} child objects; a parent holds at most ${MAX_CHILDREN} (OE_UI_MAX_CHILDREN): group them in <box>es`);
     w.children.forEach(checkKids);
-    w.subs.forEach((s) => {
-      if (s.children.length > MAX_CHILDREN) error(s, 'too-many-children', `<${s.kind}> has ${s.children.length} child objects; at most ${MAX_CHILDREN}`);
-      s.children.forEach(checkKids);
-    });
+    w.subs.forEach(checkSubKids);
   };
   for (const p of model.pages) {
     if (p.children.length > MAX_CHILDREN) error(p, 'too-many-children', `page '${p.name}' has ${p.children.length} widgets; a screen holds at most ${MAX_CHILDREN} (OE_UI_MAX_CHILDREN): group them in <box>es`);
@@ -846,28 +1069,42 @@ export function analyze(src, opts = {}) {
   return { root: fileRoot, model, diags };
 }
 
+function defaultSizeSpec(def) {
+  if (typeof def === 'number') return { px: def };
+  if (typeof def === 'string' && /^\d+%$/.test(def)) return { pct: Number(def.slice(0, -1)) };
+  return null;
+}
+
 /** Static geometry of a widget inside a parent box, or null when it depends on layout. */
-function rectOf(w, parent, lookFlow) {
+function rectOf(w, parent, lookFlow, parts) {
+  if (lookFlow) return null;
   const a = w.attrs;
-  const size = (s, ref) => (s === undefined || s === 'content' ? null : typeof s === 'object' && 'px' in s ? s.px : typeof s === 'object' && 'pct' in s ? Math.round(ref * s.pct / 100) : null);
-  const ww = size(a.w, parent.w), hh = size(a.h, parent.h);
-  if (ww === null || hh === null || lookFlow) return null;
+  const wspec = Object.hasOwn(WIDGETS, w.kind) ? WIDGETS[w.kind] : null;
+  const pbuild = w.kind === 'use' && parts ? parts[w.part]?.build : null;
+  const pbSpec = pbuild && Object.hasOwn(WIDGETS, pbuild.kind) ? WIDGETS[pbuild.kind] : null;
+  const effW = a.w ?? pbuild?.attrs?.w ?? (wspec ? defaultSizeSpec(wspec.w) : pbSpec ? defaultSizeSpec(pbSpec.w) : null);
+  const effH = a.h ?? pbuild?.attrs?.h ?? (wspec ? defaultSizeSpec(wspec.h) : pbSpec ? defaultSizeSpec(pbSpec.h) : null);
+  const size = (s, ref) => (s === undefined || s === null || s === 'content' ? null : typeof s === 'object' && 'px' in s ? s.px : typeof s === 'object' && 'pct' in s ? Math.round(ref * s.pct / 100) : null);
+  const ww = size(effW, parent.w), hh = size(effH, parent.h);
+  if (ww === null || hh === null || Number.isNaN(ww) || Number.isNaN(hh)) return null;
   const off = (p) => (p === undefined || p === 'center' ? 0 : p.px);
   let align = a.align;
   if (!align) align = a.x === 'center' && a.y === 'center' ? 'center' : a.x === 'center' ? 'top-mid' : a.y === 'center' ? 'left-mid' : 'top-left';
   const [vy, vx] = { 'top-left': [0, 0], 'top-mid': [0, 1], 'top-right': [0, 2], 'left-mid': [1, 0], center: [1, 1], 'right-mid': [1, 2], 'bottom-left': [2, 0], 'bottom-mid': [2, 1], 'bottom-right': [2, 2] }[align];
   const x = parent.x + [0, (parent.w - ww) / 2, parent.w - ww][vx] + off(a.x);
   const y = parent.y + [0, (parent.h - hh) / 2, parent.h - hh][vy] + off(a.y);
+  if (Number.isNaN(x) || Number.isNaN(y)) return null;
   return { x, y, w: ww, h: hh };
 }
 
 function lintRound(model, warn) {
   const cx = model.panel.w / 2, cy = model.panel.h / 2, R = Math.min(model.panel.w, model.panel.h) / 2;
   const inside = (x, y) => (x - cx) ** 2 + (y - cy) ** 2 <= R * R + 0.5;
+  const hasGeom = (w) => w.attrs.x !== undefined || w.attrs.y !== undefined || w.attrs.align !== undefined || w.attrs.w !== undefined || w.attrs.h !== undefined;
   const walk = (w, parentBox, parentFlow) => {
-    const r = rectOf(w, parentBox, parentFlow);
-    if (r) {
-      const interactive = Object.hasOwn(WIDGETS, w.kind) ? WIDGETS[w.kind].interactive : false;
+    const r = rectOf(w, parentBox, parentFlow, model.parts);
+    if (r && hasGeom(w)) {
+      const interactive = Object.hasOwn(WIDGETS, w.kind) ? WIDGETS[w.kind].interactive : (w.kind === 'use' ? WIDGETS[model.parts[w.part]?.build?.kind]?.interactive : false);
       // Treat the widget as a pill: test points on each corner's rounding (r = half the short side)
       const k = Math.min(r.w, r.h) / 2 * (1 - Math.SQRT1_2);
       const pts = [[r.x + k, r.y + k], [r.x + r.w - k, r.y + k], [r.x + k, r.y + r.h - k], [r.x + r.w - k, r.y + r.h - k]];
@@ -876,12 +1113,18 @@ function lintRound(model, warn) {
       if (out === 4 && !inside(r.x + r.w / 2, r.y + r.h / 2)) warn(w, 'off-panel', `${name} is outside the round panel`);
       else if (out && interactive) warn(w, 'round-safe', `${name} reaches past the round panel's edge (${r.w}×${r.h} at ${Math.round(r.x)},${Math.round(r.y)}); part of it cannot be seen or tapped`);
     }
-    const flow = w.attrs.flow && w.attrs.flow !== 'none';
-    for (const c of w.children) walk(c, r || { x: NaN, y: NaN, w: NaN, h: NaN }, flow || !r);
-    for (const s of w.subs) for (const c of s.children) walk(c, r || { x: NaN, y: NaN, w: NaN, h: NaN }, true);
+    const flow = Boolean(w.attrs.flow && w.attrs.flow !== 'none');
+    const nextBox = r || { x: NaN, y: NaN, w: NaN, h: NaN };
+    for (const c of w.children) walk(c, nextBox, flow || !r);
+    const walkSub = (s, box) => {
+      const sFlow = s.kind === 'tile' ? Boolean(s.attrs.flow && s.attrs.flow !== 'none') : true;
+      for (const c of s.children) walk(c, box, sFlow || !r);
+      for (const sub of s.subs) walkSub(sub, box);
+    };
+    for (const s of w.subs) walkSub(s, nextBox);
   };
   for (const p of model.pages) {
-    const flow = p.attrs.flow && p.attrs.flow !== 'none';
+    const flow = Boolean(p.attrs.flow && p.attrs.flow !== 'none');
     for (const w of p.children) walk(w, { x: 0, y: 0, w: model.panel.w, h: model.panel.h }, flow);
   }
 }
@@ -890,7 +1133,7 @@ function lintRound(model, warn) {
 function lintGlyphs(model, warn) {
   const fontOf = (w) => {
     let f = null;
-    for (const ln of w.attrs.look || []) for (const p of model.looks[ln]?.props || []) if (p.prop === 'font' && p.part === 'main' && !p.state) f = p.value;
+    for (const ln of w.attrs?.look || []) for (const p of model.looks[ln]?.props || []) if (p.prop === 'font' && p.part === 'main' && !p.state) f = p.value;
     for (const p of w.look || []) if (p.prop === 'font' && p.part === 'main' && !p.state) f = p.value;
     return f;
   };
@@ -903,7 +1146,19 @@ function lintGlyphs(model, warn) {
       const walk = (n) => {
         if (!n) return;
         if (n.k === 'str') out.push(n.v);
-        if (n.k === 'call' && n.fn === 'fmt') { out.push(n.args[0].v.replace(/%[-+ 0#]*\d*(\.\d+)?[a-zA-Z]/g, '').replace(/%%/g, '%')); n.args.slice(1).forEach(walk); return; }
+        if (n.k === 'call' && n.fn === 'fmt') {
+          const lit = n.args[0].v.replace(/%([-+ 0#]*)(\d+)?(\.\d+)?([a-zA-Z%])/g, (_, fl, _w, _p, cv) => {
+            if (cv === '%') return '%';
+            let extra = '';
+            if (fl.includes(' ')) extra += ' ';
+            if (cv === 'x') extra += `${fl.includes('#') ? 'x' : ''}abcdef`;
+            else if (cv === 'X') extra += `${fl.includes('#') ? 'X' : ''}ABCDEF`;
+            return extra;
+          });
+          out.push(lit);
+          n.args.slice(1).forEach(walk);
+          return;
+        }
         for (const k of ['a', 'b', 'c']) walk(n[k]);
         (n.args || []).forEach(walk);
       };
@@ -912,12 +1167,21 @@ function lintGlyphs(model, warn) {
     }
     return [];
   };
+  const checkTextGlyphs = (node, f, textVal) => {
+    const bad = new Set();
+    for (const s of texts(textVal)) for (const ch of s) if (!FONT_GLYPHS[f].includes(ch)) bad.add(ch);
+    if (bad.size) warn(node, 'font-glyphs', `the ${f} px font only draws ${FONT_GLYPHS[f]}; ${[...bad].map((c) => (c === ' ' ? 'space' : `'${c}'`)).join(', ')} will not show (use a font up to 28 px for text)`);
+  };
+  const visitSub = (s) => {
+    const sf = fontOf(s);
+    if (sf && Object.hasOwn(FONT_GLYPHS, sf) && s.attrs?.text) checkTextGlyphs(s, sf, s.attrs.text);
+    s.children.forEach(visit);
+    s.subs.forEach(visitSub);
+  };
   const visit = (w) => {
     const f = fontOf(w);
     if (f && Object.hasOwn(FONT_GLYPHS, f) && (w.kind === 'label' || w.kind === 'button')) {
-      const bad = new Set();
-      for (const s of texts(w.attrs.text)) for (const ch of s) if (!FONT_GLYPHS[f].includes(ch)) bad.add(ch);
-      if (bad.size) warn(w, 'font-glyphs', `the ${f} px font only draws ${FONT_GLYPHS[f]}; ${[...bad].map((c) => (c === ' ' ? 'space' : `'${c}'`)).join(', ')} will not show (use a font up to 28 px for text)`);
+      checkTextGlyphs(w, f, w.attrs.text);
     }
     if (w.kind === 'symbol' && f && (f === 12 || Object.hasOwn(FONT_GLYPHS, f))) {
       warn(w, 'font-glyphs', `the ${f} px font has no symbol glyphs; use font 14–28 for <symbol>`);
@@ -926,7 +1190,7 @@ function lintGlyphs(model, warn) {
       warn(w, 'symbol-oe-only', `symbol '${w.attrs.name}' (${SYMBOLS[w.attrs.name].oe}) has no standard LV_SYMBOL_* equivalent; works on oe_lvgl_compat, not portable to upstream LVGL`);
     }
     w.children.forEach(visit);
-    w.subs.forEach((s) => s.children.forEach(visit));
+    w.subs.forEach(visitSub);
   };
   for (const p of model.pages) p.children.forEach(visit);
   for (const part of Object.values(model.parts)) if (part.build) visit(part.build);

@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import { decodePng } from './png.js';
 import { LOOK_PROPS, SYMBOLS } from './schema.js';
-import { cstr, hex6, STR_BUF, REVERSE_ANIM, makeExpr, helpersC, studioBlock, imageBytes } from './gen_common.js';
+import { cstr, hex6, intLit, isInput, inputOrNumC, inputOrBoolC, inputOrStrC, STR_BUF, REVERSE_ANIM, makeExpr, helpersC, studioBlock, imageBytes } from './gen_common.js';
 
 const TEXT_PROPS = new Set(['text-color', 'font', 'text-align', 'line-space']);
 const GRAD_PROPS = new Set(['bg-grad', 'grad-dir', 'main-stop', 'grad-stop']);
@@ -74,13 +74,12 @@ export function generateNative(model) {
   const fail = (what) => { throw new Error(`the native target does not support ${what} yet: use <oe-project target="lvgl"> (docs/OE_NATIVE_TARGET.md)`); };
 
   // ---------------- values ----------------
-  const colorC = (v) => (typeof v === 'object' && v.k === 'input' ? `in_${v.name}` : `oe_ui_hex(${hex6(v)})`);
+  const colorC = (v) => (isInput(v) ? `in_${v.name}` : `oe_ui_hex(${hex6(v)})`);
   const varType = (name) => model.vars[name].type;
   const varC = (name) => `${S}.${name}`;
   const { exprC, strExprC } = makeExpr({ P, used, varC, varType, colorC: (v) => `oe_ui_hex(${hex6(v)})`, colorEq: (x, y) => { used.add('ceq'); return `${P}_color_eq(${x}, ${y})`; } });
-  const constC = (v) => (v.type === 'color' ? `oe_ui_hex(${hex6(v.v)})` : typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : String(v.v));
-  const isExpr = (v) => v && typeof v === 'object' && v.k === 'expr';
-  const isInput = (v) => v && typeof v === 'object' && v.k === 'input';
+  const constC = (v) => (v.type === 'color' ? `oe_ui_hex(${hex6(v.v)})` : typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : typeof v.v === 'number' && Number.isInteger(v.v) ? intLit(v.v) : String(v.v));
+  const isExpr = (v) => Boolean(v && typeof v === 'object' && v.k === 'expr');
 
   const lookValueC = (prop, v) => {
     const spec = LOOK_PROPS[prop];
@@ -93,7 +92,7 @@ export function generateNative(model) {
         if (prop === 'text-align') return TALIGN[v];
         if (prop === 'font') return `&${FONTS[v]}`;
         break;
-      default: return String(v);
+      default: return typeof v === 'number' && Number.isInteger(v) ? intLit(v) : String(v);
     }
     return String(v);
   };
@@ -125,6 +124,108 @@ export function generateNative(model) {
     }
     throw new Error(`look property ${prop} has no native form`);
   };
+
+  /**
+   * Constructor-default reset statement(s) for `(part, prop)` when a stateful cascade modifies
+   * `.pressed` / `.checked` / `.disabled` / `.focused` without an explicit base (`state === null`)
+   * entry. Uses single-line helper calls with no `{}` braces so cascade structure stays flat.
+   */
+  const NO_BG_KINDS = new Set(['label', 'symbol', 'checkbox', 'spinner', 'led', 'line', 'image', 'imagebutton', 'scale', 'tileview', 'tile', 'tab', 'menu-page', 'menu-item', 'button-label']);
+  const defaultPropStmts = (target, kind, attrs, prop, part, statesTouched) => {
+    const pt = part || 'main';
+    const isScrollBox = kind === 'box' && attrs?.scrollable === true;
+    const isInputScrollBox = kind === 'box' && isInput(attrs?.scrollable);
+    switch (prop) {
+      case 'bg': {
+        if (pt === 'items') {
+          const out = [propC(target, 'bg', 'items', null, kind === 'buttonmatrix' ? 'ctx->theme.bg_card_elevated' : 'ctx->theme.bg_card')];
+          if (statesTouched?.has('checked')) out.push(propC(target, 'bg', 'items', 'checked', 'ctx->theme.primary'));
+          return out;
+        }
+        if (pt === 'indicator' || pt === 'knob' || pt === 'selected') {
+          const col = kind === 'switch' ? 'ctx->theme.success' : kind === 'arc' ? 'ctx->theme.warning' : kind === 'bar' ? 'ctx->theme.secondary' : kind === 'scale' ? 'ctx->theme.text_primary' : 'ctx->theme.primary';
+          return [propC(target, 'bg', pt, null, col)];
+        }
+        if (kind === 'page') return [propC(target, 'bg', 'main', null, 'ctx->theme.bg_canvas')];
+        if (kind === 'button') return [propC(target, 'bg', 'main', null, 'ctx->theme.primary')];
+        if (kind === 'dropdown' || kind === 'textarea' || kind === 'menu-section') return [propC(target, 'bg', 'main', null, 'ctx->theme.bg_card_elevated')];
+        if (kind === 'slider' || kind === 'bar' || kind === 'arc' || kind === 'switch') return [propC(target, 'bg', 'main', null, 'ctx->theme.track')];
+        if (isInputScrollBox) { used.add('box_def_bg'); return [`${P}_box_def_bg(ctx, ${target});`]; }
+        if (isScrollBox || NO_BG_KINDS.has(kind)) { used.add('clear_bg'); return [`${P}_clear_bg(ctx, ${target});`]; }
+        return [propC(target, 'bg', 'main', null, 'ctx->theme.bg_card')];
+      }
+      case 'bg-opa':
+        if (isScrollBox || NO_BG_KINDS.has(kind)) { used.add('reset_opa'); return [`${P}_reset_opa(ctx, ${target});`]; }
+        return [propC(target, 'bg-opa', pt, null, '(uint8_t)255')];
+      case 'border': {
+        const has1 = (kind === 'box' && !isScrollBox) || ['button', 'dropdown', 'textarea', 'chart', 'roller', 'buttonmatrix', 'spinbox', 'list', 'tabview', 'menu'].includes(kind);
+        return [propC(target, 'border', pt, null, isInputScrollBox ? `(${target}->type == OE_UI_TYPE_CARD ? 1 : 0)` : has1 ? '1' : '0')];
+      }
+      case 'border-color':
+        return [propC(target, 'border-color', pt, null, ['button', 'dropdown', 'keyboard'].includes(kind) ? 'ctx->theme.primary' : 'ctx->theme.border')];
+      case 'radius': {
+        const r = isInputScrollBox ? `(${target}->type == OE_UI_TYPE_CARD ? 18 : 0)`
+          : kind === 'box' && !isScrollBox ? '18'
+          : kind === 'button' || kind === 'bar' ? `(${target}->h / 2)`
+          : kind === 'switch' ? '17'
+          : kind === 'chart' ? '14'
+          : ['dropdown', 'textarea', 'roller', 'buttonmatrix', 'list', 'tabview', 'menu'].includes(kind) ? '12'
+          : kind === 'spinbox' || kind === 'menu-section' ? '10'
+          : '0';
+        return [propC(target, 'radius', pt, null, r)];
+      }
+      case 'pad': {
+        if (kind === 'box' && !isScrollBox && !isInputScrollBox) return [`oe_ui_set_padding(ctx, ${target}, 12, 10);`];
+        if (isInputScrollBox) return [`oe_ui_set_padding(ctx, ${target}, ${target}->type == OE_UI_TYPE_CARD ? 12 : 8, ${target}->type == OE_UI_TYPE_CARD ? 10 : 8);`];
+        if (kind === 'spinbox' || kind === 'menu-item') return [`oe_ui_set_padding(ctx, ${target}, 10, 0);`];
+        if (kind === 'menu-section') return [`oe_ui_set_padding(ctx, ${target}, 0, 4);`];
+        const p = isScrollBox || kind === 'table' ? '8' : ['buttonmatrix', 'list', 'menu'].includes(kind) ? '6' : '0';
+        return [propC(target, 'pad', pt, null, p)];
+      }
+      case 'pad-row': case 'pad-col': {
+        if (attrs?.gap !== undefined) return [propC(target, prop, pt, null, inputOrNumC(attrs.gap))];
+        const g = isScrollBox ? '10' : (kind === 'box' || kind === 'menu-item') ? '8' : (kind === 'buttonmatrix' || kind === 'menu-page') ? '6' : kind === 'menu' ? '4' : kind === 'list' ? '2' : '0';
+        return [propC(target, prop, pt, null, g)];
+      }
+      case 'text-color': {
+        const col = pt === 'selected' ? 'oe_ui_hex(0xFFFFFF)' : (kind === 'button' || kind === 'button-label') ? 'oe_ui_hex(0x000000)' : 'ctx->theme.text_primary';
+        return [propC(target, 'text-color', pt, null, col)];
+      }
+      case 'text-align': {
+        const al = (kind === 'button' || kind === 'button-label' || kind === 'label' || kind === 'symbol') ? 'OE_UI_TEXT_CENTER' : kind === 'table' ? 'OE_UI_TEXT_AUTO' : 'OE_UI_TEXT_LEFT';
+        return [propC(target, 'text-align', pt, null, al)];
+      }
+      case 'font':
+        return [propC(target, 'font', pt, null, kind === 'spinbox' ? '&oe_font_ui_20' : 'ctx->default_font')];
+      case 'line-space':
+        return [propC(target, 'line-space', pt, null, '12')];
+      case 'line-width':
+        return [propC(target, 'line-width', pt, null, kind === 'scale' && pt === 'items' ? '1' : '2')];
+      case 'line-color':
+        return [propC(target, 'line-color', pt, null, kind === 'scale' && pt !== 'indicator' ? 'ctx->theme.text_muted' : 'ctx->theme.text_primary')];
+      case 'line-rounded':
+        return [propC(target, 'line-rounded', pt, null, 'true')];
+      case 'arc-width':
+        return [propC(target, 'arc-width', pt, null, kind === 'arc' ? '12' : kind === 'spinner' ? `(${target}->w >= 60 ? 8 : (${target}->w >= 30 ? 5 : 3))` : '2')];
+      case 'arc-color': {
+        const col = pt === 'indicator' ? (kind === 'arc' ? 'ctx->theme.warning' : kind === 'scale' ? 'ctx->theme.text_primary' : 'ctx->theme.primary')
+          : (kind === 'scale' ? 'ctx->theme.text_muted' : 'ctx->theme.track');
+        return [propC(target, 'arc-color', pt, null, col)];
+      }
+      case 'arc-rounded':
+        return [propC(target, 'arc-rounded', pt, null, 'true')];
+      case 'image-recolor':
+        return [propC(target, 'image-recolor', pt, null, 'oe_ui_hex(0x000000)')];
+      case 'image-recolor-opa':
+        return [propC(target, 'image-recolor-opa', pt, null, '(uint8_t)0')];
+      case 'image-opa':
+        return [propC(target, 'image-opa', pt, null, '(uint8_t)255')];
+      case 'length':
+        return [propC(target, 'length', pt, null, pt === 'items' ? '5' : '10')];
+    }
+    return [];
+  };
+
   /** C value of a bound look property's expression result. */
   const boundValueC = (prop, c) => {
     const t = LOOK_PROPS[prop].type;
@@ -208,15 +309,22 @@ export function generateNative(model) {
       register(post, o, bindFn(value.used, pre, apply('o', ex.c, ex.t, 'ud')), userData);
       return;
     }
-    const cv = isInput(value) ? `in_${value.name}` : value && typeof value === 'object' && value.k === 'const' ? constC(value) : typeof value === 'string' ? cstr(value) : typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value);
+    const cv = isInput(value) ? `in_${value.name}` : value && typeof value === 'object' && value.k === 'const' ? constC(value) : typeof value === 'string' ? cstr(value) : typeof value === 'boolean' ? (value ? 'true' : 'false') : typeof value === 'number' && Number.isInteger(value) ? intLit(value) : String(value);
     lines.push(apply(o, cv, typeof value === 'boolean' ? 'bool' : 'int', userData));
   };
   const textArg = (t) => {
     if (t === undefined) return null;
+    if (typeof t === 'string') return { lit: t };
     if (t.k === 'input') return { input: `in_${t.name}` };
     if ('lit' in t) return { lit: t.lit };
     if ('tag' in t) return { tag: t.tag };
     return { expr: t };
+  };
+  const strAttrC = (t, def = '') => {
+    if (t === undefined) return cstr(def);
+    if (isInput(t)) return `in_${t.name}`;
+    if (typeof t === 'object' && 'lit' in t) return cstr(t.lit);
+    return inputOrStrC(t, def);
   };
   let usesTr = false;
   const trIdx = (tag) => { usesTr = true; return trTags.indexOf(tag); };
@@ -252,7 +360,7 @@ export function generateNative(model) {
    * they are written once; with them, a cascade function writes every entry whose state the
    * object is in, ordered by LVGL precedence, now and on each state change.
    */
-  const applyLooks = (o, w, { textOnly = false, extra = [], label = false } = {}) => {
+  const applyLooks = (o, w, { textOnly = false, extra = [], label = false, kind = w.kind } = {}) => {
     const entries = [];
     for (const ln of w.attrs.look || []) {
       for (const g of lookGroups[ln]) {
@@ -278,10 +386,14 @@ export function generateNative(model) {
         return false;
       });
     }
+    const baseProps = new Set();
+    for (const e of entries) {
+      if (!e.state) for (const p of e.props) baseProps.add(`${textOnly ? 'main' : p.part || 'main'}|${p.prop}`);
+    }
     const stateful = entries.some((e) => e.state && e.props.length);
     let looked = null;
     const pvInputs = new Set(); // Part inputs the cascade reads (kept per instance)
-    const write = (into, e, p, target) => {
+    const write = (e, p, target) => {
       const part = textOnly ? 'main' : p.part;
       if (isInput(p.value)) { pvInputs.add(p.value.name); return propC(target, p.prop, part, e.state, `pv->in_${p.value.name}`); }
       if (isExpr(p.value)) {
@@ -306,20 +418,36 @@ export function generateNative(model) {
       const ordered = STATE_ORDER.flatMap((st) => entries.filter((e) => e.state === st));
       const body = [];
       const deps = new Set();
-      const emit = (target, ind, only) => {
+      const emit = (target, ind, only, targetKind) => {
+        const missing = new Map(); // `${part}|${prop}` -> { part, prop, states: Set }
+        for (const e of ordered) {
+          if (!e.state) continue;
+          const props = only ? e.props.filter(only) : e.props;
+          for (const p of props) {
+            const pt = textOnly ? 'main' : p.part || 'main';
+            const key = `${pt}|${p.prop}`;
+            if (!baseProps.has(key)) {
+              if (!missing.has(key)) missing.set(key, { part: pt, prop: p.prop, states: new Set() });
+              missing.get(key).states.add(e.state);
+            }
+          }
+        }
+        for (const { part, prop, states } of missing.values()) {
+          for (const st of defaultPropStmts(target, targetKind, w.attrs, prop, part, states)) body.push(`${ind}${st}`);
+        }
         for (const e of ordered) {
           const props = only ? e.props.filter(only) : e.props;
           if (!props.length) continue;
-          const stmts = props.map((p) => { if (isExpr(p.value)) p.value.used.forEach((v) => deps.add(v)); return write(body, e, p, target).replace(/\n {4}/g, `\n${ind}`); });
+          const stmts = props.map((p) => { if (isExpr(p.value)) p.value.used.forEach((v) => deps.add(v)); return write(e, p, target).replace(/\n {4}/g, `\n${ind}`); });
           if (!e.state) body.push(...stmts.map((x) => `${ind}${x}`));
           else body.push(`${ind}if ((o->state & ${STATES[e.state]}) == ${STATES[e.state]}) {`, ...stmts.map((x) => `${ind}    ${x.replace(/\n/g, '\n    ')}`), `${ind}}`);
         }
       };
-      emit('o', '    ');
+      emit('o', '    ', null, kind);
       // A button's text label shows the button's state (LVGL: the label inherits its text style)
       if (label && ordered.some((e) => e.props.some((p) => p.part === 'main' && TEXT_PROPS.has(p.prop)))) {
         body.push('    if (o->child_count && o->children[0]->type == OE_UI_TYPE_LABEL) {', '        oe_ui_obj_t *l = o->children[0];');
-        emit('l', '        ', (p) => p.part === 'main' && TEXT_PROPS.has(p.prop));
+        emit('l', '        ', (p) => p.part === 'main' && TEXT_PROPS.has(p.prop), 'button-label');
         body.push('    }');
       }
       let pv = null;
@@ -334,7 +462,7 @@ export function generateNative(model) {
       const { name, site } = cascade(body.join('\n'));
       objSite.set(o, site);
       lines.push(`${P}_site(${o}, ${site});`, `${name}(${o});`);
-      looked = { name };
+      looked = { name, site, baseProps, deps };
       if (deps.size) register(post, o, bindFn([...deps], [], `${name}(o);`));
     }
     if (grad.set) {
@@ -352,36 +480,47 @@ export function generateNative(model) {
       lines.push(`oe_ui_prop_bg_color(ctx, ${o}, OE_UI_PART_MAIN, 0, ${colorC(f.from)});`);
       lines.push('#if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS', `oe_ui_set_bg_grad(ctx, ${o}, &${P}_fade_${fname});`, '#endif');
     }
-    return looked;
+    return looked || { name: null, site: -1, baseProps, deps: new Set() };
   };
 
-  const sizeC = (s) => (s && 'pct' in s ? `OE_UI_COORD_PCT(${s.pct})` : s && 'px' in s ? String(s.px) : s && s.k === 'input' ? `in_${s.name}` : null);
+  const sizeC = (s) => (s && 'pct' in s ? `OE_UI_COORD_PCT(${s.pct})` : s && 'px' in s ? intLit(s.px) : isInput(s) ? `in_${s.name}` : null);
   const applyGeometry = (o, a) => {
     const w = a.w === 'content' ? null : sizeC(a.w), h = a.h === 'content' ? null : sizeC(a.h);
     if (w && h) lines.push(`oe_ui_prop_size(ctx, ${o}, ${w}, ${h});`);
     else if (w) lines.push(`oe_ui_prop_width(ctx, ${o}, ${w});`);
     else if (h) lines.push(`oe_ui_prop_height(ctx, ${o}, ${h});`);
-    const off = (p) => (p === undefined || p === 'center' ? 0 : p.px);
+    const off = (p) => (p === undefined || p === 'center' ? 0 : isInput(p) ? `in_${p.name}` : typeof p === 'object' && 'px' in p ? intLit(p.px) : intLit(p));
     let align = a.align;
     if (!align && (a.x === 'center' || a.y === 'center')) align = a.x === 'center' && a.y === 'center' ? 'center' : a.x === 'center' ? 'top-mid' : 'left-mid';
     if (align) lines.push(`oe_ui_prop_align(ctx, ${o}, OE_UI_ANCHOR_${ANCHOR[align]}, ${off(a.x)}, ${off(a.y)});`);
     else if (a.x !== undefined || a.y !== undefined) lines.push(`oe_ui_set_pos(ctx, ${o}, ${off(a.x)}, ${off(a.y)});`);
   };
-  const applyFlex = (o, a) => {
-    if (!a.flow || a.flow === 'none') return;
+  const applyFlex = (o, a, isScrollBox = false) => {
+    if (!a.flow || a.flow === 'none') {
+      if (isScrollBox) lines.push(`oe_ui_prop_flex_flow(ctx, ${o}, OE_UI_LAYOUT_NONE);`);
+      return;
+    }
     lines.push(`oe_ui_prop_flex_flow(ctx, ${o}, ${a.flow === 'row' ? 'OE_UI_LAYOUT_FLEX_ROW' : 'OE_UI_LAYOUT_FLEX_COL'});`);
-    if (a.main || a.cross) lines.push(`oe_ui_prop_flex_align(ctx, ${o}, ${FLEX[a.main || 'start']}, ${FLEX[a.cross || 'start']});`);
-    if (a.gap !== undefined) lines.push(`oe_ui_prop_pad_gap(ctx, ${o}, ${a.gap});`);
+    if (a.main || a.cross || isScrollBox) lines.push(`oe_ui_prop_flex_align(ctx, ${o}, ${FLEX[a.main || 'start']}, ${FLEX[a.cross || 'start']});`);
+    if (a.gap !== undefined) lines.push(`oe_ui_prop_pad_gap(ctx, ${o}, ${inputOrNumC(a.gap)});`);
   };
   const applyFlags = (o, a) => {
     if (a.hidden === true) lines.push(`oe_ui_prop_add_flags(ctx, ${o}, OE_UI_FLAG_HIDDEN);`);
+    else if (isInput(a.hidden)) lines.push(`if (${inputOrBoolC(a.hidden)}) oe_ui_prop_add_flags(ctx, ${o}, OE_UI_FLAG_HIDDEN); else oe_ui_prop_remove_flags(ctx, ${o}, OE_UI_FLAG_HIDDEN);`);
     for (const [k, f] of [['clickable', 'CLICKABLE'], ['scrollable', 'CLIP_CHILD'], ['checkable', 'CHECKABLE']]) {
       if (a[k] === true) lines.push(`oe_ui_prop_add_flags(ctx, ${o}, OE_UI_FLAG_${f});`);
       else if (a[k] === false) lines.push(`oe_ui_prop_remove_flags(ctx, ${o}, OE_UI_FLAG_${f});`);
+      else if (isInput(a[k])) lines.push(`if (${inputOrBoolC(a[k])}) oe_ui_prop_add_flags(ctx, ${o}, OE_UI_FLAG_${f}); else oe_ui_prop_remove_flags(ctx, ${o}, OE_UI_FLAG_${f});`);
+    }
+    for (const [k, st] of [['disabled', 'OE_UI_STATE_DISABLED'], ['checked', 'OE_UI_STATE_CHECKED']]) {
+      if (a[k] === true) lines.push(`oe_ui_prop_add_state(ctx, ${o}, ${st});`);
+      else if (a[k] === false) lines.push(`oe_ui_prop_remove_state(ctx, ${o}, ${st});`);
+      else if (isInput(a[k])) lines.push(`if (${inputOrBoolC(a[k])}) oe_ui_prop_add_state(ctx, ${o}, ${st}); else oe_ui_prop_remove_state(ctx, ${o}, ${st});`);
     }
     const cond = (val, on, off) => {
       if (val === undefined) return;
       if (typeof val === 'boolean') { lines.push(val ? on(o) : off(o)); return; }
+      if (isInput(val)) { lines.push(`if (${inputOrBoolC(val)}) { ${on(o)} } else { ${off(o)} }`); return; }
       bind(o, val, (oo, v) => `if (${v}) { ${on(oo)} } else { ${off(oo)} }`);
     };
     cond(a['show-if'], (x) => `oe_ui_prop_remove_flags(ctx, ${x}, OE_UI_FLAG_HIDDEN);`, (x) => `oe_ui_prop_add_flags(ctx, ${x}, OE_UI_FLAG_HIDDEN);`);
@@ -411,8 +550,8 @@ export function generateNative(model) {
       }
       case 'inc': case 'dec': {
         const s = act.k === 'inc' ? act.step : -act.step;
-        if (model.vars[act.var].type === 'float') out.push(`${P}_set_${act.var}(${S}.${act.var} + ${s}f);`);
-        else out.push(`${P}_set_${act.var}((int32_t)((int64_t)${S}.${act.var} + ${s}));`);
+        if (model.vars[act.var].type === 'float') out.push(`${P}_set_${act.var}(${S}.${act.var} + ${Number.isInteger(s) ? `${s}.0f` : `${s}f`});`);
+        else out.push(`${P}_set_${act.var}((int32_t)((int64_t)${S}.${act.var} + ${intLit(s)}));`);
         break;
       }
       case 'toggle': out.push(`${P}_set_${act.var}(!${S}.${act.var});`); break;
@@ -426,6 +565,7 @@ export function generateNative(model) {
     if (!pre.length) return out.map((s) => `${indent}${s}`).join('\n');
     return `${indent}{\n${[...pre, ...out].map((s) => `${indent}    ${s}`).join('\n')}\n${indent}}`;
   };
+  const hasMsgboxes = Object.keys(model.msgboxes).length > 0;
   const evByBody = new Map();
   const attachEvents = (o, ons) => {
     const evs = {};
@@ -436,7 +576,9 @@ export function generateNative(model) {
     if (!name) {
       name = nid('ev_');
       evByBody.set(body, name);
-      handlers.push(`static void ${name}(const oe_ui_event_t *e)\n{\n    switch (e->code) {\n${body}\n    default:\n        break;\n    }\n    (void)e;\n}`);
+      const gIn = hasMsgboxes ? `    ${P}_in_ev++;\n` : '';
+      const gOut = hasMsgboxes ? `    ${P}_in_ev--;\n` : '';
+      handlers.push(`static void ${name}(const oe_ui_event_t *e)\n{\n${gIn}    switch (e->code) {\n${body}\n    default:\n        break;\n    }\n${gOut}    (void)e;\n}`);
       fwd.add(`static void ${name}(const oe_ui_event_t *e);`);
       stats.handlers++;
     }
@@ -446,23 +588,37 @@ export function generateNative(model) {
   /** Two-way link: the var drives the widget (a binding); user input writes the var. */
   const linkC = (o, w) => {
     const v = w.link;
-    const iv = model.vars[v].type === 'bool' ? `(${S}.${v} ? 1 : 0)` : `(int32_t)${S}.${v}`;
+    const vd = model.vars[v];
+    const clamped = vd.type === 'int' && (vd.min !== undefined || vd.max !== undefined);
+    const iv = vd.type === 'bool' ? `(${S}.${v} ? 1 : 0)` : `(int32_t)${S}.${v}`;
     let apply;
-    let write = setVarC(v, model.vars[v].type === 'bool' ? 'e->value != 0' : 'e->value');
+    let writeLines = [setVarC(v, vd.type === 'bool' ? 'e->value != 0' : 'e->value')];
     switch (w.kind) {
-      case 'slider': case 'arc': apply = `oe_ui_slider_set_value(ctx, o, ${iv});`; break;
-      case 'bar': apply = `oe_ui_bar_set_value(ctx, o, ${iv}, false);`; write = null; break;
-      case 'dropdown': apply = `{\n        int32_t v = ${iv};\n        if (v >= 0 && v <= 255) oe_ui_dropdown_set_selected(ctx, o, (uint8_t)v);\n    }`; break;
-      case 'roller': apply = `{\n        int32_t v = ${iv};\n        if (v >= 0 && v != o->data.value) oe_ui_picker_set_selected(ctx, o, (uint32_t)v, false);\n    }`; break;
-      case 'switch': case 'checkbox': apply = `{\n        bool want = ${iv} != 0;\n        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);\n    }`; break;
+      case 'slider': case 'arc':
+        apply = `oe_ui_slider_set_value(ctx, o, ${iv});`;
+        if (clamped) writeLines.push(`if (e->target && e->target->data.value != ${S}.${v}) oe_ui_slider_set_value(${P}_ctx, e->target, ${S}.${v});`);
+        break;
+      case 'bar': apply = `oe_ui_bar_set_value(ctx, o, ${iv}, false);`; writeLines = null; break;
+      case 'dropdown':
+        apply = `{\n        int32_t v = ${iv};\n        if (v >= 0 && v <= 255) oe_ui_dropdown_set_selected(ctx, o, (uint8_t)v);\n    }`;
+        if (clamped) writeLines.push(`if (e->target && ${S}.${v} >= 0 && ${S}.${v} <= 255 && e->target->data.dd_selected != (uint8_t)${S}.${v}) oe_ui_dropdown_set_selected(${P}_ctx, e->target, (uint8_t)${S}.${v});`);
+        break;
+      case 'roller':
+        apply = `{\n        int32_t v = ${iv};\n        if (v >= 0 && v != o->data.value) oe_ui_picker_set_selected(ctx, o, (uint32_t)v, false);\n    }`;
+        if (clamped) writeLines.push(`if (e->target && ${S}.${v} >= 0 && e->target->data.value != ${S}.${v}) oe_ui_picker_set_selected(${P}_ctx, e->target, (uint32_t)${S}.${v}, false);`);
+        break;
+      case 'switch': case 'checkbox':
+        apply = `{\n        bool want = ${iv} != 0;\n        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);\n    }`;
+        break;
       case 'spinbox':
         apply = `if (o->data.value != ${iv}) oe_ui_spinbox_set_value(ctx, o, ${iv});`;
-        write = setVarC(v, 'e->target->data.value');
+        writeLines = [setVarC(v, 'e->target->data.value')];
+        if (clamped) writeLines.push(`if (e->target && e->target->data.value != ${S}.${v}) oe_ui_spinbox_set_value(${P}_ctx, e->target, ${S}.${v});`);
         break;
       default: return [];
     }
     register(post, o, bindFn([v], [], apply));
-    return write ? [{ events: { change: [{ k: 'raw', lines: [write] }] } }] : [];
+    return writeLines ? [{ events: { change: [{ k: 'raw', lines: writeLines }] } }] : [];
   };
 
   let ov = 0;
@@ -472,7 +628,7 @@ export function generateNative(model) {
   const keepId = (id, v, local) => { lines.push(`${idLvalue(id, local)} = ${v};`); ctxIds[id] = idLvalue(id, local); };
 
   const CREATE = {
-    box: (p) => `oe_ui_card_create(ctx, ${p}, 120, 60)`,
+    box: (p, a) => (a.scrollable === true ? `oe_ui_scroll_create(ctx, ${p}, 120, 60)` : isInput(a.scrollable) ? `(${inputOrBoolC(a.scrollable)} ? oe_ui_scroll_create(ctx, ${p}, 120, 60) : oe_ui_card_create(ctx, ${p}, 120, 60))` : `oe_ui_card_create(ctx, ${p}, 120, 60)`),
     label: (p) => `oe_ui_prop_label_create(ctx, ${p})`,
     symbol: (p) => `oe_ui_prop_label_create(ctx, ${p})`,
     button: (p) => `oe_ui_button_create(ctx, ${p}, "", 120, 44)`,
@@ -505,6 +661,7 @@ export function generateNative(model) {
   const emitWidget = (w, parent, local) => {
     const o = newObj();
     const a = w.attrs;
+    let subIdx = 0;
     stats.objects++;
     if (w.kind === 'use') {
       const part = model.parts[w.part];
@@ -514,7 +671,7 @@ export function generateNative(model) {
         if (inp.type === 'string') return cstr(v ?? '');
         if (inp.type === 'color') return colorC(v);
         if (inp.type === 'bool') return v ? 'true' : 'false';
-        return String(v ?? 0);
+        return intLit(v ?? 0);
       });
       if (part.hole) {
         lines.push(`oe_ui_obj_t *${o}_h = NULL;`);
@@ -523,19 +680,66 @@ export function generateNative(model) {
       lines.push(`oe_ui_obj_t *${o} = ${P}_part_${w.part}_create(${[parent, ...args].join(', ')});`);
       fnUses.push(w.part);
       const flavor = (w.flavor && part.flavors[w.flavor]) || [];
-      if (flavor.some((p) => p.state)) {
-        // A state flavor extends the part root's cascade (or starts one)
-        const root = partCasc[w.part];
-        const ordered = STATE_ORDER.flatMap((st) => flavor.filter((p) => (p.state || null) === st));
-        const body = ordered.map((p) => (p.state ? `    if ((o->state & ${STATES[p.state]}) == ${STATES[p.state]}) ${propC('o', p.prop, p.part, p.state, lookValueC(p.prop, p.value))}` : `    ${propC('o', p.prop, p.part, null, lookValueC(p.prop, p.value))}`));
-        const { name, site } = cascade(`${root ? `    ${root}(o);\n` : ''}${body.join('\n')}`);
-        objSite.set(o, site);
-        lines.push(`${P}_site(${o}, ${site});`, `${name}(${o});`);
-      } else {
-        for (const p of flavor) lines.push(propC(o, p.prop, p.part, null, lookValueC(p.prop, p.value)));
+      const rKind = partRootKind[w.part] || 'box';
+      const rAttrs = partRootAttrs[w.part] || {};
+      const rBase = partBaseProps[w.part] || new Set();
+      const rootCasc = partCasc[w.part];
+      if (flavor.length) {
+        const fBase = new Set(flavor.filter((p) => !p.state).map((p) => `${p.part || 'main'}|${p.prop}`));
+        if (rootCasc || flavor.some((p) => p.state)) {
+          // Extend the part root's cascade (or start one) so flavor props survive state changes
+          const ordered = STATE_ORDER.flatMap((st) => flavor.filter((p) => (p.state || null) === st));
+          const body = [];
+          const missing = new Map();
+          for (const p of ordered) {
+            if (!p.state) continue;
+            const pt = p.part || 'main';
+            const key = `${pt}|${p.prop}`;
+            if (!rBase.has(key) && !fBase.has(key)) {
+              if (!missing.has(key)) missing.set(key, { part: pt, prop: p.prop, states: new Set() });
+              missing.get(key).states.add(p.state);
+            }
+          }
+          for (const { part: pt, prop, states } of missing.values()) {
+            for (const st of defaultPropStmts('o', rKind, rAttrs, prop, pt, states)) body.push(`    ${st}`);
+          }
+          if (rootCasc) body.push(`    ${rootCasc}(o);`);
+          for (const p of ordered) {
+            body.push(p.state
+              ? `    if ((o->state & ${STATES[p.state]}) == ${STATES[p.state]}) ${propC('o', p.prop, p.part, p.state, lookValueC(p.prop, p.value))}`
+              : `    ${propC('o', p.prop, p.part, null, lookValueC(p.prop, p.value))}`);
+          }
+          const fText = ordered.filter((p) => (p.part || 'main') === 'main' && TEXT_PROPS.has(p.prop));
+          if (rKind === 'button' && fText.length) {
+            body.push('    if (o->child_count && o->children[0]->type == OE_UI_TYPE_LABEL) {', '        oe_ui_obj_t *l = o->children[0];');
+            for (const p of fText) {
+              if (!p.state) continue;
+              const key = `main|${p.prop}`;
+              if (!rBase.has(key) && !fBase.has(key)) {
+                for (const st of defaultPropStmts('l', 'button-label', rAttrs, p.prop, 'main', new Set([p.state]))) body.push(`        ${st}`);
+              }
+            }
+            for (const p of fText) {
+              body.push(p.state
+                ? `        if ((o->state & ${STATES[p.state]}) == ${STATES[p.state]}) ${propC('l', p.prop, 'main', p.state, lookValueC(p.prop, p.value))}`
+                : `        ${propC('l', p.prop, 'main', null, lookValueC(p.prop, p.value))}`);
+            }
+            body.push('    }');
+          }
+          const { name, site } = cascade(body.join('\n'));
+          objSite.set(o, site);
+          lines.push(`${P}_site(${o}, ${site});`, `${name}(${o});`);
+          if (partCascDeps[w.part]?.size) register(post, o, bindFn([...partCascDeps[w.part]], [], `${name}(o);`));
+        } else {
+          for (const p of flavor) lines.push(propC(o, p.prop, p.part, null, lookValueC(p.prop, p.value)));
+          const fText = flavor.filter((p) => (p.part || 'main') === 'main' && TEXT_PROPS.has(p.prop));
+          if (rKind === 'button' && fText.length) {
+            lines.push(`if (${o}->child_count && ${o}->children[0]->type == OE_UI_TYPE_LABEL) {`, ...fText.map((p) => `    ${propC(`${o}->children[0]`, p.prop, 'main', null, lookValueC(p.prop, p.value))}`), '}');
+          }
+        }
       }
     } else {
-      lines.push(`oe_ui_obj_t *${o} = ${CREATE[w.kind](parent)};`);
+      lines.push(`oe_ui_obj_t *${o} = ${CREATE[w.kind](parent, a)};`);
     }
     lines.push(src(o, w));
     if (a.id) keepId(a.id, o, local);
@@ -551,33 +755,39 @@ export function generateNative(model) {
       case 'button':
         if (a.text !== undefined) { textChild = `${o}_l`; stats.objects++; }
         break;
-      case 'checkbox': if (a.text !== undefined) lines.push(`oe_ui_label_set_text(ctx, ${o}, ${cstr(a.text)});`); break;
+      case 'checkbox': if (a.text !== undefined) lines.push(`oe_ui_label_set_text(ctx, ${o}, ${strAttrC(a.text)});`); break;
       case 'slider': case 'bar': case 'arc': {
         const k = w.kind;
-        if (a.min !== undefined || a.max !== undefined) lines.push(`oe_ui_prop_range(ctx, ${o}, ${a.min ?? 0}, ${a.max ?? 100});`);
-        if (k === 'arc' && (a['bg-start'] !== undefined || a['bg-end'] !== undefined)) lines.push(`oe_ui_arc_set_angles(ctx, ${o}, ${a['bg-start'] ?? 135}, ${a['bg-end'] ?? 45}, ${o}->data.arc_thickness);`);
+        if (a.min !== undefined || a.max !== undefined) lines.push(`oe_ui_prop_range(ctx, ${o}, ${inputOrNumC(a.min, 0)}, ${inputOrNumC(a.max, 100)});`);
+        if (k === 'arc' && (a['bg-start'] !== undefined || a['bg-end'] !== undefined)) lines.push(`oe_ui_arc_set_angles(ctx, ${o}, ${inputOrNumC(a['bg-start'], 135)}, ${inputOrNumC(a['bg-end'], 45)}, ${o}->data.arc_thickness);`);
         if (a.value !== undefined) bind(o, a.value, (oo, v) => (k === 'arc' ? `oe_ui_arc_set_value(ctx, ${oo}, (int32_t)(${v}));` : k === 'bar' ? `oe_ui_bar_set_value(ctx, ${oo}, (int32_t)(${v}), false);` : `oe_ui_slider_set_value(ctx, ${oo}, (int32_t)(${v}));`));
         break;
       }
       case 'dropdown':
-        if (a.options) lines.push(`oe_ui_prop_dropdown_options(ctx, ${o}, ${cstr(a.options.join('\n'))});`);
+        if (a.options !== undefined) lines.push(`oe_ui_prop_dropdown_options(ctx, ${o}, ${Array.isArray(a.options) ? cstr(a.options.join('\n')) : inputOrStrC(a.options)});`);
         if (a.selected !== undefined) bind(o, a.selected, (oo, v) => `oe_ui_dropdown_set_selected(ctx, ${oo}, (uint8_t)(${v}));`);
         break;
       case 'roller':
-        if (a.options) lines.push(`(void)oe_ui_picker_set_options(ctx, ${o}, ${cstr(a.options.join('\n'))}, ${a.infinite ? 'true' : 'false'});`);
-        if (a.rows !== undefined) lines.push(`oe_ui_picker_set_visible_rows(ctx, ${o}, ${Math.min(a.rows, 255)});`);
+        if (a.options !== undefined) lines.push(`(void)oe_ui_picker_set_options(ctx, ${o}, ${Array.isArray(a.options) ? cstr(a.options.join('\n')) : inputOrStrC(a.options)}, ${inputOrBoolC(a.infinite, false)});`);
+        if (a.rows !== undefined) {
+          const rc = isInput(a.rows) ? `(uint8_t)(${inputOrNumC(a.rows)} > 255 ? 255 : ${inputOrNumC(a.rows)} < 1 ? 1 : ${inputOrNumC(a.rows)})` : String(Math.min(a.rows, 255));
+          lines.push(`oe_ui_picker_set_visible_rows(ctx, ${o}, ${rc});`);
+        }
         if (a.selected !== undefined) bind(o, a.selected, (oo, v) => `oe_ui_picker_set_selected(ctx, ${oo}, (uint32_t)(${v}), false);`);
         break;
       case 'textarea':
-        if (a.text !== undefined) lines.push(`oe_ui_text_input_set_text(ctx, ${o}, ${cstr(a.text)});`);
-        if (a.placeholder !== undefined) lines.push(`oe_ui_prop_placeholder(ctx, ${o}, ${cstr(a.placeholder)});`);
-        if (a.password !== undefined) lines.push(`oe_ui_text_input_set_password(ctx, ${o}, ${a.password});`);
+        if (a.text !== undefined) lines.push(`oe_ui_text_input_set_text(ctx, ${o}, ${strAttrC(a.text)});`);
+        if (a.placeholder !== undefined) lines.push(`oe_ui_prop_placeholder(ctx, ${o}, ${strAttrC(a.placeholder)});`);
+        if (a['one-line'] === true) lines.push(`oe_ui_prop_add_flags(ctx, ${o}, OE_UI_FLAG_CLIP_CHILD);`);
+        else if (a['one-line'] === false) lines.push(`oe_ui_prop_remove_flags(ctx, ${o}, OE_UI_FLAG_CLIP_CHILD);`);
+        else if (isInput(a['one-line'])) lines.push(`if (${inputOrBoolC(a['one-line'])}) oe_ui_prop_add_flags(ctx, ${o}, OE_UI_FLAG_CLIP_CHILD); else oe_ui_prop_remove_flags(ctx, ${o}, OE_UI_FLAG_CLIP_CHILD);`);
+        if (a.password !== undefined) lines.push(`oe_ui_text_input_set_password(ctx, ${o}, ${inputOrBoolC(a.password)});`);
         break;
       case 'keyboard':
         if (a.target) post.push(`oe_ui_keyboard_open(ctx, ${o}, ${ctxRef(a.target)});`);
         if (model.strings) register(lines, o, kbFn());
         break;
-      case 'spinner': if (a.ms !== undefined || a.sweep !== undefined) lines.push(`oe_ui_spinner_set_anim_params(ctx, ${o}, ${a.ms ?? 1000}, ${a.sweep ?? 60});`); break;
+      case 'spinner': if (a.ms !== undefined || a.sweep !== undefined) lines.push(`oe_ui_spinner_set_anim_params(ctx, ${o}, ${inputOrNumC(a.ms, 1000)}, ${inputOrNumC(a.sweep, 60)});`); break;
       case 'led':
         if (a.color !== undefined) lines.push(`oe_ui_prop_accent_color(ctx, ${o}, ${colorC(a.color)});`);
         if (a.brightness !== undefined) bind(o, a.brightness, (oo, v) => `oe_ui_led_set_brightness(ctx, ${oo}, (uint8_t)(${v}));`);
@@ -585,13 +795,13 @@ export function generateNative(model) {
         break;
       case 'line': {
         const arr = nid('pts_');
-        handlers.unshift(`static const oe_ui_point_t ${arr}[${a.points.length}] = { ${a.points.map(([x, y]) => `{ ${x}, ${y} }`).join(', ')} };`);
+        handlers.unshift(`static const oe_ui_point_t ${arr}[${a.points.length}] = { ${a.points.map(([x, y]) => `{ ${intLit(x)}, ${intLit(y)} }`).join(', ')} };`);
         lines.push(`oe_ui_line_set_points(ctx, ${o}, ${arr}, ${a.points.length});`);
         break;
       }
       case 'image':
         if (a.src) lines.push(`oe_ui_image_set_src(ctx, ${o}, &${P}_img_${a.src});`);
-        if (a['pivot-x'] !== undefined || a['pivot-y'] !== undefined) lines.push(`oe_ui_image_set_pivot(ctx, ${o}, ${a['pivot-x'] ?? 0}, ${a['pivot-y'] ?? 0});`);
+        if (a['pivot-x'] !== undefined || a['pivot-y'] !== undefined) lines.push(`oe_ui_image_set_pivot(ctx, ${o}, ${inputOrNumC(a['pivot-x'], 0)}, ${inputOrNumC(a['pivot-y'], 0)});`);
         if (a.scale !== undefined) bind(o, a.scale, (oo, v) => `{ int32_t z = (int32_t)(${v}); z = z < 0 ? 0 : z > 0xFFFF ? 0xFFFF : z; oe_ui_image_set_scale(ctx, ${oo}, (uint16_t)z, (uint16_t)z); }`);
         if (a.rotation !== undefined) bind(o, a.rotation, (oo, v) => `oe_ui_image_set_rotation(ctx, ${oo}, (int16_t)((int32_t)(${v}) % 3600));`);
         break;
@@ -601,41 +811,44 @@ export function generateNative(model) {
         break;
       case 'scale':
         lines.push(`oe_ui_scale_set_mode(ctx, ${o}, ${SCALE_MODES[a.mode || 'round-inner']});`);
-        if (a.min !== undefined || a.max !== undefined) lines.push(`oe_ui_scale_set_range(ctx, ${o}, ${a.min ?? 0}, ${a.max ?? 100});`);
-        if (a.ticks !== undefined) lines.push(`oe_ui_scale_set_ticks(ctx, ${o}, ${a.ticks}, ${o}->data.sc_major_every);`);
-        if (a['major-every'] !== undefined) lines.push(`oe_ui_scale_set_ticks(ctx, ${o}, ${o}->data.sc_ticks, ${a['major-every']});`);
-        if (a.labels !== undefined) lines.push(`oe_ui_scale_set_labels(ctx, ${o}, ${a.labels}, ${o}->data.sc_text);`);
-        if (a['angle-range'] !== undefined) lines.push(`oe_ui_scale_set_angles(ctx, ${o}, ${a['angle-range']}, ${o}->data.sc_rot);`);
+        if (a.min !== undefined || a.max !== undefined) lines.push(`oe_ui_scale_set_range(ctx, ${o}, ${inputOrNumC(a.min, 0)}, ${inputOrNumC(a.max, 100)});`);
+        if (a.ticks !== undefined) lines.push(`oe_ui_scale_set_ticks(ctx, ${o}, ${inputOrNumC(a.ticks, 11)}, ${o}->data.sc_major_every);`);
+        if (a['major-every'] !== undefined) lines.push(`oe_ui_scale_set_ticks(ctx, ${o}, ${o}->data.sc_ticks, ${inputOrNumC(a['major-every'], 5)});`);
+        if (a.labels !== undefined) lines.push(`oe_ui_scale_set_labels(ctx, ${o}, ${inputOrBoolC(a.labels)}, ${o}->data.sc_text);`);
+        if (a['angle-range'] !== undefined) lines.push(`oe_ui_scale_set_angles(ctx, ${o}, ${inputOrNumC(a['angle-range'], 270)}, ${o}->data.sc_rot);`);
         if (a.rotation !== undefined) bind(o, a.rotation, (oo, v) => `oe_ui_scale_set_angles(ctx, ${oo}, ${oo}->data.sc_angle, (int16_t)((((int32_t)(${v}) % 360) + 360) % 360));`);
         for (const s of w.subs) {
           if (s.kind === 'section') {
-            const sec = `${o}_s${s.line}_${s.col}`;
+            const sec = `${o}_s${subIdx++}`;
             lines.push(`oe_ui_scale_section_t *${sec} = oe_ui_scale_add_section(ctx, ${o});`);
-            lines.push(`if (${sec}) {`, `    ${sec}->min = ${s.attrs.from};`, `    ${sec}->max = ${s.attrs.to};`);
+            lines.push(`if (${sec}) {`, `    ${sec}->min = ${inputOrNumC(s.attrs.from)};`, `    ${sec}->max = ${inputOrNumC(s.attrs.to)};`);
             if (s.attrs.color !== undefined) {
               const c = colorC(s.attrs.color);
               lines.push(`    ${sec}->major_color = ${c}; ${sec}->has_major_color = true;`, `    ${sec}->minor_color = ${c}; ${sec}->has_minor_color = true;`, `    ${sec}->main_color = ${c}; ${sec}->has_main_color = true;`);
             }
-            if (s.attrs.width !== undefined) lines.push(`    ${sec}->major_width = ${s.attrs.width}; ${sec}->minor_width = ${s.attrs.width}; ${sec}->main_width = ${s.attrs.width};`);
+            if (s.attrs.width !== undefined) {
+              const sw = inputOrNumC(s.attrs.width);
+              lines.push(`    ${sec}->major_width = ${sw}; ${sec}->minor_width = ${sw}; ${sec}->main_width = ${sw};`);
+            }
             lines.push(`    oe_ui_scale_refresh(ctx, ${o});`, '}');
           } else if (s.kind === 'needle') {
-            const nd = `${o}_n${s.line}_${s.col}`;
+            const nd = `${o}_n${subIdx++}`;
             lines.push(`oe_ui_obj_t *${nd} = oe_ui_line_create(ctx, ${o});`, src(nd, s));
             stats.objects++;
             if (s.attrs.id) keepId(s.attrs.id, nd, local);
             if (s.attrs.color !== undefined) lines.push(`oe_ui_prop_line_color(ctx, ${nd}, OE_UI_PART_MAIN, ${colorC(s.attrs.color)});`);
-            if (s.attrs.width !== undefined) lines.push(`oe_ui_prop_line_width(ctx, ${nd}, OE_UI_PART_MAIN, ${s.attrs.width});`);
-            const len = s.attrs.length ?? 80;
+            if (s.attrs.width !== undefined) lines.push(`oe_ui_prop_line_width(ctx, ${nd}, OE_UI_PART_MAIN, ${inputOrNumC(s.attrs.width)});`);
+            const len = inputOrNumC(s.attrs.length, 80);
             bind(nd, s.attrs.value, (oo, v, t, ud) => `oe_ui_prop_scale_needle(ctx, ${ud === 'NULL' ? o : ud}, ${oo}, ${len}, (int32_t)(${v}));`, { userData: o });
           }
         }
         break;
       case 'tileview':
         for (const s of w.subs) {
-          const t = `${o}_t${s.attrs.col}_${s.attrs.row}`;
-          lines.push(`oe_ui_obj_t *${t} = oe_ui_tileview_add_tile(ctx, ${o}, ${s.attrs.col}, ${s.attrs.row}, ${DIRS[s.attrs.dir || 'all']}, false);`, src(t, s));
+          const t = isInput(s.attrs.col) || isInput(s.attrs.row) ? `${o}_t${subIdx++}` : `${o}_t${s.attrs.col}_${s.attrs.row}`;
+          lines.push(`oe_ui_obj_t *${t} = oe_ui_tileview_add_tile(ctx, ${o}, ${inputOrNumC(s.attrs.col)}, ${inputOrNumC(s.attrs.row)}, ${DIRS[s.attrs.dir || 'all']}, false);`, src(t, s));
           stats.objects++;
-          emitContainerBody(t, s, local);
+          emitContainerBody(t, s, local, [], 'tile');
         }
         break;
       case 'buttonmatrix': {
@@ -650,32 +863,33 @@ export function generateNative(model) {
         handlers.unshift(`static const char *const ${mapName}[] = { ${map.join(', ')} };`);
         lines.push(`oe_ui_btnmatrix_set_map(ctx, ${o}, ${mapName});`);
         keys.forEach((k, i) => {
-          if (k.attrs.w !== undefined && k.attrs.w !== 1) lines.push(`oe_ui_btnmatrix_set_width(ctx, ${o}, ${i}, ${k.attrs.w});`);
+          if (k.attrs.w !== undefined && k.attrs.w !== 1) lines.push(`oe_ui_btnmatrix_set_width(ctx, ${o}, ${i}, ${inputOrNumC(k.attrs.w, 1)});`);
           if (k.attrs.ctrl && k.attrs.ctrl.length) lines.push(`oe_ui_btnmatrix_set_ctrl(ctx, ${o}, ${i}, (uint16_t)(${k.attrs.ctrl.map((f) => BM_CTRL[f]).join(' | ')}), true);`);
         });
-        if (a['one-checked']) lines.push(`oe_ui_prop_btnmatrix_one_checked(${o}, true);`);
+        if (isInput(a['one-checked'])) lines.push(`oe_ui_prop_btnmatrix_one_checked(${o}, ${inputOrBoolC(a['one-checked'])});`);
+        else if (a['one-checked']) lines.push(`oe_ui_prop_btnmatrix_one_checked(${o}, true);`);
         break;
       }
       case 'spinbox':
-        lines.push(`oe_ui_spinbox_set_format(ctx, ${o}, ${a.digits ?? 4}, ${a['dec-at'] ?? 0});`);
-        lines.push(`oe_ui_spinbox_set_range(ctx, ${o}, ${a.min ?? -9999}, ${a.max ?? 9999});`);
-        if (a.step !== undefined) lines.push(`oe_ui_spinbox_set_step(ctx, ${o}, ${a.step});`);
-        if (a.rollover !== undefined) lines.push(`oe_ui_prop_spinbox_rollover(${o}, ${a.rollover});`);
+        lines.push(`oe_ui_spinbox_set_format(ctx, ${o}, ${inputOrNumC(a.digits, 4)}, ${inputOrNumC(a['dec-at'], 0)});`);
+        lines.push(`oe_ui_spinbox_set_range(ctx, ${o}, ${inputOrNumC(a.min, -9999)}, ${inputOrNumC(a.max, 9999)});`);
+        if (a.step !== undefined) lines.push(`oe_ui_spinbox_set_step(ctx, ${o}, ${inputOrNumC(a.step, 1)});`);
+        if (a.rollover !== undefined) lines.push(`oe_ui_prop_spinbox_rollover(${o}, ${inputOrBoolC(a.rollover)});`);
         if (a.value !== undefined) bind(o, a.value, (oo, v) => `oe_ui_spinbox_set_value(ctx, ${oo}, (int32_t)(${v}));`);
         break;
       case 'chart':
-        if (a.min !== undefined || a.max !== undefined) lines.push(`oe_ui_prop_range(ctx, ${o}, ${a.min ?? 0}, ${a.max ?? 100});`);
+        if (a.min !== undefined || a.max !== undefined) lines.push(`oe_ui_prop_range(ctx, ${o}, ${inputOrNumC(a.min, 0)}, ${inputOrNumC(a.max, 100)});`);
         for (const s of w.subs) {
           lines.push(`oe_ui_prop_accent_color(ctx, ${o}, ${s.attrs.color !== undefined ? colorC(s.attrs.color) : 'oe_ui_hex(0x38BDF8)'});`);
           for (const v of s.attrs.values || []) lines.push(`oe_ui_chart_push(ctx, ${o}, ${Number.isInteger(v) ? `${v}.0f` : `${v}f`});`);
-          if (s.attrs.push !== undefined) bind(o, s.attrs.push, (oo, v) => `oe_ui_chart_push(ctx, ${oo}, (float)(int32_t)(${v}));`);
+          if (s.attrs.push !== undefined) bind(o, s.attrs.push, (oo, v) => `oe_ui_chart_push(ctx, ${oo}, (float)(${v}));`);
         }
         break;
       case 'list':
         for (const s of w.subs) {
-          if (s.kind === 'list-text') { lines.push(`(void)oe_ui_list_add_text(ctx, ${o}, ${cstr(s.attrs.text)});`); stats.objects++; } else {
-            const b = `${o}_b${s.line}_${s.col}`;
-            lines.push(`oe_ui_obj_t *${b} = oe_ui_list_add_button(ctx, ${o}, NULL, ${cstr(s.attrs.text)});`, src(b, s));
+          if (s.kind === 'list-text') { lines.push(`(void)oe_ui_list_add_text(ctx, ${o}, ${strAttrC(s.attrs.text)});`); stats.objects++; } else {
+            const b = `${o}_b${subIdx++}`;
+            lines.push(`oe_ui_obj_t *${b} = oe_ui_list_add_button(ctx, ${o}, NULL, ${strAttrC(s.attrs.text)});`, src(b, s));
             stats.objects += 2;
             if (s.attrs.id) keepId(s.attrs.id, b, local);
             attachEvents(b, s.on);
@@ -684,12 +898,12 @@ export function generateNative(model) {
         break;
       case 'tabview':
         if (a.bar === 'bottom') lines.push(`oe_ui_tabview_set_bar_bottom(ctx, ${o}, true);`);
-        if (a['bar-size'] !== undefined) lines.push(`oe_ui_tabview_set_bar_size(ctx, ${o}, ${a['bar-size']});`);
+        if (a['bar-size'] !== undefined) lines.push(`oe_ui_tabview_set_bar_size(ctx, ${o}, ${inputOrNumC(a['bar-size'])});`);
         w.subs.forEach((s, i) => {
           const t = `${o}_p${i}`;
-          lines.push(`oe_ui_obj_t *${t} = oe_ui_tabview_add_tab(ctx, ${o}, ${cstr(s.attrs.title)});`, src(t, s));
+          lines.push(`oe_ui_obj_t *${t} = oe_ui_tabview_add_tab(ctx, ${o}, ${strAttrC(s.attrs.title)});`, src(t, s));
           stats.objects += 2;
-          emitContainerBody(t, s, local);
+          emitContainerBody(t, s, local, [], 'tab');
         });
         break;
       case 'menu': {
@@ -698,7 +912,7 @@ export function generateNative(model) {
         pageSubs.forEach((pg, i) => {
           const pv = `${o}_p${i}`;
           pages[pg.attrs.id] = pv;
-          lines.push(`oe_ui_obj_t *${pv} = oe_ui_menu_page_create(ctx, ${o}, ${pg.attrs.title !== undefined ? cstr(pg.attrs.title) : 'NULL'});`, src(pv, pg));
+          lines.push(`oe_ui_obj_t *${pv} = oe_ui_menu_page_create(ctx, ${o}, ${pg.attrs.title !== undefined ? strAttrC(pg.attrs.title) : 'NULL'});`, src(pv, pg));
           stats.objects++;
           keepId(pg.attrs.id, pv, local);
         });
@@ -710,53 +924,59 @@ export function generateNative(model) {
             lines.push(`oe_ui_obj_t *${v} = ${it.kind === 'menu-section' ? 'oe_ui_menu_section_create' : 'oe_ui_menu_cont_create'}(ctx, ${parentVar});`, src(v, it));
             stats.objects++;
             if (it.attrs.id) keepId(it.attrs.id, v, local);
+            if (it.kind === 'menu-item' && it.attrs.text !== undefined) {
+              const l = `${v}_l`;
+              lines.push(`oe_ui_obj_t *${l} = oe_ui_prop_label_create(ctx, ${v});`);
+              setText(l, it.attrs.text);
+              stats.objects++;
+            }
+            if (it.hole) lines.push(`if (hole) *hole = ${v};`);
+            applyLooks(v, { attrs: it.attrs || {}, look: it.look || [] }, { kind: it.kind });
+            applyFlex(v, it.attrs);
             let extra = [];
             if (it.kind === 'menu-item') {
-              if (it.attrs.text !== undefined) {
-                const l = `${v}_l`;
-                lines.push(`oe_ui_obj_t *${l} = oe_ui_prop_label_create(ctx, ${v});`);
-                setText(l, it.attrs.text);
-                stats.objects++;
-              }
-              if (it.attrs.page && !it.on.length) post.push(`oe_ui_menu_set_load_page(ctx, ${v}, ${pages[it.attrs.page]});`);
+              if (it.attrs.page && !it.on.length && !objSite.has(v)) post.push(`oe_ui_menu_set_load_page(ctx, ${v}, ${pages[it.attrs.page]});`);
               else if (it.attrs.page) {
-                // Its own handler opens the page too (a part's local page is not reachable from it)
-                if (local) fail('a menu item with both page= and <on> inside a part');
+                // Route through P_on so both <on> handlers and stateful look cascades (v->user_data) survive
+                if (local) fail('a menu item with both page= and <on> or stateful looks inside a part');
                 lines.push(`oe_ui_prop_add_flags(ctx, ${v}, OE_UI_FLAG_CLICKABLE);`);
                 extra = [{ events: { tap: [{ k: 'raw', lines: [`oe_ui_menu_load_page(${P}_ctx, ${U}.${it.attrs.page});`] }] } }];
               } else if (it.on.length) lines.push(`oe_ui_prop_add_flags(ctx, ${v}, OE_UI_FLAG_CLICKABLE);`); // A menu container is not clickable by itself
             }
-            emitContainerBody(v, it, local, extra);
+            attachEvents(v, [...it.on, ...extra]);
+            for (const ch of it.children) emitWidget(ch, v, local);
             items(v, it.subs);
           }
         };
-        pageSubs.forEach((pg, i) => { emitContainerBody(pages[pg.attrs.id], pg, local); items(`${o}_p${i}`, pg.subs); });
-        if (a['root-back']) lines.push(`oe_ui_menu_set_root_back(ctx, ${o}, true);`);
+        pageSubs.forEach((pg, i) => { emitContainerBody(pages[pg.attrs.id], pg, local, [], 'menu-page'); items(`${o}_p${i}`, pg.subs); });
+        if (isInput(a['root-back'])) lines.push(`oe_ui_menu_set_root_back(ctx, ${o}, ${inputOrBoolC(a['root-back'])});`);
+        else if (a['root-back']) lines.push(`oe_ui_menu_set_root_back(ctx, ${o}, true);`);
         post.push(`oe_ui_menu_set_page(ctx, ${o}, ${pages[a.root]});`);
         break;
       }
       case 'table':
-        (a.cols || []).forEach((cw, i) => lines.push(`oe_ui_table_set_col_width(ctx, ${o}, ${i}, ${cw});`));
+        (a.cols || []).forEach((cw, i) => lines.push(`oe_ui_table_set_col_width(ctx, ${o}, ${i}, ${inputOrNumC(cw)});`));
         for (const s of w.subs) {
           const { r, c: col, text, merge } = s.attrs;
-          if (text && 'tag' in text) register(lines, o, bindFn(['__lang'], [], `oe_ui_table_set_cell(ctx, o, ${r}, ${col}, ${P}_tr(${trIdx(text.tag)}));`));
-          else if (text && 'lit' in text) lines.push(`oe_ui_table_set_cell(ctx, ${o}, ${r}, ${col}, ${cstr(text.lit)});`);
-          else if (text && text.k === 'input') lines.push(`oe_ui_table_set_cell(ctx, ${o}, ${r}, ${col}, in_${text.name});`);
-          else if (text) bind(o, text, (oo, v) => `oe_ui_table_set_cell(ctx, ${oo}, ${r}, ${col}, ${v});`, { asString: true });
-          if (merge) lines.push(`oe_ui_table_set_cell_ctrl(ctx, ${o}, ${r}, ${col}, OE_UI_TABLE_CTRL_MERGE_RIGHT, true);`);
+          const rc = inputOrNumC(r), cc = inputOrNumC(col);
+          if (text && 'tag' in text) register(lines, o, bindFn(['__lang'], [], `oe_ui_table_set_cell(ctx, o, ${rc}, ${cc}, ${P}_tr(${trIdx(text.tag)}));`));
+          else if (text && 'lit' in text) lines.push(`oe_ui_table_set_cell(ctx, ${o}, ${rc}, ${cc}, ${cstr(text.lit)});`);
+          else if (isInput(text)) lines.push(`oe_ui_table_set_cell(ctx, ${o}, ${rc}, ${cc}, in_${text.name});`);
+          else if (text) bind(o, text, (oo, v) => `oe_ui_table_set_cell(ctx, ${oo}, ${rc}, ${cc}, ${v});`, { asString: true });
+          if (isInput(merge)) lines.push(`oe_ui_table_set_cell_ctrl(ctx, ${o}, ${rc}, ${cc}, OE_UI_TABLE_CTRL_MERGE_RIGHT, ${inputOrBoolC(merge)});`);
+          else if (merge) lines.push(`oe_ui_table_set_cell_ctrl(ctx, ${o}, ${rc}, ${cc}, OE_UI_TABLE_CTRL_MERGE_RIGHT, true);`);
         }
         break;
       default: break;
     }
-    const casc = applyLooks(o, w, { label: !!textChild });
     if (textChild) {
       lines.push(`oe_ui_obj_t *${textChild} = oe_ui_prop_label_create(ctx, ${o});`); // Not an XML element: untagged, so a click selects the button
       setText(textChild, a.text);
       lines.push(`oe_ui_prop_align(ctx, ${textChild}, OE_UI_ANCHOR_CENTER, 0, 0);`);
-      if (casc) lines.push(`${casc.name}(${o}); // Now its label exists too`);
-      else applyLooks(textChild, w, { textOnly: true });
     }
-    applyFlex(o, a);
+    const casc = applyLooks(o, w, { label: !!textChild, kind: w.kind === 'use' ? (partRootKind[w.part] || 'box') : w.kind });
+    if (textChild && !casc.name) applyLooks(textChild, w, { textOnly: true, kind: 'button-label' });
+    applyFlex(o, a, w.kind === 'box' && (a.scrollable === true || isInput(a.scrollable)));
     applyFlags(o, a);
     const extra = w.link ? linkC(o, w) : [];
     attachEvents(o, [...extra, ...w.on]);
@@ -765,9 +985,9 @@ export function generateNative(model) {
     for (const ch of w.children) emitWidget(ch, into, local);
     return o;
   };
-  const emitContainerBody = (t, s, local, extra = []) => {
+  const emitContainerBody = (t, s, local, extra = [], kind = s.kind) => {
     if (s.hole) lines.push(`if (hole) *hole = ${t};`);
-    applyLooks(t, { attrs: {}, look: s.look || [] });
+    applyLooks(t, { attrs: s.attrs || {}, look: s.look || [] }, { kind });
     applyFlex(t, s.attrs);
     attachEvents(t, [...s.on, ...extra]);
     for (const ch of s.children) emitWidget(ch, t, local);
@@ -783,6 +1003,10 @@ export function generateNative(model) {
   // ---------------- parts (inner parts first: a state flavor extends the root's cascade) ----------------
   const partFns = [];
   const partCasc = {};
+  const partRootKind = {};
+  const partRootAttrs = {};
+  const partBaseProps = {};
+  const partCascDeps = {};
   const partCount = {}; // pname -> { own, uses }
   const partParams = (part) => {
     const ps = Object.entries(part.inputs).map(([k, inp]) => `${CTYPE[inp.type]} in_${k}`);
@@ -802,12 +1026,27 @@ export function generateNative(model) {
   for (const pname of partOrder) {
     const part = model.parts[pname];
     if (!part.build) continue;
+    partRootKind[pname] = part.build.kind === 'use' ? (partRootKind[part.build.part] || 'box') : part.build.kind;
+    partRootAttrs[pname] = part.build.attrs || {};
     beginFn();
     curPart = pname;
     const params = partParams(part);
     const localIds = new Set();
     const collect = (w) => { if (w.attrs.id) localIds.add(w.attrs.id); w.children.forEach(collect); w.subs.forEach(collect); };
     collect(part.build);
+    const rootBase = new Set();
+    for (const ln of part.build.attrs?.look || []) for (const g of lookGroups[ln] || []) if (!g.state) for (const p of g.props) rootBase.add(`${p.part || 'main'}|${p.prop}`);
+    for (const p of part.build.look || []) if (!p.state) rootBase.add(`${p.part || 'main'}|${p.prop}`);
+    if (part.build.kind === 'use' && partBaseProps[part.build.part]) for (const k of partBaseProps[part.build.part]) rootBase.add(k);
+    if (part.build.kind === 'use' && part.build.flavor && model.parts[part.build.part]?.flavors?.[part.build.flavor]) {
+      for (const p of model.parts[part.build.part].flavors[part.build.flavor]) if (!p.state) rootBase.add(`${p.part || 'main'}|${p.prop}`);
+    }
+    partBaseProps[pname] = rootBase;
+    const rDeps = new Set();
+    for (const ln of part.build.attrs?.look || []) for (const g of lookGroups[ln] || []) for (const p of g.props) if (isExpr(p.value)) p.value.used.forEach((v) => rDeps.add(v));
+    for (const p of part.build.look || []) if (isExpr(p.value)) p.value.used.forEach((v) => rDeps.add(v));
+    if (part.build.kind === 'use' && partCascDeps[part.build.part]) for (const v of partCascDeps[part.build.part]) rDeps.add(v);
+    partCascDeps[pname] = rDeps;
     const root = emitWidget(part.build, 'parent', true);
     if (objSite.has(root)) partCasc[pname] = sites[objSite.get(root)];
     partCount[pname] = { own: fnBinds, uses: fnUses.slice() };
@@ -834,7 +1073,7 @@ export function generateNative(model) {
     beginFn();
     const scr = 'scr';
     lines.push(src(scr, pg));
-    applyLooks(scr, { attrs: pg.attrs, look: pg.look });
+    applyLooks(scr, { attrs: pg.attrs, look: pg.look }, { kind: 'page' });
     applyFlex(scr, pg.attrs);
     attachEvents(scr, pg.on);
     const ids = [];
@@ -892,13 +1131,16 @@ ${bodyText([...lines, ...post]).map((l) => `    ${l}`).join('\n')}
 }
 void ${P}_close_${name}(void)
 {
-    if (!${H}) return;
-    oe_ui_msgbox_close(${P}_ctx, ${H});
+    oe_ui_obj_t *mb = ${H};
+    if (!mb) return;
     ${H} = NULL;
+    if (${P}_in_ev) oe_ui_msgbox_close_async(${P}_ctx, mb);
+    else oe_ui_msgbox_close(${P}_ctx, mb);
 }`);
     fwd.add(`void ${P}_show_${name}(void);`);
     fwd.add(`void ${P}_close_${name}(void);`);
   }
+  if (mbNames.length) msgboxFns.unshift(`static uint8_t ${P}_in_ev;`);
 
   // Every page may exist at once (kept pages, or both sides of a transition); parts get one
   // spare instance each for app code that creates them by hand
@@ -934,29 +1176,43 @@ ${inputs.map(({ k }) => `            ${name}[i].in_${k} = in_${k};\n`).join('')}
   // ---------------- motions ----------------
   const motionFns = [];
   const execFns = new Map();
-  const execFor = (kind, prop) => {
-    const key = prop === 'value' ? `value_${kind}` : prop;
-    if (!execFns.has(key)) {
+  const execFor = (kind, prop, occ = 0) => {
+    const baseKey = prop === 'value' ? `value_${kind}` : prop;
+    if (!execFns.has(baseKey)) {
       const set = { x: `oe_ui_prop_x(${P}_ctx, o, v)`, y: `oe_ui_prop_y(${P}_ctx, o, v)`, w: `oe_ui_prop_width(${P}_ctx, o, v)`, h: `oe_ui_prop_height(${P}_ctx, o, v)` }[prop]
         || { slider: `oe_ui_slider_set_value(${P}_ctx, o, v)`, arc: `oe_ui_arc_set_value(${P}_ctx, o, v)`, bar: `oe_ui_bar_set_value(${P}_ctx, o, v, false)` }[kind];
       if (!set) fail(`animating the value of <${kind}>`);
-      execFns.set(key, `static void ${P}_ex_${key}(oe_ui_obj_t *o, int32_t v, void *u) { (void)u; ${set}; }`);
+      execFns.set(baseKey, `static void ${P}_ex_${baseKey}(oe_ui_obj_t *o, int32_t v, void *u) { (void)u; ${set}; }`);
     }
-    return `${P}_ex_${key}`;
+    if (occ === 0) return `${P}_ex_${baseKey}`;
+    const dupKey = `${baseKey}_${occ}`;
+    if (!execFns.has(dupKey)) execFns.set(dupKey, `static void ${P}_ex_${dupKey}(oe_ui_obj_t *o, int32_t v, void *u) { ${P}_ex_${baseKey}(o, v, u); }`);
+    return `${P}_ex_${dupKey}`;
   };
   const pathFns = [];
   for (const [mname, m] of Object.entries(model.motions)) {
     const total = Math.max(...m.steps.map((s) => s.delay + s.ms));
     const rev = m.reverse;
+    const tpTotals = new Map();
+    for (const s of m.steps) {
+      const tk = `${s.target}|${s.prop}`;
+      tpTotals.set(tk, (tpTotals.get(tk) || 0) + 1);
+    }
+    const tpSeen = new Map();
     const steps = m.steps.map((s) => {
       const t = model.ids[s.target];
+      const tk = `${s.target}|${s.prop}`;
+      const occ = tpSeen.get(tk) || 0;
+      tpSeen.set(tk, occ + 1);
+      const effDelay = rev ? total - s.delay - s.ms : s.delay;
+      const skipEarly = (tpTotals.get(tk) || 0) > 1 && effDelay > 0;
       let path = EASES[s.ease];
       if (typeof s.ease === 'object') {
         path = nid('bz_');
         const lut = bezierLut(s.ease.bezier);
         pathFns.push(`static int32_t ${path}(int32_t t)\n{\n    static const int32_t lut[33] = { ${lut.join(', ')} };\n    int32_t i;\n    if (t <= 0) return lut[0];\n    if (t >= 32768) return lut[32];\n    i = t >> 10;\n    return lut[i] + (int32_t)(((int64_t)(lut[i + 1] - lut[i]) * (t & 1023)) >> 10);\n}`);
       }
-      return { s, ex: execFor(t.kind, s.prop), path, tgt: `${U}.${s.target}` };
+      return { s, ex: execFor(t.kind, s.prop, occ), path, tgt: `${U}.${s.target}`, effDelay, skipEarly };
     });
     // Each step is its own animation: the delay is its timeline offset; the start value is applied
     // at play time (like a timeline at progress 0); reverse plays each step backwards from the end
@@ -965,15 +1221,15 @@ ${inputs.map(({ k }) => `            ${name}[i].in_${k} = in_${k};\n`).join('')}
     oe_ui_anim_cfg_t c;
     ${P}_stop_${mname}();
     if (!${P}_ctx) return;
-${steps.map(({ s, ex, path, tgt }) => `    if (${tgt}) {
+${steps.map(({ s, ex, path, tgt, effDelay, skipEarly }) => `    if (${tgt}) {
         memset(&c, 0, sizeof c);
         c.target = ${tgt};
         c.exec_cb = ${ex};
-        c.start = ${rev ? s.to : s.from};
-        c.end = ${rev ? s.from : s.to};
+        c.start = ${intLit(rev ? s.to : s.from)};
+        c.end = ${intLit(rev ? s.from : s.to)};
         c.duration_us = ${s.ms * 1000};
-        c.delay_us = ${(rev ? total - s.delay - s.ms : s.delay) * 1000};
-${m.repeat !== 1 ? `        c.repeat_count = ${m.repeat < 0 ? 'OE_UI_ANIM_REPEAT_INFINITE' : m.repeat};\n        c.repeat_delay_us = ${(total - s.ms) * 1000};\n` : ''}        c.path = ${path};
+        c.delay_us = ${effDelay * 1000};
+${skipEarly ? '        c.skip_early_apply = true;\n' : ''}${m.repeat !== 1 ? `        c.repeat_count = ${m.repeat < 0 ? 'OE_UI_ANIM_REPEAT_INFINITE' : m.repeat};\n        c.repeat_delay_us = ${(total - s.ms) * 1000};\n` : ''}        c.path = ${path};
         (void)oe_ui_anim_start_ex(${P}_ctx, &c, ${P}_ctx->now_us);
     }`).join('\n')}
 }
@@ -994,7 +1250,7 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) (void)oe_ui_anim_stop(
   const deps = new Map();
   for (const b of bindFns) for (const d of b.deps) (deps.get(d) || deps.set(d, []).get(d)).push(b.name);
   const notifyFns = [];
-  const notifyName = (d) => `${P}_notify_${d === '__lang' ? 'lang_' : d}`;
+  const notifyName = (d) => (d === '__lang' ? `${P}__notify_lang` : `${P}_notify_${d}`);
   for (const [d, fns] of deps) {
     notifyFns.push(`static void ${notifyName(d)}(void)\n{\n    uint16_t i;\n    for (i = 0; i < ${PU}_BINDS; i++) {\n        ${P}_bind_fn_t f = ${P}_binds[i].fn;\n        if (${fns.map((f) => `f == ${f}`).join(' || ')}) f(${P}_binds[i].o, ${P}_binds[i].ud);\n    }\n}`);
   }
@@ -1033,7 +1289,10 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) (void)oe_ui_anim_stop(
   for (const [, v] of varEntries) if (v.type === 'int' && (v.min !== undefined || v.max !== undefined)) used.add('clamp');
   const helpers = helpersC(P, used);
   if (used.has('ceq')) helpers.push(`static bool ${P}_color_eq(oe_ui_color_t a, oe_ui_color_t b) { return a.r == b.r && a.g == b.g && a.b == b.b; }`);
-  if (varEntries.some(([, v]) => v.type === 'string')) helpers.push(`static void ${P}_copy(char *d, size_t n, const char *s)\n{\n    size_t i = 0;\n    while (s && s[i] && i + 1 < n) { d[i] = s[i]; i++; }\n    d[i] = 0;\n}`);
+  if (used.has('clear_bg')) helpers.push(`static void ${P}_clear_bg(oe_ui_ctx_t *ctx, oe_ui_obj_t *o) { if (ctx && o) { o->style.has_bg = false; o->style.opacity = 255; oe_ui_invalidate(ctx, o); } }`);
+  if (used.has('box_def_bg')) helpers.push(`static void ${P}_box_def_bg(oe_ui_ctx_t *ctx, oe_ui_obj_t *o) { if (ctx && o) { if (o->type == OE_UI_TYPE_CARD) oe_ui_prop_bg_color(ctx, o, OE_UI_PART_MAIN, 0, ctx->theme.bg_card); else { o->style.has_bg = false; o->style.opacity = 255; oe_ui_invalidate(ctx, o); } } }`);
+  if (used.has('reset_opa')) helpers.push(`static void ${P}_reset_opa(oe_ui_ctx_t *ctx, oe_ui_obj_t *o) { if (ctx && o) { o->style.opacity = 255; oe_ui_invalidate(ctx, o); } }`);
+  if (varEntries.some(([, v]) => v.type === 'string')) helpers.push(`static void ${P}_copy(char *d, size_t n, const char *s)\n{\n    size_t i = 0;\n    if (!d || !n) return;\n    while (s && s[i] && i + 1 < n) { d[i] = s[i]; i++; }\n    if (s && (((unsigned char)s[i] & 0xC0u) == 0x80u)) {\n        while (i > 0 && (((unsigned char)d[i - 1] & 0xC0u) == 0x80u)) i--;\n        if (i > 0 && (unsigned char)d[i - 1] >= 0xC0u) i--;\n    }\n    d[i] = 0;\n}`);
   if (varEntries.some(([, v]) => v.type === 'color')) helpers.push(`static uint32_t ${P}_color_u32(oe_ui_color_t c) { return ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b; }`);
 
   // Translations
@@ -1056,7 +1315,7 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) (void)oe_ui_anim_stop(
       if (v.type === 'color') return rgb(v.init);
       if (v.type === 'float') return `${Number.isInteger(v.init) ? `${v.init}.0` : v.init}f`;
       if (v.type === 'bool') return v.init ? 'true' : 'false';
-      return String(v.init);
+      return intLit(v.init);
     });
     stDefs.push(`static const ${P}_state_t ${P}_st0 = { ${init.join(', ')} };`, `static ${P}_state_t ${S};`);
     for (const [k, v] of varEntries) if (v.type !== 'string') stDefs.push(`static uint32_t ${P}_av_${k};`, `static uint8_t ${P}_af_${k};`);
@@ -1077,7 +1336,8 @@ static oe_ui_ctx_t *${P}_ctx;
 static oe_gfx_surface_t *${P}_fb, *${P}_bb;
 static int64_t ${P}_last_us;
 static bool ${P}_have_last;
-static void (*${P}_wake)(void);
+typedef void (*${P}_wake_fn_t)(void);
+static ${P}_wake_fn_t ${P}_wake;
 static void (*${P}_watch)(oe_ui_obj_t *obj);
 ${stats.bindings ? `
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -1101,10 +1361,31 @@ static void ${P}_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o
 ` : ''}${stats.handlers ? `/* Event handler; the look site stays */
 static void ${P}_on(oe_ui_obj_t *o, oe_ui_event_cb_t fn) { if (o) oe_ui_set_event_cb(o, fn, o->user_data); }
 ` : ''}`.replace(/\n$/, '');
+
+  const navDefs = `static oe_ui_obj_t *(*const ${P}_page_create_fn[${PU}_PAGE__COUNT])(void) = { ${pages.map((p) => `${P}_page_${p}_create`).join(', ')} };
+static void (*const ${P}_page_forget_fn[${PU}_PAGE__COUNT])(void) = { ${pages.map((p) => `${P}_page_${p}_forget`).join(', ')} };
+static const bool ${P}_page_keep[${PU}_PAGE__COUNT] = { ${keep.join(', ')} };
+static oe_ui_obj_t *${P}_page_obj[${PU}_PAGE__COUNT];
+static int ${P}_cur = -1;
+#define ${PU}_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} ${P}_hist[${PU}_HISTORY];
+static uint8_t ${P}_hist_n;`;
+
   const hooks = `static void ${P}_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < ${PU}_PAGE__COUNT; p++) {
+        if (${P}_page_obj[p] == obj) {
+            if (!${P}_page_keep[p]) ${P}_page_forget_fn[p]();
+            ${P}_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < ${PU}_BINDS; i++) {
         if (${P}_binds[i].o == obj || ${P}_binds[i].ud == obj) memset(&${P}_binds[i], 0, sizeof ${P}_binds[i]);
     }
@@ -1134,20 +1415,7 @@ ${varEntries.filter(([, v]) => v.type !== 'string').map(([k, v]) => {
   const needFloatBits = varEntries.some(([, v]) => v.type === 'float');
   if (needFloatBits) helpers.push(`static uint32_t ${P}_f2u(float f) { uint32_t u; memcpy(&u, &f, sizeof u); return u; }`, `static float ${P}_u2f(uint32_t u) { float f; memcpy(&f, &u, sizeof f); return f; }`);
 
-  const nav = `static oe_ui_obj_t *(*const ${P}_page_create_fn[${PU}_PAGE__COUNT])(void) = { ${pages.map((p) => `${P}_page_${p}_create`).join(', ')} };
-static void (*const ${P}_page_forget_fn[${PU}_PAGE__COUNT])(void) = { ${pages.map((p) => `${P}_page_${p}_forget`).join(', ')} };
-static const bool ${P}_page_keep[${PU}_PAGE__COUNT] = { ${keep.join(', ')} };
-static oe_ui_obj_t *${P}_page_obj[${PU}_PAGE__COUNT];
-static int ${P}_cur = -1;
-#define ${PU}_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} ${P}_hist[${PU}_HISTORY];
-static uint8_t ${P}_hist_n;
-
-static oe_ui_scr_anim_t ${P}_reverse(oe_ui_scr_anim_t a)
+  const nav = `static oe_ui_scr_anim_t ${P}_reverse(oe_ui_scr_anim_t a)
 {
     switch (a) {
 ${Object.entries(REVERSE_ANIM).filter(([k, v]) => k !== v).map(([k, v]) => `    case ${ANIM(k)}: return ${ANIM(v)};`).join('\n')}
@@ -1166,13 +1434,8 @@ static void ${P}_load(${P}_page_t page, oe_ui_scr_anim_t anim, uint32_t ms)
 {
     const int from = ${P}_cur;
 ${mbNames.map((n) => `    ${P}_close_${n}(); // A message box belongs to the page it was shown on\n`).join('')}    oe_ui_obj_t *scr = ${P}_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !${P}_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !${P}_page_keep[from]) {
-        ${P}_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        ${P}_page_obj[from] = NULL;
-        del = true;
-    }
     ${P}_cur = (int)page;
     (void)oe_ui_screen_load_anim(${P}_ctx, scr, anim, ms, 0, del);
 }
@@ -1202,6 +1465,8 @@ void ${P}_back(void)
 
 ${P}_page_t ${P}_current(void) { return (${P}_page_t)${P}_cur; }`;
 
+  const asyncResets = varEntries.filter(([, v]) => v.type !== 'string').map(([k]) => `    __atomic_store_n(&${P}_af_${k}, 0, __ATOMIC_RELAXED);\n`).join('');
+  const mbResets = (mbNames.length ? `    ${P}_in_ev = 0;\n` : '') + mbNames.map((n) => `    ${P}_mb_${n} = NULL;\n`).join('');
   const initFn = `void ${P}_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *back)
 {
     ${P}_ctx = ctx;
@@ -1211,8 +1476,7 @@ ${P}_page_t ${P}_current(void) { return (${P}_page_t)${P}_cur; }`;
     memset(${P}_binds, 0, sizeof ${P}_binds);
     memset(${P}_page_obj, 0, sizeof ${P}_page_obj);
     memset(&${U}, 0, sizeof ${U});
-${pvPools.map(({ name }) => `    memset(${name}, 0, sizeof ${name});\n`).join('')}
-${varEntries.length ? `    ${S} = ${P}_st0;\n` : ''}${hasLang ? `    ${P}_lang = 0;\n` : ''}    if (!ctx) return;
+${mbResets}${pvPools.map(({ name }) => `    memset(${name}, 0, sizeof ${name});\n`).join('')}${asyncResets}${varEntries.length ? `    ${S} = ${P}_st0;\n` : ''}${hasLang ? `    ${P}_lang = 0;\n` : ''}    if (!ctx) return;
     ctx->on_delete = ${P}_on_delete;
     ctx->on_delete_ctx = NULL;
     ctx->on_state_change = ${P}_on_state;
@@ -1231,10 +1495,10 @@ bool ${P}_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = ${P}_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !${P}_fb) return false;
-    dt_ms = ${P}_have_last ? (now_us - ${P}_last_us) / 1000 : 16;
+    dt_s = (${P}_have_last && now_us > ${P}_last_us) ? (float)(now_us - ${P}_last_us) * 1e-6f : 0.016f;
     ${P}_last_us = now_us;
     ${P}_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -1248,7 +1512,7 @@ bool ${P}_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, ${P}_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, ${P}_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(${P}_fb)) {
         int rects = 0;
         oe_gfx_flush(${P}_fb, &rects);
@@ -1258,7 +1522,7 @@ bool ${P}_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *${P}_front(void) { return ${P}_fb; }
-void ${P}_set_wake(void (*fn)(void)) { ${P}_wake = fn; }`;
+void ${P}_set_wake(void (*fn)(void)) { __atomic_store_n(&${P}_wake, fn, __ATOMIC_RELEASE); }`;
 
   const accessors = [];
   for (const [k, v] of varEntries) {
@@ -1268,12 +1532,12 @@ void ${P}_set_wake(void (*fn)(void)) { ${P}_wake = fn; }`;
       continue;
     }
     const ty = CTYPE[v.type];
-    const clamp = v.type === 'int' && (v.min !== undefined || v.max !== undefined) ? `    v = ${P}_clamp(v, ${v.min ?? 'INT32_MIN'}, ${v.max ?? 'INT32_MAX'});\n` : '';
+    const clamp = v.type === 'int' && (v.min !== undefined || v.max !== undefined) ? `    v = ${P}_clamp(v, ${v.min !== undefined ? intLit(v.min) : 'INT32_MIN'}, ${v.max !== undefined ? intLit(v.max) : 'INT32_MAX'});\n` : '';
     const same = v.type === 'color' ? `${P}_color_eq(${S}.${k}, v)` : `${S}.${k} == v`;
     if (v.type === 'color') used.add('ceq');
     accessors.push(`void ${P}_set_${k}(${ty} v)\n{\n${clamp}    if (${same}) return;\n    ${S}.${k} = v;\n${n}}`, `${ty} ${P}_get_${k}(void) { return ${S}.${k}; }`);
     const enc = v.type === 'float' ? `${P}_f2u(v)` : v.type === 'color' ? `${P}_color_u32(v)` : v.type === 'bool' ? '(v ? 1u : 0u)' : '(uint32_t)v';
-    accessors.push(`void ${P}_set_${k}_async(${ty} v)\n{\n    __atomic_store_n(&${P}_av_${k}, ${enc}, __ATOMIC_RELAXED);\n    __atomic_store_n(&${P}_af_${k}, (uint8_t)1, __ATOMIC_RELEASE);\n    if (${P}_wake) ${P}_wake();\n}`);
+    accessors.push(`void ${P}_set_${k}_async(${ty} v)\n{\n    ${P}_wake_fn_t w;\n    __atomic_store_n(&${P}_av_${k}, ${enc}, __ATOMIC_RELAXED);\n    __atomic_store_n(&${P}_af_${k}, (uint8_t)1, __ATOMIC_RELEASE);\n    w = __atomic_load_n(&${P}_wake, __ATOMIC_ACQUIRE);\n    if (w) w();\n}`);
   }
   if (used.has('ceq') && !helpers.some((x) => x.includes(`${P}_color_eq(`))) helpers.push(`static bool ${P}_color_eq(oe_ui_color_t a, oe_ui_color_t b) { return a.r == b.r && a.g == b.g && a.b == b.b; }`);
   const langFns = hasLang ? `void ${P}_set_language(const char *lang)
@@ -1316,7 +1580,7 @@ const char *${P}_language(void) { return ${P}_tr_langs[${P}_lang]; }` : '';
   body.push(...partFns.map((s) => `${s}\n`));
   body.push(...pageFns.map((s) => `${s}\n`));
   body.push(...forgetFns.map((s) => `${s}\n`));
-  body.push(hooks, '', nav, '', initFn, '');
+  body.push(navDefs, '', hooks, '', nav, '', initFn, '');
   if (langFns) body.push(langFns, '');
   body.push(...accessors, '');
   body.push(...studioBlock(P, pages, varEntries, {

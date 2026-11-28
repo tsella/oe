@@ -57,7 +57,8 @@ static oe_ui_ctx_t *audio_deck_ctx;
 static oe_gfx_surface_t *audio_deck_fb, *audio_deck_bb;
 static int64_t audio_deck_last_us;
 static bool audio_deck_have_last;
-static void (*audio_deck_wake)(void);
+typedef void (*audio_deck_wake_fn_t)(void);
+static audio_deck_wake_fn_t audio_deck_wake;
 static void (*audio_deck_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -96,9 +97,9 @@ static void audio_deck_b_27(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void audio_deck_b_3(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void audio_deck_b_4(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void audio_deck_b_5(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void audio_deck_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud);
+static void audio_deck_b_7(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void audio_deck_casc_26(oe_ui_obj_t *o);
-static void audio_deck_casc_7(oe_ui_obj_t *o);
+static void audio_deck_casc_8(oe_ui_obj_t *o);
 static void audio_deck_ev_0(const oe_ui_event_t *e);
 static void audio_deck_ev_11(const oe_ui_event_t *e);
 static void audio_deck_ev_12(const oe_ui_event_t *e);
@@ -112,13 +113,14 @@ static void audio_deck_ev_28(const oe_ui_event_t *e);
 static void audio_deck_ev_6(const oe_ui_event_t *e);
 static void audio_deck_ev_9(const oe_ui_event_t *e);
 
-static const audio_deck_site_t audio_deck_sites[2] = { { audio_deck_casc_7 }, { audio_deck_casc_26 } };
+static const audio_deck_site_t audio_deck_sites[2] = { { audio_deck_casc_8 }, { audio_deck_casc_26 } };
 /* The object's look cascade runs on its state changes (its user_data names the site) */
 static void audio_deck_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o->on_event, (void *)&audio_deck_sites[site]); }
 /* Event handler; the look site stays */
 static void audio_deck_on(oe_ui_obj_t *o, oe_ui_event_cb_t fn) { if (o) oe_ui_set_event_cb(o, fn, o->user_data); }
 
 static void audio_deck_ex_value_bar(oe_ui_obj_t *o, int32_t v, void *u) { (void)u; oe_ui_bar_set_value(audio_deck_ctx, o, v, false); }
+static void audio_deck_ex_value_bar_1(oe_ui_obj_t *o, int32_t v, void *u) { audio_deck_ex_value_bar(o, v, u); }
 
 void audio_deck_play_deck_in(void)
 {
@@ -141,11 +143,12 @@ void audio_deck_play_deck_in(void)
     if (audio_deck_ui.vu_bar) {
         memset(&c, 0, sizeof c);
         c.target = audio_deck_ui.vu_bar;
-        c.exec_cb = audio_deck_ex_value_bar;
+        c.exec_cb = audio_deck_ex_value_bar_1;
         c.start = 88;
         c.end = 22;
         c.duration_us = 380000;
         c.delay_us = 420000;
+        c.skip_early_apply = true;
         c.repeat_count = OE_UI_ANIM_REPEAT_INFINITE;
         c.repeat_delay_us = 420000;
         c.path = oe_ui_anim_path_ease_in;
@@ -156,13 +159,14 @@ void audio_deck_stop_deck_in(void)
 {
     if (!audio_deck_ctx) return;
     if (audio_deck_ui.vu_bar) (void)oe_ui_anim_stop(audio_deck_ctx, audio_deck_ui.vu_bar, audio_deck_ex_value_bar);
+    if (audio_deck_ui.vu_bar) (void)oe_ui_anim_stop(audio_deck_ctx, audio_deck_ui.vu_bar, audio_deck_ex_value_bar_1);
 }
 
-static void audio_deck_casc_7(oe_ui_obj_t *o)
+static void audio_deck_casc_8(oe_ui_obj_t *o)
 {
     oe_ui_ctx_t *const ctx = audio_deck_ctx;
     oe_ui_prop_radius(ctx, o, 20);
-    oe_ui_prop_bg_color(ctx, o, OE_UI_PART_MAIN, 0, oe_ui_hex(0x36D1DC));
+    oe_ui_prop_bg_color(ctx, o, OE_UI_PART_MAIN, 0, oe_ui_hex(0x151926));
     oe_ui_prop_text_color(ctx, o, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_border_width(ctx, o, 1);
     oe_ui_prop_border_color(ctx, o, oe_ui_hex(0x2B324A));
@@ -179,7 +183,7 @@ static void audio_deck_casc_7(oe_ui_obj_t *o)
 static void audio_deck_casc_26(oe_ui_obj_t *o)
 {
     oe_ui_ctx_t *const ctx = audio_deck_ctx;
-    oe_ui_prop_bg_color(ctx, o, OE_UI_PART_ITEMS, 0, oe_ui_hex(0x1519C8));
+    oe_ui_prop_bg_color(ctx, o, OE_UI_PART_ITEMS, 0, oe_ui_hex(0x151926));
     if ((o->state & OE_UI_STATE_CHECKED) == OE_UI_STATE_CHECKED) {
         oe_ui_prop_bg_color(ctx, o, OE_UI_PART_ITEMS, OE_UI_STATE_CHECKED, oe_ui_hex(0x7B61FF));
     }
@@ -222,7 +226,7 @@ static void audio_deck_b_5(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     (void)ctx; (void)ud;
 }
 
-static void audio_deck_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud)
+static void audio_deck_b_7(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = audio_deck_ctx;
     oe_ui_label_set_text(ctx, o, ((audio_deck_st.muted) ? "Unmute" : "Mute"));
@@ -286,7 +290,7 @@ static void audio_deck_b_27(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     oe_ui_ctx_t *const ctx = audio_deck_ctx;
     {
         bool want = (audio_deck_st.hi_res ? 1 : 0) != 0;
-        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);
+        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);
     }
     (void)ctx; (void)ud;
 }
@@ -314,7 +318,7 @@ static void audio_deck_notify_muted(void)
     uint16_t i;
     for (i = 0; i < AUDIO_DECK_BINDS; i++) {
         audio_deck_bind_fn_t f = audio_deck_binds[i].fn;
-        if (f == audio_deck_b_3 || f == audio_deck_b_4 || f == audio_deck_b_8) f(audio_deck_binds[i].o, audio_deck_binds[i].ud);
+        if (f == audio_deck_b_3 || f == audio_deck_b_4 || f == audio_deck_b_7) f(audio_deck_binds[i].o, audio_deck_binds[i].ud);
     }
 }
 
@@ -382,6 +386,7 @@ static void audio_deck_ev_6(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         audio_deck_set_volume((int32_t)(e->value));
+        if (e->target && e->target->data.value != audio_deck_st.volume) oe_ui_slider_set_value(audio_deck_ctx, e->target, audio_deck_st.volume);
         break;
     default:
         break;
@@ -442,6 +447,7 @@ static void audio_deck_ev_15(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         audio_deck_set_bass((int32_t)(e->value));
+        if (e->target && e->target->data.value != audio_deck_st.bass) oe_ui_slider_set_value(audio_deck_ctx, e->target, audio_deck_st.bass);
         break;
     default:
         break;
@@ -454,6 +460,7 @@ static void audio_deck_ev_18(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         audio_deck_set_mid((int32_t)(e->value));
+        if (e->target && e->target->data.value != audio_deck_st.mid) oe_ui_slider_set_value(audio_deck_ctx, e->target, audio_deck_st.mid);
         break;
     default:
         break;
@@ -466,6 +473,7 @@ static void audio_deck_ev_21(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         audio_deck_set_treble((int32_t)(e->value));
+        if (e->target && e->target->data.value != audio_deck_st.treble) oe_ui_slider_set_value(audio_deck_ctx, e->target, audio_deck_st.treble);
         break;
     default:
         break;
@@ -518,9 +526,9 @@ oe_ui_obj_t *audio_deck_part_eq_band_create(oe_ui_obj_t *parent, const char * in
     oe_ui_obj_t *o0 = oe_ui_card_create(ctx, parent, 120, 60);
     AUDIO_DECK_SRC(o0, 27, 5);
     oe_ui_prop_size(ctx, o0, 286, 58);
-    oe_ui_prop_bg_color(ctx, o0, OE_UI_PART_MAIN, 0, oe_ui_hex(0x1519C8));
+    oe_ui_prop_bg_color(ctx, o0, OE_UI_PART_MAIN, 0, oe_ui_hex(0x151926));
     oe_ui_prop_radius(ctx, o0, 14);
-    oe_ui_prop_pad_all(ctx, o0, 8);
+    oe_ui_prop_pad_all(ctx, o0, 10);
     oe_ui_prop_border_width(ctx, o0, 0);
     oe_ui_prop_flex_flow(ctx, o0, OE_UI_LAYOUT_FLEX_ROW);
     oe_ui_prop_flex_align(ctx, o0, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER);
@@ -540,7 +548,7 @@ static oe_ui_obj_t *audio_deck_page_now_playing_create(void)
     oe_ui_obj_t *scr = oe_ui_screen_create(ctx);
     if (!scr) return NULL;
     AUDIO_DECK_SRC(scr, 32, 3);
-    oe_ui_prop_bg_color(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex(0x070A0F));
+    oe_ui_prop_bg_color(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex(0x090A0F));
     audio_deck_on(scr, audio_deck_ev_0);
     oe_ui_obj_t *o0 = oe_ui_prop_label_create(ctx, scr);
     AUDIO_DECK_SRC(o0, 34, 5);
@@ -576,7 +584,7 @@ static oe_ui_obj_t *audio_deck_page_now_playing_create(void)
     oe_ui_prop_align(ctx, o4, OE_UI_ANCHOR_TOP_MID, 0, 190);
     oe_ui_prop_text_font(ctx, o4, &oe_font_ui_26);
     oe_ui_obj_t *o5 = oe_ui_slider_create(ctx, scr, 200, 0, 100, 0);
-    AUDIO_DECK_SRC(o5, 39, 5);
+    AUDIO_DECK_SRC(o5, 40, 5);
     audio_deck_ui.vol_sl = o5;
     oe_ui_prop_size(ctx, o5, 286, 26);
     oe_ui_prop_align(ctx, o5, OE_UI_ANCHOR_TOP_MID, 0, 238);
@@ -584,64 +592,61 @@ static oe_ui_obj_t *audio_deck_page_now_playing_create(void)
     oe_ui_prop_bg_color(ctx, o5, OE_UI_PART_INDICATOR, 0, oe_ui_hex(0x7B61FF));
     audio_deck_on(o5, audio_deck_ev_6);
     oe_ui_obj_t *o6 = oe_ui_card_create(ctx, scr, 120, 60);
-    AUDIO_DECK_SRC(o6, 40, 5);
+    AUDIO_DECK_SRC(o6, 41, 5);
     audio_deck_ui.trans_row = o6;
     oe_ui_prop_size(ctx, o6, 272, 52);
     oe_ui_prop_align(ctx, o6, OE_UI_ANCHOR_TOP_MID, 0, 286);
-    oe_ui_prop_bg_color(ctx, o6, OE_UI_PART_MAIN, 0, oe_ui_hex(0x070A0F));
+    oe_ui_prop_bg_color(ctx, o6, OE_UI_PART_MAIN, 0, oe_ui_hex(0x090A0F));
     oe_ui_prop_border_width(ctx, o6, 0);
     oe_ui_prop_flex_flow(ctx, o6, OE_UI_LAYOUT_FLEX_ROW);
     oe_ui_prop_flex_align(ctx, o6, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER);
     oe_ui_obj_t *o7 = oe_ui_button_create(ctx, o6, "", 120, 44);
-    AUDIO_DECK_SRC(o7, 41, 7);
+    AUDIO_DECK_SRC(o7, 42, 7);
     audio_deck_ui.mute_btn = o7;
     oe_ui_prop_size(ctx, o7, 82, 44);
-    audio_deck_site(o7, 0);
-    audio_deck_casc_7(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    audio_deck_casc_7(o7); // Now its label exists too
+    audio_deck_site(o7, 0);
+    audio_deck_casc_8(o7);
     audio_deck_on(o7, audio_deck_ev_9);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, o6, "", 120, 44);
-    AUDIO_DECK_SRC(o8, 44, 7);
+    AUDIO_DECK_SRC(o8, 43, 7);
     audio_deck_ui.play_btn = o8;
     oe_ui_prop_size(ctx, o8, 94, 48);
+    oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
+    oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
     oe_ui_prop_radius(ctx, o8, 24);
     oe_ui_prop_bg_color(ctx, o8, OE_UI_PART_MAIN, 0, oe_ui_hex(0x7B61FF));
     oe_ui_prop_text_color(ctx, o8, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
-    oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
-    oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
     oe_ui_prop_text_color(ctx, o8_l, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     audio_deck_on(o8, audio_deck_ev_11);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o6, "", 120, 44);
-    AUDIO_DECK_SRC(o9, 47, 7);
+    AUDIO_DECK_SRC(o9, 44, 7);
     audio_deck_ui.eq_btn = o9;
     oe_ui_prop_size(ctx, o9, 82, 44);
-    audio_deck_site(o9, 0);
-    audio_deck_casc_7(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     oe_ui_label_set_text(ctx, o9_l, "EQ");
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    audio_deck_casc_7(o9); // Now its label exists too
+    audio_deck_site(o9, 0);
+    audio_deck_casc_8(o9);
     audio_deck_on(o9, audio_deck_ev_12);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, scr, "", 120, 44);
-    AUDIO_DECK_SRC(o10, 51, 5);
+    AUDIO_DECK_SRC(o10, 46, 5);
     audio_deck_ui.out_btn = o10;
-    oe_ui_prop_size(ctx, o10, 165, 40);
+    oe_ui_prop_size(ctx, o10, 164, 40);
     oe_ui_prop_align(ctx, o10, OE_UI_ANCHOR_TOP_MID, 0, 358);
-    audio_deck_site(o10, 0);
-    audio_deck_casc_7(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "Input & Output");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    audio_deck_casc_7(o10); // Now its label exists too
+    audio_deck_site(o10, 0);
+    audio_deck_casc_8(o10);
     audio_deck_on(o10, audio_deck_ev_13);
     audio_deck_bind(o0, audio_deck_b_1, NULL);
     audio_deck_bind(o3, audio_deck_b_2, NULL);
     audio_deck_bind(o4, audio_deck_b_3, NULL);
     audio_deck_bind(o4, audio_deck_b_4, NULL);
     audio_deck_bind(o5, audio_deck_b_5, NULL);
-    audio_deck_bind(o7_l, audio_deck_b_8, NULL);
+    audio_deck_bind(o7_l, audio_deck_b_7, NULL);
     audio_deck_bind(o8_l, audio_deck_b_10, NULL);
     return scr;
 }
@@ -651,21 +656,21 @@ static oe_ui_obj_t *audio_deck_page_eq_create(void)
     oe_ui_ctx_t *const ctx = audio_deck_ctx;
     oe_ui_obj_t *scr = oe_ui_screen_create(ctx);
     if (!scr) return NULL;
-    AUDIO_DECK_SRC(scr, 55, 3);
-    oe_ui_prop_bg_color(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex(0x070A0F));
+    AUDIO_DECK_SRC(scr, 50, 3);
+    oe_ui_prop_bg_color(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex(0x090A0F));
     oe_ui_obj_t *o0 = oe_ui_prop_label_create(ctx, scr);
-    AUDIO_DECK_SRC(o0, 56, 5);
+    AUDIO_DECK_SRC(o0, 51, 5);
     audio_deck_ui.eq_title = o0;
     oe_ui_prop_align(ctx, o0, OE_UI_ANCHOR_TOP_MID, 0, 48);
     oe_ui_label_set_text(ctx, o0, "3-Band Parametric EQ");
     oe_ui_prop_text_color(ctx, o0, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
-    oe_ui_prop_text_font(ctx, o0, &oe_font_ui_15);
+    oe_ui_prop_text_font(ctx, o0, &oe_font_ui_20);
     oe_ui_obj_t *o1 = oe_ui_card_create(ctx, scr, 120, 60);
-    AUDIO_DECK_SRC(o1, 57, 5);
+    AUDIO_DECK_SRC(o1, 52, 5);
     audio_deck_ui.eq_col = o1;
     oe_ui_prop_size(ctx, o1, 296, 216);
     oe_ui_prop_align(ctx, o1, OE_UI_ANCHOR_TOP_MID, 0, 94);
-    oe_ui_prop_bg_color(ctx, o1, OE_UI_PART_MAIN, 0, oe_ui_hex(0x070A0F));
+    oe_ui_prop_bg_color(ctx, o1, OE_UI_PART_MAIN, 0, oe_ui_hex(0x090A0F));
     oe_ui_prop_border_width(ctx, o1, 0);
     oe_ui_prop_flex_flow(ctx, o1, OE_UI_LAYOUT_FLEX_COL);
     oe_ui_prop_flex_align(ctx, o1, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER);
@@ -673,82 +678,80 @@ static oe_ui_obj_t *audio_deck_page_eq_create(void)
     oe_ui_obj_t *o2 = audio_deck_part_eq_band_create(o1, "BASS", &o2_h);
     oe_ui_prop_border_width(ctx, o2, 1);
     oe_ui_prop_border_color(ctx, o2, oe_ui_hex(0xE0902C));
-    AUDIO_DECK_SRC(o2, 58, 7);
+    AUDIO_DECK_SRC(o2, 53, 7);
     audio_deck_ui.b_bass = o2;
     oe_ui_obj_t *o3 = oe_ui_slider_create(ctx, (o2_h ? o2_h : o2), 200, 0, 100, 0);
-    AUDIO_DECK_SRC(o3, 59, 9);
+    AUDIO_DECK_SRC(o3, 54, 9);
     audio_deck_ui.sl_bass = o3;
-    oe_ui_prop_size(ctx, o3, 141, 26);
+    oe_ui_prop_size(ctx, o3, 140, 26);
     oe_ui_prop_range(ctx, o3, 0, 100);
     oe_ui_prop_bg_color(ctx, o3, OE_UI_PART_INDICATOR, 0, oe_ui_hex(0xE0902C));
     audio_deck_on(o3, audio_deck_ev_15);
     oe_ui_obj_t *o4 = oe_ui_prop_label_create(ctx, (o2_h ? o2_h : o2));
-    AUDIO_DECK_SRC(o4, 60, 9);
+    AUDIO_DECK_SRC(o4, 55, 9);
     audio_deck_ui.lbl_bass = o4;
     oe_ui_prop_text_color(ctx, o4, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_text_font(ctx, o4, &oe_font_ui_15);
     oe_ui_obj_t *o5_h = NULL;
     oe_ui_obj_t *o5 = audio_deck_part_eq_band_create(o1, "MID", &o5_h);
-    AUDIO_DECK_SRC(o5, 62, 7);
+    AUDIO_DECK_SRC(o5, 57, 7);
     audio_deck_ui.b_mid = o5;
     oe_ui_obj_t *o6 = oe_ui_slider_create(ctx, (o5_h ? o5_h : o5), 200, 0, 100, 0);
-    AUDIO_DECK_SRC(o6, 63, 9);
+    AUDIO_DECK_SRC(o6, 58, 9);
     audio_deck_ui.sl_mid = o6;
-    oe_ui_prop_size(ctx, o6, 141, 26);
+    oe_ui_prop_size(ctx, o6, 140, 26);
     oe_ui_prop_range(ctx, o6, 0, 100);
     oe_ui_prop_bg_color(ctx, o6, OE_UI_PART_INDICATOR, 0, oe_ui_hex(0x36D1DC));
     audio_deck_on(o6, audio_deck_ev_18);
     oe_ui_obj_t *o7 = oe_ui_prop_label_create(ctx, (o5_h ? o5_h : o5));
-    AUDIO_DECK_SRC(o7, 64, 9);
+    AUDIO_DECK_SRC(o7, 59, 9);
     audio_deck_ui.lbl_mid = o7;
     oe_ui_prop_text_color(ctx, o7, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_text_font(ctx, o7, &oe_font_ui_15);
     oe_ui_obj_t *o8_h = NULL;
     oe_ui_obj_t *o8 = audio_deck_part_eq_band_create(o1, "TREB", &o8_h);
-    AUDIO_DECK_SRC(o8, 66, 7);
+    AUDIO_DECK_SRC(o8, 61, 7);
     audio_deck_ui.b_treb = o8;
     oe_ui_obj_t *o9 = oe_ui_slider_create(ctx, (o8_h ? o8_h : o8), 200, 0, 100, 0);
-    AUDIO_DECK_SRC(o9, 67, 9);
+    AUDIO_DECK_SRC(o9, 62, 9);
     audio_deck_ui.sl_treb = o9;
-    oe_ui_prop_size(ctx, o9, 141, 26);
+    oe_ui_prop_size(ctx, o9, 140, 26);
     oe_ui_prop_range(ctx, o9, 0, 100);
     oe_ui_prop_bg_color(ctx, o9, OE_UI_PART_INDICATOR, 0, oe_ui_hex(0x7B61FF));
     audio_deck_on(o9, audio_deck_ev_21);
     oe_ui_obj_t *o10 = oe_ui_prop_label_create(ctx, (o8_h ? o8_h : o8));
-    AUDIO_DECK_SRC(o10, 68, 9);
+    AUDIO_DECK_SRC(o10, 63, 9);
     audio_deck_ui.lbl_treb = o10;
     oe_ui_prop_text_color(ctx, o10, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_text_font(ctx, o10, &oe_font_ui_15);
     oe_ui_obj_t *o11 = oe_ui_card_create(ctx, scr, 120, 60);
-    AUDIO_DECK_SRC(o11, 71, 5);
+    AUDIO_DECK_SRC(o11, 66, 5);
     audio_deck_ui.eq_nav = o11;
     oe_ui_prop_size(ctx, o11, 244, 46);
     oe_ui_prop_align(ctx, o11, OE_UI_ANCHOR_TOP_MID, 0, 340);
-    oe_ui_prop_bg_color(ctx, o11, OE_UI_PART_MAIN, 0, oe_ui_hex(0x070A0F));
+    oe_ui_prop_bg_color(ctx, o11, OE_UI_PART_MAIN, 0, oe_ui_hex(0x090A0F));
     oe_ui_prop_border_width(ctx, o11, 0);
     oe_ui_prop_flex_flow(ctx, o11, OE_UI_LAYOUT_FLEX_ROW);
     oe_ui_prop_flex_align(ctx, o11, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER);
     oe_ui_obj_t *o12 = oe_ui_button_create(ctx, o11, "", 120, 44);
-    AUDIO_DECK_SRC(o12, 72, 7);
+    AUDIO_DECK_SRC(o12, 67, 7);
     audio_deck_ui.eq_flat = o12;
     oe_ui_prop_size(ctx, o12, 110, 42);
-    audio_deck_site(o12, 0);
-    audio_deck_casc_7(o12);
     oe_ui_obj_t *o12_l = oe_ui_prop_label_create(ctx, o12);
     oe_ui_label_set_text(ctx, o12_l, "Flat");
     oe_ui_prop_align(ctx, o12_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    audio_deck_casc_7(o12); // Now its label exists too
+    audio_deck_site(o12, 0);
+    audio_deck_casc_8(o12);
     audio_deck_on(o12, audio_deck_ev_23);
     oe_ui_obj_t *o13 = oe_ui_button_create(ctx, o11, "", 120, 44);
-    AUDIO_DECK_SRC(o13, 75, 7);
+    AUDIO_DECK_SRC(o13, 68, 7);
     audio_deck_ui.eq_back = o13;
     oe_ui_prop_size(ctx, o13, 110, 42);
-    audio_deck_site(o13, 0);
-    audio_deck_casc_7(o13);
     oe_ui_obj_t *o13_l = oe_ui_prop_label_create(ctx, o13);
     oe_ui_label_set_text(ctx, o13_l, "Back");
     oe_ui_prop_align(ctx, o13_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    audio_deck_casc_7(o13); // Now its label exists too
+    audio_deck_site(o13, 0);
+    audio_deck_casc_8(o13);
     audio_deck_on(o13, audio_deck_ev_24);
     audio_deck_bind(o3, audio_deck_b_14, NULL);
     audio_deck_bind(o4, audio_deck_b_16, NULL);
@@ -764,17 +767,17 @@ static oe_ui_obj_t *audio_deck_page_output_create(void)
     oe_ui_ctx_t *const ctx = audio_deck_ctx;
     oe_ui_obj_t *scr = oe_ui_screen_create(ctx);
     if (!scr) return NULL;
-    AUDIO_DECK_SRC(scr, 80, 3);
-    oe_ui_prop_bg_color(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex(0x070A0F));
+    AUDIO_DECK_SRC(scr, 71, 3);
+    oe_ui_prop_bg_color(ctx, scr, OE_UI_PART_MAIN, 0, oe_ui_hex(0x090A0F));
     oe_ui_obj_t *o0 = oe_ui_prop_label_create(ctx, scr);
-    AUDIO_DECK_SRC(o0, 81, 5);
+    AUDIO_DECK_SRC(o0, 72, 5);
     audio_deck_ui.out_title = o0;
     oe_ui_prop_align(ctx, o0, OE_UI_ANCHOR_TOP_MID, 0, 54);
     oe_ui_label_set_text(ctx, o0, "Digital Source");
     oe_ui_prop_text_color(ctx, o0, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_text_font(ctx, o0, &oe_font_ui_26);
     oe_ui_obj_t *o1 = oe_ui_btnmatrix_create(ctx, scr);
-    AUDIO_DECK_SRC(o1, 82, 5);
+    AUDIO_DECK_SRC(o1, 73, 5);
     audio_deck_ui.src_mat = o1;
     oe_ui_prop_size(ctx, o1, 280, 120);
     oe_ui_prop_align(ctx, o1, OE_UI_ANCHOR_TOP_MID, 0, 114);
@@ -787,37 +790,36 @@ static oe_ui_obj_t *audio_deck_page_output_create(void)
     audio_deck_site(o1, 1);
     audio_deck_casc_26(o1);
     oe_ui_obj_t *o2 = oe_ui_card_create(ctx, scr, 120, 60);
-    AUDIO_DECK_SRC(o2, 92, 5);
+    AUDIO_DECK_SRC(o2, 78, 5);
     audio_deck_ui.hires_row = o2;
     oe_ui_prop_size(ctx, o2, 260, 52);
     oe_ui_prop_align(ctx, o2, OE_UI_ANCHOR_TOP_MID, 0, 264);
-    oe_ui_prop_bg_color(ctx, o2, OE_UI_PART_MAIN, 0, oe_ui_hex(0x1519C8));
+    oe_ui_prop_bg_color(ctx, o2, OE_UI_PART_MAIN, 0, oe_ui_hex(0x151926));
     oe_ui_prop_radius(ctx, o2, 16);
-    oe_ui_prop_pad_all(ctx, o2, 9);
+    oe_ui_prop_pad_all(ctx, o2, 12);
     oe_ui_prop_border_width(ctx, o2, 0);
     oe_ui_prop_flex_flow(ctx, o2, OE_UI_LAYOUT_FLEX_ROW);
     oe_ui_prop_flex_align(ctx, o2, OE_UI_ALIGN_SPACE_BETWEEN, OE_UI_ALIGN_CENTER);
     oe_ui_obj_t *o3 = oe_ui_prop_label_create(ctx, o2);
-    AUDIO_DECK_SRC(o3, 93, 7);
+    AUDIO_DECK_SRC(o3, 79, 7);
     audio_deck_ui.hr_lbl = o3;
     oe_ui_label_set_text(ctx, o3, "Hi-Res Direct");
     oe_ui_prop_text_color(ctx, o3, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_text_font(ctx, o3, &oe_font_ui_15);
     oe_ui_obj_t *o4 = oe_ui_switch_create(ctx, o2, false);
-    AUDIO_DECK_SRC(o4, 94, 7);
+    AUDIO_DECK_SRC(o4, 80, 7);
     audio_deck_ui.hr_sw = o4;
     audio_deck_on(o4, audio_deck_ev_28);
     oe_ui_obj_t *o5 = oe_ui_button_create(ctx, scr, "", 120, 44);
-    AUDIO_DECK_SRC(o5, 96, 5);
+    AUDIO_DECK_SRC(o5, 82, 5);
     audio_deck_ui.out_back = o5;
-    oe_ui_prop_size(ctx, o5, 141, 44);
+    oe_ui_prop_size(ctx, o5, 140, 44);
     oe_ui_prop_align(ctx, o5, OE_UI_ANCHOR_TOP_MID, 0, 346);
-    audio_deck_site(o5, 0);
-    audio_deck_casc_7(o5);
     oe_ui_obj_t *o5_l = oe_ui_prop_label_create(ctx, o5);
     oe_ui_label_set_text(ctx, o5_l, "Done");
     oe_ui_prop_align(ctx, o5_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    audio_deck_casc_7(o5); // Now its label exists too
+    audio_deck_site(o5, 0);
+    audio_deck_casc_8(o5);
     audio_deck_on(o5, audio_deck_ev_24);
     audio_deck_bind(o4, audio_deck_b_27, NULL);
     return scr;
@@ -867,10 +869,30 @@ static void audio_deck_page_output_forget(void)
     audio_deck_ui.out_back = NULL;
 }
 
+static oe_ui_obj_t *(*const audio_deck_page_create_fn[AUDIO_DECK_PAGE__COUNT])(void) = { audio_deck_page_now_playing_create, audio_deck_page_eq_create, audio_deck_page_output_create };
+static void (*const audio_deck_page_forget_fn[AUDIO_DECK_PAGE__COUNT])(void) = { audio_deck_page_now_playing_forget, audio_deck_page_eq_forget, audio_deck_page_output_forget };
+static const bool audio_deck_page_keep[AUDIO_DECK_PAGE__COUNT] = { true, false, false };
+static oe_ui_obj_t *audio_deck_page_obj[AUDIO_DECK_PAGE__COUNT];
+static int audio_deck_cur = -1;
+#define AUDIO_DECK_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} audio_deck_hist[AUDIO_DECK_HISTORY];
+static uint8_t audio_deck_hist_n;
+
 static void audio_deck_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < AUDIO_DECK_PAGE__COUNT; p++) {
+        if (audio_deck_page_obj[p] == obj) {
+            if (!audio_deck_page_keep[p]) audio_deck_page_forget_fn[p]();
+            audio_deck_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < AUDIO_DECK_BINDS; i++) {
         if (audio_deck_binds[i].o == obj || audio_deck_binds[i].ud == obj) memset(&audio_deck_binds[i], 0, sizeof audio_deck_binds[i]);
     }
@@ -900,19 +922,6 @@ static bool audio_deck_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx
     if (__atomic_exchange_n(&audio_deck_af_hi_res, 0, __ATOMIC_ACQUIRE)) audio_deck_set_hi_res(__atomic_load_n(&audio_deck_av_hi_res, __ATOMIC_RELAXED) != 0);
     return false;
 }
-
-static oe_ui_obj_t *(*const audio_deck_page_create_fn[AUDIO_DECK_PAGE__COUNT])(void) = { audio_deck_page_now_playing_create, audio_deck_page_eq_create, audio_deck_page_output_create };
-static void (*const audio_deck_page_forget_fn[AUDIO_DECK_PAGE__COUNT])(void) = { audio_deck_page_now_playing_forget, audio_deck_page_eq_forget, audio_deck_page_output_forget };
-static const bool audio_deck_page_keep[AUDIO_DECK_PAGE__COUNT] = { true, false, false };
-static oe_ui_obj_t *audio_deck_page_obj[AUDIO_DECK_PAGE__COUNT];
-static int audio_deck_cur = -1;
-#define AUDIO_DECK_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} audio_deck_hist[AUDIO_DECK_HISTORY];
-static uint8_t audio_deck_hist_n;
 
 static oe_ui_scr_anim_t audio_deck_reverse(oe_ui_scr_anim_t a)
 {
@@ -946,13 +955,8 @@ static void audio_deck_load(audio_deck_page_t page, oe_ui_scr_anim_t anim, uint3
 {
     const int from = audio_deck_cur;
     oe_ui_obj_t *scr = audio_deck_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !audio_deck_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !audio_deck_page_keep[from]) {
-        audio_deck_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        audio_deck_page_obj[from] = NULL;
-        del = true;
-    }
     audio_deck_cur = (int)page;
     (void)oe_ui_screen_load_anim(audio_deck_ctx, scr, anim, ms, 0, del);
 }
@@ -991,7 +995,14 @@ void audio_deck_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t
     memset(audio_deck_binds, 0, sizeof audio_deck_binds);
     memset(audio_deck_page_obj, 0, sizeof audio_deck_page_obj);
     memset(&audio_deck_ui, 0, sizeof audio_deck_ui);
-
+    __atomic_store_n(&audio_deck_af_volume, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_muted, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_playing, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_vu_level, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_bass, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_mid, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_treble, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&audio_deck_af_hi_res, 0, __ATOMIC_RELAXED);
     audio_deck_st = audio_deck_st0;
     if (!ctx) return;
     ctx->on_delete = audio_deck_on_delete;
@@ -1012,10 +1023,10 @@ bool audio_deck_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = audio_deck_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !audio_deck_fb) return false;
-    dt_ms = audio_deck_have_last ? (now_us - audio_deck_last_us) / 1000 : 16;
+    dt_s = (audio_deck_have_last && now_us > audio_deck_last_us) ? (float)(now_us - audio_deck_last_us) * 1e-6f : 0.016f;
     audio_deck_last_us = now_us;
     audio_deck_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -1029,7 +1040,7 @@ bool audio_deck_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, audio_deck_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, audio_deck_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(audio_deck_fb)) {
         int rects = 0;
         oe_gfx_flush(audio_deck_fb, &rects);
@@ -1039,7 +1050,7 @@ bool audio_deck_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *audio_deck_front(void) { return audio_deck_fb; }
-void audio_deck_set_wake(void (*fn)(void)) { audio_deck_wake = fn; }
+void audio_deck_set_wake(void (*fn)(void)) { __atomic_store_n(&audio_deck_wake, fn, __ATOMIC_RELEASE); }
 
 void audio_deck_set_volume(int32_t v)
 {
@@ -1051,9 +1062,11 @@ void audio_deck_set_volume(int32_t v)
 int32_t audio_deck_get_volume(void) { return audio_deck_st.volume; }
 void audio_deck_set_volume_async(int32_t v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_volume, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_volume, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_muted(bool v)
 {
@@ -1064,9 +1077,11 @@ void audio_deck_set_muted(bool v)
 bool audio_deck_get_muted(void) { return audio_deck_st.muted; }
 void audio_deck_set_muted_async(bool v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_muted, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_muted, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_playing(bool v)
 {
@@ -1077,9 +1092,11 @@ void audio_deck_set_playing(bool v)
 bool audio_deck_get_playing(void) { return audio_deck_st.playing; }
 void audio_deck_set_playing_async(bool v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_playing, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_playing, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_vu_level(int32_t v)
 {
@@ -1091,9 +1108,11 @@ void audio_deck_set_vu_level(int32_t v)
 int32_t audio_deck_get_vu_level(void) { return audio_deck_st.vu_level; }
 void audio_deck_set_vu_level_async(int32_t v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_vu_level, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_vu_level, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_bass(int32_t v)
 {
@@ -1105,9 +1124,11 @@ void audio_deck_set_bass(int32_t v)
 int32_t audio_deck_get_bass(void) { return audio_deck_st.bass; }
 void audio_deck_set_bass_async(int32_t v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_bass, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_bass, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_mid(int32_t v)
 {
@@ -1119,9 +1140,11 @@ void audio_deck_set_mid(int32_t v)
 int32_t audio_deck_get_mid(void) { return audio_deck_st.mid; }
 void audio_deck_set_mid_async(int32_t v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_mid, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_mid, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_treble(int32_t v)
 {
@@ -1133,9 +1156,11 @@ void audio_deck_set_treble(int32_t v)
 int32_t audio_deck_get_treble(void) { return audio_deck_st.treble; }
 void audio_deck_set_treble_async(int32_t v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_treble, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_treble, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void audio_deck_set_hi_res(bool v)
 {
@@ -1146,9 +1171,11 @@ void audio_deck_set_hi_res(bool v)
 bool audio_deck_get_hi_res(void) { return audio_deck_st.hi_res; }
 void audio_deck_set_hi_res_async(bool v)
 {
+    audio_deck_wake_fn_t w;
     __atomic_store_n(&audio_deck_av_hi_res, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&audio_deck_af_hi_res, (uint8_t)1, __ATOMIC_RELEASE);
-    if (audio_deck_wake) audio_deck_wake();
+    w = __atomic_load_n(&audio_deck_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import { decodePng } from './png.js';
 import { FONTS, PARTS, STATES, LOOK_PROPS, EVENTS, SCREEN_ANIMS, EASES, WIDGETS, SYMBOLS } from './schema.js';
-import { cstr, hex6, STR_BUF, REVERSE_ANIM, makeExpr, helpersC, studioBlock, eventsStubs } from './gen_common.js';
+import { cstr, hex6, intLit, isInput, inputOrNumC, inputOrBoolC, inputOrStrC, STR_BUF, REVERSE_ANIM, makeExpr, helpersC, studioBlock, eventsStubs } from './gen_common.js';
 import { generateNative } from './gen_native.js';
 
 export { cstr, studioBlock, eventsStubs };
@@ -46,17 +46,16 @@ function generateLvgl(model) {
   const U = `${P}_ui`;
   const used = new Set(); // Runtime helpers that are referenced
   const stubs = new Set();
-  const c = []; // .c body sections
   const fwd = new Set();
   const stats = { observers: 0, objects: 0, styles: 0, handlers: 0 };
   let uid = 0;
   const nid = (p) => `${P}_${p}${uid++}`;
 
   // ---------------- values ----------------
-  const colorC = (v) => (typeof v === 'object' && v.k === 'input' ? `in_${v.name}` : `lv_color_hex(${hex6(v)})`);
+  const colorC = (v) => (isInput(v) ? `in_${v.name}` : `lv_color_hex(${hex6(v)})`);
   const lookValueC = (prop, v) => {
     const spec = LOOK_PROPS[prop];
-    if (typeof v === 'object' && v && v.k === 'input') return `in_${v.name}`;
+    if (isInput(v)) return `in_${v.name}`;
     switch (spec.type) {
       case 'color': return colorC(v);
       case 'opa': return `(lv_opa_t)${v}`;
@@ -66,7 +65,7 @@ function generateLvgl(model) {
         if (prop === 'text-align') return TALIGN[v];
         if (prop === 'font') return `&${FONTS[v]}`;
         break;
-      default: return String(v);
+      default: return typeof v === 'number' && Number.isInteger(v) ? intLit(v) : String(v);
     }
     return String(v);
   };
@@ -164,29 +163,46 @@ function generateLvgl(model) {
   };
 
   /** Emit `apply` for an attribute value: constant now, or an observer for an expression. */
+  const bindByBody = new Map();
+  const obsFn = (bodyInner) => {
+    let name = bindByBody.get(bodyInner);
+    if (!name) {
+      name = nid('obs_');
+      bindByBody.set(bodyInner, name);
+      observers.push(`static void ${name}(lv_observer_t *obs, lv_subject_t *subj)\n{\n${bodyInner}}`);
+      fwd.add(`static void ${name}(lv_observer_t *obs, lv_subject_t *subj);`);
+    }
+    return name;
+  };
   const bind = (o, value, apply, { userData = 'NULL', asString = false } = {}) => {
     if (value && typeof value === 'object' && value.k === 'expr') {
-      const name = nid('obs_');
       const pre = [];
       const ex = asString ? { c: strExprC(value.ast, pre), t: 'string' } : exprC(value.ast, pre);
-      observers.push(`static void ${name}(lv_observer_t *obs, lv_subject_t *subj)\n{\n    (void)subj;\n    lv_obj_t *o = lv_observer_get_target_obj(obs);\n${userData !== 'NULL' ? '    void *ud = lv_observer_get_user_data(obs);\n' : ''}${pre.map((s) => `    ${s}\n`).join('')}    ${apply('o', ex.c, ex.t, 'ud')}\n}`);
-      fwd.add(`static void ${name}(lv_observer_t *obs, lv_subject_t *subj);`);
+      const inner = `    (void)subj;\n    lv_obj_t *o = lv_observer_get_target_obj(obs);\n${userData !== 'NULL' ? '    void *ud = lv_observer_get_user_data(obs);\n' : ''}${pre.map((s) => `    ${s}\n`).join('')}    ${apply('o', ex.c, ex.t, 'ud')}\n`;
+      const name = obsFn(inner);
       for (const v of value.used) {
         post.push(`lv_subject_add_observer_obj(&${V}.${v}, ${name}, ${o}, ${userData});`);
         stats.observers++;
       }
       return;
     }
-    const cv = value && typeof value === 'object' && value.k === 'input' ? `in_${value.name}` : value && typeof value === 'object' && value.k === 'const' ? constC(value) : typeof value === 'string' ? cstr(value) : typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value);
+    const cv = isInput(value) ? `in_${value.name}` : value && typeof value === 'object' && value.k === 'const' ? constC(value) : typeof value === 'string' ? cstr(value) : typeof value === 'boolean' ? (value ? 'true' : 'false') : typeof value === 'number' && Number.isInteger(value) ? intLit(value) : String(value);
     lines.push(apply(o, cv, typeof value === 'boolean' ? 'bool' : 'int', userData));
   };
-  const constC = (v) => (v.type === 'color' ? `lv_color_hex(${hex6(v.v)})` : typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : String(v.v));
+  const constC = (v) => (v.type === 'color' ? `lv_color_hex(${hex6(v.v)})` : typeof v.v === 'string' ? cstr(v.v) : typeof v.v === 'boolean' ? (v.v ? 'true' : 'false') : typeof v.v === 'number' && Number.isInteger(v.v) ? intLit(v.v) : String(v.v));
   const textArg = (t) => {
     if (t === undefined) return null;
+    if (typeof t === 'string') return { lit: t };
     if (t.k === 'input') return { input: `in_${t.name}` };
     if ('lit' in t) return { lit: t.lit };
     if ('tag' in t) return { tag: t.tag };
     return { expr: t };
+  };
+  const strAttrC = (t, def = '') => {
+    if (t === undefined) return cstr(def);
+    if (isInput(t)) return `in_${t.name}`;
+    if (typeof t === 'object' && 'lit' in t) return cstr(t.lit);
+    return inputOrStrC(t, def);
   };
   const setText = (o, t, setter, { tagOk = true } = {}) => {
     const a = textArg(t);
@@ -214,10 +230,10 @@ function generateLvgl(model) {
       if (p.value && typeof p.value === 'object' && p.value.k === 'expr') {
         // Bound look property: re-applied whenever a variable it reads changes
         const t = LOOK_PROPS[p.prop].type;
-        bind(o, p.value, (oo, v) => `${fn}(${oo}, ${t === 'color' ? v : t === 'opa' ? `(lv_opa_t)(${v})` : `(int32_t)(${v})`}, ${sel});`);
+        bind(o, p.value, (oo, v) => `${fn}(${oo}, ${t === 'color' ? v : t === 'opa' ? `(lv_opa_t)(${v})` : t === 'bool' ? `(${v}) ? true : false` : `(int32_t)(${v})`}, ${sel});`);
         continue;
       }
-      if (p.state && LOOK_PROPS[p.prop].shared && !textOnly && !(p.value && typeof p.value === 'object' && p.value.k === 'input')) {
+      if (p.state && LOOK_PROPS[p.prop].shared && !textOnly && !isInput(p.value)) {
         // State-specific inline value: LVGL applies lv_obj_set_style_* selectors per state, the
         // shim's inline setters do not, so it becomes a small per-object style (state-correct on both)
         const key = `${o}|${p.part}|${p.state}`;
@@ -247,13 +263,13 @@ function generateLvgl(model) {
   };
   const stateStyles = new Map();
 
-  const sizeC = (s) => (s && 'pct' in s ? `LV_PCT(${s.pct})` : s && 'px' in s ? String(s.px) : s && s.k === 'input' ? `in_${s.name}` : null);
+  const sizeC = (s) => (s && 'pct' in s ? `LV_PCT(${s.pct})` : s && 'px' in s ? intLit(s.px) : isInput(s) ? `in_${s.name}` : null);
   const applyGeometry = (o, a) => {
     const w = a.w === 'content' ? null : sizeC(a.w), h = a.h === 'content' ? null : sizeC(a.h);
     if (w && h) lines.push(`lv_obj_set_size(${o}, ${w}, ${h});`);
     else if (w) lines.push(`lv_obj_set_width(${o}, ${w});`);
     else if (h) lines.push(`lv_obj_set_height(${o}, ${h});`);
-    const off = (p) => (p === undefined || p === 'center' ? 0 : p.px);
+    const off = (p) => (p === undefined || p === 'center' ? 0 : isInput(p) ? `in_${p.name}` : typeof p === 'object' && 'px' in p ? intLit(p.px) : intLit(p));
     let align = a.align;
     if (!align && (a.x === 'center' || a.y === 'center')) align = a.x === 'center' && a.y === 'center' ? 'center' : a.x === 'center' ? 'top-mid' : 'left-mid';
     if (align) lines.push(`lv_obj_align(${o}, ${ALIGN[align]}, ${off(a.x)}, ${off(a.y)});`);
@@ -266,17 +282,25 @@ function generateLvgl(model) {
       const cr = FLEX_MAIN[a.cross || 'start'];
       lines.push(`lv_obj_set_flex_align(${o}, ${FLEX_MAIN[a.main || 'start']}, ${cr}, ${cr});`);
     }
-    if (a.gap !== undefined) lines.push(`lv_obj_set_style_pad_${a.flow === 'row' ? 'column' : 'row'}(${o}, ${a.gap}, 0);`);
+    if (a.gap !== undefined) lines.push(`lv_obj_set_style_pad_${a.flow === 'row' ? 'column' : 'row'}(${o}, ${inputOrNumC(a.gap)}, 0);`);
   };
   const applyFlags = (o, a) => {
     if (a.hidden === true) lines.push(`lv_obj_add_flag(${o}, LV_OBJ_FLAG_HIDDEN);`);
+    else if (isInput(a.hidden)) lines.push(`if (${inputOrBoolC(a.hidden)}) lv_obj_add_flag(${o}, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(${o}, LV_OBJ_FLAG_HIDDEN);`);
     for (const [k, f] of [['clickable', 'CLICKABLE'], ['scrollable', 'SCROLLABLE'], ['checkable', 'CHECKABLE']]) {
       if (a[k] === true) lines.push(`lv_obj_add_flag(${o}, LV_OBJ_FLAG_${f});`);
       else if (a[k] === false) lines.push(`lv_obj_remove_flag(${o}, LV_OBJ_FLAG_${f});`);
+      else if (isInput(a[k])) lines.push(`if (${inputOrBoolC(a[k])}) lv_obj_add_flag(${o}, LV_OBJ_FLAG_${f}); else lv_obj_remove_flag(${o}, LV_OBJ_FLAG_${f});`);
+    }
+    for (const [k, st] of [['disabled', 'LV_STATE_DISABLED'], ['checked', 'LV_STATE_CHECKED']]) {
+      if (a[k] === true) lines.push(`lv_obj_add_state(${o}, ${st});`);
+      else if (a[k] === false) lines.push(`lv_obj_remove_state(${o}, ${st});`);
+      else if (isInput(a[k])) lines.push(`if (${inputOrBoolC(a[k])}) lv_obj_add_state(${o}, ${st}); else lv_obj_remove_state(${o}, ${st});`);
     }
     const cond = (val, on, off) => {
       if (val === undefined) return;
       if (typeof val === 'boolean') { lines.push(val ? on(o) : off(o)); return; }
+      if (isInput(val)) { lines.push(`if (${inputOrBoolC(val)}) { ${on(o)} } else { ${off(o)} }`); return; }
       bind(o, val, (oo, v) => `if (${v}) { ${on(oo)} } else { ${off(oo)} }`);
     };
     cond(a['show-if'], (x) => `lv_obj_remove_flag(${x}, LV_OBJ_FLAG_HIDDEN);`, (x) => `lv_obj_add_flag(${x}, LV_OBJ_FLAG_HIDDEN);`);
@@ -305,8 +329,8 @@ function generateLvgl(model) {
       case 'inc': case 'dec': {
         const v = model.vars[act.var];
         const s = act.k === 'inc' ? act.step : -act.step;
-        if (v.type === 'float') out.push(`lv_subject_set_float(&${V}.${act.var}, lv_subject_get_float(&${V}.${act.var}) + ${s}f);`);
-        else out.push(`lv_subject_set_int(&${V}.${act.var}, ${clampC(act.var, `(int32_t)((int64_t)lv_subject_get_int(&${V}.${act.var}) + ${s})`)});`);
+        if (v.type === 'float') out.push(`lv_subject_set_float(&${V}.${act.var}, lv_subject_get_float(&${V}.${act.var}) + ${Number.isInteger(s) ? `${s}.0f` : `${s}f`});`);
+        else out.push(`lv_subject_set_int(&${V}.${act.var}, ${clampC(act.var, `(int32_t)((int64_t)lv_subject_get_int(&${V}.${act.var}) + ${intLit(s)})`)});`);
         break;
       }
       case 'toggle': out.push(`lv_subject_set_int(&${V}.${act.var}, lv_subject_get_int(&${V}.${act.var}) ? 0 : 1);`); break;
@@ -316,9 +340,12 @@ function generateLvgl(model) {
       case 'raw': out.push(...act.lines); break; // Internal: generated statements
       case 'show': out.push(`${P}_show_${act.msgbox}();`); break;
       case 'close': out.push(`${P}_close_${act.msgbox}();`); break;
-      case 'spinbox-write': // Internal: a linked spinbox writes its var on VALUE_CHANGED
-        out.push(`lv_subject_set_int(&${V}.${act.var}, ${clampC(act.var, 'lv_spinbox_get_value((lv_obj_t *)lv_event_get_target(e))')});`);
+      case 'spinbox-write': { // Internal: a linked spinbox writes its var on VALUE_CHANGED
+        const vd = model.vars[act.var];
+        const snap = vd.min !== undefined || vd.max !== undefined ? ' if (sb_t && lv_spinbox_get_value(sb_t) != sb_v) lv_spinbox_set_value(sb_t, sb_v);' : '';
+        out.push(`{ lv_obj_t *sb_t = (lv_obj_t *)lv_event_get_target(e); int32_t sb_v = ${clampC(act.var, 'lv_spinbox_get_value(sb_t)')}; lv_subject_set_int(&${V}.${act.var}, sb_v);${snap} }`);
         break;
+      }
     }
     if (!pre.length) return out.map((s) => `${indent}${s}`).join('\n');
     return `${indent}{\n${[...pre, ...out].map((s) => `${indent}    ${s}`).join('\n')}\n${indent}}`;
@@ -327,19 +354,27 @@ function generateLvgl(model) {
     const v = model.vars[vname];
     if (v.min === undefined && v.max === undefined) return x;
     used.add('clamp');
-    return `${P}_clamp(${x}, ${v.min ?? 'INT32_MIN'}, ${v.max ?? 'INT32_MAX'})`;
+    return `${P}_clamp(${x}, ${v.min !== undefined ? intLit(v.min) : 'INT32_MIN'}, ${v.max !== undefined ? intLit(v.max) : 'INT32_MAX'})`;
   };
+  const hasMsgboxes = Object.keys(model.msgboxes).length > 0;
+  const evByBody = new Map();
   const attachEvents = (o, ons) => {
     const evs = {};
     for (const on of ons) for (const [ev, acts] of Object.entries(on.events)) (evs[ev] ||= []).push(...acts);
     if (!Object.keys(evs).length) return;
-    const name = nid('ev_');
     const EV = { ...EVENTS, __lang: 'LV_EVENT_TRANSLATION_LANGUAGE_CHANGED' };
     const body = Object.entries(evs).map(([ev, acts]) => `    case ${EV[ev]}:\n${acts.map((a) => actionC(a, '        ')).join('\n')}\n        break;`).join('\n');
-    handlers.push(`static void ${name}(lv_event_t *e)\n{\n    switch (lv_event_get_code(e)) {\n${body}\n    default:\n        break;\n    }\n    (void)e;\n}`);
-    fwd.add(`static void ${name}(lv_event_t *e);`);
+    let name = evByBody.get(body);
+    if (!name) {
+      name = nid('ev_');
+      evByBody.set(body, name);
+      const gIn = hasMsgboxes ? `    ${P}_in_ev++;\n` : '';
+      const gOut = hasMsgboxes ? `    ${P}_in_ev--;\n` : '';
+      handlers.push(`static void ${name}(lv_event_t *e)\n{\n${gIn}    switch (lv_event_get_code(e)) {\n${body}\n    default:\n        break;\n    }\n${gOut}    (void)e;\n}`);
+      fwd.add(`static void ${name}(lv_event_t *e);`);
+      stats.handlers++;
+    }
     lines.push(`lv_obj_add_event_cb(${o}, ${name}, LV_EVENT_ALL, NULL);`);
-    stats.handlers++;
   };
 
   let ov = 0;
@@ -348,27 +383,50 @@ function generateLvgl(model) {
   // Source position of an object (no-op outside oe-studio previews; maps pixels back to XML)
   const src = (o, n) => (n.inc || n.node?.inc ? `${PU}_SRC(${o}, 0, 0);` : `${PU}_SRC(${o}, ${n.line}, ${n.col});`);
 
+  const partRootKind = {};
+  const resolvePartRootKind = (pname, seen = new Set()) => {
+    if (partRootKind[pname]) return partRootKind[pname];
+    if (seen.has(pname) || !model.parts[pname]?.build) return 'box';
+    seen.add(pname);
+    const b = model.parts[pname].build;
+    partRootKind[pname] = b.kind === 'use' ? resolvePartRootKind(b.part, seen) : b.kind;
+    return partRootKind[pname];
+  };
+  Object.keys(model.parts).forEach((p) => resolvePartRootKind(p));
+
   /** Emit a widget; returns its C variable. */
   const emitWidget = (w, parent, local) => {
     const o = newObj();
     const a = w.attrs;
+    let subIdx = 0;
     stats.objects++;
     if (w.kind === 'use') {
       const part = model.parts[w.part];
       const args = Object.entries(part.inputs).map(([k, inp]) => {
         const v = w.inputs[k];
-        if (v && typeof v === 'object' && v.k === 'input') return `in_${v.name}`;
+        if (isInput(v)) return `in_${v.name}`;
         if (inp.type === 'string') return cstr(v ?? '');
         if (inp.type === 'color') return colorC(v);
         if (inp.type === 'bool') return v ? 'true' : 'false';
-        return String(v ?? 0);
+        return intLit(v ?? 0);
       });
       if (part.hole) {
         lines.push(`lv_obj_t *${o}_h = NULL;`);
         args.push(`&${o}_h`);
       }
       lines.push(`lv_obj_t *${o} = ${P}_part_${w.part}_create(${[parent, ...args].join(', ')});`);
-      for (const p of (w.flavor && part.flavors[w.flavor]) || []) lines.push(`lv_obj_set_style_${LOOK_PROPS[p.prop].fn}(${o}, ${lookValueC(p.prop, p.value)}, ${selC(p.part, p.state)});`);
+      const flavor = (w.flavor && part.flavors[w.flavor]) || [];
+      if (flavor.length) {
+        applyLooks(o, { attrs: {}, look: flavor });
+        if (partRootKind[w.part] === 'button' && flavor.some((p) => (p.part || 'main') === 'main' && TEXT_PROPS.has(p.prop))) {
+          const fl = `${o}_fl`;
+          lines.push('#ifdef OE_UI_MAX_OBJECTS', `lv_obj_t *${fl} = ${o}->child_count ? ${o}->children[0] : NULL;`, '#else', `lv_obj_t *${fl} = lv_obj_get_child(${o}, 0);`, '#endif', `if (${fl}) {`);
+          const n0 = lines.length;
+          applyLooks(fl, { attrs: {}, look: flavor }, { textOnly: true });
+          for (let i = n0; i < lines.length; i++) lines[i] = `    ${lines[i]}`;
+          lines.push('}');
+        }
+      }
     } else {
       lines.push(`lv_obj_t *${o} = ${WIDGETS[w.kind].c}(${parent});`);
     }
@@ -394,31 +452,33 @@ function generateLvgl(model) {
           stats.objects++;
         }
         break;
-      case 'checkbox': if (a.text !== undefined) lines.push(`lv_checkbox_set_text(${o}, ${cstr(a.text)});`); break;
+      case 'checkbox': if (a.text !== undefined) lines.push(`lv_checkbox_set_text(${o}, ${strAttrC(a.text)});`); break;
       case 'slider': case 'bar': case 'arc': {
         const k = w.kind;
-        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_${k}_set_range(${o}, ${a.min ?? 0}, ${a.max ?? 100});`);
-        if (k === 'arc' && (a['bg-start'] !== undefined || a['bg-end'] !== undefined)) lines.push(`lv_arc_set_bg_angles(${o}, ${a['bg-start'] ?? 135}, ${a['bg-end'] ?? 45});`);
+        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_${k}_set_range(${o}, ${inputOrNumC(a.min, 0)}, ${inputOrNumC(a.max, 100)});`);
+        if (k === 'arc' && (a['bg-start'] !== undefined || a['bg-end'] !== undefined)) lines.push(`lv_arc_set_bg_angles(${o}, ${inputOrNumC(a['bg-start'], 135)}, ${inputOrNumC(a['bg-end'], 45)});`);
         if (a.value !== undefined) bind(o, a.value, (oo, v) => (k === 'arc' ? `lv_arc_set_value(${oo}, (int32_t)(${v}));` : `lv_${k}_set_value(${oo}, (int32_t)(${v}), LV_ANIM_OFF);`));
         break;
       }
       case 'dropdown':
-        if (a.options) lines.push(`lv_dropdown_set_options(${o}, ${cstr(a.options.join('\n'))});`);
+        if (a.options !== undefined) lines.push(`lv_dropdown_set_options(${o}, ${Array.isArray(a.options) ? cstr(a.options.join('\n')) : inputOrStrC(a.options)});`);
         if (a.selected !== undefined) bind(o, a.selected, (oo, v) => `lv_dropdown_set_selected(${oo}, (uint16_t)(${v}));`);
         break;
-      case 'roller':
-        if (a.options) lines.push(`lv_roller_set_options(${o}, ${cstr(a.options.join('\n'))}, ${a.infinite ? 'LV_ROLLER_MODE_INFINITE' : 'LV_ROLLER_MODE_NORMAL'});`);
-        if (a.rows !== undefined) lines.push(`lv_roller_set_visible_row_count(${o}, ${a.rows});`);
+      case 'roller': {
+        const inf = isInput(a.infinite) ? `(${inputOrBoolC(a.infinite)} ? LV_ROLLER_MODE_INFINITE : LV_ROLLER_MODE_NORMAL)` : a.infinite ? 'LV_ROLLER_MODE_INFINITE' : 'LV_ROLLER_MODE_NORMAL';
+        if (a.options !== undefined) lines.push(`lv_roller_set_options(${o}, ${Array.isArray(a.options) ? cstr(a.options.join('\n')) : inputOrStrC(a.options)}, ${inf});`);
+        if (a.rows !== undefined) lines.push(`lv_roller_set_visible_row_count(${o}, ${inputOrNumC(a.rows)});`);
         if (a.selected !== undefined) bind(o, a.selected, (oo, v) => `lv_roller_set_selected(${oo}, (uint32_t)(${v}), LV_ANIM_OFF);`);
         break;
+      }
       case 'textarea':
-        if (a.text !== undefined) lines.push(`lv_textarea_set_text(${o}, ${cstr(a.text)});`);
-        if (a.placeholder !== undefined) lines.push(`lv_textarea_set_placeholder_text(${o}, ${cstr(a.placeholder)});`);
-        if (a['one-line'] !== undefined) lines.push(`lv_textarea_set_one_line(${o}, ${a['one-line']});`);
-        if (a.password !== undefined) lines.push(`lv_textarea_set_password_mode(${o}, ${a.password});`);
+        if (a.text !== undefined) lines.push(`lv_textarea_set_text(${o}, ${strAttrC(a.text)});`);
+        if (a.placeholder !== undefined) lines.push(`lv_textarea_set_placeholder_text(${o}, ${strAttrC(a.placeholder)});`);
+        if (a['one-line'] !== undefined) lines.push(`lv_textarea_set_one_line(${o}, ${inputOrBoolC(a['one-line'])});`);
+        if (a.password !== undefined) lines.push(`lv_textarea_set_password_mode(${o}, ${inputOrBoolC(a.password)});`);
         break;
       case 'keyboard': if (a.target) post.push(`lv_keyboard_set_textarea(${o}, ${ctxRef(a.target)});`); break;
-      case 'spinner': if (a.ms !== undefined || a.sweep !== undefined) lines.push(`lv_spinner_set_anim_params(${o}, ${a.ms ?? 1000}, ${a.sweep ?? 60});`); break;
+      case 'spinner': if (a.ms !== undefined || a.sweep !== undefined) lines.push(`lv_spinner_set_anim_params(${o}, ${inputOrNumC(a.ms, 1000)}, ${inputOrNumC(a.sweep, 60)});`); break;
       case 'led':
         if (a.color !== undefined) lines.push(`lv_led_set_color(${o}, ${colorC(a.color)});`);
         if (a.brightness !== undefined) bind(o, a.brightness, (oo, v) => `lv_led_set_brightness(${oo}, (uint8_t)(${v}));`);
@@ -426,13 +486,13 @@ function generateLvgl(model) {
         break;
       case 'line': {
         const arr = nid('pts_');
-        handlers.unshift(`static const lv_point_precise_t ${arr}[${a.points.length}] = { ${a.points.map(([x, y]) => `{ ${x}, ${y} }`).join(', ')} };`);
+        handlers.unshift(`static const lv_point_precise_t ${arr}[${a.points.length}] = { ${a.points.map(([x, y]) => `{ ${intLit(x)}, ${intLit(y)} }`).join(', ')} };`);
         lines.push(`lv_line_set_points(${o}, ${arr}, ${a.points.length});`);
         break;
       }
       case 'image':
         if (a.src) lines.push(`lv_image_set_src(${o}, &${P}_img_${a.src});`);
-        if (a['pivot-x'] !== undefined || a['pivot-y'] !== undefined) lines.push(`lv_image_set_pivot(${o}, ${a['pivot-x'] ?? 0}, ${a['pivot-y'] ?? 0});`);
+        if (a['pivot-x'] !== undefined || a['pivot-y'] !== undefined) lines.push(`lv_image_set_pivot(${o}, ${inputOrNumC(a['pivot-x'], 0)}, ${inputOrNumC(a['pivot-y'], 0)});`);
         if (a.scale !== undefined) bind(o, a.scale, (oo, v) => `lv_image_set_scale(${oo}, (uint32_t)(${v}));`);
         if (a.rotation !== undefined) bind(o, a.rotation, (oo, v) => `lv_image_set_rotation(${oo}, (int32_t)(${v}));`);
         break;
@@ -442,43 +502,50 @@ function generateLvgl(model) {
         break;
       case 'scale':
         lines.push(`lv_scale_set_mode(${o}, ${SCALE_MODES[a.mode || 'round-inner']});`);
-        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_scale_set_range(${o}, ${a.min ?? 0}, ${a.max ?? 100});`);
-        if (a.ticks !== undefined) lines.push(`lv_scale_set_total_tick_count(${o}, ${a.ticks});`);
-        if (a['major-every'] !== undefined) lines.push(`lv_scale_set_major_tick_every(${o}, ${a['major-every']});`);
-        if (a.labels !== undefined) lines.push(`lv_scale_set_label_show(${o}, ${a.labels});`);
-        if (a['angle-range'] !== undefined) lines.push(`lv_scale_set_angle_range(${o}, ${a['angle-range']});`);
+        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_scale_set_range(${o}, ${inputOrNumC(a.min, 0)}, ${inputOrNumC(a.max, 100)});`);
+        if (a.ticks !== undefined) lines.push(`lv_scale_set_total_tick_count(${o}, ${inputOrNumC(a.ticks, 11)});`);
+        if (a['major-every'] !== undefined) lines.push(`lv_scale_set_major_tick_every(${o}, ${inputOrNumC(a['major-every'], 5)});`);
+        if (a.labels !== undefined) lines.push(`lv_scale_set_label_show(${o}, ${inputOrBoolC(a.labels)});`);
+        if (a['angle-range'] !== undefined) lines.push(`lv_scale_set_angle_range(${o}, ${inputOrNumC(a['angle-range'], 270)});`);
         if (a.rotation !== undefined) bind(o, a.rotation, (oo, v) => `lv_scale_set_rotation(${oo}, (int32_t)(${v}));`);
         for (const s of w.subs) {
           if (s.kind === 'section') {
-            const sec = `${o}_s${s.line}_${s.col}`;
+            const sec = `${o}_s${subIdx++}`;
             lines.push(`lv_scale_section_t *${sec} = lv_scale_add_section(${o});`);
-            lines.push(`lv_scale_section_set_range(${sec}, ${s.attrs.from}, ${s.attrs.to});`);
+            lines.push(`lv_scale_section_set_range(${sec}, ${inputOrNumC(s.attrs.from)}, ${inputOrNumC(s.attrs.to)});`);
             if (s.attrs.color !== undefined || s.attrs.width !== undefined) {
               const st = nid('secstyle_');
               styleDefs.push(`static lv_style_t ${st};`);
-              styleInit.push(`    lv_style_init(&${st});`);
-              if (s.attrs.color !== undefined) styleInit.push(`    lv_style_set_line_color(&${st}, ${colorC(s.attrs.color)});`, `    lv_style_set_arc_color(&${st}, ${colorC(s.attrs.color)});`);
-              if (s.attrs.width !== undefined) styleInit.push(`    lv_style_set_line_width(&${st}, ${s.attrs.width});`, `    lv_style_set_arc_width(&${st}, ${s.attrs.width});`);
+              if (isInput(s.attrs.color) || isInput(s.attrs.width)) {
+                lines.push(`lv_style_reset(&${st});`);
+                if (s.attrs.color !== undefined) lines.push(`lv_style_set_line_color(&${st}, ${colorC(s.attrs.color)});`, `lv_style_set_arc_color(&${st}, ${colorC(s.attrs.color)});`);
+                if (s.attrs.width !== undefined) lines.push(`lv_style_set_line_width(&${st}, ${inputOrNumC(s.attrs.width)});`, `lv_style_set_arc_width(&${st}, ${inputOrNumC(s.attrs.width)});`);
+                styleInit.push(`    lv_style_init(&${st});`);
+              } else {
+                styleInit.push(`    lv_style_init(&${st});`);
+                if (s.attrs.color !== undefined) styleInit.push(`    lv_style_set_line_color(&${st}, ${colorC(s.attrs.color)});`, `    lv_style_set_arc_color(&${st}, ${colorC(s.attrs.color)});`);
+                if (s.attrs.width !== undefined) styleInit.push(`    lv_style_set_line_width(&${st}, ${inputOrNumC(s.attrs.width)});`, `    lv_style_set_arc_width(&${st}, ${inputOrNumC(s.attrs.width)});`);
+              }
               lines.push(`lv_scale_section_set_style(${sec}, LV_PART_INDICATOR, &${st});`, `lv_scale_section_set_style(${sec}, LV_PART_ITEMS, &${st});`, `lv_scale_section_set_style(${sec}, LV_PART_MAIN, &${st});`);
               stats.styles++;
             }
           } else if (s.kind === 'needle') {
-            const nd = `${o}_n${s.line}_${s.col}`;
+            const nd = `${o}_n${subIdx++}`;
             lines.push(`lv_obj_t *${nd} = lv_line_create(${o});`, src(nd, s));
             stats.objects++;
             if (s.attrs.id) { lines.push(`${idLvalue(s.attrs.id, local)} = ${nd};`); ctxIds[s.attrs.id] = idLvalue(s.attrs.id, local); }
             if (s.attrs.color !== undefined) lines.push(`lv_obj_set_style_line_color(${nd}, ${colorC(s.attrs.color)}, 0);`);
-            if (s.attrs.width !== undefined) lines.push(`lv_obj_set_style_line_width(${nd}, ${s.attrs.width}, 0);`);
-            const len = s.attrs.length ?? 80;
+            if (s.attrs.width !== undefined) lines.push(`lv_obj_set_style_line_width(${nd}, ${inputOrNumC(s.attrs.width)}, 0);`);
+            const len = inputOrNumC(s.attrs.length, 80);
             bind(nd, s.attrs.value, (oo, v, t, ud) => `lv_scale_set_line_needle_value(${ud === 'NULL' ? o : `(lv_obj_t *)${ud}`}, ${oo}, ${len}, (int32_t)(${v}));`, { userData: o });
           }
         }
         break;
       case 'list':
         for (const s of w.subs) {
-          if (s.kind === 'list-text') { lines.push(`lv_list_add_text(${o}, ${cstr(s.attrs.text)});`); stats.objects++; } else {
-            const b = `${o}_b${s.line}_${s.col}`;
-            lines.push(`lv_obj_t *${b} = lv_list_add_button(${o}, NULL, ${cstr(s.attrs.text)});`, src(b, s));
+          if (s.kind === 'list-text') { lines.push(`lv_list_add_text(${o}, ${strAttrC(s.attrs.text)});`); stats.objects++; } else {
+            const b = `${o}_b${subIdx++}`;
+            lines.push(`lv_obj_t *${b} = lv_list_add_button(${o}, NULL, ${strAttrC(s.attrs.text)});`, src(b, s));
             stats.objects += 2;
             if (s.attrs.id) { lines.push(`${idLvalue(s.attrs.id, local)} = ${b};`); ctxIds[s.attrs.id] = idLvalue(s.attrs.id, local); }
             attachEvents(b, s.on);
@@ -487,18 +554,18 @@ function generateLvgl(model) {
         break;
       case 'tileview':
         for (const s of w.subs) {
-          const t = `${o}_t${s.attrs.col}_${s.attrs.row}`;
-          lines.push(`lv_obj_t *${t} = lv_tileview_add_tile(${o}, ${s.attrs.col}, ${s.attrs.row}, ${DIRS[s.attrs.dir || 'all']});`, src(t, s));
+          const t = isInput(s.attrs.col) || isInput(s.attrs.row) ? `${o}_t${subIdx++}` : `${o}_t${s.attrs.col}_${s.attrs.row}`;
+          lines.push(`lv_obj_t *${t} = lv_tileview_add_tile(${o}, ${inputOrNumC(s.attrs.col)}, ${inputOrNumC(s.attrs.row)}, ${DIRS[s.attrs.dir || 'all']});`, src(t, s));
           stats.objects++;
           emitContainerBody(t, s, local);
         }
         break;
       case 'tabview':
         if (a.bar === 'bottom') lines.push(`lv_tabview_set_tab_bar_position(${o}, LV_DIR_BOTTOM);`);
-        if (a['bar-size'] !== undefined) lines.push(`lv_tabview_set_tab_bar_size(${o}, ${a['bar-size']});`);
+        if (a['bar-size'] !== undefined) lines.push(`lv_tabview_set_tab_bar_size(${o}, ${inputOrNumC(a['bar-size'])});`);
         w.subs.forEach((s, i) => {
           const t = `${o}_p${i}`;
-          lines.push(`lv_obj_t *${t} = lv_tabview_add_tab(${o}, ${cstr(s.attrs.title)});`, src(t, s));
+          lines.push(`lv_obj_t *${t} = lv_tabview_add_tab(${o}, ${strAttrC(s.attrs.title)});`, src(t, s));
           stats.objects += 2;
           emitContainerBody(t, s, local);
         });
@@ -515,25 +582,26 @@ function generateLvgl(model) {
         handlers.unshift(`static const char *const ${mapName}[] = { ${map.join(', ')} };`);
         lines.push(`lv_buttonmatrix_set_map(${o}, ${mapName});`);
         keys.forEach((k, i) => {
-          if (k.attrs.w !== undefined && k.attrs.w !== 1) lines.push(`lv_buttonmatrix_set_button_width(${o}, ${i}, ${k.attrs.w});`);
+          if (k.attrs.w !== undefined && k.attrs.w !== 1) lines.push(`lv_buttonmatrix_set_button_width(${o}, ${i}, ${inputOrNumC(k.attrs.w, 1)});`);
           if (k.attrs.ctrl && k.attrs.ctrl.length) lines.push(`lv_buttonmatrix_set_button_ctrl(${o}, ${i}, (lv_buttonmatrix_ctrl_t)(${k.attrs.ctrl.map((f) => BM_CTRL[f]).join(' | ')}));`);
         });
-        if (a['one-checked']) lines.push(`lv_buttonmatrix_set_one_checked(${o}, true);`);
+        if (isInput(a['one-checked'])) lines.push(`lv_buttonmatrix_set_one_checked(${o}, ${inputOrBoolC(a['one-checked'])});`);
+        else if (a['one-checked']) lines.push(`lv_buttonmatrix_set_one_checked(${o}, true);`);
         break;
       }
       case 'spinbox':
-        lines.push(`lv_spinbox_set_digit_format(${o}, ${a.digits ?? 4}, ${a['dec-at'] ?? 0});`);
-        lines.push(`lv_spinbox_set_range(${o}, ${a.min ?? -9999}, ${a.max ?? 9999});`);
-        if (a.step !== undefined) lines.push(`lv_spinbox_set_step(${o}, ${a.step});`);
-        if (a.rollover !== undefined) lines.push(`lv_spinbox_set_rollover(${o}, ${a.rollover});`);
+        lines.push(`lv_spinbox_set_digit_format(${o}, ${inputOrNumC(a.digits, 4)}, ${inputOrNumC(a['dec-at'], 0)});`);
+        lines.push(`lv_spinbox_set_range(${o}, ${inputOrNumC(a.min, -9999)}, ${inputOrNumC(a.max, 9999)});`);
+        if (a.step !== undefined) lines.push(`lv_spinbox_set_step(${o}, ${inputOrNumC(a.step, 1)});`);
+        if (a.rollover !== undefined) lines.push(`lv_spinbox_set_rollover(${o}, ${inputOrBoolC(a.rollover)});`);
         if (a.value !== undefined) bind(o, a.value, (oo, v) => `lv_spinbox_set_value(${oo}, (int32_t)(${v}));`);
         break;
       case 'chart': {
-        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_chart_set_range(${o}, LV_CHART_AXIS_PRIMARY_Y, ${a.min ?? 0}, ${a.max ?? 100});`);
+        if (a.min !== undefined || a.max !== undefined) lines.push(`lv_chart_set_range(${o}, LV_CHART_AXIS_PRIMARY_Y, ${inputOrNumC(a.min, 0)}, ${inputOrNumC(a.max, 100)});`);
         for (const s of w.subs) {
-          const ser = `${o}_s`;
+          const ser = `${o}_s${subIdx++}`;
           lines.push(`lv_chart_series_t *${ser} = lv_chart_add_series(${o}, ${s.attrs.color !== undefined ? colorC(s.attrs.color) : 'lv_color_hex(0x38BDF8)'}, LV_CHART_AXIS_PRIMARY_Y);`);
-          for (const v of s.attrs.values || []) lines.push(`lv_chart_set_next_value(${o}, ${ser}, ${v});`);
+          for (const v of s.attrs.values || []) lines.push(`lv_chart_set_next_value(${o}, ${ser}, ${intLit(Math.round(v))});`);
           if (s.attrs.push !== undefined) bind(o, s.attrs.push, (oo, v, t, ud) => `lv_chart_set_next_value(${oo}, (lv_chart_series_t *)${ud}, (int32_t)(${v}));`, { userData: ser });
         }
         break;
@@ -544,7 +612,7 @@ function generateLvgl(model) {
         pageSubs.forEach((pg, i) => {
           const pv = `${o}_p${i}`;
           pages[pg.attrs.id] = pv;
-          lines.push(`lv_obj_t *${pv} = lv_menu_page_create(${o}, ${pg.attrs.title !== undefined ? cstr(pg.attrs.title) : 'NULL'});`, src(pv, pg));
+          lines.push(`lv_obj_t *${pv} = lv_menu_page_create(${o}, ${pg.attrs.title !== undefined ? strAttrC(pg.attrs.title) : 'NULL'});`, src(pv, pg));
           stats.objects++;
           lines.push(`${idLvalue(pg.attrs.id, local)} = ${pv};`);
           ctxIds[pg.attrs.id] = idLvalue(pg.attrs.id, local);
@@ -572,22 +640,25 @@ function generateLvgl(model) {
           }
         };
         pageSubs.forEach((pg, i) => { emitContainerBody(pages[pg.attrs.id], pg, local); items(`${o}_p${i}`, pg.subs); });
-        if (a['root-back']) lines.push(`lv_menu_set_mode_root_back_button(${o}, LV_MENU_ROOT_BACK_BUTTON_ENABLED);`);
+        if (isInput(a['root-back'])) lines.push(`lv_menu_set_mode_root_back_button(${o}, ${inputOrBoolC(a['root-back'])} ? LV_MENU_ROOT_BACK_BUTTON_ENABLED : LV_MENU_ROOT_BACK_BUTTON_DISABLED);`);
+        else if (a['root-back']) lines.push(`lv_menu_set_mode_root_back_button(${o}, LV_MENU_ROOT_BACK_BUTTON_ENABLED);`);
         post.push(`lv_menu_set_page(${o}, ${pages[a.root]});`);
         break;
       }
       case 'table':
-        (a.cols || []).forEach((cw, i) => lines.push(`lv_table_set_column_width(${o}, ${i}, ${cw});`));
+        (a.cols || []).forEach((cw, i) => lines.push(`lv_table_set_column_width(${o}, ${i}, ${inputOrNumC(cw)});`));
         tableTr = [];
         for (const s of w.subs) {
           const { r, c: col, text, merge } = s.attrs;
+          const rc = inputOrNumC(r), cc = inputOrNumC(col);
           if (text && 'tag' in text) { // Translated cell: set now and again on every language change
-            lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, lv_tr(${cstr(text.tag)}));`);
-            tableTr.push(`lv_table_set_cell_value((lv_obj_t *)lv_event_get_target(e), ${r}, ${col}, lv_tr(${cstr(text.tag)}));`);
-          } else if (text && 'lit' in text) lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, ${cstr(text.lit)});`);
-          else if (text && text.k === 'input') lines.push(`lv_table_set_cell_value(${o}, ${r}, ${col}, in_${text.name});`);
-          else if (text) bind(o, text, (oo, v) => `lv_table_set_cell_value(${oo}, ${r}, ${col}, ${v});`, { asString: true });
-          if (merge) lines.push(`lv_table_add_cell_ctrl(${o}, ${r}, ${col}, LV_TABLE_CELL_CTRL_MERGE_RIGHT);`);
+            lines.push(`lv_table_set_cell_value(${o}, ${rc}, ${cc}, lv_tr(${cstr(text.tag)}));`);
+            if (!isInput(r) && !isInput(col)) tableTr.push(`lv_table_set_cell_value((lv_obj_t *)lv_event_get_target(e), ${rc}, ${cc}, lv_tr(${cstr(text.tag)}));`);
+          } else if (text && 'lit' in text) lines.push(`lv_table_set_cell_value(${o}, ${rc}, ${cc}, ${cstr(text.lit)});`);
+          else if (isInput(text)) lines.push(`lv_table_set_cell_value(${o}, ${rc}, ${cc}, in_${text.name});`);
+          else if (text) bind(o, text, (oo, v) => `lv_table_set_cell_value(${oo}, ${rc}, ${cc}, ${v});`, { asString: true });
+          if (isInput(merge)) lines.push(`if (${inputOrBoolC(merge)}) lv_table_add_cell_ctrl(${o}, ${rc}, ${cc}, LV_TABLE_CELL_CTRL_MERGE_RIGHT);`);
+          else if (merge) lines.push(`lv_table_add_cell_ctrl(${o}, ${rc}, ${cc}, LV_TABLE_CELL_CTRL_MERGE_RIGHT);`);
         }
         break;
       default: break;
@@ -620,19 +691,31 @@ function generateLvgl(model) {
 
   const linkC = (o, w) => {
     const sv = `&${V}.${w.link}`;
+    const vd = model.vars[w.link];
+    const clamped = vd.type === 'int' && (vd.min !== undefined || vd.max !== undefined);
     stats.observers++;
     switch (w.kind) {
-      case 'slider': case 'arc': case 'bar': case 'dropdown': case 'roller':
+      case 'slider': case 'arc':
         post.push(`lv_${w.kind}_bind_value(${o}, ${sv});`);
+        if (clamped) return [{ events: { change: [{ k: 'raw', lines: [`{ lv_obj_t *t = (lv_obj_t *)lv_event_get_target(e); int32_t raw = lv_${w.kind}_get_value(t), cl = ${clampC(w.link, 'raw')}; if (cl != raw) { lv_subject_set_int(${sv}, cl); lv_${w.kind}_set_value(t, cl${w.kind === 'arc' ? '' : ', LV_ANIM_OFF'}); } }`] }] } }];
+        break;
+      case 'bar':
+        post.push(`lv_bar_bind_value(${o}, ${sv});`);
+        break;
+      case 'dropdown':
+        post.push(`lv_dropdown_bind_value(${o}, ${sv});`);
+        if (clamped) return [{ events: { change: [{ k: 'raw', lines: [`{ lv_obj_t *t = (lv_obj_t *)lv_event_get_target(e); int32_t raw = (int32_t)lv_dropdown_get_selected(t), cl = ${clampC(w.link, 'raw')}; if (cl != raw && cl >= 0) { lv_subject_set_int(${sv}, cl); lv_dropdown_set_selected(t, (uint16_t)cl); } }`] }] } }];
+        break;
+      case 'roller':
+        post.push(`lv_roller_bind_value(${o}, ${sv});`);
+        if (clamped) return [{ events: { change: [{ k: 'raw', lines: [`{ lv_obj_t *t = (lv_obj_t *)lv_event_get_target(e); int32_t raw = (int32_t)lv_roller_get_selected(t), cl = ${clampC(w.link, 'raw')}; if (cl != raw && cl >= 0) { lv_subject_set_int(${sv}, cl); lv_roller_set_selected(t, (uint32_t)cl, LV_ANIM_OFF); } }`] }] } }];
         break;
       case 'switch': case 'checkbox':
         post.push(`lv_obj_bind_checked(${o}, ${sv});`);
         break;
       case 'spinbox': {
         // No LVGL binder for spinboxes: an observer writes the widget and VALUE_CHANGED the var
-        const obs = nid('obs_');
-        observers.push(`static void ${obs}(lv_observer_t *obs, lv_subject_t *subj)\n{\n    lv_obj_t *o = lv_observer_get_target_obj(obs);\n    if (lv_spinbox_get_value(o) != lv_subject_get_int(subj)) lv_spinbox_set_value(o, lv_subject_get_int(subj));\n}`);
-        fwd.add(`static void ${obs}(lv_observer_t *obs, lv_subject_t *subj);`);
+        const obs = obsFn('    (void)subj;\n    lv_obj_t *o = lv_observer_get_target_obj(obs);\n    if (lv_spinbox_get_value(o) != lv_subject_get_int(subj)) lv_spinbox_set_value(o, lv_subject_get_int(subj));\n');
         post.push(`lv_subject_add_observer_obj(${sv}, ${obs}, ${o}, NULL);`);
         return [{ events: { change: [{ k: 'spinbox-write', var: w.link }] } }];
       }
@@ -682,12 +765,13 @@ function generateLvgl(model) {
     pg.children.forEach(collect);
     pageIds[pg.name] = ids;
     for (const w of pg.children) emitWidget(w, scr, false);
-    pageFns.push(`static lv_obj_t *${P}_page_${pg.name}_create(void)\n{\n    lv_obj_t *scr = lv_obj_create(NULL);\n${bodyText([...lines, ...post]).map((l) => `    ${l}`).join('\n')}\n    return scr;\n}`);
+    pageFns.push(`static lv_obj_t *${P}_page_${pg.name}_create(void)\n{\n    lv_obj_t *scr = lv_obj_create(NULL);\n#ifndef OE_UI_MAX_OBJECTS\n    if (scr) lv_obj_add_event_cb(scr, ${P}_on_scr_del, LV_EVENT_DELETE, NULL);\n#endif\n${bodyText([...lines, ...post]).map((l) => `    ${l}`).join('\n')}\n    return scr;\n}`);
     fwd.add(`static lv_obj_t *${P}_page_${pg.name}_create(void);`);
     const stops = Object.entries(motionPages).filter(([, ps]) => ps.has(pg.name)).map(([m]) => `    ${P}_stop_${m}();`);
     forgetFns.push(`static void ${P}_page_${pg.name}_forget(void)\n{\n${stops.join('\n')}${stops.length ? '\n' : ''}${ids.map((id) => `    ${U}.${id} = NULL;`).join('\n')}${ids.length ? '\n' : ''}}`);
     stats.objects++;
   }
+  fwd.add(`static void ${P}_on_delete(lv_obj_t *obj);`);
 
   // ---------------- message boxes ----------------
   const msgboxFns = [];
@@ -695,7 +779,7 @@ function generateLvgl(model) {
   for (const [name, mb] of Object.entries(model.msgboxes)) {
     lines.length = 0; post.length = 0; ov = 0; ctxIds = {}; stateStyles.clear();
     const H = `${P}_mb_${name}`;
-    lines.push(`lv_obj_t *mb = lv_msgbox_create(NULL);`, 'if (!mb) return;', `${H} = mb;`, src('mb', mb));
+    lines.push(`lv_obj_t *mb = lv_msgbox_create(NULL);`, 'if (!mb) return;', `${H} = mb;`, '#ifndef OE_UI_MAX_OBJECTS', `lv_obj_add_event_cb(mb, ${P}_on_scr_del, LV_EVENT_DELETE, NULL);`, '#endif', src('mb', mb));
     const part = (kind, t) => {
       if (t === undefined) return;
       const a = textArg(t);
@@ -729,35 +813,52 @@ ${bodyText([...lines, ...post]).map((l) => `    ${l}`).join('\n')}
 }
 void ${P}_close_${name}(void)
 {
-    if (!${H}) return;
-    lv_msgbox_close(${H});
+    lv_obj_t *mb = ${H};
+    if (!mb) return;
     ${H} = NULL;
+    if (${P}_in_ev) lv_msgbox_close_async(mb);
+    else lv_msgbox_close(mb);
 }`);
     fwd.add(`void ${P}_show_${name}(void);`);
     fwd.add(`void ${P}_close_${name}(void);`);
   }
+  if (mbNames.length) msgboxFns.unshift(`static uint8_t ${P}_in_ev;`);
 
   // ---------------- motions ----------------
   const motionFns = [];
   const execFns = new Map();
-  const execFor = (kind, prop) => {
-    const key = prop === 'value' ? `value_${kind}` : prop;
-    if (!execFns.has(key)) {
+  const execFor = (kind, prop, occ = 0) => {
+    const baseKey = prop === 'value' ? `value_${kind}` : prop;
+    if (!execFns.has(baseKey)) {
       const set = { x: 'lv_obj_set_x((lv_obj_t *)o, v)', y: 'lv_obj_set_y((lv_obj_t *)o, v)', w: 'lv_obj_set_width((lv_obj_t *)o, v)', h: 'lv_obj_set_height((lv_obj_t *)o, v)' }[prop]
         || (kind === 'arc' ? 'lv_arc_set_value((lv_obj_t *)o, v)' : `lv_${kind}_set_value((lv_obj_t *)o, v, LV_ANIM_OFF)`);
-      execFns.set(key, `static void ${P}_ex_${key}(void *o, int32_t v) { ${set}; }`);
+      execFns.set(baseKey, `static void ${P}_ex_${baseKey}(void *o, int32_t v) { ${set}; }`);
     }
-    return `${P}_ex_${key}`;
+    if (occ === 0) return `${P}_ex_${baseKey}`;
+    const dupKey = `${baseKey}_${occ}`;
+    if (!execFns.has(dupKey)) execFns.set(dupKey, `static void ${P}_ex_${dupKey}(void *o, int32_t v) { ${P}_ex_${baseKey}(o, v); }`);
+    return `${P}_ex_${dupKey}`;
   };
   for (const [mname, m] of Object.entries(model.motions)) {
+    const total = Math.max(...m.steps.map((s) => s.delay + s.ms));
+    const tpTotals = new Map();
+    for (const s of m.steps) {
+      const tk = `${s.target}|${s.prop}`;
+      tpTotals.set(tk, (tpTotals.get(tk) || 0) + 1);
+    }
+    const tpSeen = new Map();
     const steps = m.steps.map((s) => {
       const t = model.ids[s.target];
-      const ex = execFor(t.kind, s.prop);
+      const tk = `${s.target}|${s.prop}`;
+      const occ = tpSeen.get(tk) || 0;
+      tpSeen.set(tk, occ + 1);
+      const effDelay = m.reverse ? total - s.delay - s.ms : s.delay;
+      const skipEarly = (tpTotals.get(tk) || 0) > 1 && (m.repeat === 1 ? (m.reverse ? total - s.delay - s.ms > 0 : s.delay > 0) : effDelay > 0);
+      const ex = execFor(t.kind, s.prop, m.repeat === 1 ? 0 : occ);
       const path = typeof s.ease === 'object' ? 'lv_anim_path_custom_bezier3' : EASES[s.ease];
       const bz = typeof s.ease === 'object' ? `        lv_anim_set_bezier3_param(&a, ${s.ease.bezier.map((x) => `LV_BEZIER_VAL_FLOAT(${x})`).join(', ')});\n` : '';
-      return { s, ex, path, bz, tgt: `${U}.${s.target}` };
+      return { s, ex, path, bz, tgt: `${U}.${s.target}`, effDelay, skipEarly };
     });
-    const total = Math.max(...m.steps.map((s) => s.delay + s.ms));
     if (m.repeat === 1) {
       motionFns.push(`static lv_anim_timeline_t *${P}_tl_${mname};
 void ${P}_play_${mname}(void)
@@ -766,13 +867,13 @@ void ${P}_play_${mname}(void)
     ${P}_stop_${mname}();
     ${P}_tl_${mname} = lv_anim_timeline_create();
     if (!${P}_tl_${mname}) return;
-${steps.map(({ s, ex, path, bz, tgt }) => `    if (${tgt}) {
+${steps.map(({ s, ex, path, bz, tgt, skipEarly }) => `    if (${tgt}) {
         lv_anim_init(&a);
         lv_anim_set_var(&a, ${tgt});
         lv_anim_set_exec_cb(&a, ${ex});
-        lv_anim_set_values(&a, ${s.from}, ${s.to});
+        lv_anim_set_values(&a, ${intLit(s.from)}, ${intLit(s.to)});
         lv_anim_set_duration(&a, ${s.ms});
-        lv_anim_set_path_cb(&a, ${path});
+${skipEarly ? '        lv_anim_set_early_apply(&a, false);\n' : ''}        lv_anim_set_path_cb(&a, ${path});
 ${bz}        lv_anim_timeline_add(${P}_tl_${mname}, ${s.delay}, &a);
     }`).join('\n')}
 ${m.reverse ? `    lv_anim_timeline_set_reverse(${P}_tl_${mname}, true);\n` : ''}    lv_anim_timeline_start(${P}_tl_${mname});
@@ -789,14 +890,14 @@ void ${P}_stop_${mname}(void)
 {
     lv_anim_t a;
     ${P}_stop_${mname}();
-${steps.map(({ s, ex, path, bz, tgt }) => `    if (${tgt}) {
+${steps.map(({ s, ex, path, bz, tgt, effDelay, skipEarly }) => `    if (${tgt}) {
         lv_anim_init(&a);
         lv_anim_set_var(&a, ${tgt});
         lv_anim_set_exec_cb(&a, ${ex});
-        lv_anim_set_values(&a, ${m.reverse ? s.to : s.from}, ${m.reverse ? s.from : s.to});
+        lv_anim_set_values(&a, ${intLit(m.reverse ? s.to : s.from)}, ${intLit(m.reverse ? s.from : s.to)});
         lv_anim_set_duration(&a, ${s.ms});
-        lv_anim_set_delay(&a, ${m.reverse ? total - s.delay - s.ms : s.delay});
-        lv_anim_set_repeat_count(&a, ${m.repeat < 0 ? 'LV_ANIM_REPEAT_INFINITE' : m.repeat});
+        lv_anim_set_delay(&a, ${effDelay});
+${skipEarly ? '        lv_anim_set_early_apply(&a, false);\n' : ''}        lv_anim_set_repeat_count(&a, ${m.repeat < 0 ? 'LV_ANIM_REPEAT_INFINITE' : m.repeat});
         lv_anim_set_repeat_delay(&a, ${total - s.ms});
         lv_anim_set_path_cb(&a, ${path});
 ${bz}        lv_anim_start(&a);
@@ -813,7 +914,6 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) lv_anim_delete(${tgt},
   const pages = model.pages.map((p) => p.name);
   const allIds = Object.values(pageIds).flat();
   const varEntries = Object.entries(model.vars);
-
 
   const h = [];
   h.push(`// Generated by oe-studio from ${P}.xml (oe dialect v1). Do not edit: regenerate instead.`);
@@ -862,7 +962,7 @@ ${[...new Set(steps.map(({ ex, tgt }) => `    if (${tgt}) lv_anim_delete(${tgt},
       varInit.push(`    lv_subject_init_string(&${V}.${k}, ${P}_sv_${k}, ${P}_sv_${k}_prev, ${STR_BUF}, ${cstr(v.init)});`);
     } else if (v.type === 'color') varInit.push(`    lv_subject_init_color(&${V}.${k}, lv_color_hex(${hex6(v.init)}));`);
     else if (v.type === 'float') varInit.push(`    lv_subject_init_float(&${V}.${k}, ${Number.isInteger(v.init) ? `${v.init}.0` : v.init}f);`);
-    else varInit.push(`    lv_subject_init_int(&${V}.${k}, ${typeof v.init === 'boolean' ? (v.init ? 1 : 0) : v.init});`);
+    else varInit.push(`    lv_subject_init_int(&${V}.${k}, ${typeof v.init === 'boolean' ? (v.init ? 1 : 0) : intLit(v.init)});`);
   }
 
   // Header: callback prototypes (known now that all actions are compiled)
@@ -882,6 +982,20 @@ static struct {
 } ${P}_hist[${PU}_HISTORY];
 static uint8_t ${P}_hist_n;
 
+static void ${P}_on_delete(lv_obj_t *obj)
+{
+    int p;
+    for (p = 0; p < ${PU}_PAGE__COUNT; p++) {
+        if (${P}_page_obj[p] == obj) {
+            if (!${P}_page_keep[p]) ${P}_page_forget_fn[p]();
+            ${P}_page_obj[p] = NULL;
+        }
+    }
+${mbNames.map((n) => `    if (obj == ${P}_mb_${n}) ${P}_mb_${n} = NULL;\n`).join('')}}
+#ifndef OE_UI_MAX_OBJECTS
+static void ${P}_on_scr_del(lv_event_t *e) { ${P}_on_delete((lv_obj_t *)lv_event_get_target(e)); }
+#endif
+
 static lv_screen_load_anim_t ${P}_reverse(lv_screen_load_anim_t a)
 {
     switch (a) {
@@ -900,14 +1014,9 @@ lv_obj_t *${P}_page(${P}_page_t page)
 static void ${P}_load(${P}_page_t page, lv_screen_load_anim_t anim, uint32_t ms)
 {
     const int from = ${P}_cur;
-${mbNames.map((n) => `    ${P}_close_${n}(); // A message box belongs to the page it was shown on`).join('\n')}${mbNames.length ? '\n' : ''}    lv_obj_t *scr = ${P}_page(page);
-    bool del = false;
+${mbNames.map((n) => `    ${P}_close_${n}(); // A message box belongs to the page it was shown on\n`).join('')}    lv_obj_t *scr = ${P}_page(page);
+    bool del = from >= 0 && from != (int)page && !${P}_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !${P}_page_keep[from]) {
-        ${P}_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        ${P}_page_obj[from] = NULL;
-        del = true;
-    }
     ${P}_cur = (int)page;
     lv_screen_load_anim(scr, anim, ms, 0, del);
 }
@@ -937,8 +1046,14 @@ void ${P}_back(void)
 
 ${P}_page_t ${P}_current(void) { return (${P}_page_t)${P}_cur; }`;
 
+  const mbResets = (mbNames.length ? `    ${P}_in_ev = 0;\n` : '') + mbNames.map((n) => `    ${P}_mb_${n} = NULL;\n`).join('');
   const init = `void ${P}_init(void)
 {
+    memset(${P}_page_obj, 0, sizeof ${P}_page_obj);
+    memset(&${U}, 0, sizeof ${U});
+${mbResets}#ifdef OE_UI_MAX_OBJECTS
+    (void)oe_lvgl_add_delete_listener(${P}_on_delete);
+#endif
 ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}_styles_init();\n` : ''}${model.strings ? `    lv_translation_add_static(${P}_tr_langs, ${P}_tr_tags, ${P}_tr_text);\n    lv_translation_set_language(${cstr(model.strings.langs[0])});\n` : ''}${model.pages.filter((p) => p.keep).map((p) => `    (void)${P}_page(${PU}_PAGE_${p.name.toUpperCase()});`).join('\n')}
     ${P}_cur = -1;
     ${P}_hist_n = 0;
@@ -958,6 +1073,7 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
   if (assetDefs.length) body.push(...assetDefs, '');
   if (trDefs.length) body.push(...trDefs, '');
   if (helpers.length) body.push(...helpers, '');
+  body.push('#ifndef OE_UI_MAX_OBJECTS', `static void ${P}_on_scr_del(lv_event_t *e);`, '#endif');
   body.push(...[...fwd].sort(), '');
   if (styleInit.length) body.push(`static void ${P}_styles_init(void)\n{\n${styleInit.join('\n')}\n}`, '');
   if (execFns.size) body.push(...execFns.values(), '');
@@ -998,4 +1114,3 @@ ${varInit.join('\n')}${varInit.length ? '\n' : ''}${styleInit.length ? `    ${P}
     stats,
   };
 }
-

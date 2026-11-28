@@ -197,6 +197,15 @@ oe_ui_obj_t *oe_ui_msgbox_add_text(oe_ui_ctx_t *ctx, oe_ui_obj_t *mb, const char
     oe_ui_obj_t *first = NULL;
     char line[OE_UI_TEXT_MAX];
     const char *p = text;
+    if (*p == '\0') {
+        first = oe_ui_label_create(ctx, c, "");
+        if (first) {
+            oe_ui_set_size(ctx, first, (int16_t)maxw, kLineH);
+            first->style.text_align = OE_UI_TEXT_AUTO;
+        }
+        fit(ctx, mb);
+        return first;
+    }
     while (*p) { // Greedy word wrap; '\n' forces a break; a word wider than a line is split
         int n = 0, last_space = -1;
         const char *q = p;

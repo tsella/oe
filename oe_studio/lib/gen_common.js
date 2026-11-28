@@ -18,7 +18,10 @@ export const REVERSE_ANIM = {
 
 export const hex6 = (n) => `0x${n.toString(16).toUpperCase().padStart(6, '0')}`;
 
-/** C string literal (UTF-8 kept; quotes, backslashes, control characters and '?' escaped). */
+/** C99-safe 32-bit signed integer literal (-2147483648 avoids unsigned promotion under -Werror). */
+export const intLit = (n) => (n === -2147483648 ? '(-2147483647 - 1)' : String(n));
+
+/** C string literal (UTF-8 kept; quotes, backslashes, control/BiDi characters and '?' escaped). */
 export function cstr(s) {
   let out = '"';
   for (const ch of String(s)) {
@@ -28,10 +31,18 @@ export function cstr(s) {
     else if (ch === '\n') out += '\\n';
     else if (ch === '\t') out += '\\t';
     else if (c < 0x20 || c === 0x7f) out += `\\${c.toString(8).padStart(3, '0')}`;
-    else out += ch;
+    else if ((c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)) {
+      for (const b of [0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)]) out += `\\${b.toString(8).padStart(3, '0')}`;
+    } else out += ch;
   }
   return `${out}"`;
 }
+
+/** Part $input unwrapping helpers shared by both C targets. */
+export const isInput = (v) => Boolean(v && typeof v === 'object' && v.k === 'input');
+export const inputOrNumC = (v, def = 0) => (v === undefined ? intLit(def) : isInput(v) ? `in_${v.name}` : intLit(v));
+export const inputOrBoolC = (v, def = false) => (v === undefined ? (def ? 'true' : 'false') : isInput(v) ? `in_${v.name}` : v ? 'true' : 'false');
+export const inputOrStrC = (v, def = '') => (v === undefined ? cstr(def) : isInput(v) ? `in_${v.name}` : cstr(v));
 
 /**
  * Expression compiler for one generated file.
@@ -45,7 +56,7 @@ export function makeExpr(t) {
   const exprC = (n, pre) => {
     const go = (x) => exprC(x, pre);
     switch (n.k) {
-      case 'num': return n.float ? { t: 'float', c: `${Number.isInteger(n.v) ? `${n.v}.0` : n.v}f` } : { t: 'int', c: `(int32_t)${n.v}` };
+      case 'num': return n.float ? { t: 'float', c: `${Number.isInteger(n.v) ? `${n.v}.0` : n.v}f` } : { t: 'int', c: `(int32_t)${intLit(n.v)}` };
       case 'str': return { t: 'string', c: cstr(n.v) };
       case 'color': return { t: 'color', c: t.colorC(n.v) };
       case 'bool': return { t: 'bool', c: n.v ? 'true' : 'false' };
@@ -129,7 +140,7 @@ export function makeExpr(t) {
       const cv = convs[i];
       if (cv === 's') return v.c;
       if (cv === 'f') return `(double)(${v.c})`;
-      return 'uxX'.includes(cv) ? `(unsigned long)(${v.c})` : `(long)(${v.c})`;
+      return 'uxX'.includes(cv) ? `(unsigned long)(uint32_t)(int32_t)(${v.c})` : `(long)(${v.c})`;
     });
     const tv = `t${pre.length}`;
     pre.push(`char ${tv}[${STR_BUF}]; snprintf(${tv}, sizeof ${tv}, ${cstr(pat)}${finalArgs.map((a) => `, ${a}`).join('')});`);
@@ -151,7 +162,7 @@ export function helpersC(P, used) {
   const helpers = [];
   if (used.has('sb') || used.has('sbi') || used.has('sbf')) {
     helpers.push(`typedef struct {\n    char *p;\n    size_t cap, len;\n} ${P}_sb_t;`);
-    helpers.push(`static void ${P}_sb_s(${P}_sb_t *b, const char *s)\n{\n    while (s && *s && b->len + 1 < b->cap) b->p[b->len++] = *s++;\n    b->p[b->len] = 0;\n}`);
+    helpers.push(`static void ${P}_sb_s(${P}_sb_t *b, const char *s)\n{\n    size_t copied = 0;\n    if (!b || !b->cap) return;\n    while (s && s[copied] && b->len + 1 < b->cap) b->p[b->len++] = s[copied++];\n    if (s && (((unsigned char)s[copied] & 0xC0u) == 0x80u)) {\n        while (copied > 0 && (((unsigned char)b->p[b->len - 1] & 0xC0u) == 0x80u)) { b->len--; copied--; }\n        if (copied > 0 && (unsigned char)b->p[b->len - 1] >= 0xC0u) b->len--;\n    }\n    b->p[b->len] = 0;\n}`);
     if (used.has('sbi')) helpers.push(`static void ${P}_sb_i(${P}_sb_t *b, int32_t v)\n{\n    char t[16];\n    snprintf(t, sizeof t, "%ld", (long)v);\n    ${P}_sb_s(b, t);\n}`);
     if (used.has('sbf')) helpers.push(`static void ${P}_sb_f(${P}_sb_t *b, float v)\n{\n    char t[24];\n    snprintf(t, sizeof t, "%g", (double)v);\n    ${P}_sb_s(b, t);\n}`);
   }

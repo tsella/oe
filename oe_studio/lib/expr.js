@@ -15,6 +15,13 @@
 // Types are int, float, bool, string and color. Every expression is type-checked against the
 // declared variables; anything not covered is an error, never a silent fallback.
 
+export const MAX_EXPR_DEPTH = 64;
+export const MAX_EXPR_LEN = 4096;
+const FLT_MAX = 3.402823e38;
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
+const COLOR_RE = /#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])/y;
+
 export class ExprError extends Error {
   constructor(msg, pos) { super(msg); this.pos = pos; }
 }
@@ -26,24 +33,46 @@ const FUNCS = Object.assign(Object.create(null), {
   max: { min: 2, max: 2 },
 });
 
+function truncateUtf8(s, maxBytes) {
+  let bytes = 0;
+  let i = 0;
+  while (i < s.length) {
+    const cp = s.codePointAt(i);
+    const len = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (bytes + len > maxBytes) break;
+    bytes += len;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return i === s.length ? s : s.slice(0, i);
+}
+
 function lex(src) {
+  if (typeof src !== 'string') throw new ExprError('expression must be a string', 0);
+  if (src.length > MAX_EXPR_LEN) throw new ExprError(`expression exceeds maximum length of ${MAX_EXPR_LEN}`, MAX_EXPR_LEN);
   const toks = [];
   let i = 0;
   while (i < src.length) {
     const c = src[i];
     if (/\s/.test(c)) { i++; continue; }
     const pos = i;
-    if (/[0-9]/.test(c)) {
+    if (c >= '0' && c <= '9') {
       let j = i;
-      while (j < src.length && /[0-9]/.test(src[j])) j++;
+      while (j < src.length && src[j] >= '0' && src[j] <= '9') j++;
       let isFloat = false;
-      if (src[j] === '.' && /[0-9]/.test(src[j + 1] || '')) {
+      if (src[j] === '.' && src[j + 1] >= '0' && src[j + 1] <= '9') {
         isFloat = true;
         j++;
-        while (j < src.length && /[0-9]/.test(src[j])) j++;
+        while (j < src.length && src[j] >= '0' && src[j] <= '9') j++;
       }
       if (/[A-Za-z_]/.test(src[j] || '')) throw new ExprError(`bad number '${src.slice(i, j + 1)}'`, pos);
-      toks.push({ k: 'num', v: Number(src.slice(i, j)), float: isFloat, pos });
+      const raw = src.slice(i, j);
+      const v = Number(raw);
+      if (isFloat) {
+        if (!Number.isFinite(v) || v > FLT_MAX) throw new ExprError(`float literal '${raw}' is out of range`, pos);
+      } else {
+        if (!Number.isSafeInteger(v) || v > 2147483648) throw new ExprError(`integer literal '${raw}' is out of range`, pos);
+      }
+      toks.push({ k: 'num', v, float: isFloat, pos });
       i = j;
       continue;
     }
@@ -55,11 +84,13 @@ function lex(src) {
       continue;
     }
     if (c === '#') { // Colour literal: #RGB or #RRGGBB
-      const m = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])/.exec(src.slice(i));
+      COLOR_RE.lastIndex = i;
+      const m = COLOR_RE.exec(src);
       if (!m) throw new ExprError('bad colour (use #RGB or #RRGGBB)', pos);
-      const h = m[1].length === 3 ? m[1].split('').map((x) => x + x).join('') : m[1];
+      const d = m[1];
+      const h = d.length === 3 ? d[0] + d[0] + d[1] + d[1] + d[2] + d[2] : d;
       toks.push({ k: 'color', v: parseInt(h, 16), pos });
-      i += m[0].length;
+      i = COLOR_RE.lastIndex;
       continue;
     }
     if (c === "'" || c === '"') {
@@ -101,9 +132,15 @@ export function parseExpr(src) {
     const t = next();
     if (t.k !== 'op' || t.v !== v) throw new ExprError(`expected '${v}'`, t.pos);
   };
-  const primary = () => {
+  const primary = (depth, allowIntMin = false) => {
+    if (depth > MAX_EXPR_DEPTH) throw new ExprError(`expression nesting exceeds maximum depth of ${MAX_EXPR_DEPTH}`, peek().pos);
     const t = next();
-    if (t.k === 'num') return { k: 'num', v: t.v, float: t.float, pos: t.pos };
+    if (t.k === 'num') {
+      if (!t.float && t.v > (allowIntMin ? 2147483648 : INT32_MAX)) {
+        throw new ExprError(`integer literal '${t.v}' is out of range`, t.pos);
+      }
+      return { k: 'num', v: t.v, float: t.float, pos: t.pos };
+    }
     if (t.k === 'str') return { k: 'str', v: t.v, pos: t.pos };
     if (t.k === 'color') return { k: 'color', v: t.v, pos: t.pos };
     if (t.k === 'id') {
@@ -114,7 +151,7 @@ export function parseExpr(src) {
         const args = [];
         if (!(peek().k === 'op' && peek().v === ')')) {
           for (;;) {
-            args.push(expr(0));
+            args.push(expr(0, depth + 1, false));
             if (peek().k === 'op' && peek().v === ',') { next(); continue; }
             break;
           }
@@ -126,32 +163,36 @@ export function parseExpr(src) {
       }
       return { k: 'var', name: t.v, pos: t.pos };
     }
-    if (t.k === 'op' && t.v === '(') { const e = expr(0); expect(')'); return e; }
-    if (t.k === 'op' && (t.v === '-' || t.v === '!')) return { k: 'un', op: t.v, a: expr(9), pos: t.pos };
+    if (t.k === 'op' && t.v === '(') { const e = expr(0, depth + 1, false); expect(')'); return e; }
+    if (t.k === 'op' && (t.v === '-' || t.v === '!')) return { k: 'un', op: t.v, a: expr(9, depth + 1, t.v === '-'), pos: t.pos };
     throw new ExprError(t.k === 'end' ? 'unexpected end of expression' : `unexpected '${t.v}'`, t.pos);
   };
-  const expr = (minPrec) => {
-    let left = primary();
+  const expr = (minPrec, depth = 0, allowIntMin = false) => {
+    if (depth > MAX_EXPR_DEPTH) throw new ExprError(`expression nesting exceeds maximum depth of ${MAX_EXPR_DEPTH}`, peek().pos);
+    let left = primary(depth, allowIntMin);
+    let chain = depth;
     for (;;) {
       const t = peek();
       if (t.k !== 'op') break;
       if (t.v === '?' && minPrec <= 1) {
+        if (++chain > MAX_EXPR_DEPTH) throw new ExprError(`expression nesting exceeds maximum depth of ${MAX_EXPR_DEPTH}`, t.pos);
         next();
-        const a = expr(0);
+        const a = expr(0, depth + 1, false);
         expect(':');
-        const b = expr(1);
+        const b = expr(1, depth + 1, false);
         left = { k: 'tern', c: left, a, b, pos: t.pos };
         continue;
       }
       const prec = BIN[t.v];
       if (!prec || prec < minPrec) break; // Left-associative: the right side binds tighter
+      if (++chain > MAX_EXPR_DEPTH) throw new ExprError(`expression nesting exceeds maximum depth of ${MAX_EXPR_DEPTH}`, t.pos);
       next();
-      const right = expr(prec + 1);
+      const right = expr(prec + 1, depth + 1, false);
       left = { k: 'bin', op: t.v, a: left, b: right, pos: t.pos };
     }
     return left;
   };
-  const ast = expr(0);
+  const ast = expr(0, 0, false);
   if (peek().k !== 'end') throw new ExprError(`unexpected '${peek().v}'`, peek().pos);
   return ast;
 }
@@ -159,11 +200,11 @@ export function parseExpr(src) {
 const NUM = (t) => t === 'int' || t === 'float';
 
 /**
- * Type-check an AST. `vars` maps a name to its type. Returns the expression type and fills
- * `used` (a Set) with the variable names it reads.
+ * Type-check an AST. `vars` maps a name to its type. Returns the expression type, annotates
+ * `n.type` on every AST node, and fills `used` (a Set) with the variable names it reads.
  */
 export function typeOf(ast, vars, used = new Set()) {
-  const go = (n) => {
+  const infer = (n) => {
     switch (n.k) {
       case 'num': return n.float ? 'float' : 'int';
       case 'str': return 'string';
@@ -231,6 +272,11 @@ export function typeOf(ast, vars, used = new Set()) {
     }
     throw new ExprError('bad expression', n.pos);
   };
+  const go = (n) => {
+    const t = infer(n);
+    n.type = t;
+    return t;
+  };
   return go(ast);
 }
 
@@ -271,24 +317,44 @@ export function isConst(ast) {
   return false;
 }
 
-/** Evaluate an expression with JS semantics matching the generated C (integer division truncates). */
+function isFloatNode(n) {
+  if (n.type) return n.type === 'float';
+  if (n.k === 'num') return !!n.float;
+  if (n.k === 'un') return n.op === '-' && isFloatNode(n.a);
+  if (n.k === 'bin' && '+-*/'.includes(n.op)) return isFloatNode(n.a) || isFloatNode(n.b);
+  if (n.k === 'tern') return isFloatNode(n.a) || isFloatNode(n.b);
+  if (n.k === 'call' && n.fn !== 'fmt') return n.args.some(isFloatNode);
+  return false;
+}
+
+/** Evaluate an expression with JS semantics matching the generated C (32-bit int wrap, truncating division). */
 export function evalExpr(ast, env = {}) {
   const go = (n) => {
     switch (n.k) {
       case 'num': case 'str': case 'bool': case 'color': return n.v;
       case 'var': return Object.hasOwn(env, n.name) ? env[n.name] : undefined;
-      case 'un': return n.op === '-' ? -go(n.a) : !go(n.a);
+      case 'un': {
+        const v = go(n.a);
+        if (n.op !== '-') return !v;
+        const isInt = n.type ? n.type === 'int' : (Number.isInteger(v) && !isFloatNode(n.a));
+        return isInt ? ((-v) | 0) : -v;
+      }
       case 'tern': return go(n.c) ? go(n.a) : go(n.b);
       case 'bin': {
         const a = go(n.a), b = go(n.b);
-        const ints = Number.isInteger(a) && Number.isInteger(b) && !n.a.float && !n.b.float;
+        const ints = n.a.type && n.b.type
+          ? (n.a.type === 'int' && n.b.type === 'int')
+          : (Number.isInteger(a) && Number.isInteger(b) && !isFloatNode(n.a) && !isFloatNode(n.b));
         switch (n.op) {
           case '.': return `${typeof a === 'boolean' ? Number(a) : a}${typeof b === 'boolean' ? Number(b) : b}`;
-          case '+': return a + b;
-          case '-': return a - b;
-          case '*': return a * b;
-          case '/': return b === 0 ? 0 : ints ? Math.trunc(a / b) : a / b;
-          case '%': return b === 0 ? 0 : a % b;
+          case '+': return ints ? ((a + b) | 0) : a + b;
+          case '-': return ints ? ((a - b) | 0) : a - b;
+          case '*': return ints ? Math.imul(a, b) : a * b;
+          case '/':
+            if (b === 0) return 0;
+            if (ints) return (a === INT32_MIN && b === -1) ? 0 : (Math.trunc(a / b) | 0);
+            return a / b;
+          case '%': return (b === 0 || (ints && b === -1)) ? 0 : ((a % b) | 0);
           case '<': return a < b; case '<=': return a <= b; case '>': return a > b; case '>=': return a >= b;
           case '==': return a === b; case '!=': return a !== b;
           case '&&': return Boolean(a) && Boolean(b);
@@ -298,26 +364,63 @@ export function evalExpr(ast, env = {}) {
       }
       case 'call': {
         const v = n.args.map(go);
-        if (n.fn === 'abs') return Math.abs(v[0]);
+        if (n.fn === 'abs') {
+          const x = v[0];
+          const isInt = n.type ? n.type === 'int' : (Number.isInteger(x) && !isFloatNode(n.args[0]));
+          if (isInt) return x === INT32_MIN ? INT32_MAX : (Math.abs(x) | 0);
+          return Math.abs(x);
+        }
         if (n.fn === 'min') return Math.min(v[0], v[1]);
         if (n.fn === 'max') return Math.max(v[0], v[1]);
         let k = 1;
-        return v[0].replace(/%([-+ 0#]*)(\d+)?(\.(\d+))?([a-zA-Z%])/g, (m, fl, wd, _p, prec, c) => {
+        const formatted = v[0].replace(/%([-+ 0#]*)(\d+)?(\.(\d+))?([a-zA-Z%])/g, (m, fl, wd, _p, prec, c) => {
           if (c === '%') return '%';
           const w = wd ? Number(wd) : 0;
           const p = prec === undefined ? 6 : Number(prec);
           if (w > 256) throw new ExprError('fmt() width must be at most 256', n.pos);
           if (prec !== undefined && p > 20) throw new ExprError('fmt() precision must be at most 20', n.pos);
           const x = v[k++];
-          let s;
-          if (c === 's') s = String(x);
-          else if (c === 'f') s = Number(x).toFixed(p);
-          else if (c === 'x') s = (Number(x) >>> 0).toString(16);
-          else if (c === 'X') s = (Number(x) >>> 0).toString(16).toUpperCase();
-          else s = String(Math.trunc(Number(x)));
-          if (s.length < w) s = fl.includes('-') ? s.padEnd(w) : s.padStart(w, fl.includes('0') && c !== 's' ? '0' : ' ');
-          return s;
+          if (c === 's') {
+            let s = String(x);
+            if (prec !== undefined) s = truncateUtf8(s, p);
+            if (s.length < w) s = fl.includes('-') ? s.padEnd(w, ' ') : s.padStart(w, ' ');
+            return s;
+          }
+          let sign = '';
+          let digits;
+          if (c === 'f') {
+            const num = Number(x);
+            const neg = num < 0 || Object.is(num, -0);
+            digits = Math.abs(num).toFixed(p);
+            if (neg) sign = '-';
+            else if (fl.includes('+')) sign = '+';
+            else if (fl.includes(' ')) sign = ' ';
+          } else if (c === 'u') {
+            digits = String(Number(x) >>> 0);
+          } else if (c === 'x') {
+            const u = Number(x) >>> 0;
+            digits = u.toString(16);
+            if (fl.includes('#') && u !== 0) sign = '0x';
+          } else if (c === 'X') {
+            const u = Number(x) >>> 0;
+            digits = u.toString(16).toUpperCase();
+            if (fl.includes('#') && u !== 0) sign = '0X';
+          } else {
+            const num = Math.trunc(Number(x));
+            if (num < 0) { sign = '-'; digits = String(-num); }
+            else {
+              digits = String(num);
+              if (fl.includes('+')) sign = '+';
+              else if (fl.includes(' ')) sign = ' ';
+            }
+          }
+          const full = sign + digits;
+          if (full.length >= w) return full;
+          if (fl.includes('-')) return full.padEnd(w, ' ');
+          if (fl.includes('0')) return sign + digits.padStart(w - sign.length, '0');
+          return full.padStart(w, ' ');
         });
+        return truncateUtf8(formatted, 63);
       }
     }
     return undefined;

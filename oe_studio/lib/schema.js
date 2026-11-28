@@ -221,15 +221,27 @@ export const WIDGETS = {
   line: { c: 'lv_line_create', desc: 'Polyline', attrs: { points: { type: 'points', desc: "'x,y x,y …'" } }, w: 'content', h: 'content' },
   image: { c: 'lv_image_create', desc: 'Image', attrs: { src: { type: 'asset' }, scale: { type: 'num', desc: '256 = 1×' }, rotation: { type: 'num', desc: '0.1° units' }, 'pivot-x': { type: 'int' }, 'pivot-y': { type: 'int' } }, w: 'content', h: 'content' },
   imagebutton: { c: 'lv_imagebutton_create', interactive: true, desc: 'Image button', attrs: { src: { type: 'asset', desc: 'Released image' }, 'src-pressed': { type: 'asset', desc: 'Pressed image' } }, w: 'content', h: 'content' },
-  scale: { c: 'lv_scale_create', desc: 'Round or linear scale with needles', attrs: { mode: { ...e('round-inner', 'round-outer', 'horizontal-top', 'horizontal-bottom', 'vertical-left', 'vertical-right'), default: 'round-inner' }, min: { type: 'int', default: 0 }, max: { type: 'int', default: 100 }, ticks: { type: 'uint', desc: 'Total tick count' }, 'major-every': { type: 'uint' }, labels: { type: 'bool' }, 'angle-range': { type: 'uint' }, rotation: { type: 'num', desc: 'Rotation (degrees)' } }, children: ['section', 'needle'], w: 240, h: 240 },
+  scale: { c: 'lv_scale_create', desc: 'Round or linear scale with needles', attrs: { mode: { ...e('round-inner', 'round-outer', 'horizontal-top', 'horizontal-bottom', 'vertical-left', 'vertical-right'), default: 'round-inner' }, min: { type: 'int', default: 0 }, max: { type: 'int', default: 100 }, ticks: { type: 'uint', min: 2, desc: 'Total tick count' }, 'major-every': { type: 'uint', min: 1 }, labels: { type: 'bool' }, 'angle-range': { type: 'uint' }, rotation: { type: 'num', desc: 'Rotation (degrees)' } }, children: ['section', 'needle'], w: 240, h: 240 },
   roller: { c: 'lv_roller_create', interactive: true, link: 'int', desc: 'Option roller', attrs: { options: { type: 'options' }, selected: { type: 'num' }, rows: { type: 'uint', desc: 'Visible rows' }, infinite: { type: 'bool' } }, w: 160, h: 'content' },
   list: { c: 'lv_list_create', desc: 'List of text and button rows', attrs: {}, children: ['list-text', 'list-button'], w: 320, h: 300 },
   tileview: { c: 'lv_tileview_create', interactive: true, desc: 'Swipeable full-size tiles', attrs: {}, children: ['tile'], w: '100%', h: '100%' },
   tabview: { c: 'lv_tabview_create', interactive: true, desc: 'Tab bar and swipeable pages', attrs: { bar: { ...e('top', 'bottom'), default: 'top' }, 'bar-size': { type: 'px' } }, children: ['tab'], w: '100%', h: '100%' },
   buttonmatrix: { c: 'lv_buttonmatrix_create', interactive: true, desc: 'Grid of buttons in one object', attrs: { 'one-checked': { type: 'bool' } }, children: ['row'], w: 300, h: 160 },
-  spinbox: { c: 'lv_spinbox_create', interactive: true, link: 'int', desc: 'Numeric spinbox', attrs: { digits: { type: 'uint', default: 4 }, 'dec-at': { type: 'uint', default: 0, desc: 'Digits before the decimal point (0 = none)' }, min: { type: 'int', default: -9999 }, max: { type: 'int', default: 9999 }, step: { type: 'uint', default: 1 }, value: { type: 'num' }, rollover: { type: 'bool' } }, w: 'content', h: 'content' },
+  spinbox: { c: 'lv_spinbox_create', interactive: true, link: 'int', desc: 'Numeric spinbox', attrs: { digits: { type: 'uint', min: 1, max: 10, default: 4 }, 'dec-at': { type: 'uint', default: 0, desc: 'Digits before the decimal point (0 = none)' }, min: { type: 'int', default: -9999 }, max: { type: 'int', default: 9999 }, step: { type: 'uint', min: 1, default: 1 }, value: { type: 'num' }, rollover: { type: 'bool' } }, w: 'content', h: 'content' },
   table: { c: 'lv_table_create', desc: 'Table', attrs: { cols: { type: 'list', desc: 'Column widths, e.g. 120,80' } }, children: ['cell'], w: 'content', h: 'content' },
 };
+
+/** Precomputed merged attribute tables per widget (COMMON + own attrs + optional link). */
+export const WIDGET_SPECS = Object.fromEntries(
+  Object.entries(WIDGETS).map(([k, w]) => [
+    k,
+    Object.freeze({
+      ...COMMON,
+      ...w.attrs,
+      ...(w.link ? { link: { type: 'string', desc: 'Two-way bound state var' } } : {}),
+    }),
+  ]),
+);
 
 /** Elements that only exist inside one parent. */
 export const SUB = {
@@ -243,11 +255,11 @@ export const SUB = {
   'menu-section': { parents: ['menu-page'], container: true, attrs: {}, children: ['menu-item', 'menu-separator'] },
   'menu-item': { parents: ['menu-page', 'menu-section'], container: true, events: true, attrs: { id: { type: 'ident' }, text: { type: 'text' }, page: { type: 'ref:menu-page', desc: 'Page this item opens' } } },
   'menu-separator': { parents: ['menu-page', 'menu-section'], attrs: {} },
-  tile: { parents: ['tileview'], container: true, attrs: { col: { type: 'uint', required: true }, row: { type: 'uint', required: true }, dir: { ...e('all', 'hor', 'ver', 'left', 'right', 'top', 'bottom', 'none'), default: 'all' }, ...FLEX } },
+  tile: { parents: ['tileview'], container: true, attrs: { col: { type: 'uint', required: true, noInput: true }, row: { type: 'uint', required: true, noInput: true }, dir: { ...e('all', 'hor', 'ver', 'left', 'right', 'top', 'bottom', 'none'), default: 'all' }, ...FLEX } },
   tab: { parents: ['tabview'], container: true, attrs: { title: { type: 'string', required: true }, ...FLEX } },
   row: { parents: ['buttonmatrix'], attrs: {}, children: ['key'] },
-  key: { parents: ['row'], attrs: { text: { type: 'string', required: true }, w: { type: 'uint', max: 15, desc: 'Width units (1–15)' }, ctrl: { type: 'flags', values: ['hidden', 'disabled', 'checkable', 'checked', 'click-trig', 'no-repeat'] } } },
-  cell: { parents: ['table'], attrs: { r: { type: 'uint', required: true }, c: { type: 'uint', required: true }, text: { type: 'text', required: true, desc: 'Text, @string (follows the language) or {expr}' }, merge: { type: 'bool', desc: 'Merge with the cell to the right' } } },
+  key: { parents: ['row'], attrs: { text: { type: 'string', required: true, noInput: true }, w: { type: 'uint', min: 1, max: 15, noInput: true, desc: 'Width units (1–15)' }, ctrl: { type: 'flags', values: ['hidden', 'disabled', 'checkable', 'checked', 'click-trig', 'no-repeat'] } } },
+  cell: { parents: ['table'], attrs: { r: { type: 'uint', max: 255, required: true }, c: { type: 'uint', max: 31, required: true }, text: { type: 'text', required: true, desc: 'Text, @string (follows the language) or {expr}' }, merge: { type: 'bool', desc: 'Merge with the cell to the right' } } },
 };
 
 export const EVENTS = {
@@ -301,14 +313,15 @@ export const PROJECT = {
 /** Look-property attribute name → { prop, part, state } or null. Syntax: [part.]prop[.state] */
 export function parseLookAttr(name) {
   const bits = name.split('.');
-  let part = 'main', state = null, prop = null;
+  if (bits.length > 3) return null;
+  let part = null, state = null, prop = null;
   for (const b of bits) {
-    if (Object.hasOwn(PARTS, b) && prop === null && part === 'main' && bits.length > 1) { part = b; continue; }
+    if (Object.hasOwn(PARTS, b) && prop === null && part === null && bits.length > 1) { part = b; continue; }
     if (Object.hasOwn(STATES, b) && prop !== null && state === null) { state = b; continue; }
     if (Object.hasOwn(LOOK_PROPS, b) && prop === null) { prop = b; continue; }
     return null;
   }
-  return prop ? { prop, part, state } : null;
+  return prop ? { prop, part: part || 'main', state } : null;
 }
 
 /** Schema summary for clients (the studio inspector and MCP tool descriptions). */

@@ -95,7 +95,7 @@ node oe_studio/bin/oe-studio.js test --all examples/oe_xml
 # 6. Start the MCP server on stdio for AI coding agents
 node oe_studio/bin/oe-studio.js mcp examples/oe_xml
 
-# 7. Run OE-Studio's own 108-test verification suite
+# 7. Run OE-Studio's own 121-test verification suite
 cd oe_studio && npm test
 ```
 

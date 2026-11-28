@@ -10,6 +10,12 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_BOARDS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../boards');
 
+// Bidirectional aliases between legacy hyphenated catalog IDs and repo board directory IDs
+const BOARD_ALIASES = Object.assign(Object.create(null), {
+  'waveshare-esp32-s3-touch-amoled-1.75': 'waveshare_esp32s3_touch_amoled_175',
+  waveshare_esp32s3_touch_amoled_175: 'waveshare-esp32-s3-touch-amoled-1.75',
+});
+
 const CATALOG_BOARDS = [
   { id: 'waveshare-esp32-s3-touch-amoled-1.75', vendor: 'Waveshare', name: 'ESP32-S3-Touch-AMOLED-1.75 / 1.75C', w: 466, h: 466, shape: 'round', firmware: true, url: 'https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm' },
   { id: 'waveshare-esp32-s3-touch-amoled-1.43', vendor: 'Waveshare', name: 'ESP32-S3-Touch-AMOLED-1.43', w: 466, h: 466, shape: 'round', url: 'https://www.waveshare.com/esp32-s3-touch-amoled-1.43.htm' },
@@ -53,12 +59,30 @@ function loadRepoBoards() {
   return out;
 }
 
-const repoBoards = loadRepoBoards();
-const seen = new Set(repoBoards.map((b) => b.id));
-export const BOARDS = [...repoBoards, ...CATALOG_BOARDS.filter((b) => !seen.has(b.id))];
+const allRepoBoards = loadRepoBoards();
+// Exclude internal CI probe boards (ci_*) from the user-facing BOARDS list
+const visibleRepoBoards = allRepoBoards.filter((b) => !b.id.startsWith('ci_'));
+const coveredIds = new Set();
+for (const b of visibleRepoBoards) {
+  coveredIds.add(b.id);
+  if (BOARD_ALIASES[b.id]) coveredIds.add(BOARD_ALIASES[b.id]);
+}
+
+export const BOARDS = [
+  ...visibleRepoBoards,
+  ...CATALOG_BOARDS.filter((b) => !coveredIds.has(b.id)),
+];
+
+const lookupMap = new Map();
+for (const b of [...BOARDS, ...allRepoBoards, ...CATALOG_BOARDS]) {
+  if (!lookupMap.has(b.id)) lookupMap.set(b.id, b);
+}
+for (const [alias, target] of Object.entries(BOARD_ALIASES)) {
+  if (!lookupMap.has(alias) && lookupMap.has(target)) lookupMap.set(alias, lookupMap.get(target));
+}
 
 /** Panel limits the preview renderer accepts (even sizes: the CO5300-style 2-px alignment). */
 export const PANEL_MIN = 64;
 export const PANEL_MAX = 800;
 
-export const boardById = (id) => BOARDS.find((b) => b.id === id) || null;
+export const boardById = (id) => (typeof id === 'string' && lookupMap.get(id)) || null;

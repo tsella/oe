@@ -48,7 +48,8 @@ static oe_ui_ctx_t *ev_cockpit_ctx;
 static oe_gfx_surface_t *ev_cockpit_fb, *ev_cockpit_bb;
 static int64_t ev_cockpit_last_us;
 static bool ev_cockpit_have_last;
-static void (*ev_cockpit_wake)(void);
+typedef void (*ev_cockpit_wake_fn_t)(void);
+static ev_cockpit_wake_fn_t ev_cockpit_wake;
 static void (*ev_cockpit_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -93,7 +94,7 @@ static oe_ui_obj_t *ev_cockpit_page_trip_create(void);
 static void ev_cockpit_b_0(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_1(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_10(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void ev_cockpit_b_12(oe_ui_obj_t *o, oe_ui_obj_t *ud);
+static void ev_cockpit_b_11(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_14(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_16(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_17(oe_ui_obj_t *o, oe_ui_obj_t *ud);
@@ -113,7 +114,7 @@ static void ev_cockpit_b_6(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_7(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void ev_cockpit_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void ev_cockpit_casc_11(oe_ui_obj_t *o);
+static void ev_cockpit_casc_12(oe_ui_obj_t *o);
 static void ev_cockpit_ev_13(const oe_ui_event_t *e);
 static void ev_cockpit_ev_15(const oe_ui_event_t *e);
 static void ev_cockpit_ev_2(const oe_ui_event_t *e);
@@ -126,11 +127,13 @@ static void ev_cockpit_ev_32(const oe_ui_event_t *e);
 void ev_cockpit_close_reset_trip(void);
 void ev_cockpit_show_reset_trip(void);
 
-static const ev_cockpit_site_t ev_cockpit_sites[1] = { { ev_cockpit_casc_11 } };
+static const ev_cockpit_site_t ev_cockpit_sites[1] = { { ev_cockpit_casc_12 } };
 /* The object's look cascade runs on its state changes (its user_data names the site) */
 static void ev_cockpit_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o->on_event, (void *)&ev_cockpit_sites[site]); }
 /* Event handler; the look site stays */
 static void ev_cockpit_on(oe_ui_obj_t *o, oe_ui_event_cb_t fn) { if (o) oe_ui_set_event_cb(o, fn, o->user_data); }
+
+static uint8_t ev_cockpit_in_ev;
 
 static oe_ui_obj_t *ev_cockpit_mb_reset_trip;
 void ev_cockpit_show_reset_trip(void)
@@ -152,12 +155,14 @@ void ev_cockpit_show_reset_trip(void)
 }
 void ev_cockpit_close_reset_trip(void)
 {
-    if (!ev_cockpit_mb_reset_trip) return;
-    oe_ui_msgbox_close(ev_cockpit_ctx, ev_cockpit_mb_reset_trip);
+    oe_ui_obj_t *mb = ev_cockpit_mb_reset_trip;
+    if (!mb) return;
     ev_cockpit_mb_reset_trip = NULL;
+    if (ev_cockpit_in_ev) oe_ui_msgbox_close_async(ev_cockpit_ctx, mb);
+    else oe_ui_msgbox_close(ev_cockpit_ctx, mb);
 }
 
-static void ev_cockpit_casc_11(oe_ui_obj_t *o)
+static void ev_cockpit_casc_12(oe_ui_obj_t *o)
 {
     oe_ui_ctx_t *const ctx = ev_cockpit_ctx;
     oe_ui_prop_radius(ctx, o, 20);
@@ -247,7 +252,7 @@ static void ev_cockpit_b_10(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     (void)ctx; (void)ud;
 }
 
-static void ev_cockpit_b_12(oe_ui_obj_t *o, oe_ui_obj_t *ud)
+static void ev_cockpit_b_11(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = ev_cockpit_ctx;
     oe_ui_label_set_text(ctx, o, ev_cockpit_tr(1));
@@ -272,7 +277,7 @@ static void ev_cockpit_b_16(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 static void ev_cockpit_b_17(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = ev_cockpit_ctx;
-    oe_ui_chart_push(ctx, o, (float)(int32_t)(ev_cockpit_st.power_kw));
+    oe_ui_chart_push(ctx, o, (float)(ev_cockpit_st.power_kw));
     (void)ctx; (void)ud;
 }
 
@@ -288,7 +293,7 @@ static void ev_cockpit_b_19(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     oe_ui_ctx_t *const ctx = ev_cockpit_ctx;
     {
         bool want = (ev_cockpit_st.regen ? 1 : 0) != 0;
-        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);
+        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);
     }
     (void)ctx; (void)ud;
 }
@@ -353,12 +358,12 @@ static void ev_cockpit_notify_speed(void)
     }
 }
 
-static void ev_cockpit_notify_lang_(void)
+static void ev_cockpit__notify_lang(void)
 {
     uint16_t i;
     for (i = 0; i < EV_COCKPIT_BINDS; i++) {
         ev_cockpit_bind_fn_t f = ev_cockpit_binds[i].fn;
-        if (f == ev_cockpit_b_3 || f == ev_cockpit_b_5 || f == ev_cockpit_b_6 || f == ev_cockpit_b_12 || f == ev_cockpit_b_14 || f == ev_cockpit_b_18 || f == ev_cockpit_b_21 || f == ev_cockpit_b_23 || f == ev_cockpit_b_25 || f == ev_cockpit_b_27 || f == ev_cockpit_b_28) f(ev_cockpit_binds[i].o, ev_cockpit_binds[i].ud);
+        if (f == ev_cockpit_b_3 || f == ev_cockpit_b_5 || f == ev_cockpit_b_6 || f == ev_cockpit_b_11 || f == ev_cockpit_b_14 || f == ev_cockpit_b_18 || f == ev_cockpit_b_21 || f == ev_cockpit_b_23 || f == ev_cockpit_b_25 || f == ev_cockpit_b_27 || f == ev_cockpit_b_28) f(ev_cockpit_binds[i].o, ev_cockpit_binds[i].ud);
     }
 }
 
@@ -400,18 +405,22 @@ static void ev_cockpit_notify_trip_km(void)
 
 static void ev_cockpit_ev_2(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         ev_cockpit_set_speed((int32_t)(e->value));
+        if (e->target && e->target->data.value != ev_cockpit_st.speed) oe_ui_slider_set_value(ev_cockpit_ctx, e->target, ev_cockpit_st.speed);
         break;
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_13(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_go(EV_COCKPIT_PAGE_BATTERY, OE_UI_SCR_ANIM_MOVE_LEFT, 280);
@@ -419,11 +428,13 @@ static void ev_cockpit_ev_13(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_15(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_go(EV_COCKPIT_PAGE_TRIP, OE_UI_SCR_ANIM_MOVE_LEFT, 280);
@@ -431,11 +442,13 @@ static void ev_cockpit_ev_15(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_20(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         ev_cockpit_set_regen((e->value != 0) ? true : false);
@@ -443,11 +456,13 @@ static void ev_cockpit_ev_20(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_22(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_back();
@@ -455,11 +470,13 @@ static void ev_cockpit_ev_22(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_29(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_show_reset_trip();
@@ -467,11 +484,13 @@ static void ev_cockpit_ev_29(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_30(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_set_language("he");
@@ -479,11 +498,13 @@ static void ev_cockpit_ev_30(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_31(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_close_reset_trip();
@@ -491,11 +512,13 @@ static void ev_cockpit_ev_31(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
 static void ev_cockpit_ev_32(const oe_ui_event_t *e)
 {
+    ev_cockpit_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         ev_cockpit_set_trip_km((int32_t)(0));
@@ -504,6 +527,7 @@ static void ev_cockpit_ev_32(const oe_ui_event_t *e)
     default:
         break;
     }
+    ev_cockpit_in_ev--;
     (void)e;
 }
 
@@ -578,23 +602,21 @@ static oe_ui_obj_t *ev_cockpit_page_drive_create(void)
     EV_COCKPIT_SRC(o8, 47, 7);
     ev_cockpit_ui.go_batt = o8;
     oe_ui_prop_size(ctx, o8, 116, 44);
-    ev_cockpit_site(o8, 0);
-    ev_cockpit_casc_11(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
-    ev_cockpit_bind(o8_l, ev_cockpit_b_12, NULL);
+    ev_cockpit_bind(o8_l, ev_cockpit_b_11, NULL);
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    ev_cockpit_casc_11(o8); // Now its label exists too
+    ev_cockpit_site(o8, 0);
+    ev_cockpit_casc_12(o8);
     ev_cockpit_on(o8, ev_cockpit_ev_13);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o7, "", 120, 44);
     EV_COCKPIT_SRC(o9, 48, 7);
     ev_cockpit_ui.go_trip = o9;
     oe_ui_prop_size(ctx, o9, 116, 44);
-    ev_cockpit_site(o9, 0);
-    ev_cockpit_casc_11(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     ev_cockpit_bind(o9_l, ev_cockpit_b_14, NULL);
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    ev_cockpit_casc_11(o9); // Now its label exists too
+    ev_cockpit_site(o9, 0);
+    ev_cockpit_casc_12(o9);
     ev_cockpit_on(o9, ev_cockpit_ev_15);
     ev_cockpit_bind(o0, ev_cockpit_b_0, NULL);
     ev_cockpit_bind(o0, ev_cockpit_b_1, NULL);
@@ -617,7 +639,7 @@ static oe_ui_obj_t *ev_cockpit_page_battery_create(void)
     EV_COCKPIT_SRC(o0, 52, 5);
     ev_cockpit_ui.bat_title = o0;
     oe_ui_prop_align(ctx, o0, OE_UI_ANCHOR_TOP_MID, 0, 52);
-    ev_cockpit_bind(o0, ev_cockpit_b_12, NULL);
+    ev_cockpit_bind(o0, ev_cockpit_b_11, NULL);
     oe_ui_prop_text_color(ctx, o0, OE_UI_PART_MAIN, oe_ui_hex(0xFFFFFF));
     oe_ui_prop_text_font(ctx, o0, &oe_font_ui_26);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
@@ -675,12 +697,11 @@ static oe_ui_obj_t *ev_cockpit_page_battery_create(void)
     ev_cockpit_ui.bat_back = o6;
     oe_ui_prop_size(ctx, o6, 136, 44);
     oe_ui_prop_align(ctx, o6, OE_UI_ANCHOR_TOP_MID, 0, 352);
-    ev_cockpit_site(o6, 0);
-    ev_cockpit_casc_11(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
     ev_cockpit_bind(o6_l, ev_cockpit_b_21, NULL);
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    ev_cockpit_casc_11(o6); // Now its label exists too
+    ev_cockpit_site(o6, 0);
+    ev_cockpit_casc_12(o6);
     ev_cockpit_on(o6, ev_cockpit_ev_22);
     ev_cockpit_bind(o1, ev_cockpit_b_16, NULL);
     ev_cockpit_bind(o2, ev_cockpit_b_17, NULL);
@@ -726,35 +747,32 @@ static oe_ui_obj_t *ev_cockpit_page_trip_create(void)
     EV_COCKPIT_SRC(o3, 71, 7);
     ev_cockpit_ui.tr_rst = o3;
     oe_ui_prop_size(ctx, o3, 128, 44);
-    ev_cockpit_site(o3, 0);
-    ev_cockpit_casc_11(o3);
     oe_ui_obj_t *o3_l = oe_ui_prop_label_create(ctx, o3);
     ev_cockpit_bind(o3_l, ev_cockpit_b_28, NULL);
     oe_ui_prop_align(ctx, o3_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    ev_cockpit_casc_11(o3); // Now its label exists too
+    ev_cockpit_site(o3, 0);
+    ev_cockpit_casc_12(o3);
     ev_cockpit_on(o3, ev_cockpit_ev_29);
     oe_ui_obj_t *o4 = oe_ui_button_create(ctx, o2, "", 120, 44);
     EV_COCKPIT_SRC(o4, 72, 7);
     ev_cockpit_ui.tr_lang = o4;
     oe_ui_prop_size(ctx, o4, 128, 44);
-    ev_cockpit_site(o4, 0);
-    ev_cockpit_casc_11(o4);
     oe_ui_obj_t *o4_l = oe_ui_prop_label_create(ctx, o4);
     oe_ui_label_set_text(ctx, o4_l, "EN / עב");
     oe_ui_prop_align(ctx, o4_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    ev_cockpit_casc_11(o4); // Now its label exists too
+    ev_cockpit_site(o4, 0);
+    ev_cockpit_casc_12(o4);
     ev_cockpit_on(o4, ev_cockpit_ev_30);
     oe_ui_obj_t *o5 = oe_ui_button_create(ctx, scr, "", 120, 44);
     EV_COCKPIT_SRC(o5, 74, 5);
     ev_cockpit_ui.tr_back = o5;
     oe_ui_prop_size(ctx, o5, 136, 44);
     oe_ui_prop_align(ctx, o5, OE_UI_ANCHOR_TOP_MID, 0, 352);
-    ev_cockpit_site(o5, 0);
-    ev_cockpit_casc_11(o5);
     oe_ui_obj_t *o5_l = oe_ui_prop_label_create(ctx, o5);
     ev_cockpit_bind(o5_l, ev_cockpit_b_21, NULL);
     oe_ui_prop_align(ctx, o5_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    ev_cockpit_casc_11(o5); // Now its label exists too
+    ev_cockpit_site(o5, 0);
+    ev_cockpit_casc_12(o5);
     ev_cockpit_on(o5, ev_cockpit_ev_22);
     ev_cockpit_bind(o1, ev_cockpit_b_24, NULL);
     ev_cockpit_bind(o1, ev_cockpit_b_26, NULL);
@@ -796,10 +814,30 @@ static void ev_cockpit_page_trip_forget(void)
     ev_cockpit_ui.tr_back = NULL;
 }
 
+static oe_ui_obj_t *(*const ev_cockpit_page_create_fn[EV_COCKPIT_PAGE__COUNT])(void) = { ev_cockpit_page_drive_create, ev_cockpit_page_battery_create, ev_cockpit_page_trip_create };
+static void (*const ev_cockpit_page_forget_fn[EV_COCKPIT_PAGE__COUNT])(void) = { ev_cockpit_page_drive_forget, ev_cockpit_page_battery_forget, ev_cockpit_page_trip_forget };
+static const bool ev_cockpit_page_keep[EV_COCKPIT_PAGE__COUNT] = { true, false, false };
+static oe_ui_obj_t *ev_cockpit_page_obj[EV_COCKPIT_PAGE__COUNT];
+static int ev_cockpit_cur = -1;
+#define EV_COCKPIT_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} ev_cockpit_hist[EV_COCKPIT_HISTORY];
+static uint8_t ev_cockpit_hist_n;
+
 static void ev_cockpit_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < EV_COCKPIT_PAGE__COUNT; p++) {
+        if (ev_cockpit_page_obj[p] == obj) {
+            if (!ev_cockpit_page_keep[p]) ev_cockpit_page_forget_fn[p]();
+            ev_cockpit_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < EV_COCKPIT_BINDS; i++) {
         if (ev_cockpit_binds[i].o == obj || ev_cockpit_binds[i].ud == obj) memset(&ev_cockpit_binds[i], 0, sizeof ev_cockpit_binds[i]);
     }
@@ -827,19 +865,6 @@ static bool ev_cockpit_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx
     if (__atomic_exchange_n(&ev_cockpit_af_regen, 0, __ATOMIC_ACQUIRE)) ev_cockpit_set_regen(__atomic_load_n(&ev_cockpit_av_regen, __ATOMIC_RELAXED) != 0);
     return false;
 }
-
-static oe_ui_obj_t *(*const ev_cockpit_page_create_fn[EV_COCKPIT_PAGE__COUNT])(void) = { ev_cockpit_page_drive_create, ev_cockpit_page_battery_create, ev_cockpit_page_trip_create };
-static void (*const ev_cockpit_page_forget_fn[EV_COCKPIT_PAGE__COUNT])(void) = { ev_cockpit_page_drive_forget, ev_cockpit_page_battery_forget, ev_cockpit_page_trip_forget };
-static const bool ev_cockpit_page_keep[EV_COCKPIT_PAGE__COUNT] = { true, false, false };
-static oe_ui_obj_t *ev_cockpit_page_obj[EV_COCKPIT_PAGE__COUNT];
-static int ev_cockpit_cur = -1;
-#define EV_COCKPIT_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} ev_cockpit_hist[EV_COCKPIT_HISTORY];
-static uint8_t ev_cockpit_hist_n;
 
 static oe_ui_scr_anim_t ev_cockpit_reverse(oe_ui_scr_anim_t a)
 {
@@ -874,13 +899,8 @@ static void ev_cockpit_load(ev_cockpit_page_t page, oe_ui_scr_anim_t anim, uint3
     const int from = ev_cockpit_cur;
     ev_cockpit_close_reset_trip(); // A message box belongs to the page it was shown on
     oe_ui_obj_t *scr = ev_cockpit_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !ev_cockpit_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !ev_cockpit_page_keep[from]) {
-        ev_cockpit_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        ev_cockpit_page_obj[from] = NULL;
-        del = true;
-    }
     ev_cockpit_cur = (int)page;
     (void)oe_ui_screen_load_anim(ev_cockpit_ctx, scr, anim, ms, 0, del);
 }
@@ -919,7 +939,13 @@ void ev_cockpit_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t
     memset(ev_cockpit_binds, 0, sizeof ev_cockpit_binds);
     memset(ev_cockpit_page_obj, 0, sizeof ev_cockpit_page_obj);
     memset(&ev_cockpit_ui, 0, sizeof ev_cockpit_ui);
-
+    ev_cockpit_in_ev = 0;
+    ev_cockpit_mb_reset_trip = NULL;
+    __atomic_store_n(&ev_cockpit_af_speed, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ev_cockpit_af_soc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ev_cockpit_af_power_kw, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ev_cockpit_af_trip_km, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ev_cockpit_af_regen, 0, __ATOMIC_RELAXED);
     ev_cockpit_st = ev_cockpit_st0;
     ev_cockpit_lang = 0;
     if (!ctx) return;
@@ -941,10 +967,10 @@ bool ev_cockpit_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = ev_cockpit_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !ev_cockpit_fb) return false;
-    dt_ms = ev_cockpit_have_last ? (now_us - ev_cockpit_last_us) / 1000 : 16;
+    dt_s = (ev_cockpit_have_last && now_us > ev_cockpit_last_us) ? (float)(now_us - ev_cockpit_last_us) * 1e-6f : 0.016f;
     ev_cockpit_last_us = now_us;
     ev_cockpit_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -958,7 +984,7 @@ bool ev_cockpit_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, ev_cockpit_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, ev_cockpit_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(ev_cockpit_fb)) {
         int rects = 0;
         oe_gfx_flush(ev_cockpit_fb, &rects);
@@ -968,7 +994,7 @@ bool ev_cockpit_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *ev_cockpit_front(void) { return ev_cockpit_fb; }
-void ev_cockpit_set_wake(void (*fn)(void)) { ev_cockpit_wake = fn; }
+void ev_cockpit_set_wake(void (*fn)(void)) { __atomic_store_n(&ev_cockpit_wake, fn, __ATOMIC_RELEASE); }
 
 void ev_cockpit_set_language(const char *lang)
 {
@@ -977,7 +1003,7 @@ void ev_cockpit_set_language(const char *lang)
         if (lang && strcmp(lang, ev_cockpit_tr_langs[i]) == 0) {
             if (ev_cockpit_lang == i) return;
             ev_cockpit_lang = i;
-            ev_cockpit_notify_lang_();
+            ev_cockpit__notify_lang();
             return;
         }
     }
@@ -994,9 +1020,11 @@ void ev_cockpit_set_speed(int32_t v)
 int32_t ev_cockpit_get_speed(void) { return ev_cockpit_st.speed; }
 void ev_cockpit_set_speed_async(int32_t v)
 {
+    ev_cockpit_wake_fn_t w;
     __atomic_store_n(&ev_cockpit_av_speed, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&ev_cockpit_af_speed, (uint8_t)1, __ATOMIC_RELEASE);
-    if (ev_cockpit_wake) ev_cockpit_wake();
+    w = __atomic_load_n(&ev_cockpit_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void ev_cockpit_set_soc(int32_t v)
 {
@@ -1008,9 +1036,11 @@ void ev_cockpit_set_soc(int32_t v)
 int32_t ev_cockpit_get_soc(void) { return ev_cockpit_st.soc; }
 void ev_cockpit_set_soc_async(int32_t v)
 {
+    ev_cockpit_wake_fn_t w;
     __atomic_store_n(&ev_cockpit_av_soc, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&ev_cockpit_af_soc, (uint8_t)1, __ATOMIC_RELEASE);
-    if (ev_cockpit_wake) ev_cockpit_wake();
+    w = __atomic_load_n(&ev_cockpit_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void ev_cockpit_set_power_kw(int32_t v)
 {
@@ -1022,9 +1052,11 @@ void ev_cockpit_set_power_kw(int32_t v)
 int32_t ev_cockpit_get_power_kw(void) { return ev_cockpit_st.power_kw; }
 void ev_cockpit_set_power_kw_async(int32_t v)
 {
+    ev_cockpit_wake_fn_t w;
     __atomic_store_n(&ev_cockpit_av_power_kw, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&ev_cockpit_af_power_kw, (uint8_t)1, __ATOMIC_RELEASE);
-    if (ev_cockpit_wake) ev_cockpit_wake();
+    w = __atomic_load_n(&ev_cockpit_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void ev_cockpit_set_trip_km(int32_t v)
 {
@@ -1036,9 +1068,11 @@ void ev_cockpit_set_trip_km(int32_t v)
 int32_t ev_cockpit_get_trip_km(void) { return ev_cockpit_st.trip_km; }
 void ev_cockpit_set_trip_km_async(int32_t v)
 {
+    ev_cockpit_wake_fn_t w;
     __atomic_store_n(&ev_cockpit_av_trip_km, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&ev_cockpit_af_trip_km, (uint8_t)1, __ATOMIC_RELEASE);
-    if (ev_cockpit_wake) ev_cockpit_wake();
+    w = __atomic_load_n(&ev_cockpit_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void ev_cockpit_set_regen(bool v)
 {
@@ -1049,9 +1083,11 @@ void ev_cockpit_set_regen(bool v)
 bool ev_cockpit_get_regen(void) { return ev_cockpit_st.regen; }
 void ev_cockpit_set_regen_async(bool v)
 {
+    ev_cockpit_wake_fn_t w;
     __atomic_store_n(&ev_cockpit_av_regen, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&ev_cockpit_af_regen, (uint8_t)1, __ATOMIC_RELEASE);
-    if (ev_cockpit_wake) ev_cockpit_wake();
+    w = __atomic_load_n(&ev_cockpit_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

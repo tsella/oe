@@ -1,6 +1,6 @@
 # `oe` XML Dialect v1 — Reference
 
-`oe` XML describes `oe` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into plain LVGL 9 C. The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
+`oe` XML describes `oe` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into C — direct `oe_ui` C by default (`target="native"`), or plain LVGL 9 C (`target="lvgl"` / `--target lvgl`). The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
 
 ```bash
 node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
@@ -9,7 +9,8 @@ node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml
 Diagnostics look like compiler messages (`file:line:col: error: … [code]`), and the exit status is 1 when there are errors. Section 10 is generated from the schema the validator uses, so it is always exact.
 
 ```bash
-node oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # → examples/oe_xml/watch/gen/
+node oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml                 # → examples/oe_xml/watch/gen/ (default: native oe_ui)
+node oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml --target lvgl   # → plain LVGL 9 C
 ```
 
 ---
@@ -37,7 +38,7 @@ node oe_studio/bin/oe-studio.js generate examples/oe_xml/watch/watch.xml   # →
 ## 2. Values, Looks and Units
 
 * **Literals**: integers (`12`, `-4`), pixels, `N%` of the parent (sizes only), `#RGB` / `#RRGGBB` colours, `0–255` or `N%` opacity, `true` / `false`.
-* **`$name`** refers to a `<value name type v>` in `<theme>`, a project-wide constant. Types must match: a colour value only goes where a colour is expected. Inside a `<part-def>`, `$name` can also be one of the part's inputs.
+* **`$name`** refers to a `<value name type v>` in `<theme>`, a project-wide constant (write `$$` at the start of a `string` or `text` attribute for a literal leading `$`). Types must match: a colour value only goes where a colour is expected. Inside a `<part-def>`, `$name` can also be one of the part's inputs.
 * **Geometry**: `x` / `y` are pixel offsets from `align` (default `top-left`) or `center`. `x="center"` alone centres horizontally, and `x="center" y="center"` centres both ways. `w` / `h` are pixels, `N%` of the parent, or `content`; `content` leaves the size unset so the widget sizes itself, as labels do. Positions take no `%`, because LVGL positions are pixels. Use `align` for edges.
 * **Flex**: containers (`box`, `button`, `page`, `tab`, `tile`) take `flow="row|column"`, `main`, `cross` and `gap`; children are then laid out and their `x` / `y` are ignored.
 
@@ -125,9 +126,9 @@ A motion is an `lv_anim_timeline_t` of up to 8 steps: `x`, `y`, `w`, `h` on any 
 <use part="nav_button" x="center" y="360" label="Settings"><on tap="go:settings"/></use>
 ```
 
-A part becomes `lv_obj_t *nav_button_create(lv_obj_t *parent, const char *label)`. `<use>` takes the common geometry attributes, one attribute per input, and `<on>` events. Ids inside a part are local to it. A part cannot use itself.
+A part becomes `oe_ui_obj_t *<project>_part_<name>_create(oe_ui_obj_t *parent, …)` on the default `native` target (e.g. `watch_part_nav_button_create(parent, label)`), or `lv_obj_t *<project>_part_<name>_create(lv_obj_t *parent, …)` on `target="lvgl"`. `<use>` takes the common geometry attributes, one attribute per input, and `<on>` events. Ids inside a part are local to it. Parts cannot use themselves or form mutual recursion cycles.
 
-**Slots and flavors.** A `<hole/>` inside a container of the build is where the children of a `<use>` go, and the generated function gains an `lv_obj_t **hole` parameter. A `<flavor name>` holds look properties that `<use flavor="…">` applies to the instance:
+**Slots and flavors.** A `<hole/>` inside a container of the build is where the children of a `<use>` go, and `<project>_part_<name>_create` gains a `**hole` out-parameter (`oe_ui_obj_t **hole` on `native`, `lv_obj_t **hole` on `lvgl`). A `<flavor name>` holds look properties that `<use flavor="…">` applies to the instance:
 
 ```xml
 <part-def name="panel">
@@ -186,23 +187,34 @@ Strings compile to an LVGL translation pack, and `@id` labels are tagged so that
 
 ## 9. Generated C
 
-`oe-studio generate <project.xml> [--out dir]` writes three files (default `gen/` next to the project):
+`oe-studio generate <project.xml> [--out dir] [--target native|lvgl]` writes three files (default `gen/` next to the project, using `<oe-project target="…">` which defaults to `native`):
 
 | File | Contents |
 | :--- | :--- |
-| `<name>_gen.h` | Page enum `<NAME>_PAGE_*`, `<name>_vars` (one `lv_subject_t` per state var), `<name>_ui` (one `lv_obj_t *` per id), and `<name>_init()`, `<name>_page()`, `<name>_go()`, `<name>_back()`, `<name>_current()`, `<name>_play_<motion>()` / `_stop_<motion>()`, `<name>_part_<part>_create()` |
-| `<name>_gen.c` | Styles, translations, images, observers, event dispatchers, page builders and navigation. Always regenerated: do not edit |
+| `<name>_gen.h` | Page enum `<NAME>_PAGE_*`, `<name>_ui` (one object pointer per id), state accessors (`<name>_get_<var>()` / `<name>_set_<var>()` / `<name>_set_<var>_async()` on `native`; `<name>_vars` `lv_subject_t` struct on `lvgl`), and `<name>_init()`, `<name>_page()`, `<name>_go()`, `<name>_back()`, `<name>_current()`, `<name>_play_<motion>()` / `_stop_<motion>()`, `<name>_show_<box>()` / `_close_<box>()`, `<name>_part_<part>_create()` |
+| `<name>_gen.c` | Looks/cascades, translations, images, bindings/observers, event dispatchers, page builders and navigation. Always regenerated: do not edit |
 | `<name>_events.c` | One stub per `call:` callback. Written once; later runs only append stubs for new callbacks |
+
+Default `native` target (`oe_ui` directly, no LVGL shim):
 
 ```c
 #include "watch_gen.h"
-oe_lvgl_bind_display(&front, &back);        // back surface: animated go: loads
-watch_init();                               // vars, styles, kept pages, start page
-lv_subject_set_int_async(&watch_vars.batt, 64);  // from another task: bound widgets follow
+watch_init(&ctx, &front, &back);                  // state, hooks, kept pages, start page
+watch_set_batt_async(64);                         // from another task: drained on next frame
+for (;;) { watch_frame(&touch, now_us); }
+```
+
+With `--target lvgl` (or `<oe-project target="lvgl">`, plain LVGL 9 C for `oe_lvgl_compat` or upstream LVGL 9):
+
+```c
+#include "watch_gen.h"
+oe_lvgl_bind_display(&front, &back);              // back surface: animated go: loads
+watch_init();                                     // vars, styles, kept pages, start page
+lv_subject_set_int_async(&watch_vars.batt, 64);   // from another task: bound widgets follow
 for (;;) { lv_tick_inc(16); lv_timer_handler(); }
 ```
 
-* The C is plain LVGL 9 (`lv_*` calls only) and builds as C99. The header can be included from C++. Output is deterministic: the same XML gives the same bytes.
+* Both targets build cleanly as C99 / C11 (`-Wall -Wextra -Werror`) and their headers can be included from C++20. Output is deterministic: the same XML gives the same bytes.
 * `<name>_ui.<id>` is `NULL` while its page does not exist. Pages without `keep` are created when visited and deleted after the screen load that leaves them; their handles, observers and motions go with them.
 * Every object gets one event dispatcher (`LV_EVENT_ALL`), so the base shim's single callback slot is enough. Every `{expression}` gets one observer per variable it reads; each `link` uses one more. The generator prints the total. The shim's pool holds `CONFIG_OE_LVGL_MAX_OBSERVERS` (48).
 * Images: opaque PNGs become `LV_COLOR_FORMAT_RGB565_SWAPPED` (the panel's byte order, drawn without a swap); PNGs with alpha become `LV_COLOR_FORMAT_RGB565A8`.
@@ -232,7 +244,7 @@ Generated by `oe-studio schema --markdown`; a test fails when this section and t
 | `h` | `size` |  | Height: px, N% or content |
 | `align` | `top-left` \| `top-mid` \| `top-right` \| `left-mid` \| `center` \| `right-mid` \| `bottom-left` \| `bottom-mid` \| `bottom-right` |  | Anchor in the parent; x / y offset from it |
 | `look` | `look` |  | Named looks (space-separated), applied in order |
-| `fade` | `fade` |  | Named <fade> gradient background from <theme> |
+| `fade` | `fade` |  | Named `<fade>` gradient background from `<theme>` |
 | `hidden` | `bool` |  | Start hidden |
 | `show-if` | `cond` |  | Visible while the expression is true |
 | `checked-if` | `cond` |  | Checked state while the expression is true |
@@ -367,7 +379,7 @@ LVGL: `lv_dropdown_create` · `link`: int state var
 
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `options` | `options` |  | Options, A|B|C |
+| `options` | `options` |  | Options, A\|B\|C |
 | `selected` | `num` |  | Selected index |
 
 #### `<textarea>`: Text input
@@ -655,7 +667,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | `author` | `string` |  | Developer identity who created this project |
 | `updated-by` | `string` |  | Developer identity who last saved this file |
 | `updated-at` | `string` |  | ISO-8601 timestamp of the last save |
-| `start` | `ident` |  | First page (default: the first <page>) |
+| `start` | `ident` |  | First page (default: the first `<page>`) |
 | `xmlns` | `string` |  |  |
 
 #### `<panel>`
@@ -748,7 +760,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | :--- | :--- | :--- | :--- |
 | `name` * | `ident` |  |  |
 | `keep` | `bool` |  | Created at start and kept (otherwise created on each visit) |
-| `fade` | `fade` |  | Named <fade> gradient background from <theme> |
+| `fade` | `fade` |  | Named `<fade>` gradient background from `<theme>` |
 | `flow` | `row` \| `column` \| `none` |  | Flex layout of the children |
 | `main` | `start` \| `center` \| `end` \| `between` \| `around` \| `evenly` |  | Main-axis alignment |
 | `cross` | `start` \| `center` \| `end` |  | Cross-axis alignment |
@@ -808,7 +820,7 @@ LVGL: `lv_table_create` · children: `<cell>`
 | Attribute | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
 | `part` * | `ident` |  |  |
-| `flavor` | `ident` |  | A <flavor> of the part |
+| `flavor` | `ident` |  | A `<flavor>` of the part |
 
 ### Events, screen animations and easings
 

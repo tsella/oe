@@ -276,7 +276,7 @@ export async function runCheck(check, { update = false, outDir, target, root } =
   const fail = (s, msg) => results.push({ line: s.line, col: s.col, op: s.op, ok: false, msg });
   const pass = (s, msg = '') => results.push({ line: s.line, col: s.col, op: s.op, ok: true, msg });
   const locate = async (t) => {
-    if ('x' in t) return { x: t.x, y: t.y, shown: true, exists: true, w: 1, h: 1 };
+    if ('x' in t) return { ok: true, x: t.x, y: t.y, shown: true, onscreen: true, exists: true, w: 1, h: 1 };
     const f = await r.cmd(`find ${t.line} ${t.col}`);
     return f;
   };
@@ -287,44 +287,80 @@ export async function runCheck(check, { update = false, outDir, target, root } =
       const realArt = fs.realpathSync(artDir);
       if (realArt !== realRoot && !realArt.startsWith(realRoot + path.sep)) throw new Error('artifact directory is outside the workspace');
     }
-    if (check.lang) await r.cmd(`lang ${check.lang}`);
-    if (check.page) await r.cmd(`go ${check.model.pages.findIndex((p) => p.name === check.page)}`);
-    await r.cmd('wait 1500'); // Like a preview: load-time motions finish before the first step
+    if (check.lang) {
+      const lr = await r.cmd(`lang ${check.lang}`);
+      if (lr && lr.ok === false) throw new Error(lr.error || `failed to set language '${check.lang}'`);
+    }
+    if (check.page) {
+      const gr = await r.cmd(`go ${check.model.pages.findIndex((p) => p.name === check.page)}`);
+      if (gr && gr.ok === false) throw new Error(gr.error || `failed to navigate to '${check.page}'`);
+    }
+    const wr0 = await r.cmd('wait 1500'); // Like a preview: load-time motions finish before the first step
+    if (wr0 && wr0.ok === false) throw new Error(wr0.error || 'initial wait failed');
     for (const s of check.steps) {
       switch (s.op) {
-        case 'wait': await r.cmd(`wait ${s.ms}`); pass(s); break;
-        case 'put': await r.cmd(`set ${s.var} ${s.value}`); pass(s); break;
-        case 'lang': await r.cmd(`lang ${s.lang}`); pass(s); break;
-        case 'go': await r.cmd(`go ${s.page}`); pass(s); break;
+        case 'wait': {
+          const res = await r.cmd(`wait ${s.ms}`);
+          if (res && res.ok === false) fail(s, res.error || 'wait failed'); else pass(s);
+          break;
+        }
+        case 'put': {
+          const res = await r.cmd(`set ${s.var} ${s.value}`);
+          if (res && res.ok === false) fail(s, res.error || 'put failed'); else pass(s);
+          break;
+        }
+        case 'lang': {
+          const res = await r.cmd(`lang ${s.lang}`);
+          if (res && res.ok === false) fail(s, res.error || 'lang failed'); else pass(s);
+          break;
+        }
+        case 'go': {
+          const res = await r.cmd(`go ${s.page}`);
+          if (res && res.ok === false) fail(s, res.error || 'go failed'); else pass(s);
+          break;
+        }
         case 'tap': case 'hold': {
           const f = await locate(s.target);
+          if (f && f.ok === false) { fail(s, f.error || 'locate failed'); break; }
           if (!f.exists || !f.shown || f.onscreen === false) { fail(s, `${s.target.id || 'the point'} is not on the screen`); break; }
           const [x, y] = 'x' in s.target ? [s.target.x, s.target.y] : pointOf(f, s.target.anchor);
-          await r.cmd(s.op === 'tap' ? `tap ${x} ${y}` : `hold ${x} ${y} ${s.ms}`);
+          const res = await r.cmd(s.op === 'tap' ? `tap ${x} ${y}` : `hold ${x} ${y} ${s.ms}`);
+          if (res && res.ok === false) { fail(s, res.error || `${s.op} failed`); break; }
           pass(s, `${s.op} at ${x},${y}`);
           break;
         }
         case 'drag': {
           const a = await locate(s.from), b = await locate(s.to);
-          if (!a.exists || !b.exists) { fail(s, 'a drag end is not on the screen'); break; }
+          if ((a && a.ok === false) || (b && b.ok === false)) { fail(s, a?.error || b?.error || 'locate failed'); break; }
+          if (!a.exists || !a.shown || a.onscreen === false || !b.exists || !b.shown || b.onscreen === false) { fail(s, 'a drag end is not on the screen'); break; }
           const [x0, y0] = 'x' in s.from ? [s.from.x, s.from.y] : pointOf(a, s.from.anchor);
           const [x1, y1] = 'x' in s.to ? [s.to.x, s.to.y] : pointOf(b, s.to.anchor);
-          await r.cmd(`drag ${x0} ${y0} ${x1} ${y1} ${s.ms}`);
+          const res = await r.cmd(`drag ${x0} ${y0} ${x1} ${y1} ${s.ms}`);
+          if (res && res.ok === false) { fail(s, res.error || 'drag failed'); break; }
           pass(s, `drag ${x0},${y0} → ${x1},${y1}`);
           break;
         }
         case 'expect': {
           if (s.kind === 'var') {
             const g = await r.cmd(`get ${s.var}`);
+            if (g && g.ok === false) { fail(s, g.error || 'get failed'); break; }
             const got = String(g.value);
             if (got === s.value) pass(s); else fail(s, `${s.var} is ${got}, expected ${s.value}`);
           } else if (s.kind === 'page') {
             let g;
-            for (let i = 0; i < 60; i++) { g = await r.cmd('page'); if (!g.busy) break; await r.cmd('wait 50'); }
+            for (let i = 0; i < 60; i++) {
+              g = await r.cmd('page');
+              if (g && g.ok === false) break;
+              if (!g.busy) break;
+              const wr = await r.cmd('wait 50');
+              if (wr && wr.ok === false) { g = wr; break; }
+            }
+            if (g && g.ok === false) { fail(s, g.error || 'page failed'); break; }
             if (g.page === s.page && !g.busy) pass(s); else fail(s, `page is ${g.page}${g.busy ? ' (still loading)' : ''}, expected ${s.page}`);
           } else {
             const t = s.target;
             const g = await r.cmd(`${s.text !== undefined ? 'text' : 'value'} ${t.line} ${t.col}`);
+            if (g && g.ok === false) { fail(s, g.error || 'inspect failed'); break; }
             if (!g.exists) {
               // A widget whose page is gone is not shown
               if (s.shown === 'false' && s.text === undefined && s.value === undefined) pass(s, 'not created (its page is not shown)');
@@ -334,7 +370,12 @@ export async function runCheck(check, { update = false, outDir, target, root } =
             const errs = [];
             if (s.text !== undefined && g.text !== s.text) errs.push(`text is "${g.text}", expected "${s.text}"`);
             if (s.value !== undefined) {
-              const v = s.text !== undefined ? (await r.cmd(`value ${t.line} ${t.col}`)).value : g.value;
+              let v = g.value;
+              if (s.text !== undefined) {
+                const vr = await r.cmd(`value ${t.line} ${t.col}`);
+                if (vr && vr.ok === false) { fail(s, vr.error || 'value failed'); break; }
+                v = vr.value;
+              }
               const want = s.value === 'true' ? 1 : s.value === 'false' ? 0 : Number(s.value);
               if (v === null || v === undefined) errs.push(`'${t.id}' has no value`); else if (v !== want) errs.push(`value is ${v}, expected ${s.value}`);
             }
@@ -344,9 +385,12 @@ export async function runCheck(check, { update = false, outDir, target, root } =
           break;
         }
         case 'snapshot': {
-          await r.cmd(`snap ${tmpFrame}`);
+          fs.rmSync(tmpFrame, { force: true });
+          const snapRes = await r.cmd(`snap ${tmpFrame}`);
+          if (snapRes && snapRes.ok === false) { fail(s, snapRes.error || 'snapshot failed'); break; }
           const raw = fs.readFileSync(tmpFrame);
           const { w: W, h: H } = check.model.panel;
+          if (raw.length !== W * H * 2) { fail(s, `snapshot frame is ${raw.length} bytes, expected ${W * H * 2}`); break; }
           const rgba = rgb565ToRgba(raw, W, H, round);
           const png = encodePng(W, H, rgba);
           const gold = ensureInsideRoot(path.join(goldenDir, `${s.name}.png`), 'golden snapshot');

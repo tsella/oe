@@ -42,7 +42,8 @@ static oe_ui_ctx_t *fitness_ctx;
 static oe_gfx_surface_t *fitness_fb, *fitness_bb;
 static int64_t fitness_last_us;
 static bool fitness_have_last;
-static void (*fitness_wake)(void);
+typedef void (*fitness_wake_fn_t)(void);
+static fitness_wake_fn_t fitness_wake;
 static void (*fitness_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -79,7 +80,13 @@ typedef struct {
 } fitness_sb_t;
 static void fitness_sb_s(fitness_sb_t *b, const char *s)
 {
-    while (s && *s && b->len + 1 < b->cap) b->p[b->len++] = *s++;
+    size_t copied = 0;
+    if (!b || !b->cap) return;
+    while (s && s[copied] && b->len + 1 < b->cap) b->p[b->len++] = s[copied++];
+    if (s && (((unsigned char)s[copied] & 0xC0u) == 0x80u)) {
+        while (copied > 0 && (((unsigned char)b->p[b->len - 1] & 0xC0u) == 0x80u)) { b->len--; copied--; }
+        if (copied > 0 && (unsigned char)b->p[b->len - 1] >= 0xC0u) b->len--;
+    }
     b->p[b->len] = 0;
 }
 static void fitness_sb_i(fitness_sb_t *b, int32_t v)
@@ -103,10 +110,10 @@ static void fitness_b_16(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void fitness_b_17(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void fitness_b_2(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void fitness_b_3(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void fitness_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud);
+static void fitness_b_7(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void fitness_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void fitness_casc_4(oe_ui_obj_t *o);
-static void fitness_casc_7(oe_ui_obj_t *o);
+static void fitness_casc_8(oe_ui_obj_t *o);
 static void fitness_ev_10(const oe_ui_event_t *e);
 static void fitness_ev_12(const oe_ui_event_t *e);
 static void fitness_ev_13(const oe_ui_event_t *e);
@@ -118,11 +125,13 @@ static void fitness_ev_6(const oe_ui_event_t *e);
 void fitness_close_reset(void);
 void fitness_show_reset(void);
 
-static const fitness_site_t fitness_sites[2] = { { fitness_casc_4 }, { fitness_casc_7 } };
+static const fitness_site_t fitness_sites[2] = { { fitness_casc_4 }, { fitness_casc_8 } };
 /* The object's look cascade runs on its state changes (its user_data names the site) */
 static void fitness_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o->on_event, (void *)&fitness_sites[site]); }
 /* Event handler; the look site stays */
 static void fitness_on(oe_ui_obj_t *o, oe_ui_event_cb_t fn) { if (o) oe_ui_set_event_cb(o, fn, o->user_data); }
+
+static uint8_t fitness_in_ev;
 
 static oe_ui_obj_t *fitness_mb_reset;
 void fitness_show_reset(void)
@@ -144,9 +153,11 @@ void fitness_show_reset(void)
 }
 void fitness_close_reset(void)
 {
-    if (!fitness_mb_reset) return;
-    oe_ui_msgbox_close(fitness_ctx, fitness_mb_reset);
+    oe_ui_obj_t *mb = fitness_mb_reset;
+    if (!mb) return;
     fitness_mb_reset = NULL;
+    if (fitness_in_ev) oe_ui_msgbox_close_async(fitness_ctx, mb);
+    else oe_ui_msgbox_close(fitness_ctx, mb);
 }
 
 static void fitness_casc_4(oe_ui_obj_t *o)
@@ -166,7 +177,7 @@ static void fitness_casc_4(oe_ui_obj_t *o)
     (void)ctx;
 }
 
-static void fitness_casc_7(oe_ui_obj_t *o)
+static void fitness_casc_8(oe_ui_obj_t *o)
 {
     oe_ui_ctx_t *const ctx = fitness_ctx;
     oe_ui_prop_radius(ctx, o, 22);
@@ -212,21 +223,21 @@ static void fitness_b_2(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 static void fitness_b_3(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = fitness_ctx;
-    oe_ui_chart_push(ctx, o, (float)(int32_t)(fitness_st.hr));
+    oe_ui_chart_push(ctx, o, (float)(fitness_st.hr));
     (void)ctx; (void)ud;
 }
 
-static void fitness_b_8(oe_ui_obj_t *o, oe_ui_obj_t *ud)
+static void fitness_b_7(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = fitness_ctx;
-    fitness_casc_7(o);
+    oe_ui_label_set_text(ctx, o, fitness_tr(3));
     (void)ctx; (void)ud;
 }
 
 static void fitness_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = fitness_ctx;
-    oe_ui_label_set_text(ctx, o, fitness_tr(3));
+    fitness_casc_8(o);
     (void)ctx; (void)ud;
 }
 
@@ -235,7 +246,7 @@ static void fitness_b_11(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     oe_ui_ctx_t *const ctx = fitness_ctx;
     {
         bool want = (fitness_st.haptics ? 1 : 0) != 0;
-        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);
+        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);
     }
     (void)ctx; (void)ud;
 }
@@ -264,12 +275,12 @@ static void fitness_b_17(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     (void)ctx; (void)ud;
 }
 
-static void fitness_notify_lang_(void)
+static void fitness__notify_lang(void)
 {
     uint16_t i;
     for (i = 0; i < FITNESS_BINDS; i++) {
         fitness_bind_fn_t f = fitness_binds[i].fn;
-        if (f == fitness_b_0 || f == fitness_b_9 || f == fitness_b_15 || f == fitness_b_16) f(fitness_binds[i].o, fitness_binds[i].ud);
+        if (f == fitness_b_0 || f == fitness_b_7 || f == fitness_b_15 || f == fitness_b_16) f(fitness_binds[i].o, fitness_binds[i].ud);
     }
 }
 
@@ -278,7 +289,7 @@ static void fitness_notify_accent(void)
     uint16_t i;
     for (i = 0; i < FITNESS_BINDS; i++) {
         fitness_bind_fn_t f = fitness_binds[i].fn;
-        if (f == fitness_b_1 || f == fitness_b_8) f(fitness_binds[i].o, fitness_binds[i].ud);
+        if (f == fitness_b_1 || f == fitness_b_9) f(fitness_binds[i].o, fitness_binds[i].ud);
     }
 }
 
@@ -302,6 +313,7 @@ static void fitness_notify_haptics(void)
 
 static void fitness_ev_5(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_set_accent(oe_ui_hex(0x36D1DC));
@@ -309,11 +321,13 @@ static void fitness_ev_5(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_6(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_set_accent(oe_ui_hex(0xE0902C));
@@ -321,11 +335,13 @@ static void fitness_ev_6(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_10(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_go(FITNESS_PAGE_SETTINGS, OE_UI_SCR_ANIM_MOVE_LEFT, 300);
@@ -333,11 +349,13 @@ static void fitness_ev_10(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_12(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         fitness_set_haptics((e->value != 0) ? true : false);
@@ -345,11 +363,13 @@ static void fitness_ev_12(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_13(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_show_reset();
@@ -357,11 +377,13 @@ static void fitness_ev_13(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_14(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_go(FITNESS_PAGE_TODAY, OE_UI_SCR_ANIM_MOVE_RIGHT, 300);
@@ -369,11 +391,13 @@ static void fitness_ev_14(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_18(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_close_reset();
@@ -381,11 +405,13 @@ static void fitness_ev_18(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_19(const oe_ui_event_t *e)
 {
+    fitness_in_ev++;
     switch (e->code) {
     case OE_UI_EV_CLICKED:
         fitness_set_hr((int32_t)(72));
@@ -394,6 +420,7 @@ static void fitness_ev_19(const oe_ui_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
@@ -470,40 +497,37 @@ static oe_ui_obj_t *fitness_page_today_create(void)
     FITNESS_SRC(o4, 30, 7);
     fitness_ui.cyan = o4;
     oe_ui_prop_size(ctx, o4, 96, 44);
-    fitness_site(o4, 0);
-    fitness_casc_4(o4);
     oe_ui_obj_t *o4_l = oe_ui_prop_label_create(ctx, o4);
     oe_ui_label_set_text(ctx, o4_l, "Cyan");
     oe_ui_prop_align(ctx, o4_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    fitness_casc_4(o4); // Now its label exists too
+    fitness_site(o4, 0);
+    fitness_casc_4(o4);
     fitness_on(o4, fitness_ev_5);
     oe_ui_obj_t *o5 = oe_ui_button_create(ctx, (o3_h ? o3_h : o3), "", 120, 44);
     FITNESS_SRC(o5, 31, 7);
     fitness_ui.amber = o5;
     oe_ui_prop_size(ctx, o5, 96, 44);
-    fitness_site(o5, 0);
-    fitness_casc_4(o5);
     oe_ui_obj_t *o5_l = oe_ui_prop_label_create(ctx, o5);
     oe_ui_label_set_text(ctx, o5_l, "Amber");
     oe_ui_prop_align(ctx, o5_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    fitness_casc_4(o5); // Now its label exists too
+    fitness_site(o5, 0);
+    fitness_casc_4(o5);
     fitness_on(o5, fitness_ev_6);
     oe_ui_obj_t *o6 = oe_ui_button_create(ctx, scr, "", 120, 44);
     FITNESS_SRC(o6, 33, 5);
     fitness_ui.more = o6;
     oe_ui_prop_size(ctx, o6, 150, 44);
     oe_ui_prop_align(ctx, o6, OE_UI_ANCHOR_TOP_MID, 0, 360);
-    fitness_site(o6, 1);
-    fitness_casc_7(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
-    fitness_bind(o6_l, fitness_b_9, NULL);
+    fitness_bind(o6_l, fitness_b_7, NULL);
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    fitness_casc_7(o6); // Now its label exists too
+    fitness_site(o6, 1);
+    fitness_casc_8(o6);
     fitness_on(o6, fitness_ev_10);
     fitness_bind(o0, fitness_b_1, NULL);
     fitness_bind(o1, fitness_b_2, NULL);
     fitness_bind(o2, fitness_b_3, NULL);
-    fitness_bind(o6, fitness_b_8, NULL);
+    fitness_bind(o6, fitness_b_9, NULL);
     return scr;
 }
 
@@ -594,10 +618,30 @@ static void fitness_page_settings_forget(void)
     fitness_ui.zones_table = NULL;
 }
 
+static oe_ui_obj_t *(*const fitness_page_create_fn[FITNESS_PAGE__COUNT])(void) = { fitness_page_today_create, fitness_page_settings_create };
+static void (*const fitness_page_forget_fn[FITNESS_PAGE__COUNT])(void) = { fitness_page_today_forget, fitness_page_settings_forget };
+static const bool fitness_page_keep[FITNESS_PAGE__COUNT] = { true, false };
+static oe_ui_obj_t *fitness_page_obj[FITNESS_PAGE__COUNT];
+static int fitness_cur = -1;
+#define FITNESS_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} fitness_hist[FITNESS_HISTORY];
+static uint8_t fitness_hist_n;
+
 static void fitness_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < FITNESS_PAGE__COUNT; p++) {
+        if (fitness_page_obj[p] == obj) {
+            if (!fitness_page_keep[p]) fitness_page_forget_fn[p]();
+            fitness_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < FITNESS_BINDS; i++) {
         if (fitness_binds[i].o == obj || fitness_binds[i].ud == obj) memset(&fitness_binds[i], 0, sizeof fitness_binds[i]);
     }
@@ -623,19 +667,6 @@ static bool fitness_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx)
     if (__atomic_exchange_n(&fitness_af_haptics, 0, __ATOMIC_ACQUIRE)) fitness_set_haptics(__atomic_load_n(&fitness_av_haptics, __ATOMIC_RELAXED) != 0);
     return false;
 }
-
-static oe_ui_obj_t *(*const fitness_page_create_fn[FITNESS_PAGE__COUNT])(void) = { fitness_page_today_create, fitness_page_settings_create };
-static void (*const fitness_page_forget_fn[FITNESS_PAGE__COUNT])(void) = { fitness_page_today_forget, fitness_page_settings_forget };
-static const bool fitness_page_keep[FITNESS_PAGE__COUNT] = { true, false };
-static oe_ui_obj_t *fitness_page_obj[FITNESS_PAGE__COUNT];
-static int fitness_cur = -1;
-#define FITNESS_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} fitness_hist[FITNESS_HISTORY];
-static uint8_t fitness_hist_n;
 
 static oe_ui_scr_anim_t fitness_reverse(oe_ui_scr_anim_t a)
 {
@@ -670,13 +701,8 @@ static void fitness_load(fitness_page_t page, oe_ui_scr_anim_t anim, uint32_t ms
     const int from = fitness_cur;
     fitness_close_reset(); // A message box belongs to the page it was shown on
     oe_ui_obj_t *scr = fitness_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !fitness_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !fitness_page_keep[from]) {
-        fitness_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        fitness_page_obj[from] = NULL;
-        del = true;
-    }
     fitness_cur = (int)page;
     (void)oe_ui_screen_load_anim(fitness_ctx, scr, anim, ms, 0, del);
 }
@@ -715,7 +741,11 @@ void fitness_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *b
     memset(fitness_binds, 0, sizeof fitness_binds);
     memset(fitness_page_obj, 0, sizeof fitness_page_obj);
     memset(&fitness_ui, 0, sizeof fitness_ui);
-
+    fitness_in_ev = 0;
+    fitness_mb_reset = NULL;
+    __atomic_store_n(&fitness_af_hr, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&fitness_af_accent, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&fitness_af_haptics, 0, __ATOMIC_RELAXED);
     fitness_st = fitness_st0;
     fitness_lang = 0;
     if (!ctx) return;
@@ -737,10 +767,10 @@ bool fitness_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = fitness_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !fitness_fb) return false;
-    dt_ms = fitness_have_last ? (now_us - fitness_last_us) / 1000 : 16;
+    dt_s = (fitness_have_last && now_us > fitness_last_us) ? (float)(now_us - fitness_last_us) * 1e-6f : 0.016f;
     fitness_last_us = now_us;
     fitness_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -754,7 +784,7 @@ bool fitness_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, fitness_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, fitness_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(fitness_fb)) {
         int rects = 0;
         oe_gfx_flush(fitness_fb, &rects);
@@ -764,7 +794,7 @@ bool fitness_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *fitness_front(void) { return fitness_fb; }
-void fitness_set_wake(void (*fn)(void)) { fitness_wake = fn; }
+void fitness_set_wake(void (*fn)(void)) { __atomic_store_n(&fitness_wake, fn, __ATOMIC_RELEASE); }
 
 void fitness_set_language(const char *lang)
 {
@@ -773,7 +803,7 @@ void fitness_set_language(const char *lang)
         if (lang && strcmp(lang, fitness_tr_langs[i]) == 0) {
             if (fitness_lang == i) return;
             fitness_lang = i;
-            fitness_notify_lang_();
+            fitness__notify_lang();
             return;
         }
     }
@@ -790,9 +820,11 @@ void fitness_set_hr(int32_t v)
 int32_t fitness_get_hr(void) { return fitness_st.hr; }
 void fitness_set_hr_async(int32_t v)
 {
+    fitness_wake_fn_t w;
     __atomic_store_n(&fitness_av_hr, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&fitness_af_hr, (uint8_t)1, __ATOMIC_RELEASE);
-    if (fitness_wake) fitness_wake();
+    w = __atomic_load_n(&fitness_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void fitness_set_accent(oe_ui_color_t v)
 {
@@ -803,9 +835,11 @@ void fitness_set_accent(oe_ui_color_t v)
 oe_ui_color_t fitness_get_accent(void) { return fitness_st.accent; }
 void fitness_set_accent_async(oe_ui_color_t v)
 {
+    fitness_wake_fn_t w;
     __atomic_store_n(&fitness_av_accent, fitness_color_u32(v), __ATOMIC_RELAXED);
     __atomic_store_n(&fitness_af_accent, (uint8_t)1, __ATOMIC_RELEASE);
-    if (fitness_wake) fitness_wake();
+    w = __atomic_load_n(&fitness_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void fitness_set_haptics(bool v)
 {
@@ -816,9 +850,11 @@ void fitness_set_haptics(bool v)
 bool fitness_get_haptics(void) { return fitness_st.haptics; }
 void fitness_set_haptics_async(bool v)
 {
+    fitness_wake_fn_t w;
     __atomic_store_n(&fitness_av_haptics, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&fitness_af_haptics, (uint8_t)1, __ATOMIC_RELEASE);
-    if (fitness_wake) fitness_wake();
+    w = __atomic_load_n(&fitness_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

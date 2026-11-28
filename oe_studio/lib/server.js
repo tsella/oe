@@ -12,6 +12,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import stream from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Workspace, StudioError } from './workspace.js';
 
@@ -33,14 +34,16 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     if (res.destroyed || res.writableEnded) { dropClient(res); return; }
     try { res.write(msg); } catch { dropClient(res); }
   };
-  ws.on('change', (ev) => {
+  const onChange = (ev) => {
     const msg = `event: change\ndata: ${JSON.stringify(ev)}\n\n`;
     for (const c of [...clients.keys()]) writeClient(c, msg);
-  });
-  ws.on('flash-log', (ev) => {
+  };
+  const onFlashLog = (ev) => {
     const msg = `event: flash-log\ndata: ${JSON.stringify(ev)}\n\n`;
     for (const c of [...clients.keys()]) writeClient(c, msg);
-  });
+  };
+  ws.on('change', onChange);
+  ws.on('flash-log', onFlashLog);
 
   const send = (res, status, body, type = 'application/json') => {
     const data = type === 'application/json' ? `${JSON.stringify(body)}\n` : body;
@@ -62,8 +65,10 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     req.on('error', reject);
   });
   const safeEq = (a, b) => {
-    const x = Buffer.from(String(a)), y = Buffer.from(String(b));
-    return x.length === y.length && crypto.timingSafeEqual(x, y);
+    const sa = String(a ?? ''), sb = String(b ?? '');
+    const ha = crypto.createHash('sha256').update(sa).digest();
+    const hb = crypto.createHash('sha256').update(sb).digest();
+    return crypto.timingSafeEqual(ha, hb) && sa.length === sb.length && sa.length > 0;
   };
 
   let actualPort = port;
@@ -78,7 +83,7 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     'GET /api/boards': async () => ({ boards: (await import('./boards.js')).BOARDS }),
     'POST /api/assets': (q, b) => ws.addAsset(b.path, { name: b.name, data: b.data, replace: !!b.replace, rev: b.rev }),
     'GET /api/projects': () => ({ root: path.basename(ws.root), projects: ws.list() }),
-    'POST /api/projects': (q, b) => ws.create(b.path, { name: b.name }),
+    'POST /api/projects': (q, b) => ws.create(b.path, { name: b.name, target: b.target, board: b.board }),
     'GET /api/project': (q) => ws.get(q.get('path')),
     'POST /api/edit': (q, b) => ws.edit(b.path, b.ops, { rev: b.rev }),
     'POST /api/text': (q, b) => ws.setText(b.path, b.text, { rev: b.rev }),
@@ -92,15 +97,20 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
     'GET /api/diff': (q) => ({ diff: ws.diff(q.get('path'), q.get('a'), q.get('b') || 'working') }),
     'POST /api/restore': (q, b) => ws.restore(b.path, b.n),
     'GET /api/validate': (q) => ({ diags: ws.validate(q.get('path')) }),
-    'POST /api/generate': (q, b) => ws.generate(b.path, { out: b.out }),
+    'POST /api/generate': (q, b) => ws.generate(b.path, { out: b.out, target: b.target }),
     'GET /api/export': (q) => ws.exportFiles(q.get('path')),
     'POST /api/test': (q, b) => ws.test(b.path, { update: !!b.update, name: b.name }),
     'GET /api/tests': (q) => ws.listTests(q.get('path')),
     'POST /api/tests': (q, b) => ws.writeTest(b.path, { name: b.name, xml: b.xml }),
-    'POST /api/interact': (q, b) => ws.interact(b.path, { page: b.page, lang: b.lang, set: b.set, x: b.x, y: b.y, action: b.action, history: b.history, drag: !!b.drag }),
+    'POST /api/interact': (q, b) => ws.interact(b.path, { page: b.page, lang: b.lang, set: b.set, x: b.x, y: b.y, action: b.action, history: b.history, drag: !!b.drag, event: b.event, targetLine: b.targetLine, targetCol: b.targetCol }),
     'POST /api/delete': (q, b) => ws.deleteProject(b.path),
     'GET /api/devices': () => ws.listDevices(),
-    'POST /api/flash': (q, b) => ws.flash(b.path, { port: b.port }),
+    'POST /api/flash': (q, b, req, res) => {
+      req.socket?.setTimeout(0);
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+      return ws.flash(b.path, { port: b.port, signal: ac.signal });
+    },
     'GET /api/settings': () => ws.getSettings(),
     'POST /api/settings': (q, b) => ws.updateSettings(b),
   };
@@ -110,6 +120,8 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       if (!hostOk(req.headers.host)) { send(res, 421, { error: 'unexpected Host header' }); return; }
       const origin = req.headers.origin;
       if (origin && origin !== `http://${req.headers.host}`) { send(res, 403, { error: 'cross-origin requests are refused' }); return; }
+      const sfs = req.headers['sec-fetch-site'];
+      if (sfs && sfs !== 'same-origin' && sfs !== 'none') { send(res, 403, { error: 'cross-site requests are refused' }); return; }
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (url.pathname.startsWith('/api/')) {
         const auth = req.headers.authorization || '';
@@ -118,6 +130,7 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
         if (!safeEq(given, token)) { send(res, 401, { error: 'missing or wrong token' }); return; }
         if (isEvents) {
           if (clients.size >= MAX_SSE_CLIENTS) { send(res, 429, { error: 'too many event stream clients' }); return; }
+          req.socket?.setTimeout(0);
           res.writeHead(200, {
             'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive',
             'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -147,7 +160,7 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
         const fn = Object.hasOwn(routes, routeKey) ? routes[routeKey] : null;
         if (!fn) { send(res, 404, { error: `no route ${req.method} ${url.pathname}` }); return; }
         const body = req.method === 'POST' ? await readBody(req) : {};
-        send(res, 200, await fn(url.searchParams, body));
+        send(res, 200, await fn(url.searchParams, body, req, res));
         return;
       }
       if (req.method !== 'GET') { send(res, 405, { error: 'method not allowed' }); return; }
@@ -166,7 +179,11 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
         'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         'Referrer-Policy': 'no-referrer',
       });
-      fs.createReadStream(f).pipe(res);
+      stream.pipeline(fs.createReadStream(f), res, (err) => {
+        if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE' && err.code !== 'ECONNRESET' && err.code !== 'EPIPE' && !quiet) {
+          process.stderr.write(`oe-studio: ${err.message || err}\n`);
+        }
+      });
     } catch (e) {
       const status = e.status || 500;
       if (status === 500 && !quiet) process.stderr.write(`oe-studio: ${e.stack || e.message || e}\n`);
@@ -176,6 +193,9 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       else res.end();
     }
   });
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
+  server.requestTimeout = 0;
 
   return {
     ws, token, server,
@@ -189,8 +209,15 @@ export function createStudioServer({ dir, port = 4466, token = crypto.randomByte
       });
     },
     close() {
-      for (const [c, ping] of clients) { clearInterval(ping); c.end(); }
+      ws.off('change', onChange);
+      ws.off('flash-log', onFlashLog);
+      ws.abortFlash?.();
+      for (const [c, ping] of clients) {
+        clearInterval(ping);
+        try { c.end(); } catch { /* ignore */ }
+      }
       clients.clear();
+      server.closeAllConnections?.();
       return new Promise((r) => server.close(() => r()));
     },
   };

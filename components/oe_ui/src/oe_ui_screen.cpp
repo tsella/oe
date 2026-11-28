@@ -50,7 +50,10 @@ bool oe_ui_screen_trans_layers(oe_ui_scr_anim_t anim, const uint16_t *old_px, co
 static void finish_events(oe_ui_ctx_t *ctx, oe_ui_obj_t *from, oe_ui_obj_t *to, bool auto_del) {
     if (to) oe_ui_send_event(ctx, to, OE_UI_EV_SCREEN_LOADED);
     if (from) oe_ui_send_event(ctx, from, OE_UI_EV_SCREEN_UNLOADED);
-    if (auto_del && from && from->in_use && from != ctx->active_screen) oe_ui_obj_delete(ctx, from);
+    if (auto_del && from && from->in_use && from != ctx->active_screen &&
+        !(ctx->scr_trans.has_pend && from == ctx->scr_trans.pend)) {
+        oe_ui_obj_delete(ctx, from);
+    }
 }
 
 // Instant switch with LVGL's event order (UNLOAD_START was already sent by begin())
@@ -109,7 +112,32 @@ bool oe_ui_screen_load_anim(oe_ui_ctx_t *ctx, oe_ui_obj_t *scr, oe_ui_scr_anim_t
     if (!ctx || !scr || !scr->in_use) return false;
     oe_ui_scr_trans_t *tr = &ctx->scr_trans;
     if (tr->state != OE_UI_SCR_IDLE) {
-        if (scr == tr->to) return false;
+        if (tr->has_pend && tr->pend && tr->pend != scr &&
+            tr->pend != ctx->active_screen && tr->pend != tr->from && tr->pend != tr->to) {
+            if (tr->pend_auto_del) {
+                oe_ui_obj_t *old_pend = tr->pend;
+                tr->pend          = nullptr;
+                tr->has_pend      = false;
+                tr->pend_auto_del = false;
+                oe_ui_obj_delete(ctx, old_pend);
+                if (!scr->in_use) return false;
+            }
+        }
+        if (scr == tr->to) {
+            if (tr->has_pend) {
+                oe_ui_obj_t *old_pend = tr->pend;
+                bool old_ad           = tr->pend_auto_del;
+                tr->has_pend          = false;
+                tr->pend              = nullptr;
+                tr->pend_auto_del     = false;
+                if (old_ad && old_pend && old_pend != ctx->active_screen &&
+                    old_pend != tr->from && old_pend != tr->to) {
+                    oe_ui_obj_delete(ctx, old_pend);
+                }
+                return true;
+            }
+            return false;
+        }
         tr->pend          = scr; // INV-SL2: one pending request, the newest wins
         tr->pend_anim     = (uint8_t)anim;
         tr->pend_auto_del = auto_del;

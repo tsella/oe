@@ -8,10 +8,16 @@
 // instructions other than the <?xml?> prolog are rejected (no entity expansion, no external
 // fetches). Comments are kept as nodes so an editor round trip preserves them.
 
-const NAME_START = /[A-Za-z_À-￿]/;
-const NAME_CHAR = /[A-Za-z0-9_.\-·À-￿]/;
 const ENTITIES = Object.assign(Object.create(null), { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" });
 const MAX_DEPTH = 128;
+const ILLEGAL_RAW_CHAR = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+const isWs = (c) => c === 0x20 || c === 0x0a || c === 0x09 || c === 0x0d;
+const isNameStart = (c) => (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || c === 0x5f || (c >= 0xc0 && c <= 0xfffd);
+const isNameChar = (c) => (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39)
+  || c === 0x5f || c === 0x2d || c === 0x2e || c === 0xb7 || (c >= 0xc0 && c <= 0xfffd);
+const isXmlChar = (cp) => cp === 0x9 || cp === 0xa || cp === 0xd
+  || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
 
 export class XmlError extends Error {
   constructor(msg, line, col) {
@@ -31,28 +37,66 @@ export class XmlError extends Error {
 export function parseXml(src) {
   if (typeof src !== 'string') throw new TypeError('parseXml expects a string');
   if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+  const badMatch = ILLEGAL_RAW_CHAR.exec(src);
+  if (badMatch) {
+    let bl = 1, lastNl = -1, p = 0;
+    while ((p = src.indexOf('\n', p)) !== -1 && p < badMatch.index) { bl++; lastNl = p; p++; }
+    const bc = badMatch.index - lastNl;
+    const hex = src.charCodeAt(badMatch.index).toString(16).toUpperCase().padStart(4, '0');
+    throw new XmlError(`illegal XML character U+${hex}`, bl, bc);
+  }
+  const len = src.length;
   let i = 0, line = 1, col = 1;
 
   const err = (msg, l = line, c = col) => { throw new XmlError(msg, l, c); };
   const peek = (s) => src.startsWith(s, i);
   const adv = (n = 1) => {
     for (let k = 0; k < n; k++) {
-      if (src[i] === '\n') { line++; col = 1; } else col++;
+      if (src.charCodeAt(i) === 0x0a) { line++; col = 1; } else col++;
       i++;
     }
   };
-  const skipWs = () => { while (i < src.length && /[ \t\r\n]/.test(src[i])) adv(); };
+  const advTo = (target) => {
+    let nl = src.indexOf('\n', i);
+    if (nl === -1 || nl >= target) {
+      col += target - i;
+      i = target;
+      return;
+    }
+    let lastNl = nl;
+    while (nl !== -1 && nl < target) {
+      line++;
+      lastNl = nl;
+      nl = src.indexOf('\n', nl + 1);
+    }
+    col = target - lastNl;
+    i = target;
+  };
+  const skipWs = () => {
+    while (i < len) {
+      const c = src.charCodeAt(i);
+      if (c === 0x0a) { line++; col = 1; i++; }
+      else if (c === 0x20 || c === 0x09 || c === 0x0d) { col++; i++; }
+      else break;
+    }
+  };
   const readName = () => {
-    if (i >= src.length || !NAME_START.test(src[i])) err('expected a name');
+    if (i >= len || !isNameStart(src.charCodeAt(i))) err('expected a name');
     const s = i;
-    while (i < src.length && NAME_CHAR.test(src[i])) adv();
+    i++;
+    while (i < len && isNameChar(src.charCodeAt(i))) i++;
+    col += i - s;
     return src.slice(s, i);
   };
   const decode = (raw, l, c) => raw.replace(/&([^;&\s]*);?/g, (m, ent) => {
     if (!m.endsWith(';')) err(`bare '&' (write &amp;)`, l, c);
     if (ent[0] === '#') {
-      const cp = ent[1] === 'x' || ent[1] === 'X' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-      if (!Number.isInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) err(`bad character reference &${ent};`, l, c);
+      if (!/^#(?:[0-9]+|x[0-9a-fA-F]+)$/.test(ent)) err(`bad character reference &${ent};`, l, c);
+      const hex = ent[1] === 'x';
+      const digits = (hex ? ent.slice(2) : ent.slice(1)).replace(/^0+/, '') || '0';
+      if (digits.length > (hex ? 6 : 7)) err(`bad character reference &${ent};`, l, c);
+      const cp = parseInt(digits, hex ? 16 : 10);
+      if (!isXmlChar(cp)) err(`bad character reference &${ent};`, l, c);
       return String.fromCodePoint(cp);
     }
     if (!Object.hasOwn(ENTITIES, ent)) err(`unknown entity &${ent};`, l, c);
@@ -65,8 +109,8 @@ export function parseXml(src) {
     const end = src.indexOf('-->', i);
     if (end < 0) err('unterminated comment', l, c);
     const text = src.slice(i, end);
-    if (text.includes('--')) err("'--' inside a comment", l, c);
-    adv(end + 3 - i);
+    if (text.includes('--') || text.endsWith('-')) err("'--' inside a comment", l, c);
+    advTo(end + 3);
     return { type: 'comment', text, line: l, col: c };
   };
 
@@ -78,11 +122,11 @@ export function parseXml(src) {
     const attrs = [];
     const seen = new Set();
     for (;;) {
-      const hadWs = /[ \t\r\n]/.test(src[i] || '');
+      const hadWs = i < len && isWs(src.charCodeAt(i));
       skipWs();
-      if (i >= src.length) err(`unterminated <${name}>`, l, c);
+      if (i >= len) err(`unterminated <${name}>`, l, c);
       if (peek('/>')) { adv(2); return { type: 'element', name, attrs, children: [], line: l, col: c, selfClosing: true }; }
-      if (src[i] === '>') { adv(); break; }
+      if (src.charCodeAt(i) === 0x3e) { adv(); break; }
       if (!hadWs) err('expected whitespace between attributes');
       const al = line, ac = col;
       const an = readName();
@@ -94,11 +138,14 @@ export function parseXml(src) {
       if (q !== '"' && q !== "'") err(`attribute '${an}' value must be quoted`);
       adv();
       const vs = i, vl = line, vc = col;
-      while (i < src.length && src[i] !== q) {
-        if (src[i] === '<') err(`'<' inside attribute '${an}'`);
-        adv();
+      const qCode = q.charCodeAt(0);
+      while (i < len && src.charCodeAt(i) !== qCode) {
+        const ch = src.charCodeAt(i);
+        if (ch === 0x3c) err(`'<' inside attribute '${an}'`);
+        if (ch === 0x0a) { line++; col = 1; } else col++;
+        i++;
       }
-      if (i >= src.length) err(`unterminated value of '${an}'`, al, ac);
+      if (i >= len) err(`unterminated value of '${an}'`, al, ac);
       // Attribute-value normalisation: literal tab / newline become spaces (XML 1.0 §3.3.3)
       const raw = src.slice(vs, i).replace(/\r\n|[\t\n\r]/g, ' ');
       adv();
@@ -108,7 +155,7 @@ export function parseXml(src) {
     }
     const children = [];
     for (;;) {
-      if (i >= src.length) err(`<${name}> is never closed`, l, c);
+      if (i >= len) err(`<${name}> is never closed`, l, c);
       if (peek('</')) {
         const cl = line, cc = col;
         adv(2);
@@ -126,31 +173,31 @@ export function parseXml(src) {
         const end = src.indexOf(']]>', i);
         if (end < 0) err('unterminated CDATA', tl, tc);
         const text = src.slice(i, end);
-        adv(end + 3 - i);
+        advTo(end + 3);
         children.push({ type: 'text', text, line: tl, col: tc });
         continue;
       }
       if (peek('<?') || peek('<!')) err('processing instructions and declarations are not allowed here');
-      if (src[i] === '<') { children.push(parseElement(depth + 1)); continue; }
+      if (src.charCodeAt(i) === 0x3c) { children.push(parseElement(depth + 1)); continue; }
       const tl = line, tc = col, s = i;
-      while (i < src.length && src[i] !== '<') {
-        if (peek(']]>')) err("']]>' in text");
-        adv();
+      while (i < len && src.charCodeAt(i) !== 0x3c) {
+        if (src.charCodeAt(i) === 0x5d && peek(']]>')) err("']]>' in text");
+        if (src.charCodeAt(i) === 0x0a) { line++; col = 1; } else col++;
+        i++;
       }
       const text = decode(src.slice(s, i), tl, tc);
       if (text.trim()) children.push({ type: 'text', text, line: tl, col: tc });
     }
   };
 
-  // Prolog
-  skipWs();
-  if (peek('<?xml')) {
+  // Prolog: XML declaration must appear at byte 0 (after BOM) and be followed by whitespace or '?'
+  if (/^<\?xml(?=[\s?])/.test(src)) {
     const end = src.indexOf('?>', i);
     if (end < 0) err('unterminated XML declaration');
     const decl = src.slice(i, end);
     const enc = /encoding\s*=\s*["']([^"']+)["']/.exec(decl);
     if (enc && !/^utf-?8$/i.test(enc[1])) err(`encoding '${enc[1]}' is not supported (use UTF-8)`);
-    adv(end + 2 - i);
+    advTo(end + 2);
   }
   const lead = [];
   for (;;) {
@@ -160,15 +207,17 @@ export function parseXml(src) {
   }
   if (peek('<!DOCTYPE') || peek('<!doctype')) err('DOCTYPE is not allowed');
   if (peek('<?')) err('processing instructions are not allowed');
-  if (src[i] !== '<') err(i >= src.length ? 'empty document' : 'text before the root element');
+  if (src[i] !== '<') err(i >= len ? 'empty document' : 'text before the root element');
   const root = parseElement();
   root.leadingComments = lead;
+  const trail = [];
   for (;;) {
     skipWs();
-    if (i >= src.length) break;
-    if (peek('<!--')) { parseComment(); continue; }
+    if (i >= len) break;
+    if (peek('<!--')) { trail.push(parseComment()); continue; }
     err('content after the root element');
   }
+  root.trailingComments = trail;
   return root;
 }
 
@@ -197,8 +246,14 @@ export function setAttr(node, name, value) {
 export const elements = (node) => node.children.filter((c) => c.type === 'element');
 
 const escAttr = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
-  .replace(/\n/g, '&#10;').replace(/\t/g, '&#9;');
+  .replace(/\n/g, '&#10;').replace(/\r/g, '&#13;').replace(/\t/g, '&#9;');
 const escText = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const safeComment = (t) => {
+  let s = String(t);
+  while (s.includes('--')) s = s.replace(/--/g, '- -');
+  if (s.endsWith('-')) s += ' ';
+  return s;
+};
 
 /**
  * Serialize a tree back to XML: two-space indentation, attributes in their stored order, one
@@ -206,10 +261,10 @@ const escText = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>
  */
 export function serializeXml(root) {
   const out = ['<?xml version="1.0" encoding="UTF-8"?>\n'];
-  for (const c of root.leadingComments || []) out.push(`<!--${c.text}-->\n`);
+  for (const c of root.leadingComments || []) out.push(`<!--${safeComment(c.text)}-->\n`);
   const emit = (n, depth) => {
     const pad = '  '.repeat(depth);
-    if (n.type === 'comment') { out.push(`${pad}<!--${n.text}-->\n`); return; }
+    if (n.type === 'comment') { out.push(`${pad}<!--${safeComment(n.text)}-->\n`); return; }
     if (n.type === 'text') { out.push(`${pad}${escText(n.text.trim())}\n`); return; }
     const a = n.attrs.map((x) => ` ${x.name}="${escAttr(x.value)}"`).join('');
     if (!n.children.length) { out.push(`${pad}<${n.name}${a}/>\n`); return; }
@@ -218,6 +273,7 @@ export function serializeXml(root) {
     out.push(`${pad}</${n.name}>\n`);
   };
   emit(root, 0);
+  for (const c of root.trailingComments || []) out.push(`<!--${safeComment(c.text)}-->\n`);
   return out.join('');
 }
 

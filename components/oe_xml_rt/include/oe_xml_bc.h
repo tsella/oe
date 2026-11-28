@@ -73,20 +73,24 @@ static inline oe_xml_bc_err_t oe_xml_bc_eval(const uint8_t *code,
     size_t  ip    = 0u;
     size_t  steps = 0u;
 
-    while (steps < OE_XML_BC_MAX_OPS) {
+    for (;;) {
         if (ip >= code_len) {
             return OE_XML_BC_ERR_TRUNCATED;
         }
         uint8_t op = code[ip++];
+        if (op == OE_BC_HALT) {
+            if (sp == 0u) {
+                return OE_XML_BC_ERR_EMPTY_STACK;
+            }
+            *out_val = stack[sp - 1u];
+            return OE_XML_BC_OK;
+        }
+        if (steps >= OE_XML_BC_MAX_OPS) {
+            return OE_XML_BC_ERR_STEP_LIMIT;
+        }
         steps++;
 
         switch (op) {
-            case OE_BC_HALT:
-                if (sp == 0u) {
-                    return OE_XML_BC_ERR_EMPTY_STACK;
-                }
-                *out_val = stack[sp - 1u];
-                return OE_XML_BC_OK;
 
             case OE_BC_PUSH_INT: {
                 if (code_len - ip < 4u) {

@@ -4081,6 +4081,136 @@ static bool test_T118_security_hardening_parsers() {
     return true;
 }
 
+static bool test_T119_screen_rapid_multihop_and_bounce_no_leak() {
+    auto count_in_use = [](const oe_ui_ctx_t *c) {
+        int n = 0;
+        for (int i = 0; i < OE_UI_MAX_OBJECTS; i++) {
+            if (c->pool[i].in_use) n++;
+        }
+        return n;
+    };
+
+    // 1. Rapid multi-hop A -> B -> C -> D (auto_del=true) without leaking overwritten pending screens
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    oe_lvgl_bind_ctx(&ui);
+    HostSurface front, back;
+    oe_lvgl_bind_display(&front.s, &back.s);
+
+    auto make_scr = [&](uint32_t hex, const char *txt) {
+        oe_ui_obj_t *s = oe_ui_screen_create(&ui);
+        s->style.bg_color = oe_ui_hex(hex);
+        s->style.has_bg   = true;
+        oe_ui_label_create(&ui, s, txt);
+        return s;
+    };
+
+    oe_ui_obj_t *scr_a = make_scr(0x100000, "A");
+    oe_ui_screen_load(&ui, scr_a);
+    for (int i = 0; i < 8; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(count_in_use(&ui) == 2, "A + label in use initially");
+
+    oe_ui_obj_t *scr_b = make_scr(0x001000, "B");
+    oe_ui_obj_t *scr_c = make_scr(0x000010, "C");
+    oe_ui_obj_t *scr_d = make_scr(0x101000, "D");
+    ASSERT_TRUE(oe_ui_screen_load_anim(&ui, scr_b, OE_UI_SCR_ANIM_MOVE_LEFT, 240, 0, true), "start A->B");
+    for (int i = 0; i < 5; i++) { lv_tick_inc(16); lv_timer_handler(); } // Enter OE_UI_SCR_RUN
+    ASSERT_TRUE(oe_ui_screen_trans_busy(&ui), "A->B running");
+    ASSERT_TRUE(oe_ui_screen_load_anim(&ui, scr_c, OE_UI_SCR_ANIM_MOVE_LEFT, 240, 0, true), "queue C");
+    ASSERT_TRUE(oe_ui_screen_load_anim(&ui, scr_d, OE_UI_SCR_ANIM_MOVE_LEFT, 240, 0, true), "overwrite C with D");
+    ASSERT_TRUE(!scr_c->in_use, "overwritten pending screen C deleted immediately");
+
+    for (int i = 0; i < 80 && oe_ui_screen_trans_busy(&ui); i++) {
+        lv_tick_inc(16);
+        lv_timer_handler();
+    }
+    ASSERT_TRUE(!oe_ui_screen_trans_busy(&ui), "multi-hop settled");
+    ASSERT_TRUE(ui.active_screen == scr_d && scr_d->in_use, "D is active");
+    ASSERT_TRUE(!scr_a->in_use && !scr_b->in_use && !scr_c->in_use, "A, B, C all freed");
+    ASSERT_TRUE(count_in_use(&ui) == 2, "zero leaked pool objects after A->B->C->D");
+
+    // 2. Mid-transition bounce D -> E -> D (both auto_del=true) keeps D alive and frees E cleanly
+    oe_ui_obj_t *scr_e = make_scr(0x001010, "E");
+    ASSERT_TRUE(oe_ui_screen_load_anim(&ui, scr_e, OE_UI_SCR_ANIM_FADE_IN, 240, 0, true), "start D->E");
+    for (int i = 0; i < 5; i++) { lv_tick_inc(16); lv_timer_handler(); }
+    ASSERT_TRUE(oe_ui_screen_trans_busy(&ui), "D->E running");
+    ASSERT_TRUE(oe_ui_screen_load_anim(&ui, scr_d, OE_UI_SCR_ANIM_FADE_OUT, 240, 0, true), "bounce back -> D");
+
+    for (int i = 0; i < 80 && oe_ui_screen_trans_busy(&ui); i++) {
+        lv_tick_inc(16);
+        lv_timer_handler();
+    }
+    ASSERT_TRUE(!oe_ui_screen_trans_busy(&ui), "bounce settled");
+    ASSERT_TRUE(ui.active_screen == scr_d && scr_d->in_use && !scr_e->in_use, "bounced back to D, E deleted");
+    ASSERT_TRUE(count_in_use(&ui) == 2, "zero leaked pool objects after A->B->A bounce");
+
+    oe_lvgl_bind_display(nullptr, nullptr);
+    return true;
+}
+
+static bool test_T120_xml_rt_meta_picker_align_and_64op_bc() {
+    static oe_ui_ctx_t ui;
+    oe_ui_ctx_init(&ui, OE_DISP_W, OE_DISP_H);
+    ASSERT_TRUE(ui.active_screen == nullptr, "starts with no active screen");
+
+    const char *xml =
+        "<oe-project name=\"rt120\">"
+        "<theme>"
+        "<value name=\"acc\" type=\"color\" v=\"#36D1DC\"/>"
+        "<fade name=\"bgf\" dir=\"ver\" from=\"#112233\" to=\"#000000\"/>"
+        "</theme>"
+        "<part-def name=\"badge\"><input name=\"t\" type=\"string\" default=\"X\"/>"
+        "<build base=\"box\"><label text=\"$t\"/></build></part-def>"
+        "<msgbox name=\"ask\" title=\"Confirm\" text=\"Proceed?\">"
+        "<msgbox-button text=\"OK\"/></msgbox>"
+        "<page name=\"home\" bg=\"#07090E\">"
+        "<roller x=\"center\" y=\"80\" options=\"One\\|A|Two|Three\" rows=\"3\" selected=\"1\"/>"
+        "<button w=\"160\" h=\"48\" align=\"bottom-mid\" text=\"Go\" bg=\"$acc\"/>"
+        "</page>"
+        "</oe-project>";
+
+    oe_xml_rt_result_t r = oe_xml_rt_load(&ui, xml, std::strlen(xml));
+    ASSERT_TRUE(r.err == OE_XML_RT_OK && r.root_screen != nullptr, "oe_xml_rt loaded full project");
+    ASSERT_TRUE(ui.active_screen == r.root_screen, "auto screen activation set active_screen");
+    ASSERT_TRUE(r.root_screen->child_count == 2, "page created roller + button");
+
+    oe_ui_obj_t *rol = r.root_screen->children[0];
+    oe_ui_obj_t *btn = r.root_screen->children[1];
+    ASSERT_TRUE(rol->type == OE_UI_TYPE_PICKER, "<roller> created OE_UI_TYPE_PICKER");
+    ASSERT_TRUE(oe_ui_picker_get_count(rol) == 3, "escaped pipe split into 3 options");
+    ASSERT_TRUE(oe_ui_picker_get_selected(rol) == 1, "selected=1 applied");
+    char opt0[32] = {};
+    oe_ui_picker_get_option_str(rol, 0, opt0, sizeof(opt0));
+    ASSERT_TRUE(std::strcmp(opt0, "One|A") == 0, "escaped pipe unescaped to One|A");
+
+    oe_ui_update_layout(&ui);
+    ASSERT_TRUE(btn->abs_x == (OE_DISP_W - 160) / 2 && btn->abs_y == OE_DISP_H - 48,
+                "align=bottom-mid positioned button at bottom-center");
+
+    // 64-instruction bytecode program + OE_BC_HALT succeeds (OE_XML_BC_OK)
+    uint8_t code[256] = {};
+    size_t  len       = 0;
+    ASSERT_TRUE(oe_xml_bc_emit_int(code, sizeof(code), &len, 10), "op 1: push 10");
+    for (int i = 0; i < 31; i++) { // +62 ops -> 63 ops total
+        ASSERT_TRUE(oe_xml_bc_emit_int(code, sizeof(code), &len, 1), "push 1");
+        ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_ADD), "add");
+    }
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_NEG), "op 64: neg");
+    size_t len64 = len;
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_HALT), "halt after 64 ops");
+    int32_t out = 0;
+    ASSERT_TRUE(oe_xml_bc_eval(code, len, nullptr, 0, &out) == OE_XML_BC_OK && out == -41,
+                "64 instructions + OE_BC_HALT succeeds with exact result");
+
+    // 65 instructions + OE_BC_HALT hits OE_XML_BC_ERR_STEP_LIMIT
+    len = len64;
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_ABS), "op 65: abs");
+    ASSERT_TRUE(oe_xml_bc_emit_op(code, sizeof(code), &len, OE_BC_HALT), "halt after 65 ops");
+    ASSERT_TRUE(oe_xml_bc_eval(code, len, nullptr, 0, &out) == OE_XML_BC_ERR_STEP_LIMIT,
+                "65 instructions rejected by OE_XML_BC_MAX_OPS");
+    return true;
+}
+
 int main() {
     std::printf("=== oe Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
@@ -4144,6 +4274,8 @@ int main() {
     RUN_TEST("T116 oe_xmlrt bytecode VM: arithmetic, div-by-0 guard, bounds", test_T116_xml_rt_bytecode_vm);
     RUN_TEST("T117 oe_xmlrt streaming SAX XML loader: $tokens, widgets, hostile-input fuzz", test_T117_xml_rt_streaming_loader_and_fuzz);
     RUN_TEST("T118 security SVG OOB/DoS, GIF LZW bomb, XML >64KB/>1024-el DoS guards", test_T118_security_hardening_parsers);
+    RUN_TEST("T119 oe_ui    screen rapid multi-hop A->B->C->D & A->B->A bounce leak-free", test_T119_screen_rapid_multihop_and_bounce_no_leak);
+    RUN_TEST("T120 oe_xmlrt <fade>/<part-def>/<msgbox>/picker/align + 64-op bytecode VM", test_T120_xml_rt_meta_picker_align_and_64op_bc);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

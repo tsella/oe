@@ -36,7 +36,13 @@ typedef struct {
 } fitness_sb_t;
 static void fitness_sb_s(fitness_sb_t *b, const char *s)
 {
-    while (s && *s && b->len + 1 < b->cap) b->p[b->len++] = *s++;
+    size_t copied = 0;
+    if (!b || !b->cap) return;
+    while (s && s[copied] && b->len + 1 < b->cap) b->p[b->len++] = s[copied++];
+    if (s && (((unsigned char)s[copied] & 0xC0u) == 0x80u)) {
+        while (copied > 0 && (((unsigned char)b->p[b->len - 1] & 0xC0u) == 0x80u)) { b->len--; copied--; }
+        if (copied > 0 && (unsigned char)b->p[b->len - 1] >= 0xC0u) b->len--;
+    }
     b->p[b->len] = 0;
 }
 static void fitness_sb_i(fitness_sb_t *b, int32_t v)
@@ -47,6 +53,9 @@ static void fitness_sb_i(fitness_sb_t *b, int32_t v)
 }
 static int32_t fitness_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+#ifndef OE_UI_MAX_OBJECTS
+static void fitness_on_scr_del(lv_event_t *e);
+#endif
 lv_obj_t *fitness_part_panel_create(lv_obj_t *parent, const char * in_title, lv_obj_t **hole);
 static lv_obj_t *fitness_page_settings_create(void);
 static lv_obj_t *fitness_page_today_create(void);
@@ -63,6 +72,7 @@ static void fitness_obs_1(lv_observer_t *obs, lv_subject_t *subj);
 static void fitness_obs_2(lv_observer_t *obs, lv_subject_t *subj);
 static void fitness_obs_5(lv_observer_t *obs, lv_subject_t *subj);
 static void fitness_obs_9(lv_observer_t *obs, lv_subject_t *subj);
+static void fitness_on_delete(lv_obj_t *obj);
 void fitness_close_reset(void);
 void fitness_show_reset(void);
 
@@ -79,6 +89,8 @@ static void fitness_styles_init(void)
     lv_style_set_text_color(&fitness_style_chip_main_text, lv_color_hex(0xE6EAF2));
 }
 
+static uint8_t fitness_in_ev;
+
 static lv_obj_t *fitness_mb_reset;
 void fitness_show_reset(void)
 {
@@ -86,6 +98,9 @@ void fitness_show_reset(void)
     lv_obj_t *mb = lv_msgbox_create(NULL);
     if (!mb) return;
     fitness_mb_reset = mb;
+    #ifndef OE_UI_MAX_OBJECTS
+    lv_obj_add_event_cb(mb, fitness_on_scr_del, LV_EVENT_DELETE, NULL);
+    #endif
     FITNESS_SRC(mb, 18, 3);
     (void)lv_msgbox_add_title(mb, "Reset today\?");
     (void)lv_msgbox_add_text(mb, "Heart rate goes back to 72.");
@@ -98,13 +113,16 @@ void fitness_show_reset(void)
 }
 void fitness_close_reset(void)
 {
-    if (!fitness_mb_reset) return;
-    lv_msgbox_close(fitness_mb_reset);
+    lv_obj_t *mb = fitness_mb_reset;
+    if (!mb) return;
     fitness_mb_reset = NULL;
+    if (fitness_in_ev) lv_msgbox_close_async(mb);
+    else lv_msgbox_close(mb);
 }
 
 static void fitness_ev_3(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         lv_subject_set_color(&fitness_vars.accent, lv_color_hex(0x36D1DC));
@@ -112,11 +130,13 @@ static void fitness_ev_3(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_4(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         lv_subject_set_color(&fitness_vars.accent, lv_color_hex(0xE0902C));
@@ -124,11 +144,13 @@ static void fitness_ev_4(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_6(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         fitness_go(FITNESS_PAGE_SETTINGS, LV_SCREEN_LOAD_ANIM_MOVE_LEFT, 300);
@@ -136,11 +158,13 @@ static void fitness_ev_6(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_7(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         fitness_show_reset();
@@ -148,11 +172,13 @@ static void fitness_ev_7(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_8(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         fitness_go(FITNESS_PAGE_TODAY, LV_SCREEN_LOAD_ANIM_MOVE_RIGHT, 300);
@@ -160,11 +186,13 @@ static void fitness_ev_8(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_10(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_TRANSLATION_LANGUAGE_CHANGED:
         lv_table_set_cell_value((lv_obj_t *)lv_event_get_target(e), 0, 0, lv_tr("rest"));
@@ -173,11 +201,13 @@ static void fitness_ev_10(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_11(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         fitness_close_reset();
@@ -185,11 +215,13 @@ static void fitness_ev_11(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
 static void fitness_ev_12(lv_event_t *e)
 {
+    fitness_in_ev++;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_CLICKED:
         lv_subject_set_int(&fitness_vars.hr, fitness_clamp((int32_t)(72), 30, 220));
@@ -198,6 +230,7 @@ static void fitness_ev_12(lv_event_t *e)
     default:
         break;
     }
+    fitness_in_ev--;
     (void)e;
 }
 
@@ -274,6 +307,9 @@ lv_obj_t *fitness_part_panel_create(lv_obj_t *parent, const char * in_title, lv_
 static lv_obj_t *fitness_page_today_create(void)
 {
     lv_obj_t *scr = lv_obj_create(NULL);
+#ifndef OE_UI_MAX_OBJECTS
+    if (scr) lv_obj_add_event_cb(scr, fitness_on_scr_del, LV_EVENT_DELETE, NULL);
+#endif
     FITNESS_SRC(scr, 23, 3);
     lv_obj_t *o0 = lv_label_create(scr);
     FITNESS_SRC(o0, 24, 5);
@@ -292,13 +328,13 @@ static lv_obj_t *fitness_page_today_create(void)
     lv_obj_set_size(o2, 260, 90);
     lv_obj_align(o2, LV_ALIGN_TOP_MID, 0, 122);
     lv_chart_set_range(o2, LV_CHART_AXIS_PRIMARY_Y, 40, 180);
-    lv_chart_series_t *o2_s = lv_chart_add_series(o2, lv_color_hex(0xE0902C), LV_CHART_AXIS_PRIMARY_Y);
-    lv_chart_set_next_value(o2, o2_s, 70);
-    lv_chart_set_next_value(o2, o2_s, 72);
-    lv_chart_set_next_value(o2, o2_s, 75);
-    lv_chart_set_next_value(o2, o2_s, 80);
-    lv_chart_set_next_value(o2, o2_s, 78);
-    lv_chart_set_next_value(o2, o2_s, 74);
+    lv_chart_series_t *o2_s0 = lv_chart_add_series(o2, lv_color_hex(0xE0902C), LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_set_next_value(o2, o2_s0, 70);
+    lv_chart_set_next_value(o2, o2_s0, 72);
+    lv_chart_set_next_value(o2, o2_s0, 75);
+    lv_chart_set_next_value(o2, o2_s0, 80);
+    lv_chart_set_next_value(o2, o2_s0, 78);
+    lv_chart_set_next_value(o2, o2_s0, 74);
     lv_obj_set_style_border_width(o2, 0, 0);
     lv_obj_set_style_bg_color(o2, lv_color_hex(0x0B0F16), 0);
     lv_obj_t *o3_h = NULL;
@@ -345,7 +381,7 @@ static lv_obj_t *fitness_page_today_create(void)
     lv_obj_add_event_cb(o6, fitness_ev_6, LV_EVENT_ALL, NULL);
     lv_subject_add_observer_obj(&fitness_vars.accent, fitness_obs_0, o0, NULL);
     lv_subject_add_observer_obj(&fitness_vars.hr, fitness_obs_1, o1, NULL);
-    lv_subject_add_observer_obj(&fitness_vars.hr, fitness_obs_2, o2, o2_s);
+    lv_subject_add_observer_obj(&fitness_vars.hr, fitness_obs_2, o2, o2_s0);
     lv_subject_add_observer_obj(&fitness_vars.accent, fitness_obs_5, o6, NULL);
     return scr;
 }
@@ -353,6 +389,9 @@ static lv_obj_t *fitness_page_today_create(void)
 static lv_obj_t *fitness_page_settings_create(void)
 {
     lv_obj_t *scr = lv_obj_create(NULL);
+#ifndef OE_UI_MAX_OBJECTS
+    if (scr) lv_obj_add_event_cb(scr, fitness_on_scr_del, LV_EVENT_DELETE, NULL);
+#endif
     FITNESS_SRC(scr, 38, 3);
     lv_obj_t *o0 = lv_menu_create(scr);
     FITNESS_SRC(o0, 39, 5);
@@ -448,6 +487,21 @@ static struct {
 } fitness_hist[FITNESS_HISTORY];
 static uint8_t fitness_hist_n;
 
+static void fitness_on_delete(lv_obj_t *obj)
+{
+    int p;
+    for (p = 0; p < FITNESS_PAGE__COUNT; p++) {
+        if (fitness_page_obj[p] == obj) {
+            if (!fitness_page_keep[p]) fitness_page_forget_fn[p]();
+            fitness_page_obj[p] = NULL;
+        }
+    }
+    if (obj == fitness_mb_reset) fitness_mb_reset = NULL;
+}
+#ifndef OE_UI_MAX_OBJECTS
+static void fitness_on_scr_del(lv_event_t *e) { fitness_on_delete((lv_obj_t *)lv_event_get_target(e)); }
+#endif
+
 static lv_screen_load_anim_t fitness_reverse(lv_screen_load_anim_t a)
 {
     switch (a) {
@@ -481,13 +535,8 @@ static void fitness_load(fitness_page_t page, lv_screen_load_anim_t anim, uint32
     const int from = fitness_cur;
     fitness_close_reset(); // A message box belongs to the page it was shown on
     lv_obj_t *scr = fitness_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !fitness_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !fitness_page_keep[from]) {
-        fitness_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        fitness_page_obj[from] = NULL;
-        del = true;
-    }
     fitness_cur = (int)page;
     lv_screen_load_anim(scr, anim, ms, 0, del);
 }
@@ -519,6 +568,13 @@ fitness_page_t fitness_current(void) { return (fitness_page_t)fitness_cur; }
 
 void fitness_init(void)
 {
+    memset(fitness_page_obj, 0, sizeof fitness_page_obj);
+    memset(&fitness_ui, 0, sizeof fitness_ui);
+    fitness_in_ev = 0;
+    fitness_mb_reset = NULL;
+#ifdef OE_UI_MAX_OBJECTS
+    (void)oe_lvgl_add_delete_listener(fitness_on_delete);
+#endif
     lv_subject_init_int(&fitness_vars.hr, 72);
     lv_subject_init_color(&fitness_vars.accent, lv_color_hex(0x36D1DC));
     lv_subject_init_int(&fitness_vars.haptics, 1);

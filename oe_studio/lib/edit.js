@@ -136,10 +136,10 @@ export function apply(root, ops) {
         if (n === root) throw new EditError('the root cannot be moved');
         for (let d = dest; d; d = parentOf(root, d)) if (d === n) throw new EditError('cannot move an element into itself');
         const p = parentOf(root, n);
-        p.children.splice(p.children.indexOf(n), 1);
-        const els = elements(dest);
+        const els = elements(dest).filter((c) => c !== n);
         const idx = op.index === undefined ? els.length : Number(op.index);
         if (!Number.isInteger(idx) || idx < 0 || idx > els.length) throw new EditError(`index ${op.index} is outside 0..${els.length}`);
+        p.children.splice(p.children.indexOf(n), 1);
         if (idx === els.length) dest.children.push(n);
         else dest.children.splice(dest.children.indexOf(els[idx]), 0, n);
         break;

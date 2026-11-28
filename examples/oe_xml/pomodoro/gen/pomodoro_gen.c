@@ -42,7 +42,8 @@ static oe_ui_ctx_t *pomodoro_ctx;
 static oe_gfx_surface_t *pomodoro_fb, *pomodoro_bb;
 static int64_t pomodoro_last_us;
 static bool pomodoro_have_last;
-static void (*pomodoro_wake)(void);
+typedef void (*pomodoro_wake_fn_t)(void);
+static pomodoro_wake_fn_t pomodoro_wake;
 static void (*pomodoro_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -66,21 +67,21 @@ static int32_t pomodoro_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo
 static oe_ui_obj_t *pomodoro_page_timer_create(void);
 static void pomodoro_b_0(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void pomodoro_b_1(oe_ui_obj_t *o, oe_ui_obj_t *ud);
-static void pomodoro_b_10(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void pomodoro_b_11(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void pomodoro_b_3(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void pomodoro_b_4(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void pomodoro_b_5(oe_ui_obj_t *o, oe_ui_obj_t *ud);
 static void pomodoro_b_6(oe_ui_obj_t *o, oe_ui_obj_t *ud);
+static void pomodoro_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud);
+static void pomodoro_casc_10(oe_ui_obj_t *o);
 static void pomodoro_casc_7(oe_ui_obj_t *o);
-static void pomodoro_casc_9(oe_ui_obj_t *o);
 static void pomodoro_ev_12(const oe_ui_event_t *e);
 static void pomodoro_ev_13(const oe_ui_event_t *e);
 static void pomodoro_ev_14(const oe_ui_event_t *e);
 static void pomodoro_ev_2(const oe_ui_event_t *e);
 static void pomodoro_ev_8(const oe_ui_event_t *e);
 
-static const pomodoro_site_t pomodoro_sites[2] = { { pomodoro_casc_7 }, { pomodoro_casc_9 } };
+static const pomodoro_site_t pomodoro_sites[2] = { { pomodoro_casc_7 }, { pomodoro_casc_10 } };
 /* The object's look cascade runs on its state changes (its user_data names the site) */
 static void pomodoro_site(oe_ui_obj_t *o, int site) { if (o) oe_ui_set_event_cb(o, o->on_event, (void *)&pomodoro_sites[site]); }
 /* Event handler; the look site stays */
@@ -104,7 +105,7 @@ static void pomodoro_casc_7(oe_ui_obj_t *o)
     (void)ctx;
 }
 
-static void pomodoro_casc_9(oe_ui_obj_t *o)
+static void pomodoro_casc_10(oe_ui_obj_t *o)
 {
     oe_ui_ctx_t *const ctx = pomodoro_ctx;
     oe_ui_prop_radius(ctx, o, 28);
@@ -165,17 +166,17 @@ static void pomodoro_b_6(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     (void)ctx; (void)ud;
 }
 
-static void pomodoro_b_10(oe_ui_obj_t *o, oe_ui_obj_t *ud)
+static void pomodoro_b_9(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = pomodoro_ctx;
-    pomodoro_casc_9(o);
+    oe_ui_label_set_text(ctx, o, ((pomodoro_st.running) ? "Pause" : "Start"));
     (void)ctx; (void)ud;
 }
 
 static void pomodoro_b_11(oe_ui_obj_t *o, oe_ui_obj_t *ud)
 {
     oe_ui_ctx_t *const ctx = pomodoro_ctx;
-    oe_ui_label_set_text(ctx, o, ((pomodoro_st.running) ? "Pause" : "Start"));
+    pomodoro_casc_10(o);
     (void)ctx; (void)ud;
 }
 
@@ -184,7 +185,7 @@ static void pomodoro_notify_running(void)
     uint16_t i;
     for (i = 0; i < POMODORO_BINDS; i++) {
         pomodoro_bind_fn_t f = pomodoro_binds[i].fn;
-        if (f == pomodoro_b_0 || f == pomodoro_b_3 || f == pomodoro_b_4 || f == pomodoro_b_10 || f == pomodoro_b_11) f(pomodoro_binds[i].o, pomodoro_binds[i].ud);
+        if (f == pomodoro_b_0 || f == pomodoro_b_3 || f == pomodoro_b_4 || f == pomodoro_b_9 || f == pomodoro_b_11) f(pomodoro_binds[i].o, pomodoro_binds[i].ud);
     }
 }
 
@@ -211,6 +212,7 @@ static void pomodoro_ev_2(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         pomodoro_set_minutes((int32_t)(e->value));
+        if (e->target && e->target->data.value != pomodoro_st.minutes) oe_ui_slider_set_value(pomodoro_ctx, e->target, pomodoro_st.minutes);
         break;
     default:
         break;
@@ -317,45 +319,41 @@ static oe_ui_obj_t *pomodoro_page_timer_create(void)
     POMODORO_SRC(o5, 27, 7);
     pomodoro_ui.minus_btn = o5;
     oe_ui_prop_size(ctx, o5, 68, 52);
-    pomodoro_site(o5, 0);
-    pomodoro_casc_7(o5);
     oe_ui_obj_t *o5_l = oe_ui_prop_label_create(ctx, o5);
     oe_ui_label_set_text(ctx, o5_l, "-5");
     oe_ui_prop_align(ctx, o5_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    pomodoro_casc_7(o5); // Now its label exists too
+    pomodoro_site(o5, 0);
+    pomodoro_casc_7(o5);
     pomodoro_on(o5, pomodoro_ev_8);
     oe_ui_obj_t *o6 = oe_ui_button_create(ctx, o4, "", 120, 44);
     POMODORO_SRC(o6, 30, 7);
     pomodoro_ui.toggle_btn = o6;
     oe_ui_prop_size(ctx, o6, 122, 56);
-    pomodoro_site(o6, 1);
-    pomodoro_casc_9(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    pomodoro_casc_9(o6); // Now its label exists too
+    pomodoro_site(o6, 1);
+    pomodoro_casc_10(o6);
     pomodoro_on(o6, pomodoro_ev_12);
     oe_ui_obj_t *o7 = oe_ui_button_create(ctx, o4, "", 120, 44);
     POMODORO_SRC(o7, 34, 7);
     pomodoro_ui.plus_btn = o7;
     oe_ui_prop_size(ctx, o7, 68, 52);
-    pomodoro_site(o7, 0);
-    pomodoro_casc_7(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_label_set_text(ctx, o7_l, "+5");
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    pomodoro_casc_7(o7); // Now its label exists too
+    pomodoro_site(o7, 0);
+    pomodoro_casc_7(o7);
     pomodoro_on(o7, pomodoro_ev_13);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, scr, "", 120, 44);
     POMODORO_SRC(o8, 38, 5);
     pomodoro_ui.done_btn = o8;
     oe_ui_prop_size(ctx, o8, 156, 40);
     oe_ui_prop_align(ctx, o8, OE_UI_ANCHOR_TOP_MID, 0, 346);
-    pomodoro_site(o8, 0);
-    pomodoro_casc_7(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "Log Session");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    pomodoro_casc_7(o8); // Now its label exists too
+    pomodoro_site(o8, 0);
+    pomodoro_casc_7(o8);
     pomodoro_on(o8, pomodoro_ev_14);
     pomodoro_bind(o0, pomodoro_b_0, NULL);
     pomodoro_bind(o0, pomodoro_b_1, NULL);
@@ -363,8 +361,8 @@ static oe_ui_obj_t *pomodoro_page_timer_create(void)
     pomodoro_bind(o1, pomodoro_b_4, NULL);
     pomodoro_bind(o2, pomodoro_b_5, NULL);
     pomodoro_bind(o3, pomodoro_b_6, NULL);
-    pomodoro_bind(o6, pomodoro_b_10, NULL);
-    pomodoro_bind(o6_l, pomodoro_b_11, NULL);
+    pomodoro_bind(o6_l, pomodoro_b_9, NULL);
+    pomodoro_bind(o6, pomodoro_b_11, NULL);
     return scr;
 }
 
@@ -381,10 +379,30 @@ static void pomodoro_page_timer_forget(void)
     pomodoro_ui.done_btn = NULL;
 }
 
+static oe_ui_obj_t *(*const pomodoro_page_create_fn[POMODORO_PAGE__COUNT])(void) = { pomodoro_page_timer_create };
+static void (*const pomodoro_page_forget_fn[POMODORO_PAGE__COUNT])(void) = { pomodoro_page_timer_forget };
+static const bool pomodoro_page_keep[POMODORO_PAGE__COUNT] = { true };
+static oe_ui_obj_t *pomodoro_page_obj[POMODORO_PAGE__COUNT];
+static int pomodoro_cur = -1;
+#define POMODORO_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} pomodoro_hist[POMODORO_HISTORY];
+static uint8_t pomodoro_hist_n;
+
 static void pomodoro_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < POMODORO_PAGE__COUNT; p++) {
+        if (pomodoro_page_obj[p] == obj) {
+            if (!pomodoro_page_keep[p]) pomodoro_page_forget_fn[p]();
+            pomodoro_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < POMODORO_BINDS; i++) {
         if (pomodoro_binds[i].o == obj || pomodoro_binds[i].ud == obj) memset(&pomodoro_binds[i], 0, sizeof pomodoro_binds[i]);
     }
@@ -409,19 +427,6 @@ static bool pomodoro_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx)
     if (__atomic_exchange_n(&pomodoro_af_sessions, 0, __ATOMIC_ACQUIRE)) pomodoro_set_sessions((int32_t)__atomic_load_n(&pomodoro_av_sessions, __ATOMIC_RELAXED));
     return false;
 }
-
-static oe_ui_obj_t *(*const pomodoro_page_create_fn[POMODORO_PAGE__COUNT])(void) = { pomodoro_page_timer_create };
-static void (*const pomodoro_page_forget_fn[POMODORO_PAGE__COUNT])(void) = { pomodoro_page_timer_forget };
-static const bool pomodoro_page_keep[POMODORO_PAGE__COUNT] = { true };
-static oe_ui_obj_t *pomodoro_page_obj[POMODORO_PAGE__COUNT];
-static int pomodoro_cur = -1;
-#define POMODORO_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} pomodoro_hist[POMODORO_HISTORY];
-static uint8_t pomodoro_hist_n;
 
 static oe_ui_scr_anim_t pomodoro_reverse(oe_ui_scr_anim_t a)
 {
@@ -455,13 +460,8 @@ static void pomodoro_load(pomodoro_page_t page, oe_ui_scr_anim_t anim, uint32_t 
 {
     const int from = pomodoro_cur;
     oe_ui_obj_t *scr = pomodoro_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !pomodoro_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !pomodoro_page_keep[from]) {
-        pomodoro_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        pomodoro_page_obj[from] = NULL;
-        del = true;
-    }
     pomodoro_cur = (int)page;
     (void)oe_ui_screen_load_anim(pomodoro_ctx, scr, anim, ms, 0, del);
 }
@@ -500,7 +500,9 @@ void pomodoro_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *
     memset(pomodoro_binds, 0, sizeof pomodoro_binds);
     memset(pomodoro_page_obj, 0, sizeof pomodoro_page_obj);
     memset(&pomodoro_ui, 0, sizeof pomodoro_ui);
-
+    __atomic_store_n(&pomodoro_af_minutes, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&pomodoro_af_running, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&pomodoro_af_sessions, 0, __ATOMIC_RELAXED);
     pomodoro_st = pomodoro_st0;
     if (!ctx) return;
     ctx->on_delete = pomodoro_on_delete;
@@ -521,10 +523,10 @@ bool pomodoro_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = pomodoro_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !pomodoro_fb) return false;
-    dt_ms = pomodoro_have_last ? (now_us - pomodoro_last_us) / 1000 : 16;
+    dt_s = (pomodoro_have_last && now_us > pomodoro_last_us) ? (float)(now_us - pomodoro_last_us) * 1e-6f : 0.016f;
     pomodoro_last_us = now_us;
     pomodoro_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -538,7 +540,7 @@ bool pomodoro_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, pomodoro_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, pomodoro_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(pomodoro_fb)) {
         int rects = 0;
         oe_gfx_flush(pomodoro_fb, &rects);
@@ -548,7 +550,7 @@ bool pomodoro_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *pomodoro_front(void) { return pomodoro_fb; }
-void pomodoro_set_wake(void (*fn)(void)) { pomodoro_wake = fn; }
+void pomodoro_set_wake(void (*fn)(void)) { __atomic_store_n(&pomodoro_wake, fn, __ATOMIC_RELEASE); }
 
 void pomodoro_set_minutes(int32_t v)
 {
@@ -560,9 +562,11 @@ void pomodoro_set_minutes(int32_t v)
 int32_t pomodoro_get_minutes(void) { return pomodoro_st.minutes; }
 void pomodoro_set_minutes_async(int32_t v)
 {
+    pomodoro_wake_fn_t w;
     __atomic_store_n(&pomodoro_av_minutes, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&pomodoro_af_minutes, (uint8_t)1, __ATOMIC_RELEASE);
-    if (pomodoro_wake) pomodoro_wake();
+    w = __atomic_load_n(&pomodoro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void pomodoro_set_running(bool v)
 {
@@ -573,9 +577,11 @@ void pomodoro_set_running(bool v)
 bool pomodoro_get_running(void) { return pomodoro_st.running; }
 void pomodoro_set_running_async(bool v)
 {
+    pomodoro_wake_fn_t w;
     __atomic_store_n(&pomodoro_av_running, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&pomodoro_af_running, (uint8_t)1, __ATOMIC_RELEASE);
-    if (pomodoro_wake) pomodoro_wake();
+    w = __atomic_load_n(&pomodoro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void pomodoro_set_sessions(int32_t v)
 {
@@ -587,9 +593,11 @@ void pomodoro_set_sessions(int32_t v)
 int32_t pomodoro_get_sessions(void) { return pomodoro_st.sessions; }
 void pomodoro_set_sessions_async(int32_t v)
 {
+    pomodoro_wake_fn_t w;
     __atomic_store_n(&pomodoro_av_sessions, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&pomodoro_af_sessions, (uint8_t)1, __ATOMIC_RELEASE);
-    if (pomodoro_wake) pomodoro_wake();
+    w = __atomic_load_n(&pomodoro_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

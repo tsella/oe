@@ -26,9 +26,9 @@ namespace {
 
 constexpr size_t kMaxTagLen     = 24;
 constexpr size_t kMaxAttrName   = 24;
-constexpr size_t kMaxAttrVal    = 128;
+constexpr size_t kMaxAttrVal    = 256;
 constexpr size_t kMaxTokenName  = 24;
-constexpr size_t kMaxTokenVal   = 32;
+constexpr size_t kMaxTokenVal   = 64;
 constexpr size_t kMaxAttrsPerEl = 24;
 
 enum class TagKind : uint8_t {
@@ -464,6 +464,27 @@ static bool parse_attr_value(Parser *p, char *out, size_t cap) {
             }
             continue;
         }
+        if (c == '\r' || c == '\n' || c == '\t') {
+            // XML 1.0 §3.3.3 attribute-value normalization: literal CR/LF/CRLF/TAB -> ' '
+            if (out_len + 1u >= cap) {
+                set_err_here(p, OE_XML_RT_ERR_BAD_VALUE);
+                return false;
+            }
+            out[out_len++] = ' ';
+            if (c == '\r') {
+                p->pos += (p->pos + 1u < p->len && p->buf[p->pos + 1u] == '\n') ? 2u : 1u;
+                p->line++;
+                p->col = 1u;
+            } else if (c == '\n') {
+                p->pos++;
+                p->line++;
+                p->col = 1u;
+            } else {
+                p->pos++;
+                p->col++;
+            }
+            continue;
+        }
         size_t clen = utf8_char_len(p->buf, p->len, p->pos);
         if (clen == 0u) {
             set_err_here(p, OE_XML_RT_ERR_BAD_UTF8);
@@ -476,12 +497,7 @@ static bool parse_attr_value(Parser *p, char *out, size_t cap) {
         memcpy(out + out_len, p->buf + p->pos, clen);
         out_len += clen;
         p->pos += clen;
-        if (c == '\n') {
-            p->line++;
-            p->col = 1u;
-        } else {
-            p->col++;
-        }
+        p->col++;
     }
 
     set_err(p, OE_XML_RT_ERR_UNCLOSED_QUOTE, q_line, q_col);
@@ -541,6 +557,63 @@ static bool skip_xml_decl(Parser *p) {
 // ============================================================================
 // Value Parsers & Token Resolution
 // ============================================================================
+
+static void copy_utf8_safe(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0u) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t n = strlen(src);
+    if (n >= cap) {
+        n = cap - 1u;
+        if (((uint8_t)src[n] & 0xC0u) == 0x80u) {
+            while (n > 0u && ((uint8_t)src[n - 1u] & 0xC0u) == 0x80u) --n;
+            if (n > 0u && (uint8_t)src[n - 1u] >= 0xC0u) --n;
+        }
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static bool is_valid_token_name(const char *s) {
+    if (!s || !is_name_start(s[0])) return false;
+    size_t n = 1u;
+    while (s[n] != '\0') {
+        if (n >= kMaxTokenName - 1u || !is_name_char(s[n])) return false;
+        ++n;
+    }
+    return true;
+}
+
+static bool is_expr_str(const char *s) {
+    if (!s || s[0] != '{') return false;
+    size_t n = strlen(s);
+    return n >= 3u && s[n - 1u] == '}';
+}
+
+static void unescape_pipe_options(const char *raw, char *dst, size_t cap) {
+    if (!dst || cap == 0u) return;
+    size_t j = 0u;
+    if (raw) {
+        size_t i = 0u;
+        for (; raw[i] != '\0' && j + 1u < cap; ++i) {
+            if (raw[i] == '\\' && raw[i + 1u] == '|') {
+                dst[j++] = '|';
+                ++i;
+            } else if (raw[i] == '|') {
+                dst[j++] = '\n';
+            } else {
+                dst[j++] = raw[i];
+            }
+        }
+        if (raw[i] != '\0' && ((uint8_t)raw[i] & 0xC0u) == 0x80u) {
+            while (j > 0u && ((uint8_t)dst[j - 1u] & 0xC0u) == 0x80u) --j;
+            if (j > 0u && (uint8_t)dst[j - 1u] >= 0xC0u) --j;
+        }
+    }
+    dst[j] = '\0';
+}
 
 static const char *resolve_token(const Parser *p, const char *raw, bool *ok) {
     *ok = true;
@@ -684,7 +757,12 @@ static TagKind classify_tag(const char *name) {
         strcmp(name, "asset") == 0 || strcmp(name, "strings") == 0 ||
         strcmp(name, "s") == 0 || strcmp(name, "motion") == 0 ||
         strcmp(name, "step") == 0 || strcmp(name, "on") == 0 ||
-        strcmp(name, "series") == 0) {
+        strcmp(name, "series") == 0 || strcmp(name, "fade") == 0 ||
+        strcmp(name, "part-def") == 0 || strcmp(name, "input") == 0 ||
+        strcmp(name, "flavor") == 0 || strcmp(name, "build") == 0 ||
+        strcmp(name, "hole") == 0 || strcmp(name, "msgbox") == 0 ||
+        strcmp(name, "msgbox-button") == 0 || strcmp(name, "include") == 0 ||
+        strcmp(name, "use") == 0) {
         return TagKind::MetaSkip;
     }
     return TagKind::Unknown;
@@ -724,33 +802,283 @@ static bool parse_size_attr(const char *val, int16_t parent_dim, int16_t *out, b
     return true;
 }
 
-// Apply common geometry, flex layout, and styling attributes to `obj`.
+static bool parse_anchor(const char *v, int16_t pw, int16_t ph, int16_t ow, int16_t oh,
+                         int16_t *ax, int16_t *ay) {
+    if (strcmp(v, "center") == 0) {
+        *ax = (int16_t)((pw - ow) / 2);
+        *ay = (int16_t)((ph - oh) / 2);
+        return true;
+    }
+    if (strcmp(v, "top-left") == 0) {
+        *ax = 0;
+        *ay = 0;
+        return true;
+    }
+    if (strcmp(v, "top-mid") == 0) {
+        *ax = (int16_t)((pw - ow) / 2);
+        *ay = 0;
+        return true;
+    }
+    if (strcmp(v, "top-right") == 0) {
+        *ax = (int16_t)(pw - ow);
+        *ay = 0;
+        return true;
+    }
+    if (strcmp(v, "left-mid") == 0) {
+        *ax = 0;
+        *ay = (int16_t)((ph - oh) / 2);
+        return true;
+    }
+    if (strcmp(v, "right-mid") == 0) {
+        *ax = (int16_t)(pw - ow);
+        *ay = (int16_t)((ph - oh) / 2);
+        return true;
+    }
+    if (strcmp(v, "bottom-left") == 0) {
+        *ax = 0;
+        *ay = (int16_t)(ph - oh);
+        return true;
+    }
+    if (strcmp(v, "bottom-mid") == 0) {
+        *ax = (int16_t)((pw - ow) / 2);
+        *ay = (int16_t)(ph - oh);
+        return true;
+    }
+    if (strcmp(v, "bottom-right") == 0) {
+        *ax = (int16_t)(pw - ow);
+        *ay = (int16_t)(ph - oh);
+        return true;
+    }
+    return false;
+}
+
+// Apply common geometry, flex layout, and styling attributes to `obj` in a single pass.
 static bool apply_common_attrs(Parser *p, oe_ui_obj_t *obj, oe_ui_obj_t *parent,
                                const AttrKV *attrs, uint8_t count) {
     int16_t parent_w = parent ? parent->w : p->ctx->dirty.width;
     int16_t parent_h = parent ? parent->h : p->ctx->dirty.height;
 
-    // 1. Size first (so x="center" / y="center" use the final w/h)
+    const AttrKV *a_w     = nullptr;
+    const AttrKV *a_h     = nullptr;
+    const AttrKV *a_x     = nullptr;
+    const AttrKV *a_y     = nullptr;
+    const AttrKV *a_align = nullptr;
+    const AttrKV *a_flow  = nullptr;
+    const AttrKV *a_main  = nullptr;
+    const AttrKV *a_cross = nullptr;
+    const AttrKV *a_gap   = nullptr;
+
+    bool    style_dirty         = false;
+    bool    has_explicit_bg_opa = false;
+    int32_t explicit_bg_opa     = 255;
+
+    for (uint8_t i = 0; i < count; ++i) {
+        const AttrKV *a = &attrs[i];
+        switch (a->name[0]) {
+            case 'w':
+                if (a->name[1] == '\0') a_w = a;
+                break;
+            case 'h':
+                if (a->name[1] == '\0') {
+                    a_h = a;
+                } else if (strcmp(a->name, "hidden") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    bool hid = false;
+                    if (!ok || !parse_bool(v, &hid)) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    oe_ui_set_visible(p->ctx, obj, !hid);
+                }
+                break;
+            case 'x':
+                if (a->name[1] == '\0') a_x = a;
+                break;
+            case 'y':
+                if (a->name[1] == '\0') a_y = a;
+                break;
+            case 'a':
+                if (strcmp(a->name, "align") == 0) a_align = a;
+                break;
+            case 'f':
+                if (strcmp(a->name, "flow") == 0) {
+                    a_flow = a;
+                } else if (strcmp(a->name, "font") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    const oe_bm_font_t *f = ok ? resolve_font(v, &ok) : nullptr;
+                    if (!ok || !f) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    obj->style.font = f;
+                    style_dirty = true;
+                }
+                break;
+            case 'm':
+                if (strcmp(a->name, "main") == 0) a_main = a;
+                break;
+            case 'c':
+                if (strcmp(a->name, "cross") == 0) a_cross = a;
+                break;
+            case 'g':
+                if (strcmp(a->name, "gap") == 0) a_gap = a;
+                break;
+            case 'b':
+                if (strcmp(a->name, "bg") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    oe_ui_color_t c;
+                    if (!ok || (!is_expr_str(v) && !parse_color(v, &c))) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    if (!is_expr_str(v)) {
+                        obj->style.bg_color = c;
+                        if (!has_explicit_bg_opa || explicit_bg_opa > 0) {
+                            obj->style.has_bg = true;
+                        }
+                        style_dirty = true;
+                    }
+                } else if (strcmp(a->name, "bg-opa") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    int32_t opa = 0;
+                    if (!ok || !parse_i32(v, &opa) || opa < 0 || opa > 255) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    obj->style.opacity  = (uint8_t)opa;
+                    obj->style.has_bg   = (opa > 0);
+                    has_explicit_bg_opa = true;
+                    explicit_bg_opa     = opa;
+                    style_dirty = true;
+                } else if (strcmp(a->name, "border") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    int32_t bw = 0;
+                    if (!ok || !parse_i32(v, &bw) || bw < 0 || bw > 255) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    obj->style.border_width = (uint8_t)bw;
+                    style_dirty = true;
+                } else if (strcmp(a->name, "border-color") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    oe_ui_color_t c;
+                    if (!ok || (!is_expr_str(v) && !parse_color(v, &c))) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    if (!is_expr_str(v)) {
+                        obj->style.border_color = c;
+                        style_dirty = true;
+                    }
+                }
+                break;
+            case 't':
+                if (strcmp(a->name, "text-color") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    oe_ui_color_t c;
+                    if (!ok || (!is_expr_str(v) && !parse_color(v, &c))) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    if (!is_expr_str(v)) {
+                        obj->style.text_color = c;
+                        style_dirty = true;
+                    }
+                } else if (strcmp(a->name, "text-align") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    if (!ok) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    if (strcmp(v, "left") == 0) obj->style.text_align = OE_UI_TEXT_LEFT;
+                    else if (strcmp(v, "center") == 0) obj->style.text_align = OE_UI_TEXT_CENTER;
+                    else if (strcmp(v, "right") == 0) obj->style.text_align = OE_UI_TEXT_RIGHT;
+                    else if (strcmp(v, "auto") == 0) obj->style.text_align = OE_UI_TEXT_AUTO;
+                    else {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    style_dirty = true;
+                }
+                break;
+            case 'r':
+                if (strcmp(a->name, "radius") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    int32_t r = 0;
+                    if (!ok || !parse_i32(v, &r) || r < 0 || r > 255) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    obj->style.radius = (uint8_t)r;
+                    style_dirty = true;
+                }
+                break;
+            case 'p':
+                if (strcmp(a->name, "pad") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    int32_t pad = 0;
+                    if (!ok || !parse_i32(v, &pad) || pad < 0 || pad > 127) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    oe_ui_set_padding(p->ctx, obj, (int8_t)pad, (int8_t)pad);
+                }
+                break;
+            case 'i':
+            case 'k':
+            case 's':
+                if (strcmp(a->name, "indicator.bg") == 0 ||
+                    strcmp(a->name, "knob.bg") == 0 ||
+                    strcmp(a->name, "selected.bg") == 0) {
+                    bool ok = true;
+                    const char *v = resolve_token(p, a->val, &ok);
+                    oe_ui_color_t c;
+                    if (!ok || (!is_expr_str(v) && !parse_color(v, &c))) {
+                        set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+                        return false;
+                    }
+                    if (!is_expr_str(v)) {
+                        obj->style.accent_color = c;
+                        style_dirty = true;
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    // 1. Size first (so align / x="center" / y="center" use the final w/h)
     bool has_w = false, has_h = false;
     int16_t new_w = obj->w;
     int16_t new_h = obj->h;
 
-    if (const AttrKV *a = find_attr(attrs, count, "w")) {
+    if (a_w) {
         bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
+        const char *v = resolve_token(p, a_w->val, &ok);
         bool is_content = false;
         if (!ok || !parse_size_attr(v, parent_w, &new_w, &is_content)) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_w->line, a_w->col);
             return false;
         }
         if (!is_content) has_w = true;
     }
-    if (const AttrKV *a = find_attr(attrs, count, "h")) {
+    if (a_h) {
         bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
+        const char *v = resolve_token(p, a_h->val, &ok);
         bool is_content = false;
         if (!ok || !parse_size_attr(v, parent_h, &new_h, &is_content)) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_h->line, a_h->col);
             return false;
         }
         if (!is_content) has_h = true;
@@ -759,234 +1087,133 @@ static bool apply_common_attrs(Parser *p, oe_ui_obj_t *obj, oe_ui_obj_t *parent,
         oe_ui_set_size(p->ctx, obj, new_w, new_h);
     }
 
-    // 2. Position (x, y, including "center")
-    bool has_pos = false;
-    int16_t new_x = obj->x;
-    int16_t new_y = obj->y;
-
-    if (const AttrKV *a = find_attr(attrs, count, "x")) {
+    // 2. Position & Anchor (align, x, y)
+    if (a_align) {
         bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
-        if (!ok) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
+        const char *av = resolve_token(p, a_align->val, &ok);
+        int16_t ax = 0, ay = 0;
+        if (!ok || !parse_anchor(av, parent_w, parent_h, obj->w, obj->h, &ax, &ay)) {
+            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_align->line, a_align->col);
             return false;
         }
-        if (strcmp(v, "center") == 0) {
-            new_x = (int16_t)((parent_w - obj->w) / 2);
-        } else if (!parse_i16(v, &new_x)) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        int16_t x_ofs = 0, y_ofs = 0;
+        if (a_x) {
+            const char *xv = resolve_token(p, a_x->val, &ok);
+            if (!ok || (strcmp(xv, "center") != 0 && !parse_i16(xv, &x_ofs))) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_x->line, a_x->col);
+                return false;
+            }
         }
-        has_pos = true;
-    }
-    if (const AttrKV *a = find_attr(attrs, count, "y")) {
-        bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
-        if (!ok) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        if (a_y) {
+            const char *yv = resolve_token(p, a_y->val, &ok);
+            if (!ok || (strcmp(yv, "center") != 0 && !parse_i16(yv, &y_ofs))) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_y->line, a_y->col);
+                return false;
+            }
         }
-        if (strcmp(v, "center") == 0) {
-            new_y = (int16_t)((parent_h - obj->h) / 2);
-        } else if (!parse_i16(v, &new_y)) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        oe_ui_set_pos(p->ctx, obj, (int16_t)(ax + x_ofs), (int16_t)(ay + y_ofs));
+    } else if (a_x || a_y) {
+        int16_t new_x = obj->x;
+        int16_t new_y = obj->y;
+        if (a_x) {
+            bool ok = true;
+            const char *v = resolve_token(p, a_x->val, &ok);
+            if (!ok) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_x->line, a_x->col);
+                return false;
+            }
+            if (strcmp(v, "center") == 0) {
+                new_x = (int16_t)((parent_w - obj->w) / 2);
+            } else if (!parse_i16(v, &new_x)) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_x->line, a_x->col);
+                return false;
+            }
         }
-        has_pos = true;
-    }
-    if (has_pos) {
+        if (a_y) {
+            bool ok = true;
+            const char *v = resolve_token(p, a_y->val, &ok);
+            if (!ok) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_y->line, a_y->col);
+                return false;
+            }
+            if (strcmp(v, "center") == 0) {
+                new_y = (int16_t)((parent_h - obj->h) / 2);
+            } else if (!parse_i16(v, &new_y)) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_y->line, a_y->col);
+                return false;
+            }
+        }
         oe_ui_set_pos(p->ctx, obj, new_x, new_y);
     }
 
     // 3. Flex layout (flow, main, cross, gap)
-    bool has_layout = false;
-    oe_ui_layout_t layout = obj->layout;
-    oe_ui_align_t  main_a = obj->align_main;
-    oe_ui_align_t  cross_a = obj->align_cross;
-    int8_t         gap = obj->style.gap;
+    if (a_flow || a_main || a_cross || a_gap) {
+        oe_ui_layout_t layout  = obj->layout;
+        oe_ui_align_t  main_a  = obj->align_main;
+        oe_ui_align_t  cross_a = obj->align_cross;
+        int8_t         gap     = obj->style.gap;
 
-    if (const AttrKV *a = find_attr(attrs, count, "flow")) {
-        bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
-        if (!ok) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        if (a_flow) {
+            bool ok = true;
+            const char *v = resolve_token(p, a_flow->val, &ok);
+            if (!ok) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_flow->line, a_flow->col);
+                return false;
+            }
+            if (strcmp(v, "row") == 0) layout = OE_UI_LAYOUT_FLEX_ROW;
+            else if (strcmp(v, "column") == 0 || strcmp(v, "col") == 0) layout = OE_UI_LAYOUT_FLEX_COL;
+            else if (strcmp(v, "none") == 0) layout = OE_UI_LAYOUT_NONE;
+            else {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_flow->line, a_flow->col);
+                return false;
+            }
         }
-        if (strcmp(v, "row") == 0) layout = OE_UI_LAYOUT_FLEX_ROW;
-        else if (strcmp(v, "column") == 0 || strcmp(v, "col") == 0) layout = OE_UI_LAYOUT_FLEX_COL;
-        else if (strcmp(v, "none") == 0) layout = OE_UI_LAYOUT_NONE;
-        else {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        if (a_main) {
+            bool ok = true;
+            const char *v = resolve_token(p, a_main->val, &ok);
+            if (!ok) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_main->line, a_main->col);
+                return false;
+            }
+            if (strcmp(v, "start") == 0) main_a = OE_UI_ALIGN_START;
+            else if (strcmp(v, "center") == 0) main_a = OE_UI_ALIGN_CENTER;
+            else if (strcmp(v, "end") == 0) main_a = OE_UI_ALIGN_END;
+            else if (strcmp(v, "between") == 0 || strcmp(v, "space-between") == 0 ||
+                     strcmp(v, "around") == 0 || strcmp(v, "evenly") == 0) {
+                main_a = OE_UI_ALIGN_SPACE_BETWEEN;
+            } else {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_main->line, a_main->col);
+                return false;
+            }
         }
-        has_layout = true;
-    }
-    if (const AttrKV *a = find_attr(attrs, count, "main")) {
-        bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
-        if (!ok) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        if (a_cross) {
+            bool ok = true;
+            const char *v = resolve_token(p, a_cross->val, &ok);
+            if (!ok) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_cross->line, a_cross->col);
+                return false;
+            }
+            if (strcmp(v, "start") == 0) cross_a = OE_UI_ALIGN_START;
+            else if (strcmp(v, "center") == 0) cross_a = OE_UI_ALIGN_CENTER;
+            else if (strcmp(v, "end") == 0) cross_a = OE_UI_ALIGN_END;
+            else {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_cross->line, a_cross->col);
+                return false;
+            }
         }
-        if (strcmp(v, "start") == 0) main_a = OE_UI_ALIGN_START;
-        else if (strcmp(v, "center") == 0) main_a = OE_UI_ALIGN_CENTER;
-        else if (strcmp(v, "end") == 0) main_a = OE_UI_ALIGN_END;
-        else if (strcmp(v, "between") == 0 || strcmp(v, "space-between") == 0) main_a = OE_UI_ALIGN_SPACE_BETWEEN;
-        else {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
+        if (a_gap) {
+            bool ok = true;
+            const char *v = resolve_token(p, a_gap->val, &ok);
+            int32_t g = 0;
+            if (!ok || !parse_i32(v, &g) || g < 0 || g > 127) {
+                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a_gap->line, a_gap->col);
+                return false;
+            }
+            gap = (int8_t)g;
         }
-        has_layout = true;
-    }
-    if (const AttrKV *a = find_attr(attrs, count, "cross")) {
-        bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
-        if (!ok) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
-        }
-        if (strcmp(v, "start") == 0) cross_a = OE_UI_ALIGN_START;
-        else if (strcmp(v, "center") == 0) cross_a = OE_UI_ALIGN_CENTER;
-        else if (strcmp(v, "end") == 0) cross_a = OE_UI_ALIGN_END;
-        else {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
-        }
-        has_layout = true;
-    }
-    if (const AttrKV *a = find_attr(attrs, count, "gap")) {
-        bool ok = true;
-        const char *v = resolve_token(p, a->val, &ok);
-        int32_t g = 0;
-        if (!ok || !parse_i32(v, &g) || g < 0 || g > 127) {
-            set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-            return false;
-        }
-        gap = (int8_t)g;
-        has_layout = true;
-    }
-    if (has_layout) {
         oe_ui_set_layout(p->ctx, obj, layout, main_a, cross_a, gap);
     }
 
-    // 4. Styling attributes
-    bool style_dirty = false;
-    bool has_explicit_bg_opa = false;
-    int32_t explicit_bg_opa = 255;
-    for (uint8_t i = 0; i < count; ++i) {
-        const AttrKV *a = &attrs[i];
-        if (strcmp(a->name, "bg") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            oe_ui_color_t c;
-            if (!ok || !parse_color(v, &c)) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.bg_color = c;
-            if (!has_explicit_bg_opa || explicit_bg_opa > 0) {
-                obj->style.has_bg = true;
-            }
-            style_dirty = true;
-        } else if (strcmp(a->name, "bg-opa") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            int32_t opa = 0;
-            if (!ok || !parse_i32(v, &opa) || opa < 0 || opa > 255) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.opacity  = (uint8_t)opa;
-            obj->style.has_bg   = (opa > 0);
-            has_explicit_bg_opa = true;
-            explicit_bg_opa     = opa;
-            style_dirty = true;
-        } else if (strcmp(a->name, "text-color") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            oe_ui_color_t c;
-            if (!ok || !parse_color(v, &c)) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.text_color = c;
-            style_dirty = true;
-        } else if (strcmp(a->name, "border") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            int32_t bw = 0;
-            if (!ok || !parse_i32(v, &bw) || bw < 0 || bw > 255) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.border_width = (uint8_t)bw;
-            style_dirty = true;
-        } else if (strcmp(a->name, "border-color") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            oe_ui_color_t c;
-            if (!ok || !parse_color(v, &c)) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.border_color = c;
-            style_dirty = true;
-        } else if (strcmp(a->name, "radius") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            int32_t r = 0;
-            if (!ok || !parse_i32(v, &r) || r < 0 || r > 255) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.radius = (uint8_t)r;
-            style_dirty = true;
-        } else if (strcmp(a->name, "font") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            const oe_bm_font_t *f = ok ? resolve_font(v, &ok) : nullptr;
-            if (!ok || !f) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            obj->style.font = f;
-            style_dirty = true;
-        } else if (strcmp(a->name, "pad") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            int32_t pad = 0;
-            if (!ok || !parse_i32(v, &pad) || pad < 0 || pad > 127) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            oe_ui_set_padding(p->ctx, obj, (int8_t)pad, (int8_t)pad);
-        } else if (strcmp(a->name, "text-align") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            if (!ok) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            if (strcmp(v, "left") == 0) obj->style.text_align = OE_UI_TEXT_LEFT;
-            else if (strcmp(v, "center") == 0) obj->style.text_align = OE_UI_TEXT_CENTER;
-            else if (strcmp(v, "right") == 0) obj->style.text_align = OE_UI_TEXT_RIGHT;
-            else if (strcmp(v, "auto") == 0) obj->style.text_align = OE_UI_TEXT_AUTO;
-            else {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            style_dirty = true;
-        } else if (strcmp(a->name, "hidden") == 0) {
-            bool ok = true;
-            const char *v = resolve_token(p, a->val, &ok);
-            bool hid = false;
-            if (!ok || !parse_bool(v, &hid)) {
-                set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
-                return false;
-            }
-            oe_ui_set_visible(p->ctx, obj, !hid);
-        }
-    }
     if (style_dirty) {
         oe_ui_invalidate(p->ctx, obj);
     }
@@ -994,7 +1221,8 @@ static bool apply_common_attrs(Parser *p, oe_ui_obj_t *obj, oe_ui_obj_t *parent,
 }
 
 static bool get_int_attr(Parser *p, const AttrKV *attrs, uint8_t count,
-                         const char *name, int32_t def_val, int32_t *out, bool *present = nullptr) {
+                         const char *name, int32_t def_val, int32_t *out, bool *present = nullptr,
+                         bool allow_expr = false) {
     if (present) *present = false;
     const AttrKV *a = find_attr(attrs, count, name);
     if (!a) {
@@ -1003,6 +1231,10 @@ static bool get_int_attr(Parser *p, const AttrKV *attrs, uint8_t count,
     }
     bool ok = true;
     const char *v = resolve_token(p, a->val, &ok);
+    if (ok && allow_expr && is_expr_str(v)) {
+        *out = def_val;
+        return true;
+    }
     if (!ok || !parse_i32(v, out)) {
         set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
         return false;
@@ -1012,7 +1244,8 @@ static bool get_int_attr(Parser *p, const AttrKV *attrs, uint8_t count,
 }
 
 static bool get_bool_attr(Parser *p, const AttrKV *attrs, uint8_t count,
-                          const char *name, bool def_val, bool *out, bool *present = nullptr) {
+                          const char *name, bool def_val, bool *out, bool *present = nullptr,
+                          bool allow_expr = false) {
     if (present) *present = false;
     const AttrKV *a = find_attr(attrs, count, name);
     if (!a) {
@@ -1021,6 +1254,10 @@ static bool get_bool_attr(Parser *p, const AttrKV *attrs, uint8_t count,
     }
     bool ok = true;
     const char *v = resolve_token(p, a->val, &ok);
+    if (ok && allow_expr && is_expr_str(v)) {
+        *out = def_val;
+        return true;
+    }
     if (!ok || !parse_bool(v, out)) {
         set_err(p, OE_XML_RT_ERR_BAD_VALUE, a->line, a->col);
         return false;
@@ -1077,10 +1314,7 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
         switch (kind) {
             case TagKind::OeProject: {
                 if (const AttrKV *a = find_attr(attrs, attr_count, "start")) {
-                    size_t n = strlen(a->val);
-                    if (n >= sizeof(p->project_start)) n = sizeof(p->project_start) - 1u;
-                    memcpy(p->project_start, a->val, n);
-                    p->project_start[n] = '\0';
+                    copy_utf8_safe(p->project_start, sizeof(p->project_start), a->val);
                 }
                 break;
             }
@@ -1096,8 +1330,8 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
             case TagKind::Value: {
                 const AttrKV *an = find_attr(attrs, attr_count, "name");
                 const AttrKV *av = find_attr(attrs, attr_count, "v");
-                if (!an || !av || !an->val[0]) {
-                    set_err(p, OE_XML_RT_ERR_BAD_VALUE, tag_line, tag_col);
+                if (!an || !av || !is_valid_token_name(an->val)) {
+                    set_err(p, OE_XML_RT_ERR_BAD_VALUE, an ? an->line : tag_line, an ? an->col : tag_col);
                     return false;
                 }
                 if (const AttrKV *at = find_attr(attrs, attr_count, "type")) {
@@ -1133,15 +1367,8 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                     }
                     slot = &p->tokens[p->token_count++];
                 }
-                size_t nn = strlen(an->val);
-                if (nn >= kMaxTokenName) nn = kMaxTokenName - 1u;
-                memcpy(slot->name, an->val, nn);
-                slot->name[nn] = '\0';
-
-                size_t vn = strlen(av->val);
-                if (vn >= kMaxTokenVal) vn = kMaxTokenVal - 1u;
-                memcpy(slot->val, av->val, vn);
-                slot->val[vn] = '\0';
+                copy_utf8_safe(slot->name, sizeof(slot->name), an->val);
+                copy_utf8_safe(slot->val, sizeof(slot->val), av->val);
                 break;
             }
 
@@ -1225,7 +1452,7 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                         int32_t mn = 0, mx = 100, val = 0;
                         if (!get_int_attr(p, attrs, attr_count, "min", 0, &mn)) return false;
                         if (!get_int_attr(p, attrs, attr_count, "max", 100, &mx)) return false;
-                        if (!get_int_attr(p, attrs, attr_count, "value", mn, &val)) return false;
+                        if (!get_int_attr(p, attrs, attr_count, "value", mn, &val, nullptr, true)) return false;
                         created = oe_ui_slider_create(p->ctx, parent, 180, mn, mx, val);
                         break;
                     }
@@ -1234,7 +1461,7 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                         int32_t mn = 0, mx = 100, val = 0;
                         if (!get_int_attr(p, attrs, attr_count, "min", 0, &mn)) return false;
                         if (!get_int_attr(p, attrs, attr_count, "max", 100, &mx)) return false;
-                        if (!get_int_attr(p, attrs, attr_count, "value", mn, &val)) return false;
+                        if (!get_int_attr(p, attrs, attr_count, "value", mn, &val, nullptr, true)) return false;
                         created = oe_ui_arc_create(p->ctx, parent, 120, mn, mx, val);
                         break;
                     }
@@ -1243,16 +1470,56 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                         int32_t mn = 0, mx = 100, val = 0;
                         if (!get_int_attr(p, attrs, attr_count, "min", 0, &mn)) return false;
                         if (!get_int_attr(p, attrs, attr_count, "max", 100, &mx)) return false;
-                        if (!get_int_attr(p, attrs, attr_count, "value", mn, &val)) return false;
+                        if (!get_int_attr(p, attrs, attr_count, "value", mn, &val, nullptr, true)) return false;
                         created = oe_ui_bar_create(p->ctx, parent, 160, 16, mn, mx, val);
                         break;
                     }
 
                     case TagKind::Roller: {
+                        bool inf = false;
+                        bool has_inf = false;
+                        if (!get_bool_attr(p, attrs, attr_count, "infinite", false, &inf, &has_inf)) return false;
                         bool ok = true;
-                        const char *txt = get_str_attr(p, attrs, attr_count, "text", "00", &ok);
+                        const char *raw_opts = get_str_attr(p, attrs, attr_count, "options", nullptr, &ok);
                         if (!ok) return false;
-                        created = oe_ui_roller_create(p->ctx, parent, txt);
+                        created = oe_ui_picker_create(p->ctx, parent);
+                        if (created) {
+                            if (raw_opts != nullptr) {
+                                char opts_buf[kMaxAttrVal];
+                                unescape_pipe_options(raw_opts, opts_buf, sizeof(opts_buf));
+                                (void)oe_ui_picker_set_options(p->ctx, created, opts_buf, inf);
+                            } else if (has_inf) {
+                                (void)oe_ui_picker_set_options(p->ctx, created, "Option 1\nOption 2\nOption 3", inf);
+                            }
+                            int32_t rows = 3;
+                            bool has_rows = false;
+                            if (!get_int_attr(p, attrs, attr_count, "rows", 3, &rows, &has_rows)) return false;
+                            if (has_rows) {
+                                if (rows < 1 || rows > 255) {
+                                    const AttrKV *ar = find_attr(attrs, attr_count, "rows");
+                                    set_err(p, OE_XML_RT_ERR_BAD_VALUE, ar->line, ar->col);
+                                    return false;
+                                }
+                                oe_ui_picker_set_visible_rows(p->ctx, created, (uint8_t)rows);
+                            }
+                            int32_t sel = 0;
+                            bool has_sel = false;
+                            const char *sel_attr = "selected";
+                            if (!get_int_attr(p, attrs, attr_count, "selected", 0, &sel, &has_sel, true)) return false;
+                            if (!has_sel) {
+                                sel_attr = "value";
+                                if (!get_int_attr(p, attrs, attr_count, "value", 0, &sel, &has_sel, true)) return false;
+                            }
+                            if (has_sel) {
+                                uint32_t cnt = oe_ui_picker_get_count(created);
+                                if (sel < 0 || (cnt > 0u && (uint32_t)sel >= cnt)) {
+                                    const AttrKV *as = find_attr(attrs, attr_count, sel_attr);
+                                    set_err(p, OE_XML_RT_ERR_BAD_VALUE, as->line, as->col);
+                                    return false;
+                                }
+                                oe_ui_picker_set_selected(p->ctx, created, (uint32_t)sel, false);
+                            }
+                        }
                         break;
                     }
 
@@ -1303,7 +1570,7 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                             }
                             int32_t br = 255;
                             bool has_br = false;
-                            if (!get_int_attr(p, attrs, attr_count, "brightness", 255, &br, &has_br)) return false;
+                            if (!get_int_attr(p, attrs, attr_count, "brightness", 255, &br, &has_br, true)) return false;
                             if (has_br) {
                                 if (br < 0 || br > 255) {
                                     const AttrKV *ab = find_attr(attrs, attr_count, "brightness");
@@ -1314,7 +1581,7 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                             } else {
                                 bool on = true;
                                 bool has_on = false;
-                                if (!get_bool_attr(p, attrs, attr_count, "on", true, &on, &has_on)) return false;
+                                if (!get_bool_attr(p, attrs, attr_count, "on", true, &on, &has_on, true)) return false;
                                 if (has_on) {
                                     oe_ui_led_set_brightness(p->ctx, created,
                                                              on ? OE_UI_LED_BRIGHT_MAX : OE_UI_LED_BRIGHT_MIN);
@@ -1328,23 +1595,18 @@ static bool handle_open_element(Parser *p, const char *tag, const AttrKV *attrs,
                         bool ok = true;
                         const char *raw_opts = get_str_attr(p, attrs, attr_count, "options", "", &ok);
                         if (!ok) return false;
-                        // Convert '|' separators (oe XML dialect) to '\n' (oe_ui format) on stack
+                        // Convert unescaped '|' separators to '\n' and '\|' to '|'
                         char opts_buf[kMaxAttrVal];
-                        size_t n = strlen(raw_opts);
-                        if (n >= sizeof(opts_buf)) n = sizeof(opts_buf) - 1u;
-                        for (size_t i = 0; i < n; ++i) {
-                            opts_buf[i] = (raw_opts[i] == '|') ? '\n' : raw_opts[i];
-                        }
-                        opts_buf[n] = '\0';
+                        unescape_pipe_options(raw_opts, opts_buf, sizeof(opts_buf));
                         created = oe_ui_dropdown_create(p->ctx, parent, 160, 40, opts_buf);
                         if (created) {
                             int32_t sel = 0;
                             bool has_sel = false;
                             const char *sel_attr = "selected";
-                            if (!get_int_attr(p, attrs, attr_count, "selected", 0, &sel, &has_sel)) return false;
+                            if (!get_int_attr(p, attrs, attr_count, "selected", 0, &sel, &has_sel, true)) return false;
                             if (!has_sel) {
                                 sel_attr = "value";
-                                if (!get_int_attr(p, attrs, attr_count, "value", 0, &sel, &has_sel)) return false;
+                                if (!get_int_attr(p, attrs, attr_count, "value", 0, &sel, &has_sel, true)) return false;
                             }
                             if (has_sel) {
                                 if (sel < 0 || sel >= (int32_t)created->data.dd_count) {
@@ -1577,9 +1839,6 @@ static bool parse_document(Parser *p) {
             p->col++;
             if (!skip_ws(p)) return false;
 
-            char aval[kMaxAttrVal];
-            if (!parse_attr_value(p, aval, sizeof(aval))) return false;
-
             if (find_attr(attrs, attr_count, aname) != nullptr) {
                 set_err(p, OE_XML_RT_ERR_SYNTAX, al, ac);
                 return false;
@@ -1588,11 +1847,12 @@ static bool parse_document(Parser *p) {
                 set_err(p, OE_XML_RT_ERR_BAD_VALUE, al, ac);
                 return false;
             }
-            AttrKV *dst = &attrs[attr_count++];
+            AttrKV *dst = &attrs[attr_count];
+            if (!parse_attr_value(p, dst->val, sizeof(dst->val))) return false;
             memcpy(dst->name, aname, sizeof(dst->name));
-            memcpy(dst->val, aval, sizeof(dst->val));
             dst->line = clamp_u16(al);
             dst->col  = clamp_u16(ac);
+            attr_count++;
         }
 
         if (!handle_open_element(p, open_tag, attrs, attr_count, self_closing, lt_line, lt_col)) {
@@ -1653,14 +1913,24 @@ oe_xml_rt_result_t oe_xml_rt_load_page(oe_ui_ctx_t *ctx,
         return res;
     }
 
-    memset(&s_scratch, 0, sizeof(s_scratch));
-    Parser &p = s_scratch.parser;
-    p.ctx         = ctx;
-    p.buf         = xml;
-    p.len         = len;
-    p.line        = 1u;
-    p.col         = 1u;
-    p.target_page = page_name;
+    Parser &p          = s_scratch.parser;
+    p.ctx              = ctx;
+    p.buf              = xml;
+    p.len              = len;
+    p.pos              = 0u;
+    p.line             = 1u;
+    p.col              = 1u;
+    p.target_page      = page_name;
+    p.project_start[0] = '\0';
+    p.token_count      = 0u;
+    p.depth            = 0u;
+    p.root_screen      = nullptr;
+    p.objects_created  = 0u;
+    p.elements_seen    = 0u;
+    p.page_loaded      = false;
+    p.err              = OE_XML_RT_OK;
+    p.err_line         = 0u;
+    p.err_col          = 0u;
 
     if (!parse_document(&p)) {
         if (p.root_screen) {
@@ -1675,7 +1945,22 @@ oe_xml_rt_result_t oe_xml_rt_load_page(oe_ui_ctx_t *ctx,
     }
 
     if (p.root_screen) {
-        oe_ui_update_layout(ctx);
+        if (ctx->active_screen == nullptr) {
+            oe_ui_screen_load(ctx, p.root_screen);
+        } else {
+            oe_ui_obj_t       *prev_scr   = ctx->active_screen;
+            oe_dirty_tracker_t prev_dirty = ctx->dirty;
+            bool               prev_ld    = ctx->layout_dirty;
+            ctx->active_screen            = p.root_screen;
+            ctx->layout_dirty             = true;
+            oe_ui_update_layout(ctx);
+            ctx->active_screen            = prev_scr;
+            ctx->dirty                    = prev_dirty;
+            ctx->layout_dirty             = prev_ld;
+            if (ctx->layout_dirty) {
+                oe_ui_update_layout(ctx);
+            }
+        }
     }
 
     res.err             = OE_XML_RT_OK;

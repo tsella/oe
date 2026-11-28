@@ -16,26 +16,45 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { cacheDir } from './preview.js';
-import { BOARDS } from './boards.js';
+import { cacheDir, withFileLock } from './preview.js';
+import { BOARDS, boardById } from './boards.js';
 
 const STUDIO_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const DEFAULT_FIRMWARE_BOARD = 'waveshare_esp32s3_touch_amoled_175';
+const FIRMWARE_BOARD_ALIASES = Object.assign(Object.create(null), {
+  'waveshare-esp32-s3-touch-amoled-1.75': 'waveshare_esp32s3_touch_amoled_175',
+});
 
 const DEVICE_NAME_RE = /^(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
 const PORT_RE = /^\/dev\/(cu\.usbmodem|cu\.usbserial|ttyACM|ttyUSB)[A-Za-z0-9._-]+$/;
 
-function findIdfPython() {
+function findIdfPython(idfPath = null) {
   const candidates = [];
   if (process.env.IDF_PYTHON_ENV_PATH) {
     candidates.push(path.join(process.env.IDF_PYTHON_ENV_PATH, 'bin', 'python'));
     candidates.push(path.join(process.env.IDF_PYTHON_ENV_PATH, 'bin', 'python3'));
+  }
+  let preferredPrefix = null;
+  if (idfPath) {
+    try {
+      const ver = fs.readFileSync(path.join(idfPath, 'version.txt'), 'utf8').trim();
+      const m = /^v?(\d+\.\d+)/.exec(ver);
+      if (m) preferredPrefix = `idf${m[1]}_`;
+    } catch { /* ignore */ }
   }
   const toolsBase = process.env.IDF_TOOLS_PATH || path.join(os.homedir(), '.espressif');
   const pyEnvDir = path.join(toolsBase, 'python_env');
   try {
     const envs = fs.readdirSync(pyEnvDir)
       .filter((n) => /^idf[0-9._-]+py[0-9._-]+env$/.test(n))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      .sort((a, b) => {
+        if (preferredPrefix) {
+          const ap = a.startsWith(preferredPrefix) ? 1 : 0;
+          const bp = b.startsWith(preferredPrefix) ? 1 : 0;
+          if (ap !== bp) return bp - ap;
+        }
+        return b.localeCompare(a, undefined, { numeric: true });
+      });
     for (const e of envs) {
       candidates.push(path.join(pyEnvDir, e, 'bin', 'python'));
       candidates.push(path.join(pyEnvDir, e, 'bin', 'python3'));
@@ -52,7 +71,7 @@ function findIdfPython() {
 let _cachedIdfEnv = null;
 function resolveIdfEnv(idf) {
   if (_cachedIdfEnv && _cachedIdfEnv.idfPath === idf.idfPath) return _cachedIdfEnv;
-  const pyBin = findIdfPython();
+  let pyBin = findIdfPython(idf.idfPath);
   const env = { ...process.env };
   if (idf.idfPath) env.IDF_PATH = idf.idfPath;
   if (pyBin && idf.idfPath) {
@@ -78,15 +97,23 @@ function resolveIdfEnv(idf) {
           if (k === 'PATH') v = v.replace(/\$PATH\b|\$\{PATH\}/g, process.env.PATH || '');
           env[k] = v;
         }
+        if (env.IDF_PYTHON_ENV_PATH) {
+          for (const exe of ['python', 'python3']) {
+            const exportedPy = path.join(env.IDF_PYTHON_ENV_PATH, 'bin', exe);
+            if (fs.existsSync(exportedPy) && fs.statSync(exportedPy).isFile()) {
+              pyBin = exportedPy;
+              break;
+            }
+          }
+        }
       } catch { /* fall back to prepending venv bin below */ }
     }
     const venvBin = path.dirname(pyBin);
     const idfTools = path.join(idf.idfPath, 'tools');
     env.IDF_PYTHON_ENV_PATH = env.IDF_PYTHON_ENV_PATH || path.dirname(venvBin);
-    const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
-    if (!parts.includes(venvBin)) parts.unshift(venvBin);
-    if (!parts.includes(idfTools)) parts.unshift(idfTools);
-    env.PATH = parts.join(path.delimiter);
+    // Keep venvBin FIRST on PATH so CMake find_package(Python3) resolves the ESP-IDF venv (with PyYAML)
+    const parts = (env.PATH || '').split(path.delimiter).filter((p) => p && p !== venvBin && p !== idfTools);
+    env.PATH = [venvBin, idfTools, ...parts].join(path.delimiter);
   }
   const resolved = { idfPath: idf.idfPath, pyBin, env };
   _cachedIdfEnv = resolved;
@@ -111,192 +138,239 @@ function findIdfPy() {
 
 function writeIfChanged(file, text) {
   try {
-    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false;
+    if (fs.existsSync(file)) {
+      const prev = Buffer.isBuffer(text) ? fs.readFileSync(file) : fs.readFileSync(file, 'utf8');
+      if (Buffer.isBuffer(text) ? prev.equals(text) : prev === text) return false;
+    }
   } catch { /* rewrite */ }
   atomicWrite(file, text);
   return true;
 }
 
-function stageFlashRunner({ genDir, projectName, target }) {
+export function resolveFirmwareBoardId(rawBoard) {
+  if (!rawBoard) return DEFAULT_FIRMWARE_BOARD;
+  const mapped = FIRMWARE_BOARD_ALIASES[rawBoard] || rawBoard;
+  if (typeof mapped !== 'string' || !/^[A-Za-z0-9_-]+$/.test(mapped) || mapped === 'host_sim') {
+    throw new StudioError(`board '${rawBoard}' does not have firmware support`, 400);
+  }
+  const bInfo = boardById(mapped) || boardById(rawBoard);
+  const boardYaml = path.join(STUDIO_REPO_ROOT, 'boards', mapped, 'board.yaml');
+  if ((bInfo && !bInfo.firmware) || !fs.existsSync(boardYaml)) {
+    throw new StudioError(`board '${rawBoard}' does not have firmware support yet`, 400);
+  }
+  return mapped;
+}
+
+export async function stageFlashRunner({ genDir, files = null, projectName, target, board, idfEnv = null } = {}) {
   const componentsDir = path.join(STUDIO_REPO_ROOT, 'components');
   if (!fs.existsSync(componentsDir)) {
     throw new StudioError(`oe components directory not found at ${componentsDir}`, 503);
   }
-  const runnerDir = path.join(cacheDir(), 'flash_runner');
-  const mainDir = path.join(runnerDir, 'main');
-  fs.mkdirSync(mainDir, { recursive: true });
+  const boardId = resolveFirmwareBoardId(board);
+  const boardDir = path.join(STUDIO_REPO_ROOT, 'boards', boardId);
+  const runnerDir = path.join(cacheDir(), `flash_runner_${boardId}`);
 
-  const cmakeRoot = [
-    'cmake_minimum_required(VERSION 3.16)',
-    `set(EXTRA_COMPONENT_DIRS "${componentsDir.replace(/\\/g, '/')}")`,
-    'include($ENV{IDF_PATH}/tools/cmake/project.cmake)',
-    'project(oe_studio_app)',
-    '',
-  ].join('\n');
-  writeIfChanged(path.join(runnerDir, 'CMakeLists.txt'), cmakeRoot);
-
-  const sdkDefaults = [
-    'CONFIG_IDF_TARGET="esp32s3"',
-    'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y',
-    'CONFIG_COMPILER_OPTIMIZATION_PERF=y',
-    'CONFIG_ESPTOOLPY_FLASHMODE_QIO=y',
-    'CONFIG_ESPTOOLPY_FLASHFREQ_80M=y',
-    'CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y',
-    'CONFIG_SPIRAM=y',
-    'CONFIG_SPIRAM_MODE_OCT=y',
-    'CONFIG_SPIRAM_SPEED_80M=y',
-    'CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y',
-    'CONFIG_SPIRAM_RODATA=y',
-    'CONFIG_SPIRAM_USE_MALLOC=y',
-    'CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y',
-    'CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y',
-    'CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y',
-    'CONFIG_ESP32S3_DATA_CACHE_64KB=y',
-    'CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y',
-    'CONFIG_FREERTOS_HZ=1000',
-    'CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192',
-    'CONFIG_SPI_MASTER_IN_IRAM=y',
-    'CONFIG_SPI_MASTER_ISR_IN_IRAM=y',
-    'CONFIG_OE_UI_MAX_OBJECTS=256',
-    'CONFIG_OE_UI_GRADIENTS=y',
-    'CONFIG_OE_LVGL_EXT_STYLES=y',
-    'CONFIG_OE_LVGL_EXT_GRID=y',
-    'CONFIG_OE_LVGL_EXT_MULTI_CB=y',
-    'CONFIG_OE_LVGL_EXT_MEDIA=y',
-    'CONFIG_OE_LVGL_EXT_SUBJECTS=y',
-    'CONFIG_OE_LVGL_EXT_ANIM=y',
-    'CONFIG_OE_LVGL_EXT_TRANSLATION=y',
-    '',
-  ].join('\n');
-  writeIfChanged(path.join(runnerDir, 'sdkconfig.defaults'), sdkDefaults);
-
-  for (const f of fs.readdirSync(mainDir)) {
-    if (/_(gen\.[ch]|events\.c)$/.test(f)) {
-      try { fs.unlinkSync(path.join(mainDir, f)); } catch { /* ignore */ }
+  return withFileLock(`${runnerDir}.lock`, async () => {
+    const mainDir = path.join(runnerDir, 'main');
+    fs.mkdirSync(mainDir, { recursive: true });
+    if (idfEnv) {
+      const stampText = `${idfEnv.idfPath || ''}\n${idfEnv.pyBin || ''}\n`;
+      const stampChanged = writeIfChanged(path.join(runnerDir, '.idf-env.stamp'), stampText);
+      let cacheMismatch = false;
+      const cmakeCache = path.join(runnerDir, 'build', 'CMakeCache.txt');
+      if (!stampChanged && idfEnv.pyBin && fs.existsSync(cmakeCache)) {
+        try {
+          const cacheTxt = fs.readFileSync(cmakeCache, 'utf8');
+          const pyMatch = /^(?:PYTHON|Python3_EXECUTABLE):FILEPATH=(.+)$/m.exec(cacheTxt);
+          if (pyMatch && pyMatch[1].trim() !== idfEnv.pyBin) cacheMismatch = true;
+        } catch { /* ignore */ }
+      }
+      if (stampChanged || cacheMismatch) {
+        fs.rmSync(path.join(runnerDir, 'build'), { recursive: true, force: true });
+        try { fs.unlinkSync(path.join(runnerDir, 'sdkconfig')); } catch { /* ignore */ }
+      }
     }
-  }
-  const genC = `${projectName}_gen.c`;
-  const genH = `${projectName}_gen.h`;
-  const evC = `${projectName}_events.c`;
-  const srcs = ['"main.cpp"', `"${genC}"`];
-  for (const f of [genC, genH]) {
-    const srcPath = path.join(genDir, f);
-    if (!fs.existsSync(srcPath)) throw new StudioError(`generated file '${f}' missing`, 500);
-    atomicWrite(path.join(mainDir, f), fs.readFileSync(srcPath));
-  }
-  const evSrc = path.join(genDir, evC);
-  if (fs.existsSync(evSrc)) {
-    atomicWrite(path.join(mainDir, evC), fs.readFileSync(evSrc));
-    srcs.push(`"${evC}"`);
-  }
 
-  const isLvgl = target === 'lvgl' ? 1 : 0;
-  const appEntry = [
-    '#pragma once',
-    `#include "${genH}"`,
-    `#define OE_APP_NAME "${projectName}"`,
-    `#define OE_APP_TARGET_LVGL ${isLvgl}`,
-    `#define OE_APP_INIT ${projectName}_init`,
-    `#define OE_APP_FRAME ${projectName}_frame`,
-    '',
-  ].join('\n');
-  writeIfChanged(path.join(mainDir, 'app_entry.h'), appEntry);
+    const posix = (p) => p.replace(/\\/g, '/');
+    const repoSdkDefaults = path.join(STUDIO_REPO_ROOT, 'sdkconfig.defaults');
+    const boardSdkDefaults = path.join(boardDir, 'sdkconfig.board');
+    const boardPartitions = path.join(boardDir, 'partitions.csv');
 
-  const cmakeMain = [
-    'idf_component_register(',
-    `    SRCS ${srcs.join(' ')}`,
-    '    INCLUDE_DIRS "."',
-    '    REQUIRES oe_hal oe_i2c_bus oe_axp2101 oe_tca9554 oe_co5300 oe_cst9217 oe_gfx oe_ui oe_lvgl_compat nvs_flash esp_timer',
-    ')',
-    '',
-  ].join('\n');
-  writeIfChanged(path.join(mainDir, 'CMakeLists.txt'), cmakeMain);
+    const sdkDefaultsEntries = [];
+    if (fs.existsSync(repoSdkDefaults)) sdkDefaultsEntries.push(`    "${posix(repoSdkDefaults)}"`);
+    if (fs.existsSync(boardSdkDefaults)) sdkDefaultsEntries.push(`    "${posix(boardSdkDefaults)}"`);
+    sdkDefaultsEntries.push('    "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.studio"');
 
-  const mainCpp = [
-    '#include "app_entry.h"',
-    '#include "oe_i2c_bus.h"',
-    '#include "oe_axp2101.h"',
-    '#include "oe_tca9554.h"',
-    '#include "oe_co5300.h"',
-    '#include "oe_cst9217.h"',
-    '#include "oe_gfx.h"',
-    '#include "oe_ui.h"',
-    '#if OE_APP_TARGET_LVGL',
-    '#include "lvgl.h"',
-    '#endif',
-    '#include "esp_attr.h"',
-    '#include "esp_log.h"',
-    '#include "esp_timer.h"',
-    '#include "nvs_flash.h"',
-    '#include "freertos/FreeRTOS.h"',
-    '#include "freertos/task.h"',
-    '',
-    'static const char *TAG = "oe_studio_app";',
-    'static EXT_RAM_BSS_ATTR oe_ui_ctx_t s_ctx;',
-    'static oe_gfx_surface_t s_fb_front = {};',
-    'static oe_gfx_surface_t s_fb_back  = {};',
-    '',
-    'extern "C" void app_main(void) {',
-    '    esp_err_t nvs_err = nvs_flash_init();',
-    '    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {',
-    '        ESP_ERROR_CHECK(nvs_flash_erase());',
-    '        nvs_err = nvs_flash_init();',
-    '    }',
-    '    ESP_ERROR_CHECK(nvs_err);',
-    '',
-    '    ESP_ERROR_CHECK(oe_i2c_bus_open(GPIO_NUM_15, GPIO_NUM_14));',
-    '    ESP_ERROR_CHECK(oe_axp2101_init(0x34));',
-    '    bool has_tca = (oe_tca9554_init(0x20, 0x78) == ESP_OK);',
-    '    gpio_num_t lcd_rst = has_tca ? GPIO_NUM_39 : GPIO_NUM_1;',
-    '    gpio_num_t tp_rst  = has_tca ? GPIO_NUM_40 : GPIO_NUM_2;',
-    '    ESP_ERROR_CHECK(oe_co5300_init(lcd_rst, 80));',
-    '    oe_co5300_set_brightness(215);',
-    '',
-    '    oe_cst9217_info_t tp_info = {};',
-    '    ESP_ERROR_CHECK(oe_cst9217_init(tp_rst, &tp_info));',
-    '    oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());',
-    '',
-    '    if (!oe_gfx_surface_alloc(&s_fb_front) || !oe_gfx_surface_alloc(&s_fb_back)) {',
-    '        ESP_LOGE(TAG, "Failed to allocate PSRAM framebuffers");',
-    '        return;',
-    '    }',
-    '',
-    '    oe_ui_ctx_init(&s_ctx, OE_DISP_W, OE_DISP_H);',
-    '#if OE_APP_TARGET_LVGL',
-    '    oe_lvgl_bind_ctx(&s_ctx);',
-    '    oe_lvgl_bind_display(&s_fb_front, &s_fb_back);',
-    '    lv_tick_set_cb([]() -> uint32_t { return (uint32_t)(esp_timer_get_time() / 1000); });',
-    '    OE_APP_INIT();',
-    '#else',
-    '    OE_APP_INIT(&s_ctx, &s_fb_front, &s_fb_back);',
-    '#endif',
-    '    ESP_LOGI(TAG, "oe-studio app \'%s\' running (target=%s)", OE_APP_NAME, OE_APP_TARGET_LVGL ? "lvgl" : "native");',
-    '',
-    '    while (true) {',
-    '        int64_t t0 = esp_timer_get_time();',
-    '        oe_touch_sample_t tp = {};',
-    '        oe_cst9217_poll(&tp);',
-    '#if OE_APP_TARGET_LVGL',
-    '        oe_lvgl_feed_touch(&tp);',
-    '        uint32_t wait_ms = lv_timer_handler();',
-    '        bool active = (wait_ms < LV_NO_TIMER_READY) || tp.pressed;',
-    '#else',
-    '        bool active = OE_APP_FRAME(&tp, t0);',
-    '#endif',
-    '        if (active) {',
-    '            int64_t elapsed_ms = (esp_timer_get_time() - t0) / 1000;',
-    '            int64_t sleep_ms = 16 - elapsed_ms;',
-    '            vTaskDelay(pdMS_TO_TICKS(sleep_ms > 1 ? sleep_ms : 1));',
-    '        } else {',
-    '            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));',
-    '        }',
-    '    }',
-    '}',
-    '',
-  ].join('\n');
-  writeIfChanged(path.join(mainDir, 'main.cpp'), mainCpp);
+    const cmakeRoot = [
+      'cmake_minimum_required(VERSION 3.16)',
+      `set(OE_BOARD "${boardId}")`,
+      `set(EXTRA_COMPONENT_DIRS "${posix(componentsDir)}")`,
+      'set(SDKCONFIG_DEFAULTS',
+      ...sdkDefaultsEntries,
+      ')',
+      'include($ENV{IDF_PATH}/tools/cmake/project.cmake)',
+      'project(oe_studio_app)',
+      '',
+    ].join('\n');
+    const cmakeChanged = writeIfChanged(path.join(runnerDir, 'CMakeLists.txt'), cmakeRoot);
 
-  return runnerDir;
+    let partChanged = false;
+    const hasBoardPartitions = fs.existsSync(boardPartitions);
+    if (hasBoardPartitions) {
+      partChanged = writeIfChanged(path.join(runnerDir, 'partitions.csv'), fs.readFileSync(boardPartitions, 'utf8'));
+    }
+
+    const sdkStudioLines = [
+      ...(hasBoardPartitions ? [
+        'CONFIG_PARTITION_TABLE_CUSTOM=y',
+        'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"',
+      ] : []),
+      'CONFIG_OE_UI_MAX_OBJECTS=256',
+      'CONFIG_OE_UI_GRADIENTS=y',
+      'CONFIG_OE_LVGL_EXT_STYLES=y',
+      'CONFIG_OE_LVGL_EXT_GRID=y',
+      'CONFIG_OE_LVGL_EXT_MULTI_CB=y',
+      'CONFIG_OE_LVGL_EXT_MEDIA=y',
+      'CONFIG_OE_LVGL_EXT_SUBJECTS=y',
+      'CONFIG_OE_LVGL_EXT_ANIM=y',
+      'CONFIG_OE_LVGL_EXT_TRANSLATION=y',
+      '',
+    ];
+    const sdkChanged = writeIfChanged(path.join(runnerDir, 'sdkconfig.studio'), sdkStudioLines.join('\n'));
+
+    if (cmakeChanged || partChanged || sdkChanged) {
+      try { fs.unlinkSync(path.join(runnerDir, 'sdkconfig')); } catch { /* ignore */ }
+    }
+
+    for (const f of fs.readdirSync(mainDir)) {
+      if (/_(gen\.[ch]|events\.c)$/.test(f) && !f.startsWith(`${projectName}_`)) {
+        try { fs.unlinkSync(path.join(mainDir, f)); } catch { /* ignore */ }
+      }
+    }
+    const genC = `${projectName}_gen.c`;
+    const genH = `${projectName}_gen.h`;
+    const evC = `${projectName}_events.c`;
+    const srcs = ['"main.cpp"', `"${genC}"`];
+    for (const f of [genC, genH]) {
+      if (files && Object.hasOwn(files, f)) {
+        writeIfChanged(path.join(mainDir, f), files[f]);
+      } else {
+        const srcPath = path.join(genDir, f);
+        if (!fs.existsSync(srcPath)) throw new StudioError(`generated file '${f}' missing`, 500);
+        writeIfChanged(path.join(mainDir, f), fs.readFileSync(srcPath));
+      }
+    }
+    if (files && Object.hasOwn(files, evC)) {
+      writeIfChanged(path.join(mainDir, evC), files[evC]);
+      srcs.push(`"${evC}"`);
+    } else if (genDir && fs.existsSync(path.join(genDir, evC))) {
+      writeIfChanged(path.join(mainDir, evC), fs.readFileSync(path.join(genDir, evC)));
+      srcs.push(`"${evC}"`);
+    } else {
+      try { fs.unlinkSync(path.join(mainDir, evC)); } catch { /* ignore */ }
+    }
+
+    const isLvgl = target === 'lvgl' ? 1 : 0;
+    const appEntry = [
+      '#pragma once',
+      `#include "${genH}"`,
+      `#define OE_APP_NAME "${projectName}"`,
+      `#define OE_APP_TARGET_LVGL ${isLvgl}`,
+      `#define OE_APP_INIT ${projectName}_init`,
+      `#define OE_APP_FRAME ${projectName}_frame`,
+      '',
+    ].join('\n');
+    writeIfChanged(path.join(mainDir, 'app_entry.h'), appEntry);
+
+    const cmakeMain = [
+      'idf_component_register(',
+      `    SRCS ${srcs.join(' ')}`,
+      '    INCLUDE_DIRS "."',
+      '    REQUIRES oe_board oe_hal oe_co5300 oe_cst9217 oe_gfx oe_ui oe_lvgl_compat nvs_flash esp_timer',
+      ')',
+      '',
+    ].join('\n');
+    writeIfChanged(path.join(mainDir, 'CMakeLists.txt'), cmakeMain);
+
+    const mainCpp = [
+      '#include "app_entry.h"',
+      '#include "oe_board.h"',
+      '#include "oe_co5300.h"',
+      '#include "oe_cst9217.h"',
+      '#include "oe_gfx.h"',
+      '#include "oe_ui.h"',
+      '#if OE_APP_TARGET_LVGL',
+      '#include "lvgl.h"',
+      '#endif',
+      '#include "esp_attr.h"',
+      '#include "esp_err.h"',
+      '#include "esp_log.h"',
+      '#include "esp_timer.h"',
+      '#include "nvs_flash.h"',
+      '#include "freertos/FreeRTOS.h"',
+      '#include "freertos/task.h"',
+      '',
+      'static const char *TAG = "oe_studio_app";',
+      'static EXT_RAM_BSS_ATTR oe_ui_ctx_t s_ctx;',
+      'static oe_gfx_surface_t s_fb_front = {};',
+      'static oe_gfx_surface_t s_fb_back  = {};',
+      'static oe_board_t       s_board    = {};',
+      '',
+      'extern "C" void app_main(void) {',
+      '    esp_err_t nvs_err = nvs_flash_init();',
+      '    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {',
+      '        ESP_ERROR_CHECK(nvs_flash_erase());',
+      '        nvs_err = nvs_flash_init();',
+      '    }',
+      '    ESP_ERROR_CHECK(nvs_err);',
+      '',
+      '    ESP_ERROR_CHECK(oe_board_init(&s_board, OE_BOARD_INIT_DISPLAY | OE_BOARD_INIT_TOUCH));',
+      '    oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());',
+      '',
+      '    if (!oe_gfx_surface_alloc(&s_fb_front) || !oe_gfx_surface_alloc(&s_fb_back)) {',
+      '        ESP_LOGE(TAG, "Failed to allocate PSRAM framebuffers");',
+      '        return;',
+      '    }',
+      '',
+      '    oe_ui_ctx_init(&s_ctx, OE_DISP_W, OE_DISP_H);',
+      '#if OE_APP_TARGET_LVGL',
+      '    oe_lvgl_bind_ctx(&s_ctx);',
+      '    oe_lvgl_bind_display(&s_fb_front, &s_fb_back);',
+      '    lv_tick_set_cb([]() -> uint32_t { return (uint32_t)(esp_timer_get_time() / 1000); });',
+      '    OE_APP_INIT();',
+      '#else',
+      '    OE_APP_INIT(&s_ctx, &s_fb_front, &s_fb_back);',
+      '#endif',
+      '    ESP_LOGI(TAG, "oe-studio app \'%s\' running on %s (%s, target=%s)",',
+      '             OE_APP_NAME, s_board.board_id ? s_board.board_id : "board",',
+      '             oe_board_variant(), OE_APP_TARGET_LVGL ? "lvgl" : "native");',
+      '',
+      '    while (true) {',
+      '        int64_t t0 = esp_timer_get_time();',
+      '        oe_touch_sample_t tp = {};',
+      '        oe_cst9217_poll(&tp);',
+      '#if OE_APP_TARGET_LVGL',
+      '        oe_lvgl_feed_touch(&tp);',
+      '        uint32_t wait_ms = lv_timer_handler();',
+      '        bool active = (wait_ms < LV_NO_TIMER_READY) || tp.pressed;',
+      '#else',
+      '        bool active = OE_APP_FRAME(&tp, t0);',
+      '#endif',
+      '        if (active) {',
+      '            int64_t elapsed_ms = (esp_timer_get_time() - t0) / 1000;',
+      '            int64_t sleep_ms = 16 - elapsed_ms;',
+      '            vTaskDelay(pdMS_TO_TICKS(sleep_ms > 1 ? sleep_ms : 1));',
+      '        } else {',
+      '            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));',
+      '        }',
+      '    }',
+      '}',
+      '',
+    ].join('\n');
+    writeIfChanged(path.join(mainDir, 'main.cpp'), mainCpp);
+
+    return runnerDir;
+  });
 }
 import { parseXml, serializeXml, XmlError, elements, attr } from './xml.js';
 import { analyze } from './analyze.js';
@@ -353,8 +427,8 @@ function escXmlAttrVal(v) {
 function setTagAttr(tag, name, value, { onlyIfMissing = false } = {}) {
   const re = new RegExp(`(\\s${name}\\s*=\\s*)("[^"]*"|'[^']*')`);
   const esc = escXmlAttrVal(value);
-  if (re.test(tag)) return onlyIfMissing ? tag : tag.replace(re, `$1"${esc}"`);
-  return tag.replace(/\s*(\/?>)$/, ` ${name}="${esc}"$1`);
+  if (re.test(tag)) return onlyIfMissing ? tag : tag.replace(re, (_, p1) => `${p1}"${esc}"`);
+  return tag.replace(/\s*(\/?>)$/, (_, p1) => ` ${name}="${esc}"${p1}`);
 }
 
 /** Set the root element's version, studio-version, and optional author metadata without reformatting the rest of the text. */
@@ -363,12 +437,13 @@ export function setRootVersion(text, n, studioVersion = STUDIO_VERSION, meta = n
   if (!m) throw new StudioError('no <oe-project> element');
   const tag = m[0];
   let next = /\sversion\s*=\s*("[^"]*"|'[^']*')/.test(tag)
-    ? tag.replace(/(\sversion\s*=\s*)("[^"]*"|'[^']*')/, `$1"${n}"`)
-    : tag.replace(/^<oe-project\b/, `<oe-project version="${n}"`);
+    ? tag.replace(/(\sversion\s*=\s*)("[^"]*"|'[^']*')/, (_, p1) => `${p1}"${n}"`)
+    : tag.replace(/^<oe-project\b/, () => `<oe-project version="${n}"`);
   if (studioVersion) {
+    const escSv = escXmlAttrVal(studioVersion);
     next = /\sstudio-version\s*=\s*("[^"]*"|'[^']*')/.test(next)
-      ? next.replace(/(\sstudio-version\s*=\s*)("[^"]*"|'[^']*')/, `$1"${escXmlAttrVal(studioVersion)}"`)
-      : next.replace(/(\sversion\s*=\s*(?:"[^"]*"|'[^']*'))/, `$1 studio-version="${escXmlAttrVal(studioVersion)}"`);
+      ? next.replace(/(\sstudio-version\s*=\s*)("[^"]*"|'[^']*')/, (_, p1) => `${p1}"${escSv}"`)
+      : next.replace(/(\sversion\s*=\s*(?:"[^"]*"|'[^']*'))/, (_, p1) => `${p1} studio-version="${escSv}"`);
   }
   if (meta && typeof meta === 'object') {
     if (meta.author) next = setTagAttr(next, 'author', meta.author, { onlyIfMissing: true });
@@ -397,6 +472,8 @@ export class Workspace extends EventEmitter {
     this.root = fs.realpathSync(dir);
     this.docs = new Map();
     this._flashing = false;
+    this._flashChild = null;
+    this._flashAborted = false;
   }
 
   /** Resolve a workspace-relative .xml path; refuses anything outside the workspace. */
@@ -427,9 +504,13 @@ export class Workspace extends EventEmitter {
     return { abs: real, rel: path.relative(this.root, real).split(path.sep).join('/') };
   }
 
-  /** Projects (XML files whose root is <oe-project>), up to three directories deep. */
-  list() {
+  _scanProjects({ withMeta = false } = {}) {
     const out = [];
+    const buf = Buffer.allocUnsafe(8192);
+    const attrVal = (tag, attrName) => {
+      const m = new RegExp(`\\s${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+      return m ? (m[1] ?? m[2] ?? null) : null;
+    };
     const walk = (dir, depth) => {
       let ents;
       try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -439,16 +520,65 @@ export class Workspace extends EventEmitter {
         if (e.isDirectory()) { if (depth < 5 && !SKIP_DIRS.has(e.name)) walk(f, depth + 1); continue; }
         if (!e.isFile() || !e.name.endsWith('.xml')) continue;
         let head = '';
-        try { const fd = fs.openSync(f, 'r'); const b = Buffer.alloc(4096); const n = fs.readSync(fd, b, 0, 4096, 0); fs.closeSync(fd); head = b.toString('utf8', 0, n); } catch { continue; }
-        if (!/<oe-project\b/.test(head)) continue;
+        let bytes = 0;
+        let fd = -1;
+        try {
+          fd = fs.openSync(f, 'r');
+          const st = fs.fstatSync(fd);
+          if (!st.isFile() || st.size > MAX_FILE) { fs.closeSync(fd); fd = -1; continue; }
+          bytes = st.size;
+          const n = fs.readSync(fd, buf, 0, buf.length, 0);
+          fs.closeSync(fd);
+          fd = -1;
+          head = buf.toString('utf8', 0, n);
+        } catch {
+          if (fd >= 0) { try { fs.closeSync(fd); } catch { /* ignore */ } }
+          continue;
+        }
+        const rootTag = /<oe-project\b[^>]*>/.exec(head)?.[0];
+        if (!rootTag) continue;
         const rel = path.relative(this.root, f).split(path.sep).join('/');
-        const name = /<oe-project\b[^>]*\bname\s*=\s*"([^"]*)"/.exec(head)?.[1] ?? null;
+        const name = attrVal(rootTag, 'name');
+        const verStr = attrVal(rootTag, 'version');
+        const fromAttr = verStr && /^\d+$/.test(verStr) ? Number(verStr) : 0;
+        const idx = this.historyIndex(rel);
+        const fromIdx = idx.length ? Math.max(...idx.map((it) => it.n)) : 0;
+        const version = Math.max(fromIdx, fromAttr);
         const doc = this.docs.get(rel);
-        out.push({ path: rel, name, version: this.diskVersion(rel), dirty: !!doc?.dirty });
+        const dirty = !!doc?.dirty;
+        if (!withMeta) {
+          out.push({ path: rel, name, version, dirty });
+        } else {
+          const last = idx.length ? idx[idx.length - 1] : null;
+          const studioVersion = attrVal(rootTag, 'studio-version');
+          const xmlAuthor = attrVal(rootTag, 'author');
+          const xmlUpdatedBy = attrVal(rootTag, 'updated-by');
+          const xmlUpdatedAt = attrVal(rootTag, 'updated-at');
+          const lastAuthor = last?.author
+            ? (last.email ? `${last.author} <${last.email}>` : last.author)
+            : (xmlUpdatedBy || xmlAuthor || '');
+          out.push({
+            path: rel,
+            name,
+            version,
+            studioVersion,
+            dirty,
+            historyCount: idx.length,
+            lastAuthor,
+            lastTime: last?.time || xmlUpdatedAt || null,
+            lastMessage: last?.message || '',
+            bytes: last?.bytes || bytes,
+          });
+        }
       }
     };
     walk(this.root, 0);
     return out;
+  }
+
+  /** Projects (XML files whose root is <oe-project>), up to five directories deep. */
+  list() {
+    return this._scanProjects({ withMeta: false });
   }
 
   historyDir(rel) {
@@ -532,9 +662,12 @@ export class Workspace extends EventEmitter {
       if (!st.isFile() || st.size > MAX_FILE) continue;
       let text;
       try { text = fs.readFileSync(real, 'utf8'); } catch { continue; }
-      const proj = /<oe-check\b[^>]*\bproject\s*=\s*"([^"]+)"/.exec(text.slice(0, 4096))?.[1];
+      const head = text.slice(0, 4096);
+      const pm = /<oe-check\b[^>]*\bproject\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(head);
+      const proj = pm ? (pm[1] ?? pm[2]) : null;
       if (proj && path.resolve(path.dirname(real), proj) !== d.abs) continue;
-      const name = /<oe-check\b[^>]*\bname\s*=\s*"([^"]+)"/.exec(text.slice(0, 4096))?.[1] || path.basename(e.name, '.check.xml');
+      const nm = /<oe-check\b[^>]*\bname\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(head);
+      const name = (nm ? (nm[1] ?? nm[2]) : null) || path.basename(e.name, '.check.xml');
       const file = path.relative(this.root, real).split(path.sep).join('/');
       out.push({ name, file, text });
     }
@@ -873,41 +1006,7 @@ export class Workspace extends EventEmitter {
 
   /** Summary of every project's XML revision status across the workspace. */
   revisionSummary() {
-    return this.list().map((p) => {
-      const idx = this.historyIndex(p.path);
-      const last = idx.length ? idx[idx.length - 1] : null;
-      let studioVersion = null;
-      let xmlAuthor = null;
-      let xmlUpdatedBy = null;
-      let xmlUpdatedAt = null;
-      let bytes = 0;
-      try {
-        const { abs } = this.file(p.path);
-        const st = fs.statSync(abs);
-        bytes = st.size;
-        const head = fs.readFileSync(abs, 'utf8').slice(0, 4096);
-        const rootTag = /<oe-project\b[^>]*>/.exec(head)?.[0] || '';
-        studioVersion = /\sstudio-version\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
-        xmlAuthor = /\sauthor\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
-        xmlUpdatedBy = /\supdated-by\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
-        xmlUpdatedAt = /\supdated-at\s*=\s*"([^"]*)"/.exec(rootTag)?.[1] ?? null;
-      } catch { /* ignore */ }
-      const lastAuthor = last?.author
-        ? (last.email ? `${last.author} <${last.email}>` : last.author)
-        : (xmlUpdatedBy || xmlAuthor || '');
-      return {
-        path: p.path,
-        name: p.name,
-        version: p.version,
-        studioVersion,
-        dirty: p.dirty,
-        historyCount: idx.length,
-        lastAuthor,
-        lastTime: last?.time || xmlUpdatedAt || null,
-        lastMessage: last?.message || '',
-        bytes: last?.bytes || bytes,
-      };
-    });
+    return this._scanProjects({ withMeta: true });
   }
 
   getSettings() {
@@ -965,7 +1064,15 @@ export class Workspace extends EventEmitter {
       fs.mkdirSync(hdir, { recursive: true });
       const realHdir = fs.realpathSync(hdir);
       if (realHdir !== this.root && !realHdir.startsWith(this.root + path.sep)) throw new StudioError('the history folder is outside the workspace', 403);
-      atomicWrite(path.join(realHdir, `${n}.xml`), text);
+      try {
+        fs.writeFileSync(path.join(realHdir, `${n}.xml`), text, { flag: 'wx' });
+      } catch (e) {
+        if (e && e.code === 'EEXIST') {
+          const latest = Math.max(n, this.diskVersion(d.path));
+          throw new StudioError(`version ${latest} was saved since you started from ${base}`, 409, { version: latest });
+        }
+        throw e;
+      }
       const idx = this.historyIndex(d.path);
       const entry = {
         n,
@@ -996,7 +1103,7 @@ export class Workspace extends EventEmitter {
     if (target && target !== 'native' && target !== 'lvgl') throw new StudioError('target must be "native" or "lvgl"');
     let boardObj = null;
     if (board) {
-      boardObj = BOARDS.find((b) => b.id === board) || null;
+      boardObj = boardById(board) || BOARDS.find((b) => b.id === board) || null;
       if (!boardObj) throw new StudioError(`unknown board '${board}'`);
     }
     fs.mkdirSync(path.dirname(f.abs), { recursive: true });
@@ -1004,11 +1111,20 @@ export class Workspace extends EventEmitter {
     return this.save(f.rel, { message: 'created', baseVersion: 0 });
   }
 
-  /** Safely delete an existing workspace .xml project file. */
+  /** Safely delete an existing workspace .xml project file and its version history. */
   deleteProject(rel) {
     const { abs, rel: norm } = this.file(rel, { mustExist: true });
     const head = fs.readFileSync(abs, 'utf8').slice(0, 8192);
     if (!/<oe-project\b/.test(head)) throw new StudioError(`'${norm}' is not an oe-project file`, 400);
+    const hdir = this.historyDir(norm);
+    if (fs.existsSync(hdir)) {
+      const hst = fs.lstatSync(hdir);
+      if (hst.isSymbolicLink()) throw new StudioError('the history folder cannot be a symlink', 403);
+      const realHdir = fs.realpathSync(hdir);
+      if (realHdir !== this.root && realHdir.startsWith(this.root + path.sep)) {
+        fs.rmSync(realHdir, { recursive: true, force: true });
+      }
+    }
     fs.unlinkSync(abs);
     this.docs.delete(norm);
     this.emit('change', { path: norm, why: 'delete' });
@@ -1118,11 +1234,14 @@ export class Workspace extends EventEmitter {
    * Interactive play-mode step: hit-test (x, y) on the current page or run an explicit action
    * string, evaluate state/page/lang/motion effects, and return the live rendered PNG + state.
    */
-  async interact(rel, { page, lang, set = {}, x, y, action, history = [], drag = false } = {}) {
+  async interact(rel, { page, lang, set = {}, x, y, action, history = [], drag = false, event = 'tap', targetLine, targetCol } = {}) {
     const { model } = this._model(rel);
     const curPage = page || model.start;
     const pageObj = model.pages.find((p) => p.name === curPage);
     if (!pageObj) throw new StudioError(`no page '${curPage}'`, 400);
+    if (event !== undefined && event !== 'tap' && event !== 'long') {
+      throw new StudioError('event must be "tap" or "long"', 400);
+    }
     const curLang = lang || model.strings?.langs?.[0] || undefined;
 
     const fmtColor = (n) => `#${(n & 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
@@ -1160,11 +1279,12 @@ export class Workspace extends EventEmitter {
     const nextHistory = Array.isArray(history) ? history.filter((h) => typeof h === 'string') : [];
     const triggered = [];
     let hitId = null;
+    let hitLine = null;
+    let hitCol = null;
     let motion = null;
     let nextMs;
 
     const actionsToRun = [];
-    let pre = null;
     if (typeof action === 'string' && action.trim()) {
       for (const raw of action.split(';').map((s) => s.trim()).filter(Boolean)) {
         let m;
@@ -1183,7 +1303,7 @@ export class Workspace extends EventEmitter {
       const px = Number(x);
       const py = Number(y);
       if (Number.isNaN(px) || Number.isNaN(py)) throw new StudioError('x and y must be numbers', 400);
-      pre = await this.preview(rel, { page: curPage, lang: curLang, set: nextSet });
+      const pre = await this.preview(rel, { page: curPage, lang: curLang, set: nextSet, rectsOnly: true });
       const byPos = new Map();
       const indexWidgets = (w) => {
         const key = (w.line && w.col) ? `${w.line}:${w.col}` : null;
@@ -1199,29 +1319,29 @@ export class Workspace extends EventEmitter {
         }
       };
       for (const c of pageObj.children) indexWidgets(c);
-      const hits = (pre.rects || []).filter((r) => !r.hidden && px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h);
-      for (let i = hits.length - 1; i >= 0; i--) {
-        const r = hits[i];
-        const w = byPos.get(`${r.line}:${r.col}`);
-        if (!w) continue;
+
+      const applySliderOrArc = (r, w) => {
+        const vDef = w.link && Object.hasOwn(model.vars, w.link) ? model.vars[w.link] : null;
+        if (!vDef) return false;
         const taps = drag ? [] : (w.on || []).flatMap((o) => o.events?.tap || []);
         const changes = (w.on || []).flatMap((o) => o.events?.change || []);
-        const vDef = w.link && Object.hasOwn(model.vars, w.link) ? model.vars[w.link] : null;
-
-        if (w.kind === 'slider' && w.link && vDef) {
+        if (w.kind === 'slider') {
           hitId = w.attrs?.id || null;
+          hitLine = r.line;
+          hitCol = r.col;
           const min = w.attrs?.min ?? vDef.min ?? 0;
           const max = w.attrs?.max ?? vDef.max ?? 100;
           const frac = r.w >= r.h
             ? Math.max(0, Math.min(1, (px - r.x) / Math.max(1, r.w)))
             : Math.max(0, Math.min(1, 1 - (py - r.y) / Math.max(1, r.h)));
           const val = Math.round(min + frac * (max - min));
-          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: val } });
-          actionsToRun.push(...changes, ...taps);
-          break;
+          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: val } }, ...changes, ...taps);
+          return true;
         }
-        if (w.kind === 'arc' && w.link && vDef && w.attrs?.editable !== false) {
+        if (w.kind === 'arc' && w.attrs?.editable !== false) {
           hitId = w.attrs?.id || null;
+          hitLine = r.line;
+          hitCol = r.col;
           const min = w.attrs?.min ?? vDef.min ?? 0;
           const max = w.attrs?.max ?? vDef.max ?? 100;
           const bgStart = Number(w.attrs?.['bg-start'] ?? 135);
@@ -1235,40 +1355,80 @@ export class Workspace extends EventEmitter {
           if (relDeg <= sweep) frac = relDeg / sweep;
           else frac = (relDeg - sweep) < (360 - relDeg) ? 1 : 0;
           const val = Math.round(min + frac * (max - min));
-          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: val } });
-          actionsToRun.push(...changes, ...taps);
-          break;
+          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: val } }, ...changes, ...taps);
+          return true;
         }
-        if (drag) continue;
-        if ((w.kind === 'switch' || w.kind === 'checkbox') && w.link) {
-          hitId = w.attrs?.id || null;
-          actionsToRun.push({ k: 'toggle', var: w.link });
-          actionsToRun.push(...changes, ...taps);
-          break;
+        return false;
+      };
+
+      // Sticky drag target: keep tracking the active slider/arc even when the pointer leaves its rect
+      let handledSticky = false;
+      if (drag && targetLine !== undefined && targetCol !== undefined) {
+        const tl = Number(targetLine), tc = Number(targetCol);
+        if (Number.isInteger(tl) && Number.isInteger(tc)) {
+          const sr = (pre.rects || []).find((r) => !r.hidden && r.line === tl && r.col === tc);
+          const sw = byPos.get(`${tl}:${tc}`);
+          if (sr && sw) handledSticky = applySliderOrArc(sr, sw);
         }
-        if ((w.kind === 'dropdown' || w.kind === 'roller') && w.link && vDef) {
-          hitId = w.attrs?.id || null;
-          const opts = Array.isArray(w.attrs?.options)
-            ? w.attrs.options
-            : (typeof w.attrs?.options === 'string' ? w.attrs.options.split('|').filter((s) => s.length > 0) : []);
-          const count = Math.max(1, opts.length || ((vDef.max ?? 0) - (vDef.min ?? 0) + 1));
-          const cur = Number(env[w.link] ?? vDef.init) || 0;
-          const step = (w.kind === 'roller' && py < r.y + r.h / 2) ? -1 : 1;
-          const nextIdx = ((cur + step) % count + count) % count;
-          actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: nextIdx } });
-          actionsToRun.push(...changes, ...taps);
-          break;
-        }
-        if (w.kind === 'spinbox' && w.link && vDef) {
-          hitId = w.attrs?.id || null;
-          actionsToRun.push({ k: px < r.x + r.w / 2 ? 'dec' : 'inc', var: w.link, step: w.attrs?.step ?? 1 });
-          actionsToRun.push(...changes, ...taps);
-          break;
-        }
-        if (taps.length) {
-          hitId = w.attrs?.id || null;
-          actionsToRun.push(...taps);
-          break;
+      }
+
+      if (!handledSticky) {
+        const hits = (pre.rects || []).filter((r) => !r.hidden && px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h);
+        for (let i = hits.length - 1; i >= 0; i--) {
+          const r = hits[i];
+          const w = byPos.get(`${r.line}:${r.col}`);
+          if (!w) continue;
+          if (!drag && event === 'long') {
+            const longs = (w.on || []).flatMap((o) => o.events?.long || []);
+            if (longs.length) {
+              hitId = w.attrs?.id || null;
+              hitLine = r.line;
+              hitCol = r.col;
+              actionsToRun.push(...longs);
+              break;
+            }
+            continue;
+          }
+          if (applySliderOrArc(r, w)) break;
+          if (drag) continue;
+          const taps = (w.on || []).flatMap((o) => o.events?.tap || []);
+          const changes = (w.on || []).flatMap((o) => o.events?.change || []);
+          const vDef = w.link && Object.hasOwn(model.vars, w.link) ? model.vars[w.link] : null;
+          if ((w.kind === 'switch' || w.kind === 'checkbox') && w.link) {
+            hitId = w.attrs?.id || null;
+            hitLine = r.line;
+            hitCol = r.col;
+            actionsToRun.push({ k: 'toggle', var: w.link }, ...changes, ...taps);
+            break;
+          }
+          if ((w.kind === 'dropdown' || w.kind === 'roller') && w.link && vDef) {
+            hitId = w.attrs?.id || null;
+            hitLine = r.line;
+            hitCol = r.col;
+            const opts = Array.isArray(w.attrs?.options)
+              ? w.attrs.options
+              : (typeof w.attrs?.options === 'string' ? w.attrs.options.split('|').filter((s) => s.length > 0) : []);
+            const count = Math.max(1, opts.length || ((vDef.max ?? 0) - (vDef.min ?? 0) + 1));
+            const cur = Number(env[w.link] ?? vDef.init) || 0;
+            const step = (w.kind === 'roller' && py < r.y + r.h / 2) ? -1 : 1;
+            const nextIdx = ((cur + step) % count + count) % count;
+            actionsToRun.push({ k: 'set', var: w.link, value: { k: 'const', v: nextIdx } }, ...changes, ...taps);
+            break;
+          }
+          if (w.kind === 'spinbox' && w.link && vDef) {
+            hitId = w.attrs?.id || null;
+            hitLine = r.line;
+            hitCol = r.col;
+            actionsToRun.push({ k: px < r.x + r.w / 2 ? 'dec' : 'inc', var: w.link, step: w.attrs?.step ?? 1 }, ...changes, ...taps);
+            break;
+          }
+          if (taps.length) {
+            hitId = w.attrs?.id || null;
+            hitLine = r.line;
+            hitCol = r.col;
+            actionsToRun.push(...taps);
+            break;
+          }
         }
       }
     }
@@ -1378,9 +1538,7 @@ export class Workspace extends EventEmitter {
       }
     }
 
-    const r = (actionsToRun.length === 0 && pre)
-      ? pre
-      : await this.preview(rel, { page: nextPage, lang: nextLang, set: nextSet, ms: nextMs });
+    const r = await this.preview(rel, { page: nextPage, lang: nextLang, set: nextSet, ms: nextMs });
     return {
       page: nextPage,
       lang: nextLang ?? null,
@@ -1388,6 +1546,8 @@ export class Workspace extends EventEmitter {
       history: nextHistory,
       triggered,
       hitId,
+      hitLine,
+      hitCol,
       motion,
       png: r.png.toString('base64'),
       w: r.w,
@@ -1470,7 +1630,8 @@ export class Workspace extends EventEmitter {
       const st = fs.statSync(realF);
       if (!st.isFile() || st.size > MAX_FILE) continue;
       const head = fs.readFileSync(realF, 'utf8').slice(0, 4096);
-      const proj = /<oe-check\b[^>]*\bproject\s*=\s*"([^"]+)"/.exec(head)?.[1];
+      const pm = /<oe-check\b[^>]*\bproject\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(head);
+      const proj = pm ? (pm[1] ?? pm[2]) : null;
       if (!proj || path.resolve(path.dirname(realF), proj) !== d.abs) continue;
       const { check, diags } = loadCheck(realF, { project: { file: d.abs, text: d.text }, root: this.root });
       const relf = path.relative(this.root, realF).split(path.sep).join('/');
@@ -1498,26 +1659,45 @@ export class Workspace extends EventEmitter {
     const st0 = this.state(d);
     const panel = st0.panel || { w: 466, h: 466 };
     if (img.w > panel.w * 2 || img.h > panel.h * 2) throw new StudioError(`the image is ${img.w}×${img.h}; at most twice the panel (${panel.w * 2}×${panel.h * 2})`);
+
+    // Validate and compute any XML edit BEFORE creating directories or writing the PNG file
+    let root;
+    try { root = parseXml(d.text); } catch { throw new StudioError('fix the XML before adding images'); }
     const needsXml = !st0.assets.some((a) => a.name === name);
-    let root = null;
+    let nextXml = null;
+    let ops = null;
     if (needsXml) {
-      try { root = parseXml(d.text); } catch { throw new StudioError('fix the XML before adding images'); }
+      const theme = root.children.find((c) => c.type === 'element' && c.name === 'theme');
+      ops = theme
+        ? [{ op: 'add', parent: String(root.children.filter((c) => c.type === 'element').indexOf(theme)), xml: `<asset name="${name}" file="assets/${name}.png"/>` }]
+        : [{ op: 'add', parent: '', index: 0, xml: `<theme><asset name="${name}" file="assets/${name}.png"/></theme>` }];
+      try { nextXml = serializeXml(apply(root, ops)); } catch (e) {
+        if (e instanceof EditError) throw new StudioError(e.message, e.status);
+        throw e;
+      }
     }
+
     const dir = path.join(path.dirname(d.abs), 'assets');
     const safeDir = this._ensureInsideRoot(dir, 'the assets folder is outside the workspace');
     fs.mkdirSync(safeDir, { recursive: true });
     const real = fs.realpathSync(safeDir);
     if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('the assets folder is outside the workspace', 403);
     const file = path.join(real, `${name}.png`);
-    if (fs.existsSync(file) && !replace) throw new StudioError(`assets/${name}.png already exists`, 409);
+    let fst = null;
+    try { fst = fs.lstatSync(file); } catch (e) {
+      if (!e || e.code !== 'ENOENT') throw e;
+    }
+    if (fst) {
+      if (fst.isSymbolicLink()) throw new StudioError(`assets/${name}.png cannot be a symlink`, 403);
+      if (!fst.isFile()) throw new StudioError(`assets/${name}.png is not a regular file`, 400);
+      if (!replace) throw new StudioError(`assets/${name}.png already exists`, 409);
+    }
+
     atomicWrite(file, buf);
     let st;
     if (needsXml) {
-      const theme = root.children.find((c) => c.type === 'element' && c.name === 'theme');
-      const ops = theme
-        ? [{ op: 'add', parent: String(root.children.filter((c) => c.type === 'element').indexOf(theme)), xml: `<asset name="${name}" file="assets/${name}.png"/>` }]
-        : [{ op: 'add', parent: '', index: 0, xml: `<theme><asset name="${name}" file="assets/${name}.png"/></theme>` }];
-      st = this.edit(rel, ops, { rev });
+      this._commit(d, nextXml, 'edit', this._describeOps(ops));
+      st = this.state(d);
     } else {
       d.rev++;
       d._an = null;
@@ -1551,45 +1731,113 @@ export class Workspace extends EventEmitter {
     return { devices };
   }
 
+  _killFlashGroup(child) {
+    if (!child || !child.pid) return null;
+    try { process.kill(-child.pid, 'SIGTERM'); } catch {
+      try { child.kill('SIGTERM'); } catch { /* ignore */ }
+    }
+    const kt = setTimeout(() => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {
+        try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      }
+    }, 3000);
+    kt.unref?.();
+    return kt;
+  }
+
+  /** Abort an active flash process group if one is running. */
+  abortFlash() {
+    if (!this._flashing) return { aborted: false };
+    this._flashAborted = true;
+    if (this._flashChild) this._killFlashGroup(this._flashChild);
+    return { aborted: true };
+  }
+
   /** Generate C for a project and flash it as a standalone ESP-IDF app via idf.py (zero shell). */
-  async flash(rel, { port } = {}) {
+  async flash(rel, { port, signal } = {}) {
     if (this._flashing) {
       throw new StudioError('a flash operation is already in progress', 409);
     }
     if (typeof port !== 'string' || !PORT_RE.test(port)) {
       throw new StudioError('invalid serial port (expected /dev/cu.usbmodem*, /dev/cu.usbserial*, /dev/ttyACM*, or /dev/ttyUSB*)', 400);
     }
-    if (!fs.existsSync(port)) {
+    let portStat;
+    try {
+      portStat = fs.statSync(port);
+    } catch {
       throw new StudioError(`serial port '${port}' is not connected`, 400);
+    }
+    if (!portStat.isCharacterDevice()) {
+      throw new StudioError(`serial port '${port}' is not a character device`, 400);
     }
     const idf = findIdfPy();
     if (!idf) {
       throw new StudioError('ESP-IDF (idf.py) not found in ~/esp/esp-idf/tools/idf.py or PATH', 503);
     }
     this._flashing = true;
+    this._flashAborted = false;
     try {
-      const { model } = this._model(rel);
-      const generated = this.generate(rel);
+      const { d, model } = this._model(rel);
+      const boardId = resolveFirmwareBoardId(model.panel?.board);
       const target = model.target || 'native';
-      this.emit('flash-log', { port, stream: 'stdout', chunk: `Staging standalone ESP-IDF firmware for '${model.name}' (${target} target)...\n` });
-      const cwd = stageFlashRunner({
-        genDir: path.resolve(this.root, generated.dir),
+      const g = generate(model, { target });
+      const stagedFiles = { ...g.files };
+      let existingEv = null;
+      const diskEv = path.join(path.dirname(d.abs), 'gen', `${model.name}_events.c`);
+      try {
+        if (fs.existsSync(diskEv) && !fs.lstatSync(diskEv).isSymbolicLink()) {
+          const realEv = fs.realpathSync(diskEv);
+          if (realEv === this.root || realEv.startsWith(this.root + path.sep)) {
+            existingEv = fs.readFileSync(realEv, 'utf8');
+          }
+        }
+      } catch { /* ignore */ }
+      if (g.stubs.length || existingEv !== null) {
+        stagedFiles[`${model.name}_events.c`] = eventsStubs(model.name, g.stubs, existingEv, g.eventParam);
+      }
+      const generated = { dir: null, files: Object.keys(stagedFiles), stats: g.stats };
+      if (signal?.aborted || this._flashAborted) {
+        return { ok: false, aborted: true, port, generated, stdout: '', stderr: 'flash aborted' };
+      }
+      this.emit('flash-log', { port, stream: 'stdout', chunk: `Staging standalone ESP-IDF firmware for '${model.name}' (${boardId}, ${target} target)...\n` });
+      const idfEnv = resolveIdfEnv(idf);
+      const cwd = await stageFlashRunner({
+        files: stagedFiles,
         projectName: model.name,
         target,
+        board: boardId,
+        idfEnv,
       });
-      const idfEnv = resolveIdfEnv(idf);
+      if (signal?.aborted || this._flashAborted) {
+        return { ok: false, aborted: true, port, generated, stdout: '', stderr: 'flash aborted' };
+      }
       const execBin = idfEnv.pyBin || idf.bin;
       const args = idfEnv.pyBin ? [idf.bin, '-p', port, 'flash'] : ['-p', port, 'flash'];
       const MAX_OUT = 4 * 1024 * 1024;
       const res = await new Promise((resolve, reject) => {
         const child = spawn(execBin, args, { cwd, env: idfEnv.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        this._flashChild = child;
         let stdout = '';
         let stderr = '';
         let timedOut = false;
+        let aborted = false;
+        let killTimer = null;
         const append = (curStr, chunk) => {
           if (curStr.length >= MAX_OUT) return curStr;
           return curStr + chunk.toString('utf8').slice(0, MAX_OUT - curStr.length);
         };
+        const onAbort = () => {
+          if (aborted) return;
+          aborted = true;
+          this._flashAborted = true;
+          killTimer = this._killFlashGroup(child);
+        };
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        }
+        if (this._flashAborted) onAbort();
+
         child.stdout.on('data', (c) => {
           stdout = append(stdout, c);
           this.emit('flash-log', { port, stream: 'stdout', chunk: c.toString('utf8') });
@@ -1598,30 +1846,34 @@ export class Workspace extends EventEmitter {
           stderr = append(stderr, c);
           this.emit('flash-log', { port, stream: 'stderr', chunk: c.toString('utf8') });
         });
-        let killTimer = null;
         const timer = setTimeout(() => {
           timedOut = true;
-          try { process.kill(-child.pid, 'SIGTERM'); } catch { /* ignore */ }
-          killTimer = setTimeout(() => {
-            try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ignore */ }
-          }, 5000);
+          killTimer = this._killFlashGroup(child);
         }, 180_000);
-        child.on('error', (e) => {
+        const cleanup = () => {
           clearTimeout(timer);
           if (killTimer) clearTimeout(killTimer);
+          if (signal) signal.removeEventListener('abort', onAbort);
+          if (this._flashChild === child) this._flashChild = null;
+        };
+        child.on('error', (e) => {
+          cleanup();
           if (e.code === 'ENOENT') reject(new StudioError(`failed to launch ${idf.bin}: ${e.message}`, 503));
           else resolve({ ok: false, port, generated, stdout, stderr: stderr || e.message || '' });
         });
         child.on('close', (code) => {
-          clearTimeout(timer);
-          if (killTimer) clearTimeout(killTimer);
-          if (code === 0 && !timedOut) resolve({ ok: true, port, generated, stdout, stderr });
-          else resolve({ ok: false, port, generated, stdout, stderr: timedOut ? `${stderr}\nflash timed out after 180s`.trim() : stderr });
+          const wasAborted = aborted || this._flashAborted;
+          cleanup();
+          if (wasAborted) resolve({ ok: false, aborted: true, port, generated, stdout, stderr: `${stderr}\nflash aborted`.trim() });
+          else if (code === 0 && !timedOut) resolve({ ok: true, port, generated, stdout, stderr });
+          else resolve({ ok: false, port, generated, stdout, stdoutLen: stdout.length, stderr: timedOut ? `${stderr}\nflash timed out after 180s`.trim() : stderr });
         });
       });
       return res;
     } finally {
+      this._flashChild = null;
       this._flashing = false;
+      this._flashAborted = false;
     }
   }
 

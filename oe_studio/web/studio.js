@@ -26,16 +26,19 @@ const params = new URLSearchParams(location.search);
 let token = params.get('token') || sessionStorage.getItem('oe-token') || '';
 if (params.get('token')) { sessionStorage.setItem('oe-token', token); history.replaceState(null, '', location.pathname); }
 
-async function api(method, route, body) {
+async function api(method, route, body, { signal } = {}) {
   const res = await fetch(route, {
     method,
     headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
   const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : null;
   if (!res.ok) { const e = new Error(data?.error || `${res.status}`); e.status = res.status; e.data = data; throw e; }
   return data;
 }
+
+const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
 
 // ---------- storage & state ----------
 const store = {
@@ -70,14 +73,26 @@ const S = {
   motionTimer: null,
   codeFile: null,
   exportCache: null,
+  activeRailTab: 'layers',
   activeDrawerTab: 'flow',
+  dirtyPanes: new Set(),
   rects: [],
   nodes: new Map(),
   byLC: new Map(),
   thumbs: new Map(),
   previewSeq: 0,
+  previewAbort: null,
+  sourceDirty: false,
+  sourceBaseRev: null,
   settings: null,
 };
+
+function cancelPendingSourceEdit() {
+  clearTimeout(renderBar.src);
+  renderBar.src = null;
+  S.sourceDirty = false;
+  S.sourceBaseRev = null;
+}
 
 function toast(msg, fault = false) {
   const t = $('#toast');
@@ -164,8 +179,10 @@ function askPanelSize(cur) {
   okBtn.disabled = false;
 
   let shape = cur.shape === 'rect' ? 'rect' : 'round';
-  const wIn = el('input', { type: 'number', id: 'panel-w', min: 64, max: 1024, step: 2, value: String(cur.w), 'aria-label': 'Width in pixels' });
-  const hIn = el('input', { type: 'number', id: 'panel-h', min: 64, max: 1024, step: 2, value: String(cur.h), 'aria-label': 'Height in pixels' });
+  const initW = Math.min(800, Math.max(64, Math.round((Number(cur.w) || 466) / 2) * 2));
+  const initH = Math.min(800, Math.max(64, Math.round((Number(cur.h) || 466) / 2) * 2));
+  const wIn = el('input', { type: 'number', id: 'panel-w', min: 64, max: 800, step: 2, value: String(initW), 'aria-label': 'Width in pixels' });
+  const hIn = el('input', { type: 'number', id: 'panel-h', min: 64, max: 800, step: 2, value: String(initH), 'aria-label': 'Height in pixels' });
   const btnRound = el('button', { type: 'button', class: 'seg-btn', 'aria-pressed': String(shape === 'round') }, 'Round');
   const btnRect = el('button', { type: 'button', class: 'seg-btn', 'aria-pressed': String(shape === 'rect') }, 'Rectangle');
 
@@ -200,8 +217,10 @@ function askPanelSize(cur) {
   wIn.select();
   return new Promise((resolve) => d.addEventListener('close', () => {
     if (d.returnValue !== 'ok') { resolve(null); return; }
-    const w = Math.round(Number(wIn.value));
-    const h = shape === 'round' ? w : Math.round(Number(hIn.value));
+    const rawW = Number(wIn.value);
+    const rawH = shape === 'round' ? rawW : Number(hIn.value);
+    const w = Math.round(rawW / 2) * 2;
+    const h = shape === 'round' ? w : Math.round(rawH / 2) * 2;
     resolve({ w, h, shape });
   }, { once: true }));
 }
@@ -254,6 +273,7 @@ function buildReflowOps(prev, next) {
   const isNum = (v) => v !== undefined && v !== null && /^-?\d+(?:\.\d+)?$/.test(String(v).trim());
   const roundPx = (v, minV = 4) => Math.max(minV, Math.round(v));
   const UNIFORM_KINDS = new Set(['arc', 'spinner', 'led', 'switch', 'checkbox', 'scale']);
+  const ADAPTIVE_BOX_KINDS = new Set(['box', 'scroll', 'build', 'tabview', 'tileview', 'list', 'table', 'buttonmatrix']);
   const INTERACTIVE_MIN_H = new Set(['button', 'slider', 'switch', 'checkbox', 'dropdown', 'textarea', 'spinbox']);
   const TEXT_KINDS = new Set(['label', 'button', 'checkbox', 'dropdown', 'textarea', 'roller', 'spinbox']);
   const DIGIT_ONLY_RE = /^[+,\-./0-9:\s]*$/;
@@ -359,14 +379,27 @@ function buildReflowOps(prev, next) {
     const oldH = hasH ? Number(a.h) : null;
     const oldX = hasX ? Number(a.x) : null;
     const oldY = hasY ? Number(a.y) : null;
-    const uniform = UNIFORM_KINDS.has(n.name) || (hasW && hasH && oldW === oldH);
+    const isSquareUniform = !ADAPTIVE_BOX_KINDS.has(n.name) && hasW && hasH && oldW === oldH;
+    const uniform = UNIFORM_KINDS.has(n.name) || isSquareUniform;
 
     let newW = hasW ? roundPx(oldW * (uniform ? sMin : sx), 8) : null;
     let newH = hasH ? roundPx(oldH * (uniform ? sMin : sy), INTERACTIVE_MIN_H.has(n.name) ? 18 : 8) : null;
+    const wUnclamped = newW;
     let newX = (!parentInFlow && hasX) ? Math.round(oldX * sx) : null;
     let newY = (!parentInFlow && hasY) ? Math.round(oldY * sy) : null;
     const newPad = (isNum(a.pad) && Number(a.pad) > 0) ? roundPx(Number(a.pad) * sMin, 2) : (isNum(a.pad) ? Number(a.pad) : 0);
     const newGap = (isNum(a.gap) && Number(a.gap) > 0) ? roundPx(Number(a.gap) * sMin, 2) : 0;
+
+    const clampUniform = () => {
+      if (!uniform || newW === null || newH === null) return;
+      if (isSquareUniform) {
+        const sq = Math.min(newW, newH);
+        newW = sq;
+        newH = sq;
+      } else if (wUnclamped && newW < wUnclamped) {
+        newH = roundPx(newH * (newW / wUnclamped), INTERACTIVE_MIN_H.has(n.name) ? 18 : 8);
+      }
+    };
 
     const alignedOffset = Boolean(a.align && a.align !== 'top-left');
     let availW = containerW;
@@ -384,14 +417,23 @@ function buildReflowOps(prev, next) {
           const maxY = Math.max(minY, Math.round(ph1 * 0.93 - estH));
           newY = Math.max(minY, Math.min(maxY, newY));
         }
-        const yMid = (!alignedOffset && newY !== null) ? (newY + estH / 2) : cy;
+        const al = a.align || 'top-left';
+        const offY = newY ?? 0;
+        let yMid;
+        if (a.y === 'center' || al === 'center' || al === 'left-mid' || al === 'right-mid') {
+          yMid = cy + (a.y === 'center' ? 0 : offY);
+        } else if (al.startsWith('bottom')) {
+          yMid = ph1 + (offY <= 0 ? offY : -offY) - estH / 2;
+        } else {
+          yMid = Math.max(0, offY) + estH / 2;
+        }
         const dy = Math.abs(yMid - cy);
         const chord = dy < rSafe ? 2 * Math.sqrt(Math.max(0, rSafe * rSafe - dy * dy)) : rSafe * 0.5;
         const maxChordW = Math.max(32, Math.floor(chord - 8));
         availW = maxChordW;
         if (newW !== null && newW > maxChordW) {
           newW = maxChordW;
-          if (uniform && newH !== null) newH = Math.min(newH, newW);
+          clampUniform();
         }
         if (!alignedOffset && newX !== null) {
           const estW = newW ?? 60;
@@ -407,6 +449,7 @@ function buildReflowOps(prev, next) {
         availH = maxH;
         if (newW !== null && newW > maxW) newW = maxW;
         if (newH !== null && newH > maxH) newH = maxH;
+        clampUniform();
         if (!alignedOffset && newX !== null) {
           const estW = newW ?? 60;
           newX = Math.max(pad, Math.min(Math.max(pad, pw1 - pad - estW), newX));
@@ -417,6 +460,7 @@ function buildReflowOps(prev, next) {
       }
     } else if (availW !== null && newW !== null && newW > availW) {
       newW = Math.max(8, Math.floor(availW));
+      clampUniform();
     }
 
     // Fit text font (and wrap width for labels) to the widget's container
@@ -467,6 +511,19 @@ function buildReflowOps(prev, next) {
     if (isNum(a.radius) && Number(a.radius) > 0 && Number(a.radius) < 500) {
       pushSet(n.path, 'radius', roundPx(Number(a.radius) * sMin, 2), a.radius);
     }
+    for (const [k, v] of Object.entries(a)) {
+      if ((k === 'arc-width' || k.endsWith('.arc-width') || k.startsWith('arc-width.')) && isNum(v) && Number(v) > 0) {
+        pushSet(n.path, k, roundPx(Number(v) * sMin, 2), v);
+      }
+    }
+    if (n.name === 'line' && typeof a.points === 'string' && a.points.trim()) {
+      const scaledPts = a.points.trim().split(/\s+/).map((pt) => {
+        const [px, py] = pt.split(',');
+        if (!isNum(px) || !isNum(py)) return pt;
+        return `${Math.round(Number(px) * sx)},${Math.round(Number(py) * sy)}`;
+      }).join(' ');
+      pushSet(n.path, 'points', scaledPts, a.points);
+    }
 
     const childInFlow = Boolean(a.flow && a.flow !== 'none');
     let innerW = (newW ?? availW) !== null ? Math.max(16, (newW ?? availW) - newPad * 2) : null;
@@ -512,7 +569,7 @@ function buildReflowOps(prev, next) {
       for (const c of kids) {
         const ca = c.attrs || {};
         if (isNum(ca.w)) {
-          const cu = UNIFORM_KINDS.has(c.name) || (isNum(ca.h) && Number(ca.w) === Number(ca.h));
+          const cu = UNIFORM_KINDS.has(c.name) || (!ADAPTIVE_BOX_KINDS.has(c.name) && isNum(ca.h) && Number(ca.w) === Number(ca.h));
           fixedSum += roundPx(Number(ca.w) * (cu ? sMin : sx), 8);
         } else if (c.name === 'switch') {
           fixedSum += roundPx(48 * sMin, 24);
@@ -561,6 +618,27 @@ function buildReflowOps(prev, next) {
       for (const c of n.children || []) {
         if (c.name === 'build') reflowNode(c, false, false, pw1, ph1, pn);
       }
+    } else if (n.name === 'motion') {
+      for (const step of n.children || []) {
+        if (step.name !== 'step') continue;
+        const prop = step.attrs?.prop;
+        const tgt = step.attrs?.target ? [...S.nodes.values()].find((x) => x.attrs?.id === step.attrs.target) : null;
+        const tgtUniform = Boolean(tgt && UNIFORM_KINDS.has(tgt.name));
+        const factor = prop === 'x' ? sx : prop === 'y' ? sy : prop === 'w' ? (tgtUniform ? sMin : sx) : prop === 'h' ? (tgtUniform ? sMin : sy) : null;
+        if (factor === null) continue;
+        const minV = (prop === 'w' || prop === 'h') ? 4 : -Infinity;
+        for (const k of ['from', 'to']) {
+          if (isNum(step.attrs?.[k])) {
+            pushSet(step.path, k, Math.max(minV, Math.round(Number(step.attrs[k]) * factor)), step.attrs[k]);
+          }
+        }
+      }
+    } else if (n.name === 'look') {
+      for (const [k, v] of Object.entries(n.attrs || {})) {
+        if ((k === 'arc-width' || k.endsWith('.arc-width') || k.startsWith('arc-width.')) && isNum(v) && Number(v) > 0) {
+          pushSet(n.path, k, roundPx(Number(v) * sMin, 2), v);
+        }
+      }
     }
   }
   return ops;
@@ -591,6 +669,7 @@ async function openFlashDialog() {
   extra.replaceChildren(el('div', { class: 'flash-row' }, portSel, refreshBtn), statusEl, logDetails);
 
   let flashing = false;
+  let flashAbort = null;
   let done = false;
   let closed = false;
   const loadDevices = async () => {
@@ -645,8 +724,9 @@ async function openFlashDialog() {
       logEl.scrollTop = logEl.scrollHeight;
     };
     S.onFlashLog = logHandler;
+    flashAbort = new AbortController();
     try {
-      const res = await api('POST', '/api/flash', { path: S.path, port });
+      const res = await api('POST', '/api/flash', { path: S.path, port }, { signal: flashAbort.signal });
       if (closed) {
         toast(res.ok ? `Flashed ${port}` : `Flash failed on ${port}`, !res.ok);
         return;
@@ -670,6 +750,10 @@ async function openFlashDialog() {
         toast(`Flash failed on ${port}`, true);
       }
     } catch (e) {
+      if (e?.name === 'AbortError' || flashAbort?.signal.aborted || closed) {
+        toast('Flash cancelled');
+        return;
+      }
       if (!closed) {
         logDetails.open = true;
         statusEl.className = 'flash-status fault';
@@ -677,6 +761,7 @@ async function openFlashDialog() {
       }
       fail(e);
     } finally {
+      flashAbort = null;
       if (S.onFlashLog === logHandler) S.onFlashLog = null;
       flashing = false;
       if (!closed && !done) {
@@ -690,6 +775,7 @@ async function openFlashDialog() {
   form.addEventListener('submit', onSubmit);
   d.addEventListener('close', () => {
     closed = true;
+    if (flashAbort) { flashAbort.abort(); flashAbort = null; }
     S.onFlashLog = null;
     form.removeEventListener('submit', onSubmit);
     input.hidden = false;
@@ -738,8 +824,11 @@ async function loadProjects(selectPath) {
 }
 
 async function openProject(path) {
-  clearTimeout(renderBar.src);
+  cancelPendingSourceEdit();
   clearTimeout(schedulePreview.t);
+  clearTimeout(scheduleFlowThumbs.t);
+  S.previewAbort?.abort();
+  S.previewAbort = null;
   S.previewSeq++;
   stopMotionPlayback();
   clearImgCache();
@@ -759,6 +848,7 @@ async function openProject(path) {
   S.codeFile = null;
   S.rects = [];
   S.thumbs.clear();
+  S.dirtyPanes.clear();
   $('#screen').removeAttribute('src');
   $('#screen-split')?.removeAttribute('src');
   $('#overlay').replaceChildren();
@@ -781,23 +871,26 @@ function apply(st, { forceProjectRefresh = false } = {}) {
 
   renderBar();
   renderCanvas();
-  renderLayers();
-  renderTokens();
-  renderImages();
+  if (S.activeRailTab === 'layers') renderLayers(); else S.dirtyPanes.add('layers');
+  if (S.activeRailTab === 'tokens') renderTokens(); else S.dirtyPanes.add('tokens');
+  if (S.activeRailTab === 'assets') renderImages(); else S.dirtyPanes.add('assets');
   renderInspector();
   renderStateSim();
-  renderStrings();
-  renderMotion();
-  renderProblems();
-  if (document.activeElement !== $('#source')) $('#source').value = st.text;
+  if (S.activeDrawerTab === 'strings') renderStrings(); else S.dirtyPanes.add('strings');
+  if (S.activeDrawerTab === 'motion') renderMotion(); else S.dirtyPanes.add('motion');
+  if (S.activeDrawerTab === 'problems') renderProblems(); else S.dirtyPanes.add('problems');
+  if (!S.sourceDirty) $('#source').value = st.text;
   if (changed) {
-    S.thumbs.clear();
     schedulePreview();
-    renderFlow();
+    if (S.activeDrawerTab === 'flow') renderFlow();
     if (S.activeDrawerTab === 'code') renderCode().catch(fail);
     if (S.activeDrawerTab === 'history') renderHistory().catch(fail);
+    else S.dirtyPanes.add('action-history');
+  } else if (S.activeDrawerTab === 'history') {
+    renderActionHistory();
+  } else {
+    S.dirtyPanes.add('action-history');
   }
-  renderActionHistory();
 }
 
 // ---------- top bar & stage bar ----------
@@ -822,10 +915,10 @@ function renderBar() {
       S.selMulti.clear();
       S.playHistory = [];
       renderBar();
-      renderLayers();
+      if (S.activeRailTab === 'layers') renderLayers(); else S.dirtyPanes.add('layers');
       renderInspector();
       schedulePreview();
-      renderFlow();
+      if (S.activeDrawerTab === 'flow') renderFlow();
     },
   }, p)));
   const lang = $('#lang');
@@ -995,6 +1088,8 @@ $('#mode-edit')?.addEventListener('click', () => {
 });
 $('#mode-play')?.addEventListener('click', () => {
   if (S.playMode) return;
+  stopMotionPlayback();
+  S.motionMs = null;
   S.playMode = true;
   S.playHistory = [];
   renderBar();
@@ -1034,14 +1129,15 @@ $('#board').addEventListener('change', async (ev) => {
   if (v === 'custom') {
     const ans = await askPanelSize(panelOf());
     if (!ans) { renderCanvas(); return; }
-    if (!Number.isFinite(ans.w) || !Number.isFinite(ans.h) || ans.w < 64 || ans.h < 64 || ans.w > 1024 || ans.h > 1024) {
-      toast('Width and height must be between 64 and 1024 px', true);
+    if (!Number.isFinite(ans.w) || !Number.isFinite(ans.h) || ans.w < 64 || ans.h < 64 || ans.w > 800 || ans.h > 800) {
+      toast('Width and height must be even numbers between 64 and 800 px', true);
       renderCanvas();
       return;
     }
     ({ w, h, shape } = ans);
   } else if (v.startsWith('custom:')) { renderCanvas(); return; } else {
     const b = S.boards.find((x) => x.id === v);
+    if (!b) { renderCanvas(); return; }
     ({ w, h, shape } = b);
     board = b.id;
   }
@@ -1058,7 +1154,7 @@ $('#board').addEventListener('change', async (ev) => {
   const attrs = { board, w, h, shape };
   const panelOps = panel
     ? Object.entries(attrs).map(([attr, value]) => ({ op: 'set', node: panel.path, attr, value }))
-    : [{ op: 'add', parent: '', index: 0, xml: `<panel${board ? ` board="${board}"` : ''} w="${w}" h="${h}" shape="${shape}"/>` }];
+    : [{ op: 'add', parent: '', index: 0, xml: `<panel${board ? ` board="${escXmlAttr(board)}"` : ''} w="${w}" h="${h}" shape="${escXmlAttr(shape)}"/>` }];
   const reflowOps = doReflow ? buildReflowOps(prev, { w, h, shape }) : [];
   if (await edit([...panelOps, ...reflowOps])) {
     toast(`Canvas: ${w}×${h} ${shape}${board ? ` (${board})` : ''}${doReflow ? ` · reflowed ${reflowOps.length} properties` : ''}`);
@@ -1355,8 +1451,8 @@ function renderTokens() {
           const nm = await ask('New <look> style name', { placeholder: 'e.g. card_dark', ok: 'Add Look' });
           if (!nm) return;
           const name = nm.trim();
-          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast('Look name must be a C identifier (letters, digits, _)', true); return; }
-          if (await addToTheme(`<look name="${name}" bg="#151926" radius="14"/>`)) {
+          if (!IDENT_RE.test(name)) { toast('Look name must be a C identifier (letters, digits, _)', true); return; }
+          if (await addToTheme(`<look name="${escXmlAttr(name)}" bg="#151926" radius="14"/>`)) {
             const added = [...S.nodes.values()].find((x) => x.name === 'look' && x.attrs.name === name);
             if (added) select(added.path);
             toast(`Added look "${name}" — edit its attributes in the Inspector`);
@@ -1408,8 +1504,8 @@ function renderTokens() {
           const nm = await ask('New <part-def> component name', { placeholder: 'e.g. stat_card', ok: 'Add Component' });
           if (!nm) return;
           const name = nm.trim();
-          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { toast('Component name must be a C identifier (letters, digits, _)', true); return; }
-          const xml = `<part-def name="${name}"><input name="title" type="string" default="Label"/><build base="box" w="200" h="64" bg="#151926" radius="14" pad="10"><label text="$title"/><hole/></build></part-def>`;
+          if (!IDENT_RE.test(name)) { toast('Component name must be a C identifier (letters, digits, _)', true); return; }
+          const xml = `<part-def name="${escXmlAttr(name)}"><input name="title" type="string" default="Label"/><build base="box" w="200" h="64" bg="#151926" radius="14" pad="10"><label text="$title"/><hole/></build></part-def>`;
           if (await edit([{ op: 'add', parent: '', xml }])) {
             const added = [...S.nodes.values()].find((x) => x.name === 'part-def' && x.attrs.name === name);
             const build = added?.children?.find((c) => c.name === 'build');
@@ -1427,13 +1523,14 @@ function renderTokens() {
 
 async function insertPart(part) {
   if (S.playMode) return;
+  if (!part?.name || !IDENT_RE.test(part.name)) { toast('Invalid component name', true); return; }
   if (!S.page) { toast('Add a page first', true); return; }
   let parent = pageNode(S.page);
   if (!parent) { toast('No active page', true); return; }
   const sel = S.sel && S.nodes.get(S.sel);
   if (sel && CONTAINERS.has(sel.name) && pageOf(sel)?.attrs.name === S.page) parent = sel;
   const geo = parent.attrs.flow && parent.attrs.flow !== 'none' ? '' : ' x="center" y="center"';
-  const xml = `<use part="${part.name}"${geo}/>`;
+  const xml = `<use part="${escXmlAttr(part.name)}"${geo}/>`;
   const st = await edit([{ op: 'add', parent: parent.path, xml }]);
   if (st) {
     const p = S.nodes.get(parent.path);
@@ -1463,7 +1560,12 @@ function renderImages() {
       ev.dataTransfer.setData('application/x-oe-asset', JSON.stringify({ name: a.name, w: img.naturalWidth, h: img.naturalHeight }));
       ev.dataTransfer.effectAllowed = 'copy';
     });
-    fig.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') placeImage(a.name, panelOf().w / 2, panelOf().h / 2, img.naturalWidth, img.naturalHeight); });
+    fig.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        placeImage(a.name, panelOf().w / 2, panelOf().h / 2, img.naturalWidth, img.naturalHeight);
+      }
+    });
     return fig;
   }));
 }
@@ -1483,10 +1585,11 @@ async function authedImage(img, url) {
 
 async function placeImage(name, cx, cy, w, h) {
   if (S.playMode || !S.page) return;
+  if (typeof name !== 'string' || !IDENT_RE.test(name)) { toast('Invalid image asset name', true); return; }
   const pn = pageNode(S.page);
   if (!pn) { toast('No active page to place image on', true); return; }
   const x = snap(Math.round(cx - (w || 0) / 2)), y = snap(Math.round(cy - (h || 0) / 2));
-  const st = await edit([{ op: 'add', parent: pn.path, xml: `<image src="${name}" x="${x}" y="${y}"/>` }]);
+  const st = await edit([{ op: 'add', parent: pn.path, xml: `<image src="${escXmlAttr(name)}" x="${x}" y="${y}"/>` }]);
   if (st) {
     const p = S.nodes.get(pn.path);
     if (p && p.children.length) select(p.children[p.children.length - 1].path);
@@ -1499,10 +1602,13 @@ $('#upload').addEventListener('change', async (ev) => {
   ev.target.value = '';
   if (!f) return;
   const base = f.name.replace(/\.png$/i, '').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, 'img_$1').slice(0, 40) || 'image';
-  const name = await ask('Image name (used in the XML and the generated C)', { value: base, ok: 'Add image' });
-  if (!name) return;
+  const rawName = await ask('Image name (used in the XML and the generated C)', { value: base, ok: 'Add image' });
+  if (!rawName) return;
+  const name = rawName.trim();
+  if (!IDENT_RE.test(name)) { toast('Image name must be a C identifier (1–41 letters, digits, _)', true); return; }
   const data = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1]); r.onerror = reject; r.readAsDataURL(f); });
   try {
+    cancelPendingSourceEdit();
     const st = await api('POST', '/api/assets', { path: S.path, name, data, rev: S.doc.rev });
     clearImgCache();
     apply(st);
@@ -1521,7 +1627,7 @@ ov.addEventListener('drop', (ev) => {
   ev.preventDefault();
   let a;
   try { a = JSON.parse(raw); } catch { return; }
-  if (!a || !a.name) return;
+  if (!a || typeof a.name !== 'string' || !IDENT_RE.test(a.name)) return;
   const r = $('#screen').getBoundingClientRect(), k = scaleK();
   placeImage(a.name, (ev.clientX - r.left) / k, (ev.clientY - r.top) / k, a.w, a.h);
 });
@@ -1573,6 +1679,7 @@ async function addWidget(kind) {
 
 // ---------- edits ----------
 async function edit(ops) {
+  cancelPendingSourceEdit();
   try {
     const st = await api('POST', '/api/edit', { path: S.path, rev: S.doc.rev, ops });
     apply(st);
@@ -1607,8 +1714,11 @@ function schedulePreview(delay = 120) {
 
 async function renderPreview() {
   if (!S.path || !S.page) return;
+  S.previewAbort?.abort();
+  S.previewAbort = null;
   const seq = ++S.previewSeq;
   const pathAtReq = S.path;
+  const pageAtReq = S.page;
   const status = $('#stage-status');
   const errs = S.doc.diags.filter((d) => d.level === 'error');
   if (errs.length) {
@@ -1619,29 +1729,30 @@ async function renderPreview() {
   }
   status.textContent = 'Rendering…';
   status.className = 'stage-status';
+  const ac = new AbortController();
+  S.previewAbort = ac;
   try {
-    const q = new URLSearchParams({ path: pathAtReq, page: S.page, format: 'json' });
+    const q = new URLSearchParams({ path: pathAtReq, page: pageAtReq, format: 'json' });
     if (S.lang) q.set('lang', S.lang);
     if (S.motionMs !== null && S.motionMs !== undefined) q.set('ms', String(S.motionMs));
     for (const [k, v] of Object.entries(S.simVars)) q.set(`set.${k}`, String(v));
 
     const sec = S.rtlSplit ? secondaryLang() : null;
-    const reqs = [api('GET', `/api/preview?${q}`)];
+    const reqs = [api('GET', `/api/preview?${q}`, null, { signal: ac.signal })];
     if (sec) {
-      const q2 = new URLSearchParams({ path: pathAtReq, page: S.page, format: 'json', lang: sec });
+      const q2 = new URLSearchParams({ path: pathAtReq, page: pageAtReq, format: 'json', lang: sec });
       if (S.motionMs !== null && S.motionMs !== undefined) q2.set('ms', String(S.motionMs));
       for (const [k, v] of Object.entries(S.simVars)) q2.set(`set.${k}`, String(v));
-      reqs.push(api('GET', `/api/preview?${q2}`).catch(() => null));
+      reqs.push(api('GET', `/api/preview?${q2}`, null, { signal: ac.signal }).catch(() => null));
     }
 
     const [r, r2] = await Promise.all(reqs);
-    if (seq !== S.previewSeq || S.path !== pathAtReq) return;
+    if (seq !== S.previewSeq || S.path !== pathAtReq || ac.signal.aborted) return;
     $('#screen').src = `data:image/png;base64,${r.png}`;
     if (r2 && $('#screen-split')) $('#screen-split').src = `data:image/png;base64,${r2.png}`;
     S.rects = r.rects || [];
-    if (!Object.keys(S.simVars).length && S.motionMs === null) {
-      const p = panelOf();
-      S.thumbs.set(`${S.page}|${S.lang}|${p.w}x${p.h}:${p.shape}`, r.png);
+    if (!Object.keys(S.simVars).length && S.motionMs === null && S.page === pageAtReq) {
+      storeThumb(flowThumbKey(pageAtReq), r.png);
     }
     const simCount = Object.keys(S.simVars).length;
     const msTag = S.motionMs !== null ? ` · t=${S.motionMs}ms` : '';
@@ -1649,11 +1760,17 @@ async function renderPreview() {
     status.className = r.pool?.full ? 'stage-status fault' : 'stage-status';
     updatePoolMeter(r.pool);
     renderOverlay();
-    renderFlow();
+    if (S.activeDrawerTab === 'flow') {
+      const flowImg = $('#flow')?.querySelector(`.node[data-page="${CSS.escape(pageAtReq)}"] image`);
+      if (flowImg) flowImg.setAttribute('href', `data:image/png;base64,${r.png}`);
+      else renderFlow();
+    }
   } catch (e) {
-    if (seq !== S.previewSeq) return;
+    if (e?.name === 'AbortError' || ac.signal.aborted || seq !== S.previewSeq) return;
     status.textContent = e.message.split('\n')[0];
     status.className = 'stage-status fault';
+  } finally {
+    if (S.previewAbort === ac) S.previewAbort = null;
   }
 }
 
@@ -1667,12 +1784,62 @@ function playCoords(ev) {
   };
 }
 
-async function handlePlayInteract(x, y, { drag: isDrag = false } = {}) {
+function isInsidePanel(x, y) {
+  const p = panelOf();
+  if (x < 0 || y < 0 || x > p.w || y > p.h) return false;
+  if (p.shape === 'round') {
+    const cx = p.w / 2, cy = p.h / 2, r = Math.min(p.w, p.h) / 2;
+    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
+  }
+  return true;
+}
+
+function nodeHasLong(rootNode) {
+  if (!rootNode) return false;
+  if ((rootNode.children || []).some((c) => c.name === 'on' && c.attrs?.long)) return true;
+  if (rootNode.name === 'use' && rootNode.attrs?.part) {
+    const pdef = [...S.nodes.values()].find((x) => x.name === 'part-def' && x.attrs?.name === rootNode.attrs.part);
+    if (pdef) {
+      const hasInDef = (x) => (x.name === 'on' && Boolean(x.attrs?.long)) || (x.children || []).some(hasInDef);
+      if (hasInDef(pdef)) return true;
+    }
+  }
+  return false;
+}
+
+function hitHasLong(n) {
+  for (let cur = n; cur && cur.name !== 'page'; cur = cur.parent) {
+    if (nodeHasLong(cur)) return true;
+  }
+  return false;
+}
+
+function findPlayHit(x, y) {
+  let topHit = null;
+  let dragTarget = null;
+  let longTarget = null;
+  for (let i = S.rects.length - 1; i >= 0; i--) {
+    const r = S.rects[i];
+    if (r.type === 'screen' || r.hidden) continue;
+    if (x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + r.h) continue;
+    if (!topHit) topHit = r;
+    if (!dragTarget && (r.type === 'slider' || r.type === 'arc')) dragTarget = r;
+    if (!longTarget) {
+      const n = S.byLC.get(`${r.line}:${r.col}`);
+      if (n && hitHasLong(n)) longTarget = r;
+    }
+  }
+  return { topHit, dragTarget, longTarget };
+}
+
+async function handlePlayInteract(x, y, { drag: isDrag = false, event, targetLine, targetCol } = {}) {
   if (!S.path || !S.page) return;
+  S.previewAbort?.abort();
+  S.previewAbort = null;
   const seq = ++S.previewSeq;
   const pathAtReq = S.path;
   try {
-    const res = await api('POST', '/api/interact', {
+    const payload = {
       path: pathAtReq,
       page: S.page,
       lang: S.lang || undefined,
@@ -1681,7 +1848,11 @@ async function handlePlayInteract(x, y, { drag: isDrag = false } = {}) {
       y,
       history: S.playHistory,
       drag: isDrag,
-    });
+    };
+    if (event !== undefined) payload.event = event;
+    if (targetLine !== undefined) payload.targetLine = targetLine;
+    if (targetCol !== undefined) payload.targetCol = targetCol;
+    const res = await api('POST', '/api/interact', payload);
     if (seq !== S.previewSeq || S.path !== pathAtReq) return;
     if (res.page) S.page = res.page;
     if (res.lang !== undefined) S.lang = res.lang === S.doc?.langs?.[0] ? '' : (res.lang || '');
@@ -1695,8 +1866,8 @@ async function handlePlayInteract(x, y, { drag: isDrag = false } = {}) {
     status.className = res.pool?.full ? 'stage-status fault' : 'stage-status';
     renderBar();
     renderStateSim();
-    renderLayers();
-    renderFlow();
+    if (S.activeRailTab === 'layers') renderLayers(); else S.dirtyPanes.add('layers');
+    if (S.activeDrawerTab === 'flow') renderFlow();
     if (!isDrag) {
       if (Array.isArray(res.triggered) && res.triggered.length) {
         toast(`Triggered: ${res.triggered.join(' ; ')}`);
@@ -1779,10 +1950,14 @@ function select(path, { additive = false } = {}) {
     if (p && p.attrs.name !== S.page) { S.page = p.attrs.name; renderBar(); schedulePreview(); }
   }
   renderOverlay();
-  renderLayers();
+  if (S.activeRailTab === 'layers') {
+    renderLayers();
+    const row = S.sel && $('#layers')?.querySelector(`.layer-row[data-path="${CSS.escape(S.sel)}"]`);
+    row?.scrollIntoView({ block: 'nearest' });
+  } else {
+    S.dirtyPanes.add('layers');
+  }
   renderInspector();
-  const row = S.sel && $('#layers')?.querySelector(`.layer-row[data-path="${CSS.escape(S.sel)}"]`);
-  row?.scrollIntoView({ block: 'nearest' });
 }
 
 function clearGuides() {
@@ -1819,9 +1994,31 @@ function collectGuideTargets(excludePath) {
   return { vx, hy };
 }
 
+function parentContentOrigin(n) {
+  const p = n?.parent;
+  const pan = panelOf();
+  if (!p) return { ox: 0, oy: 0, iw: pan.w, ih: pan.h, pad: 0 };
+  const pad = Number(p.attrs?.pad) || 0;
+  if (p.name === 'page') {
+    return { ox: pad, oy: pad, iw: Math.max(0, pan.w - pad * 2), ih: Math.max(0, pan.h - pad * 2), pad };
+  }
+  const pr = rectOf(p.path);
+  if (pr) {
+    return { ox: pr.x + pad, oy: pr.y + pad, iw: Math.max(0, pr.w - pad * 2), ih: Math.max(0, pr.h - pad * 2), pad };
+  }
+  return { ox: pad, oy: pad, iw: Math.max(0, pan.w - pad * 2), ih: Math.max(0, pan.h - pad * 2), pad };
+}
+
 let drag = null;
 let resize = null;
 let playDrag = null;
+
+function clearPlayHold(cur) {
+  if (cur?.longTimer) {
+    clearTimeout(cur.longTimer);
+    cur.longTimer = null;
+  }
+}
 
 function flushPlayDrag() {
   const cur = playDrag;
@@ -1831,7 +2028,7 @@ function flushPlayDrag() {
   cur.inFlight = true;
   cur.lastX = pt.x;
   cur.lastY = pt.y;
-  handlePlayInteract(pt.x, pt.y, { drag: true }).finally(() => {
+  handlePlayInteract(pt.x, pt.y, { drag: true, targetLine: cur.targetLine, targetCol: cur.targetCol }).finally(() => {
     if (playDrag !== cur) return;
     cur.inFlight = false;
     if (cur.pending) flushPlayDrag();
@@ -1842,15 +2039,50 @@ function flushPlayDrag() {
 $('#overlay').addEventListener('pointerdown', (ev) => {
   if (S.playMode) {
     const pt = playCoords(ev);
-    const cur = { pointerId: ev.pointerId, lastX: pt.x, lastY: pt.y, inFlight: true, pending: null, released: false };
+    if (!isInsidePanel(pt.x, pt.y)) return;
+    const { dragTarget, longTarget } = findPlayHit(pt.x, pt.y);
+    const deferForLong = Boolean(longTarget && !dragTarget);
+    const cur = {
+      pointerId: ev.pointerId,
+      x0: pt.x,
+      y0: pt.y,
+      lastX: pt.x,
+      lastY: pt.y,
+      targetLine: dragTarget ? dragTarget.line : undefined,
+      targetCol: dragTarget ? dragTarget.col : undefined,
+      canDrag: Boolean(dragTarget || !S.rects.length),
+      deferTap: deferForLong,
+      longFired: false,
+      movedFar: false,
+      longTimer: null,
+      inFlight: false,
+      pending: null,
+      released: false,
+    };
     playDrag = cur;
     try { $('#overlay').setPointerCapture(ev.pointerId); } catch { /* ignore */ }
-    handlePlayInteract(pt.x, pt.y, { drag: false }).finally(() => {
-      if (playDrag !== cur) return;
-      cur.inFlight = false;
-      if (cur.pending) flushPlayDrag();
-      else if (cur.released) playDrag = null;
-    });
+    if (longTarget) {
+      cur.longTimer = setTimeout(() => {
+        cur.longTimer = null;
+        if (playDrag !== cur || cur.released || cur.movedFar) return;
+        cur.longFired = true;
+        cur.inFlight = true;
+        handlePlayInteract(cur.x0, cur.y0, { event: 'long', targetLine: longTarget.line, targetCol: longTarget.col }).finally(() => {
+          if (playDrag !== cur) return;
+          cur.inFlight = false;
+          if (cur.released) playDrag = null;
+        });
+      }, 500);
+    }
+    if (!deferForLong) {
+      cur.inFlight = true;
+      handlePlayInteract(pt.x, pt.y, { drag: false, targetLine: cur.targetLine, targetCol: cur.targetCol }).finally(() => {
+        if (playDrag !== cur) return;
+        cur.inFlight = false;
+        if (cur.pending) flushPlayDrag();
+        else if (cur.released && !cur.longTimer) playDrag = null;
+      });
+    }
     return;
   }
   const h = ev.target.closest('.handle');
@@ -1863,6 +2095,7 @@ $('#overlay').addEventListener('pointerdown', (ev) => {
       dir: h.dataset.handle,
       x0: ev.clientX,
       y0: ev.clientY,
+      moved: false,
       box: b,
       left: parseFloat(b.style.left),
       top: parseFloat(b.style.top),
@@ -1872,15 +2105,17 @@ $('#overlay').addEventListener('pointerdown', (ev) => {
     h.setPointerCapture(ev.pointerId);
     return;
   }
-  const b = ev.target.closest('.box');
-  if (!b) { select(null); return; }
-  const path = b.dataset.path;
+  const b0 = ev.target.closest('.box');
+  if (!b0) { select(null); return; }
+  const path = b0.dataset.path;
   if (ev.shiftKey) { select(path, { additive: true }); return; }
-  if (path !== S.sel || S.selMulti.size > 1) { select(path); return; }
+  if (path !== S.sel || S.selMulti.size > 1) select(path);
+  const b = $('#overlay').querySelector(`.box[data-path="${CSS.escape(path)}"]`) || b0;
   drag = {
     path,
     x0: ev.clientX,
     y0: ev.clientY,
+    moved: false,
     box: b,
     left: parseFloat(b.style.left),
     top: parseFloat(b.style.top),
@@ -1890,13 +2125,17 @@ $('#overlay').addEventListener('pointerdown', (ev) => {
     snappedDx: 0,
     snappedDy: 0,
   };
-  b.setPointerCapture(ev.pointerId);
+  try { b.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
 });
 
 $('#overlay').addEventListener('pointermove', (ev) => {
   if (S.playMode && playDrag) {
     const pt = playCoords(ev);
-    if (Math.abs(pt.x - playDrag.lastX) >= 4 || Math.abs(pt.y - playDrag.lastY) >= 4) {
+    if (Math.hypot(pt.x - playDrag.x0, pt.y - playDrag.y0) >= 6) {
+      playDrag.movedFar = true;
+      clearPlayHold(playDrag);
+    }
+    if (playDrag.canDrag && (Math.abs(pt.x - playDrag.lastX) >= 4 || Math.abs(pt.y - playDrag.lastY) >= 4)) {
       playDrag.pending = pt;
       flushPlayDrag();
     }
@@ -1904,6 +2143,10 @@ $('#overlay').addEventListener('pointermove', (ev) => {
   }
   const k = scaleK();
   if (resize) {
+    if (!resize.moved) {
+      if (Math.hypot(ev.clientX - resize.x0, ev.clientY - resize.y0) < 2) return;
+      resize.moved = true;
+    }
     const dx = Math.round((ev.clientX - resize.x0) / k);
     const dy = Math.round((ev.clientY - resize.y0) / k);
     let { left, top, width, height } = resize;
@@ -1924,6 +2167,10 @@ $('#overlay').addEventListener('pointermove', (ev) => {
     return;
   }
   if (!drag) return;
+  if (!drag.moved) {
+    if (Math.hypot(ev.clientX - drag.x0, ev.clientY - drag.y0) < 2) return;
+    drag.moved = true;
+  }
   let nx = drag.left + (ev.clientX - drag.x0) / k;
   let ny = drag.top + (ev.clientY - drag.y0) / k;
   const hitV = [];
@@ -1948,7 +2195,14 @@ $('#overlay').addEventListener('pointermove', (ev) => {
 
 $('#overlay').addEventListener('pointerup', () => {
   if (playDrag) {
-    if (playDrag.inFlight && playDrag.pending) playDrag.released = true;
+    const cur = playDrag;
+    clearPlayHold(cur);
+    if (cur.deferTap && !cur.longFired && !cur.movedFar) {
+      playDrag = null;
+      handlePlayInteract(cur.x0, cur.y0, { drag: false });
+      return;
+    }
+    if (cur.inFlight && cur.pending) cur.released = true;
     else playDrag = null;
     return;
   }
@@ -1959,20 +2213,23 @@ $('#overlay').addEventListener('pointerup', () => {
     const n = S.nodes.get(r.path);
     if (!n) return;
     const ops = [];
+    const hasHoriz = r.dir.includes('e') || r.dir.includes('w');
+    const hasVert = r.dir.includes('n') || r.dir.includes('s');
     const newW = Math.max(8, snap(Math.round(r.cur.width)));
     const newH = Math.max(8, snap(Math.round(r.cur.height)));
-    if (newW !== Math.round(r.width)) ops.push({ op: 'set', node: r.path, attr: 'w', value: newW });
-    if (newH !== Math.round(r.height)) ops.push({ op: 'set', node: r.path, attr: 'h', value: newH });
+    if (hasHoriz && newW !== Math.round(r.width)) ops.push({ op: 'set', node: r.path, attr: 'w', value: newW });
+    if (hasVert && newH !== Math.round(r.height)) ops.push({ op: 'set', node: r.path, attr: 'h', value: newH });
     const inFlow = Boolean(n.parent && (n.parent.attrs.flow === 'row' || n.parent.attrs.flow === 'column'));
     if (!inFlow) {
+      const { ox, oy } = parentContentOrigin(n);
       const dx = Math.round(r.cur.left - r.left);
       const dy = Math.round(r.cur.top - r.top);
       if (dx && n.attrs.x !== 'center') {
-        const curX = n.attrs.x === undefined ? (n.attrs.align ? 0 : Math.round(r.left)) : Number(n.attrs.x);
+        const curX = n.attrs.x === undefined ? (n.attrs.align ? 0 : Math.round(r.left - ox)) : Number(n.attrs.x);
         if (!Number.isNaN(curX)) ops.push({ op: 'set', node: r.path, attr: 'x', value: snap(curX + dx) });
       }
       if (dy && n.attrs.y !== 'center') {
-        const curY = n.attrs.y === undefined ? (n.attrs.align ? 0 : Math.round(r.top)) : Number(n.attrs.y);
+        const curY = n.attrs.y === undefined ? (n.attrs.align ? 0 : Math.round(r.top - oy)) : Number(n.attrs.y);
         if (!Number.isNaN(curY)) ops.push({ op: 'set', node: r.path, attr: 'y', value: snap(curY + dy) });
       }
     }
@@ -1987,7 +2244,7 @@ $('#overlay').addEventListener('pointerup', () => {
 });
 
 $('#overlay').addEventListener('pointercancel', () => {
-  if (playDrag) { playDrag = null; return; }
+  if (playDrag) { clearPlayHold(playDrag); playDrag = null; return; }
   if (resize) { resize = null; renderOverlay(); }
   if (drag) { drag = null; clearGuides(); renderOverlay(); }
 });
@@ -1996,29 +2253,51 @@ function moveBy(path, dx, dy) {
   const n = S.nodes.get(path);
   if (!n) return;
   if (n.parent && n.parent.attrs.flow && n.parent.attrs.flow !== 'none') { toast(`It is laid out by its parent's flow; reorder it or set flow="none"`, true); renderOverlay(); return; }
+  const { ox, oy } = parentContentOrigin(n);
+  const r0 = rectOf(path);
   const ops = [];
-  const axis = (a, d) => {
+  const axis = (a, d, origin, screenCoord) => {
     if (!d) return;
     const v = n.attrs[a];
     if (v === 'center') { if (Math.abs(d) > 6) toast(`${a} is "center"; type a number in the inspector to move it that way`); return; }
-    const cur = v === undefined ? 0 : Number(v);
+    const fallback = n.attrs.align ? 0 : (screenCoord !== undefined ? Math.round(screenCoord - origin) : 0);
+    const cur = v === undefined ? fallback : Number(v);
     if (Number.isNaN(cur)) return;
     const next = snap(cur + d);
     if (next !== cur) ops.push({ op: 'set', node: path, attr: a, value: next });
   };
-  axis('x', dx);
-  axis('y', dy);
+  axis('x', dx, ox, r0?.x);
+  axis('y', dy, oy, r0?.y);
   if (ops.length) edit(ops); else renderOverlay();
 }
 
+$('#layers')?.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+  const rows = [...$('#layers').querySelectorAll('.layer-row')];
+  const idx = rows.indexOf(document.activeElement);
+  if (idx < 0) return;
+  ev.preventDefault();
+  const next = ev.key === 'ArrowDown' ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
+  rows[next]?.focus();
+});
+
 document.addEventListener('keydown', (ev) => {
-  const typing = ev.target.matches('input, textarea, select');
+  if ($('#ask')?.open || $('#settings-dlg')?.open) return;
+  const typing = ev.target.matches('input, textarea, select, [contenteditable="true"]');
   const mod = ev.metaKey || ev.ctrlKey;
-  if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); if (!$('#ask')?.open) save(); return; }
+  if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); save(); return; }
   if (typing) return;
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); (ev.shiftKey ? redo : undo)(); return; }
   if (S.playMode) return;
   if (!S.sel && !S.selMulti.size) return;
+  if (ev.target.closest('#layers')) {
+    if (ev.key === 'Escape') select(null);
+    return;
+  }
+  if (ev.target.closest('[role="tablist"], #action-history, #history, #problems, #flow')) {
+    if (ev.key === 'Escape') select(null);
+    return;
+  }
   const step = S.grid ? S.gridSize * (ev.shiftKey ? 2 : 1) : ev.shiftKey ? 10 : 1;
   const k = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
   if (k && S.sel) { ev.preventDefault(); moveBy(S.sel, k[0], k[1]); return; }
@@ -2065,21 +2344,28 @@ function quickAlignOps(nodes, where) {
   const ops = [];
   for (const n of nodes) {
     const r = rectOf(n.path);
-    const pr = n.parent && n.parent.name !== 'page' ? rectOf(n.parent.path) : null;
-    const pw = pr ? pr.w : panelOf().w;
-    const ph = pr ? pr.h : panelOf().h;
+    const { ox, oy, iw, ih } = parentContentOrigin(n);
     const w = r ? r.w : Number(n.attrs.w) || 0;
     const h = r ? r.h : Number(n.attrs.h) || 0;
     const map = {
       left: { attr: 'x', value: '0' },
       centerH: { attr: 'x', value: 'center' },
-      right: { attr: 'x', value: String(Math.max(0, Math.round(pw - w))) },
+      right: { attr: 'x', value: String(Math.max(0, Math.round(iw - w))) },
       top: { attr: 'y', value: '0' },
       centerV: { attr: 'y', value: 'center' },
-      bottom: { attr: 'y', value: String(Math.max(0, Math.round(ph - h))) },
+      bottom: { attr: 'y', value: String(Math.max(0, Math.round(ih - h))) },
     };
     const op = map[where];
-    if (op) ops.push({ op: 'set', node: n.path, attr: op.attr, value: op.value });
+    if (!op) continue;
+    if ('align' in n.attrs) {
+      ops.push({ op: 'set', node: n.path, attr: 'align', value: null });
+      if (op.attr === 'x' && n.attrs.y === undefined && r) {
+        ops.push({ op: 'set', node: n.path, attr: 'y', value: String(Math.max(0, Math.round(r.y - oy))) });
+      } else if (op.attr === 'y' && n.attrs.x === undefined && r) {
+        ops.push({ op: 'set', node: n.path, attr: 'x', value: String(Math.max(0, Math.round(r.x - ox))) });
+      }
+    }
+    ops.push({ op: 'set', node: n.path, attr: op.attr, value: op.value });
   }
   return ops;
 }
@@ -2348,21 +2634,60 @@ function flowEdges() {
   }
   return edges;
 }
-async function thumb(page) {
+function nodeSig(n) {
+  if (!n) return '';
+  const attrs = Object.entries(n.attrs || {}).map(([k, v]) => `${k}=${v}`).join('\x1f');
+  const kids = (n.children || []).map(nodeSig).join('\x1e');
+  return `${n.name}\x1d${attrs}\x1c${kids}`;
+}
+
+function flowThumbKey(page) {
   const p = panelOf();
-  const key = `${page}|${S.lang}|${p.w}x${p.h}:${p.shape}`;
+  const root = S.nodes.get('');
+  const shared = root
+    ? (root.children || []).filter((c) => c.name !== 'page').map(nodeSig).join('\x1b')
+    : '';
+  const pn = pageNode(page);
+  return `${page}|${S.lang}|${p.w}x${p.h}:${p.shape}|${shared}|${nodeSig(pn)}`;
+}
+
+function storeThumb(key, png) {
+  if (S.thumbs.has(key)) S.thumbs.delete(key);
+  S.thumbs.set(key, png);
+  while (S.thumbs.size > 64) {
+    const oldest = S.thumbs.keys().next().value;
+    S.thumbs.delete(oldest);
+  }
+}
+
+async function thumb(page) {
+  const key = flowThumbKey(page);
   if (S.thumbs.has(key)) return S.thumbs.get(key);
   const pathAtReq = S.path;
-  const revAtReq = S.doc?.rev;
   const q = new URLSearchParams({ path: pathAtReq, page, format: 'json', ms: '300' });
   if (S.lang) q.set('lang', S.lang);
   try {
     const r = await api('GET', `/api/preview?${q}`);
-    if (S.path !== pathAtReq || S.doc?.rev !== revAtReq) return null;
-    S.thumbs.set(key, r.png);
+    if (S.path !== pathAtReq || flowThumbKey(page) !== key) return null;
+    storeThumb(key, r.png);
     return r.png;
   } catch { return null; }
 }
+
+function scheduleFlowThumbs(missing, pathAtRender) {
+  clearTimeout(scheduleFlowThumbs.t);
+  if (!missing.length) return;
+  scheduleFlowThumbs.t = setTimeout(async () => {
+    for (const { page, img } of missing) {
+      if (S.path !== pathAtRender || S.activeDrawerTab !== 'flow') return;
+      const png = await thumb(page);
+      if (png && S.path === pathAtRender && img.isConnected) {
+        img.setAttribute('href', `data:image/png;base64,${png}`);
+      }
+    }
+  }, 180);
+}
+
 function renderFlow() {
   const g = $('#flow');
   if (!S.doc) return;
@@ -2410,10 +2735,13 @@ function renderFlow() {
   marker.append(svg('path', { d: 'M0,0 L8,4 L0,8 z', fill: 'var(--kapton)' }));
   kids[0].append(marker);
   const pathAtRender = S.path;
-  for (const p of pages) {
+  const missing = [];
+  const screenSrc = $('#screen')?.getAttribute('src') || '';
+  pages.forEach((p, i) => {
     const { x, y } = pos[p];
+    const clipId = `flow-clip-${i}`;
     const gN = svg('g', { class: `node${p === S.page ? ' cur' : ''}`, 'data-page': p, transform: `translate(${x},${y})`, tabindex: 0, role: 'button', 'aria-label': `Page ${p}` });
-    const clip = svg('clipPath', { id: `c-${p}` });
+    const clip = svg('clipPath', { id: clipId });
     if (isRound) {
       clip.append(svg('circle', { r: ry }));
       gN.append(svg('circle', { class: 'rim', r: ry + 2 }));
@@ -2422,18 +2750,42 @@ function renderFlow() {
       gN.append(svg('rect', { class: 'rim', x: -rx - 2, y: -ry - 2, width: nw + 4, height: nh + 4, rx: 8, ry: 8 }));
     }
     kids[0].append(clip);
-    const img = svg('image', { x: -rx, y: -ry, width: nw, height: nh, preserveAspectRatio: 'xMidYMid slice', 'clip-path': `url(#c-${p})` });
+    const img = svg('image', { x: -rx, y: -ry, width: nw, height: nh, preserveAspectRatio: 'xMidYMid slice', 'clip-path': `url(#${clipId})` });
     gN.append(img);
     const label = svg('text', { y: ry + 18 });
     label.textContent = p;
     gN.append(label);
     kids.push(gN);
-    thumb(p).then((png) => { if (png && S.path === pathAtRender) img.setAttribute('href', `data:image/png;base64,${png}`); });
-  }
+    const key = flowThumbKey(p);
+    if (S.thumbs.has(key)) {
+      img.setAttribute('href', `data:image/png;base64,${S.thumbs.get(key)}`);
+    } else if (p === S.page && screenSrc.startsWith('data:image/png;base64,')) {
+      img.setAttribute('href', screenSrc);
+    } else if (p !== S.page) {
+      missing.push({ page: p, img });
+    }
+  });
   g.replaceChildren(...kids);
+  scheduleFlowThumbs(missing, pathAtRender);
 }
 
 let link = null;
+$('#flow').addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const n = ev.target.closest('.node');
+  const p = n?.dataset.page;
+  if (!p) return;
+  ev.preventDefault();
+  S.page = p;
+  S.sel = null;
+  S.selMulti.clear();
+  S.playHistory = [];
+  renderBar();
+  if (S.activeRailTab === 'layers') renderLayers(); else S.dirtyPanes.add('layers');
+  renderInspector();
+  schedulePreview();
+  renderFlow();
+});
 $('#flow').addEventListener('pointerdown', (ev) => {
   const n = ev.target.closest('.node');
   if (!n) return;
@@ -2459,33 +2811,64 @@ $('#flow').addEventListener('pointerup', async (ev) => {
   link = null;
   const target = document.elementsFromPoint(ev.clientX, ev.clientY).map((e) => e.closest && e.closest('.node')).find(Boolean);
   const to = target?.dataset.page;
-  if (!moved || !to || to === from) { S.page = from; S.sel = null; S.selMulti.clear(); renderBar(); renderLayers(); renderInspector(); schedulePreview(); renderFlow(); return; }
+  if (!moved || !to || to === from) {
+    S.page = from;
+    S.sel = null;
+    S.selMulti.clear();
+    renderBar();
+    if (S.activeRailTab === 'layers') renderLayers(); else S.dirtyPanes.add('layers');
+    renderInspector();
+    schedulePreview();
+    renderFlow();
+    return;
+  }
   if (S.playMode) return;
+  if (!IDENT_RE.test(to)) { toast('Target page name must be a valid identifier', true); return; }
   const idx = S.doc.pages.indexOf(from), tdx = S.doc.pages.indexOf(to);
   const anim = tdx > idx ? 'move-left' : 'move-right';
+  const tapAct = escXmlAttr(`go:${to} ${anim} 300`);
   const sel = S.sel && S.nodes.get(S.sel);
   if (sel && pageOf(sel)?.attrs.name === from && S.schema.widgets[sel.name]) {
-    await edit([{ op: 'add', parent: sel.path, xml: `<on tap="go:${to} ${anim} 300"/>`, index: 0 }]);
+    await edit([{ op: 'add', parent: sel.path, xml: `<on tap="${tapAct}"/>`, index: 0 }]);
     toast(`Tapping ${sel.attrs.id || sel.name} now goes to ${to}`);
   } else {
     const pn = pageNode(from);
     if (!pn) return;
-    await edit([{ op: 'add', parent: pn.path, xml: `<button x="center" y="380" w="160" h="50" text="${to}"><on tap="go:${to} ${anim} 300"/></button>` }]);
+    const panel = panelOf();
+    const y = Math.max(0, Math.min(panel.h - 50, Math.round(panel.h * 0.78)));
+    const w = Math.max(60, Math.min(160, panel.w - 32));
+    await edit([{ op: 'add', parent: pn.path, xml: `<button x="center" y="${y}" w="${w}" h="50" text="${escXmlAttr(to)}"><on tap="${tapAct}"/></button>` }]);
     toast(`Added a button on ${from} that goes to ${to}`);
   }
 });
 $('#flow').addEventListener('pointercancel', () => {
   if (link) { link.line.remove(); link = null; }
 });
-new ResizeObserver(() => renderFlow()).observe($('#flow'));
+new ResizeObserver(() => { if (S.activeDrawerTab === 'flow') renderFlow(); }).observe($('#flow'));
 
 // ---------- source ----------
 $('#source').addEventListener('input', () => {
   const pathAtEdit = S.path;
+  if (!S.sourceDirty) S.sourceBaseRev = S.doc?.rev;
+  S.sourceDirty = true;
+  const revAtEdit = S.sourceBaseRev;
   clearTimeout(renderBar.src);
   renderBar.src = setTimeout(async () => {
-    if (pathAtEdit !== S.path || !S.doc) return;
-    try { apply(await api('POST', '/api/text', { path: S.path, rev: S.doc.rev, text: $('#source').value })); } catch (e) {
+    renderBar.src = null;
+    if (pathAtEdit !== S.path || !S.doc || !S.sourceDirty) return;
+    const textSent = $('#source').value;
+    try {
+      const st = await api('POST', '/api/text', { path: S.path, rev: revAtEdit, text: textSent });
+      if ($('#source').value === textSent) {
+        S.sourceDirty = false;
+        S.sourceBaseRev = null;
+      } else {
+        S.sourceBaseRev = st.rev;
+      }
+      apply(st);
+    } catch (e) {
+      S.sourceDirty = false;
+      S.sourceBaseRev = null;
       if (e.status === 409) { toast('The project changed elsewhere; your source edit was not applied.', true); await refresh(); } else fail(e);
     }
   }, 450);
@@ -2557,11 +2940,37 @@ $('#code-copy')?.addEventListener('click', async () => {
 });
 
 // ---------- Localization Matrix (Strings tab) ----------
+const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+const KNOWN_LANGS = new Set([
+  'af', 'am', 'ar', 'az', 'be', 'bg', 'bn', 'bs', 'ca', 'cs', 'cy', 'da', 'de', 'el', 'en', 'eo',
+  'es', 'et', 'eu', 'fa', 'fi', 'fil', 'fr', 'ga', 'gl', 'gu', 'ha', 'haw', 'he', 'hi', 'hr', 'hu',
+  'hy', 'id', 'ig', 'is', 'it', 'iw', 'ja', 'ka', 'kk', 'km', 'kn', 'ko', 'ky', 'la', 'lo', 'lt',
+  'lv', 'mk', 'ml', 'mn', 'mr', 'ms', 'mt', 'my', 'nb', 'ne', 'nl', 'nn', 'no', 'or', 'pa', 'pl',
+  'pt', 'ro', 'ru', 'sa', 'si', 'sk', 'sl', 'sq', 'sr', 'sv', 'sw', 'ta', 'te', 'tg', 'th', 'ti',
+  'tk', 'tl', 'tr', 'uk', 'ur', 'uz', 'vi', 'xh', 'yi', 'yo', 'yue', 'zh', 'zu',
+]);
+
+function normalizeLangCode(raw) {
+  const s = String(raw || '').trim();
+  const parts = s.split('-');
+  if (!parts[0]) return '';
+  const norm = parts.length === 1 ? parts[0].toLowerCase() : `${parts[0].toLowerCase()}-${parts.slice(1).join('-')}`;
+  return LANG_RE.test(norm) ? norm : '';
+}
+
+function isKnownLangCode(raw, extraSet) {
+  const norm = normalizeLangCode(raw);
+  if (!norm) return false;
+  if (extraSet?.has(norm)) return true;
+  return KNOWN_LANGS.has(norm.split('-')[0]);
+}
+
 function collectStrings() {
   if (S.doc?.strings && Array.isArray(S.doc.strings.langs) && Array.isArray(S.doc.strings.rows)) {
-    return S.doc.strings;
+    const validLangs = S.doc.strings.langs.map(normalizeLangCode).filter(Boolean);
+    return { langs: validLangs, rows: S.doc.strings.rows };
   }
-  const langs = [...(S.doc?.langs || [])];
+  const langs = [...(S.doc?.langs || [])].map(normalizeLangCode).filter(Boolean);
   const rows = [];
   for (const n of S.nodes.values()) {
     if ((n.name === 's' || n.name === 'str' || n.name === 'string') && (n.attrs.id || n.attrs.key)) {
@@ -2569,8 +2978,10 @@ function collectStrings() {
       const vals = {};
       for (const [k, v] of Object.entries(n.attrs)) {
         if (k === 'id' || k === 'key') continue;
-        vals[k] = v;
-        if (!langs.includes(k)) langs.push(k);
+        const lk = normalizeLangCode(k);
+        if (!lk) continue;
+        vals[lk] = v;
+        if (!langs.includes(lk)) langs.push(lk);
       }
       rows.push({ id, vals, path: n.path });
     }
@@ -2613,18 +3024,11 @@ function parseCsvRows(text) {
   return rows;
 }
 
-const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
-function normalizeLangCode(raw) {
-  const s = String(raw || '').trim();
-  const parts = s.split('-');
-  if (!parts[0]) return '';
-  const norm = parts.length === 1 ? parts[0].toLowerCase() : `${parts[0].toLowerCase()}-${parts.slice(1).join('-')}`;
-  return LANG_RE.test(norm) ? norm : '';
-}
-
 async function importStringsFile(file) {
   if (!file) return;
   const text = await file.text();
+  const existing = collectStrings();
+  const existingSet = new Set(existing?.langs || []);
   let langs = [];
   const entries = new Map(); // id -> { [lang]: val }
   const trimmed = text.trim();
@@ -2633,14 +3037,34 @@ async function importStringsFile(file) {
     try { obj = JSON.parse(trimmed); } catch { toast('Invalid JSON file', true); return; }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { toast('Expected a JSON object', true); return; }
     const keys = Object.keys(obj);
-    const outerAllLangs = keys.length > 0 && keys.every((k) => Boolean(normalizeLangCode(k)) && obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k]));
-    const innerAllLangs = keys.length > 0 && keys.every((k) => {
-      const v = obj[k];
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-      const ik = Object.keys(v);
+    const allNestedObjs = keys.length > 0 && keys.every((k) => obj[k] && typeof obj[k] === 'object' && !Array.isArray(obj[k]));
+    const outerAllLangs = allNestedObjs && keys.every((k) => Boolean(normalizeLangCode(k)));
+    const innerKeySet = new Set();
+    const innerAllLangs = allNestedObjs && keys.every((k) => {
+      const ik = Object.keys(obj[k]);
+      ik.forEach((x) => innerKeySet.add(x));
       return ik.length > 0 && ik.every((x) => Boolean(normalizeLangCode(x)));
     });
-    const looksLangFirst = outerAllLangs && !innerAllLangs;
+    let looksLangFirst = false;
+    if (outerAllLangs && !innerAllLangs) {
+      looksLangFirst = true;
+    } else if (outerAllLangs && innerAllLangs) {
+      const innerKeys = [...innerKeySet];
+      const outerKnown = keys.every((k) => isKnownLangCode(k, existingSet));
+      const innerKnown = innerKeys.every((k) => isKnownLangCode(k, existingSet));
+      if (outerKnown !== innerKnown) {
+        looksLangFirst = outerKnown;
+      } else {
+        const outerExisting = keys.filter((k) => existingSet.has(normalizeLangCode(k))).length;
+        const innerExisting = innerKeys.filter((k) => existingSet.has(normalizeLangCode(k))).length;
+        if (outerExisting !== innerExisting) looksLangFirst = outerExisting > innerExisting;
+        else if (keys.some((k) => normalizeLangCode(k) === 'en') !== innerKeys.some((k) => normalizeLangCode(k) === 'en')) {
+          looksLangFirst = keys.some((k) => normalizeLangCode(k) === 'en');
+        } else {
+          looksLangFirst = keys.length <= innerKeys.length;
+        }
+      }
+    }
     if (looksLangFirst) {
       langs = keys.map(normalizeLangCode);
       for (let ki = 0; ki < keys.length; ki++) {
@@ -2688,8 +3112,7 @@ async function importStringsFile(file) {
   }
   if (!entries.size || !langs.length) { toast('No valid string entries found in file', true); return; }
 
-  const existing = collectStrings();
-  const mergedLangs = [...new Set([...(existing?.langs || []), ...langs])];
+  const mergedLangs = [...new Set([...(existing?.langs || []), ...langs])].filter((l) => LANG_RE.test(l));
   const sNode = stringsNode();
   const ops = [];
   const existingById = new Map((existing?.rows || []).map((r) => [r.id, r]));
@@ -3000,6 +3423,7 @@ function renderActionHistory() {
     title: a.time ? `${a.label} (${new Date(a.time).toLocaleTimeString()})` : a.label,
     onclick: async () => {
       if (a.current) return;
+      cancelPendingSourceEdit();
       try {
         apply(await api('POST', '/api/jump', { path: S.path, index: a.index }));
       } catch (e) { fail(e); }
@@ -3025,7 +3449,17 @@ async function renderHistory() {
   const { history } = await api('GET', `/api/history?path=${encodeURIComponent(S.path)}`);
   const ol = $('#history');
   if (!history.length) { ol.replaceChildren(el('li', {}, 'No saved versions yet.')); $('#diff').textContent = ''; return; }
-  ol.replaceChildren(...history.map((h) => el('li', { tabindex: 0, onclick: (ev) => showDiff(h.n, ev.currentTarget) },
+  ol.replaceChildren(...history.map((h) => el('li', {
+    tabindex: 0,
+    onclick: (ev) => showDiff(h.n, ev.currentTarget),
+    onkeydown: (ev) => {
+      if (ev.target !== ev.currentTarget) return;
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        showDiff(h.n, ev.currentTarget);
+      }
+    },
+  },
     el('b', {}, `v${h.n}`), ` ${h.message || ''}`,
     el('span', {}, [
       new Date(h.time).toLocaleString(),
@@ -3033,7 +3467,7 @@ async function renderHistory() {
       h.studioVersion ? `studio ${h.studioVersion}` : null,
       `${h.bytes} bytes`,
     ].filter(Boolean).join(' · ')),
-    el('button', { type: 'button', class: 'ghost', onclick: async (ev) => { ev.stopPropagation(); try { apply(await api('POST', '/api/restore', { path: S.path, n: h.n })); toast(`Loaded v${h.n}. Save to keep it.`); } catch (e) { fail(e); } } }, 'Load this version'))));
+    el('button', { type: 'button', class: 'ghost', onclick: async (ev) => { ev.stopPropagation(); cancelPendingSourceEdit(); try { apply(await api('POST', '/api/restore', { path: S.path, n: h.n })); toast(`Loaded v${h.n}. Save to keep it.`); } catch (e) { fail(e); } } }, 'Load this version'))));
 }
 async function showDiff(n, li) {
   for (const x of $('#history').children) x.setAttribute('aria-selected', x === li ? 'true' : 'false');
@@ -3049,9 +3483,17 @@ function renderProblems() {
   if (!ds.length) { ul.replaceChildren(el('li', { class: 'none' }, 'No problems.')); return; }
   ul.replaceChildren(...ds.map((d) => el('li', {
     class: d.level,
+    tabindex: 0,
+    role: 'button',
     onclick: () => {
       const hit = [...S.nodes.values()].filter((x) => x.line <= d.line).sort((a, b) => b.line - a.line || b.col - a.col)[0];
       if (hit) select(hit.path);
+    },
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        ev.currentTarget.click();
+      }
     },
   }, el('code', {}, `${d.line}:${d.col}`), d.msg)));
 }
@@ -3160,21 +3602,31 @@ function wireTablist(tablist, onActivate) {
 
 wireTablist($('.rail-tabs'), (t) => {
   const key = t.dataset.railTab;
+  S.activeRailTab = key;
   for (const p of document.querySelectorAll('.rail-pane')) p.hidden = p.dataset.railPane !== key;
+  if (!S.doc) return;
+  if (key === 'layers' && S.dirtyPanes.delete('layers')) renderLayers();
+  if (key === 'tokens' && S.dirtyPanes.delete('tokens')) renderTokens();
+  if (key === 'assets' && S.dirtyPanes.delete('assets')) renderImages();
 });
 
 wireTablist($('.drawer-tabs'), (t) => {
   const key = t.dataset.tab;
+  if (S.activeDrawerTab === 'motion' && key !== 'motion') stopMotionPlayback();
   S.activeDrawerTab = key;
   for (const p of document.querySelectorAll('.pane')) p.hidden = p.dataset.pane !== key;
-  if (key === 'history') renderHistory().catch(fail);
+  if (!S.doc) return;
+  if (key === 'strings' && S.dirtyPanes.delete('strings')) renderStrings();
+  if (key === 'motion') { S.dirtyPanes.delete('motion'); renderMotion(); }
+  if (key === 'problems' && S.dirtyPanes.delete('problems')) renderProblems();
+  if (key === 'history') { S.dirtyPanes.delete('action-history'); renderHistory().catch(fail); }
   if (key === 'code') renderCode().catch(fail);
   if (key === 'flow') renderFlow();
 });
 
 // ---------- actions ----------
-async function undo() { try { apply(await api('POST', '/api/undo', { path: S.path })); } catch (e) { if (e.status !== 409) fail(e); } }
-async function redo() { try { apply(await api('POST', '/api/redo', { path: S.path })); } catch (e) { if (e.status !== 409) fail(e); } }
+async function undo() { cancelPendingSourceEdit(); try { apply(await api('POST', '/api/undo', { path: S.path })); } catch (e) { if (e.status !== 409) fail(e); } }
+async function redo() { cancelPendingSourceEdit(); try { apply(await api('POST', '/api/redo', { path: S.path })); } catch (e) { if (e.status !== 409) fail(e); } }
 async function save() {
   if (!S.doc) return;
   const message = await ask('Describe this version (optional)', { placeholder: 'What changed', ok: 'Save version' });
@@ -3323,7 +3775,12 @@ async function openSettingsDialog({ firstRun = false } = {}) {
 $('#settings')?.addEventListener('click', () => { openSettingsDialog().catch(fail); });
 $('#flash')?.addEventListener('click', () => { openFlashDialog().catch(fail); });
 $('#project').addEventListener('change', (ev) => openProject(ev.target.value).catch(fail));
-$('#lang').addEventListener('change', (ev) => { S.lang = ev.target.value; S.thumbs.clear(); renderBar(); schedulePreview(); renderFlow(); });
+$('#lang').addEventListener('change', (ev) => {
+  S.lang = ev.target.value;
+  renderBar();
+  schedulePreview();
+  if (S.activeDrawerTab === 'flow') renderFlow();
+});
 $('#new-project').addEventListener('click', async () => {
   const p = await ask('New project file (inside the workspace)', { value: 'app/app.xml', ok: 'Create project' });
   if (!p) return;
@@ -3333,6 +3790,13 @@ $('#new-project').addEventListener('click', async () => {
 // ---------- live updates ----------
 function listen() {
   const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+  let connectedOnce = false;
+  es.addEventListener('open', () => {
+    if (!connectedOnce) { connectedOnce = true; return; }
+    loadSettings().catch(() => {});
+    if (S.path) refresh().catch(() => {});
+    else loadProjects().catch(() => {});
+  });
   es.addEventListener('change', async (m) => {
     const ev = JSON.parse(m.data);
     if (ev.why === 'settings') {

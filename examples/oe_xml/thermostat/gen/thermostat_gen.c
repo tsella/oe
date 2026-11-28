@@ -48,7 +48,8 @@ static oe_ui_ctx_t *thermostat_ctx;
 static oe_gfx_surface_t *thermostat_fb, *thermostat_bb;
 static int64_t thermostat_last_us;
 static bool thermostat_have_last;
-static void (*thermostat_wake)(void);
+typedef void (*thermostat_wake_fn_t)(void);
+static thermostat_wake_fn_t thermostat_wake;
 static void (*thermostat_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -201,7 +202,7 @@ static void thermostat_b_10(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     oe_ui_ctx_t *const ctx = thermostat_ctx;
     {
         bool want = (thermostat_st.eco ? 1 : 0) != 0;
-        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);
+        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);
     }
     (void)ctx; (void)ud;
 }
@@ -283,6 +284,7 @@ static void thermostat_ev_3(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         thermostat_set_target_temp((int32_t)(e->value));
+        if (e->target && e->target->data.value != thermostat_st.target_temp) oe_ui_slider_set_value(thermostat_ctx, e->target, thermostat_st.target_temp);
         break;
     default:
         break;
@@ -295,6 +297,7 @@ static void thermostat_ev_9(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         thermostat_set_hvac_mode((int32_t)(e->value));
+        if (e->target && thermostat_st.hvac_mode >= 0 && thermostat_st.hvac_mode <= 255 && e->target->data.dd_selected != (uint8_t)thermostat_st.hvac_mode) oe_ui_dropdown_set_selected(thermostat_ctx, e->target, (uint8_t)thermostat_st.hvac_mode);
         break;
     default:
         break;
@@ -331,6 +334,7 @@ static void thermostat_ev_16(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         thermostat_set_night_temp((int32_t)(e->value));
+        if (e->target && e->target->data.value != thermostat_st.night_temp) oe_ui_slider_set_value(thermostat_ctx, e->target, thermostat_st.night_temp);
         break;
     default:
         break;
@@ -470,12 +474,11 @@ static oe_ui_obj_t *thermostat_page_dial_create(void)
     thermostat_ui.sched_btn = o10;
     oe_ui_prop_size(ctx, o10, 164, 44);
     oe_ui_prop_align(ctx, o10, OE_UI_ANCHOR_TOP_MID, 0, 346);
-    thermostat_site(o10, 0);
-    thermostat_casc_12(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "Schedule");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    thermostat_casc_12(o10); // Now its label exists too
+    thermostat_site(o10, 0);
+    thermostat_casc_12(o10);
     thermostat_on(o10, thermostat_ev_13);
     thermostat_bind(o0, thermostat_b_1, NULL);
     thermostat_bind(o0, thermostat_b_2, NULL);
@@ -536,46 +539,42 @@ static oe_ui_obj_t *thermostat_page_schedule_create(void)
     THERMOSTAT_SRC(o5, 45, 7);
     thermostat_ui.p_sleep = o5;
     oe_ui_prop_size(ctx, o5, 82, 42);
-    thermostat_site(o5, 0);
-    thermostat_casc_12(o5);
     oe_ui_obj_t *o5_l = oe_ui_prop_label_create(ctx, o5);
     oe_ui_label_set_text(ctx, o5_l, "17°");
     oe_ui_prop_align(ctx, o5_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    thermostat_casc_12(o5); // Now its label exists too
+    thermostat_site(o5, 0);
+    thermostat_casc_12(o5);
     thermostat_on(o5, thermostat_ev_17);
     oe_ui_obj_t *o6 = oe_ui_button_create(ctx, o4, "", 120, 44);
     THERMOSTAT_SRC(o6, 46, 7);
     thermostat_ui.p_comf = o6;
     oe_ui_prop_size(ctx, o6, 82, 42);
-    thermostat_site(o6, 0);
-    thermostat_casc_12(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
     oe_ui_label_set_text(ctx, o6_l, "19°");
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    thermostat_casc_12(o6); // Now its label exists too
+    thermostat_site(o6, 0);
+    thermostat_casc_12(o6);
     thermostat_on(o6, thermostat_ev_18);
     oe_ui_obj_t *o7 = oe_ui_button_create(ctx, o4, "", 120, 44);
     THERMOSTAT_SRC(o7, 47, 7);
     thermostat_ui.p_warm = o7;
     oe_ui_prop_size(ctx, o7, 82, 42);
-    thermostat_site(o7, 0);
-    thermostat_casc_12(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_label_set_text(ctx, o7_l, "21°");
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    thermostat_casc_12(o7); // Now its label exists too
+    thermostat_site(o7, 0);
+    thermostat_casc_12(o7);
     thermostat_on(o7, thermostat_ev_19);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, scr, "", 120, 44);
     THERMOSTAT_SRC(o8, 49, 5);
     thermostat_ui.sc_back = o8;
     oe_ui_prop_size(ctx, o8, 140, 44);
     oe_ui_prop_align(ctx, o8, OE_UI_ANCHOR_TOP_MID, 0, 352);
-    thermostat_site(o8, 0);
-    thermostat_casc_12(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "Back");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    thermostat_casc_12(o8); // Now its label exists too
+    thermostat_site(o8, 0);
+    thermostat_casc_12(o8);
     thermostat_on(o8, thermostat_ev_20);
     thermostat_bind(o2, thermostat_b_14, NULL);
     thermostat_bind(o3, thermostat_b_15, NULL);
@@ -611,10 +610,30 @@ static void thermostat_page_schedule_forget(void)
     thermostat_ui.sc_back = NULL;
 }
 
+static oe_ui_obj_t *(*const thermostat_page_create_fn[THERMOSTAT_PAGE__COUNT])(void) = { thermostat_page_dial_create, thermostat_page_schedule_create };
+static void (*const thermostat_page_forget_fn[THERMOSTAT_PAGE__COUNT])(void) = { thermostat_page_dial_forget, thermostat_page_schedule_forget };
+static const bool thermostat_page_keep[THERMOSTAT_PAGE__COUNT] = { true, false };
+static oe_ui_obj_t *thermostat_page_obj[THERMOSTAT_PAGE__COUNT];
+static int thermostat_cur = -1;
+#define THERMOSTAT_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} thermostat_hist[THERMOSTAT_HISTORY];
+static uint8_t thermostat_hist_n;
+
 static void thermostat_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < THERMOSTAT_PAGE__COUNT; p++) {
+        if (thermostat_page_obj[p] == obj) {
+            if (!thermostat_page_keep[p]) thermostat_page_forget_fn[p]();
+            thermostat_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < THERMOSTAT_BINDS; i++) {
         if (thermostat_binds[i].o == obj || thermostat_binds[i].ud == obj) memset(&thermostat_binds[i], 0, sizeof thermostat_binds[i]);
     }
@@ -641,19 +660,6 @@ static bool thermostat_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx
     if (__atomic_exchange_n(&thermostat_af_night_temp, 0, __ATOMIC_ACQUIRE)) thermostat_set_night_temp((int32_t)__atomic_load_n(&thermostat_av_night_temp, __ATOMIC_RELAXED));
     return false;
 }
-
-static oe_ui_obj_t *(*const thermostat_page_create_fn[THERMOSTAT_PAGE__COUNT])(void) = { thermostat_page_dial_create, thermostat_page_schedule_create };
-static void (*const thermostat_page_forget_fn[THERMOSTAT_PAGE__COUNT])(void) = { thermostat_page_dial_forget, thermostat_page_schedule_forget };
-static const bool thermostat_page_keep[THERMOSTAT_PAGE__COUNT] = { true, false };
-static oe_ui_obj_t *thermostat_page_obj[THERMOSTAT_PAGE__COUNT];
-static int thermostat_cur = -1;
-#define THERMOSTAT_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} thermostat_hist[THERMOSTAT_HISTORY];
-static uint8_t thermostat_hist_n;
 
 static oe_ui_scr_anim_t thermostat_reverse(oe_ui_scr_anim_t a)
 {
@@ -687,13 +693,8 @@ static void thermostat_load(thermostat_page_t page, oe_ui_scr_anim_t anim, uint3
 {
     const int from = thermostat_cur;
     oe_ui_obj_t *scr = thermostat_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !thermostat_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !thermostat_page_keep[from]) {
-        thermostat_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        thermostat_page_obj[from] = NULL;
-        del = true;
-    }
     thermostat_cur = (int)page;
     (void)oe_ui_screen_load_anim(thermostat_ctx, scr, anim, ms, 0, del);
 }
@@ -732,7 +733,11 @@ void thermostat_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t
     memset(thermostat_binds, 0, sizeof thermostat_binds);
     memset(thermostat_page_obj, 0, sizeof thermostat_page_obj);
     memset(&thermostat_ui, 0, sizeof thermostat_ui);
-
+    __atomic_store_n(&thermostat_af_target_temp, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&thermostat_af_ambient, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&thermostat_af_eco, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&thermostat_af_hvac_mode, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&thermostat_af_night_temp, 0, __ATOMIC_RELAXED);
     thermostat_st = thermostat_st0;
     if (!ctx) return;
     ctx->on_delete = thermostat_on_delete;
@@ -753,10 +758,10 @@ bool thermostat_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = thermostat_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !thermostat_fb) return false;
-    dt_ms = thermostat_have_last ? (now_us - thermostat_last_us) / 1000 : 16;
+    dt_s = (thermostat_have_last && now_us > thermostat_last_us) ? (float)(now_us - thermostat_last_us) * 1e-6f : 0.016f;
     thermostat_last_us = now_us;
     thermostat_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -770,7 +775,7 @@ bool thermostat_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, thermostat_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, thermostat_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(thermostat_fb)) {
         int rects = 0;
         oe_gfx_flush(thermostat_fb, &rects);
@@ -780,7 +785,7 @@ bool thermostat_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *thermostat_front(void) { return thermostat_fb; }
-void thermostat_set_wake(void (*fn)(void)) { thermostat_wake = fn; }
+void thermostat_set_wake(void (*fn)(void)) { __atomic_store_n(&thermostat_wake, fn, __ATOMIC_RELEASE); }
 
 void thermostat_set_target_temp(int32_t v)
 {
@@ -792,9 +797,11 @@ void thermostat_set_target_temp(int32_t v)
 int32_t thermostat_get_target_temp(void) { return thermostat_st.target_temp; }
 void thermostat_set_target_temp_async(int32_t v)
 {
+    thermostat_wake_fn_t w;
     __atomic_store_n(&thermostat_av_target_temp, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&thermostat_af_target_temp, (uint8_t)1, __ATOMIC_RELEASE);
-    if (thermostat_wake) thermostat_wake();
+    w = __atomic_load_n(&thermostat_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void thermostat_set_ambient(int32_t v)
 {
@@ -806,9 +813,11 @@ void thermostat_set_ambient(int32_t v)
 int32_t thermostat_get_ambient(void) { return thermostat_st.ambient; }
 void thermostat_set_ambient_async(int32_t v)
 {
+    thermostat_wake_fn_t w;
     __atomic_store_n(&thermostat_av_ambient, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&thermostat_af_ambient, (uint8_t)1, __ATOMIC_RELEASE);
-    if (thermostat_wake) thermostat_wake();
+    w = __atomic_load_n(&thermostat_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void thermostat_set_eco(bool v)
 {
@@ -819,9 +828,11 @@ void thermostat_set_eco(bool v)
 bool thermostat_get_eco(void) { return thermostat_st.eco; }
 void thermostat_set_eco_async(bool v)
 {
+    thermostat_wake_fn_t w;
     __atomic_store_n(&thermostat_av_eco, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&thermostat_af_eco, (uint8_t)1, __ATOMIC_RELEASE);
-    if (thermostat_wake) thermostat_wake();
+    w = __atomic_load_n(&thermostat_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void thermostat_set_hvac_mode(int32_t v)
 {
@@ -833,9 +844,11 @@ void thermostat_set_hvac_mode(int32_t v)
 int32_t thermostat_get_hvac_mode(void) { return thermostat_st.hvac_mode; }
 void thermostat_set_hvac_mode_async(int32_t v)
 {
+    thermostat_wake_fn_t w;
     __atomic_store_n(&thermostat_av_hvac_mode, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&thermostat_af_hvac_mode, (uint8_t)1, __ATOMIC_RELEASE);
-    if (thermostat_wake) thermostat_wake();
+    w = __atomic_load_n(&thermostat_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void thermostat_set_night_temp(int32_t v)
 {
@@ -847,9 +860,11 @@ void thermostat_set_night_temp(int32_t v)
 int32_t thermostat_get_night_temp(void) { return thermostat_st.night_temp; }
 void thermostat_set_night_temp_async(int32_t v)
 {
+    thermostat_wake_fn_t w;
     __atomic_store_n(&thermostat_av_night_temp, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&thermostat_af_night_temp, (uint8_t)1, __ATOMIC_RELEASE);
-    if (thermostat_wake) thermostat_wake();
+    w = __atomic_load_n(&thermostat_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

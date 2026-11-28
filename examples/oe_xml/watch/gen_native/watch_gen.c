@@ -48,7 +48,8 @@ static oe_ui_ctx_t *watch_ctx;
 static oe_gfx_surface_t *watch_fb, *watch_bb;
 static int64_t watch_last_us;
 static bool watch_have_last;
-static void (*watch_wake)(void);
+typedef void (*watch_wake_fn_t)(void);
+static watch_wake_fn_t watch_wake;
 static void (*watch_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -84,7 +85,13 @@ typedef struct {
 } watch_sb_t;
 static void watch_sb_s(watch_sb_t *b, const char *s)
 {
-    while (s && *s && b->len + 1 < b->cap) b->p[b->len++] = *s++;
+    size_t copied = 0;
+    if (!b || !b->cap) return;
+    while (s && s[copied] && b->len + 1 < b->cap) b->p[b->len++] = s[copied++];
+    if (s && (((unsigned char)s[copied] & 0xC0u) == 0x80u)) {
+        while (copied > 0 && (((unsigned char)b->p[b->len - 1] & 0xC0u) == 0x80u)) { b->len--; copied--; }
+        if (copied > 0 && (unsigned char)b->p[b->len - 1] >= 0xC0u) b->len--;
+    }
     b->p[b->len] = 0;
 }
 static void watch_sb_i(watch_sb_t *b, int32_t v)
@@ -234,7 +241,7 @@ static void watch_b_10(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     oe_ui_ctx_t *const ctx = watch_ctx;
     {
         bool want = (watch_st.dnd ? 1 : 0) != 0;
-        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, true);
+        if (want != oe_ui_switch_is_checked(o)) oe_ui_switch_set_checked(ctx, o, want, o->has_prev_bounds);
     }
     (void)ctx; (void)ud;
 }
@@ -270,7 +277,7 @@ static void watch_b_17(oe_ui_obj_t *o, oe_ui_obj_t *ud)
     (void)ctx; (void)ud;
 }
 
-static void watch_notify_lang_(void)
+static void watch__notify_lang(void)
 {
     uint16_t i;
     for (i = 0; i < WATCH_BINDS; i++) {
@@ -341,6 +348,7 @@ static void watch_ev_6(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         watch_set_volume((int32_t)(e->value));
+        if (e->target && e->target->data.value != watch_st.volume) oe_ui_slider_set_value(watch_ctx, e->target, watch_st.volume);
         break;
     default:
         break;
@@ -377,6 +385,7 @@ static void watch_ev_13(const oe_ui_event_t *e)
     switch (e->code) {
     case OE_UI_EV_VALUE_CHANGED:
         watch_set_brightness((int32_t)(e->value));
+        if (e->target && e->target->data.value != watch_st.brightness) oe_ui_slider_set_value(watch_ctx, e->target, watch_st.brightness);
         break;
     default:
         break;
@@ -415,12 +424,11 @@ oe_ui_obj_t *watch_part_nav_button_create(oe_ui_obj_t *parent, const char * in_l
     oe_ui_obj_t *o0 = oe_ui_button_create(ctx, parent, "", 120, 44);
     WATCH_SRC(o0, 33, 5);
     oe_ui_prop_size(ctx, o0, 180, 56);
-    watch_site(o0, 0);
-    watch_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, in_label);
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    watch_casc_0(o0); // Now its label exists too
+    watch_site(o0, 0);
+    watch_casc_0(o0);
     (void)ctx;
     return o0;
 }
@@ -523,12 +531,11 @@ static oe_ui_obj_t *watch_page_settings_create(void)
     watch_ui.back = o6;
     oe_ui_prop_size(ctx, o6, 140, 50);
     oe_ui_prop_align(ctx, o6, OE_UI_ANCHOR_TOP_MID, 0, 380);
-    watch_site(o6, 0);
-    watch_casc_0(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
     watch_bind(o6_l, watch_b_17, NULL);
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    watch_casc_0(o6); // Now its label exists too
+    watch_site(o6, 0);
+    watch_casc_0(o6);
     watch_on(o6, watch_ev_18);
     watch_bind(o2, watch_b_10, NULL);
     watch_bind(o3, watch_b_12, NULL);
@@ -555,10 +562,30 @@ static void watch_page_settings_forget(void)
     watch_ui.back = NULL;
 }
 
+static oe_ui_obj_t *(*const watch_page_create_fn[WATCH_PAGE__COUNT])(void) = { watch_page_home_create, watch_page_settings_create };
+static void (*const watch_page_forget_fn[WATCH_PAGE__COUNT])(void) = { watch_page_home_forget, watch_page_settings_forget };
+static const bool watch_page_keep[WATCH_PAGE__COUNT] = { true, false };
+static oe_ui_obj_t *watch_page_obj[WATCH_PAGE__COUNT];
+static int watch_cur = -1;
+#define WATCH_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} watch_hist[WATCH_HISTORY];
+static uint8_t watch_hist_n;
+
 static void watch_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < WATCH_PAGE__COUNT; p++) {
+        if (watch_page_obj[p] == obj) {
+            if (!watch_page_keep[p]) watch_page_forget_fn[p]();
+            watch_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < WATCH_BINDS; i++) {
         if (watch_binds[i].o == obj || watch_binds[i].ud == obj) memset(&watch_binds[i], 0, sizeof watch_binds[i]);
     }
@@ -585,19 +612,6 @@ static bool watch_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx)
     if (__atomic_exchange_n(&watch_af_timeout, 0, __ATOMIC_ACQUIRE)) watch_set_timeout((int32_t)__atomic_load_n(&watch_av_timeout, __ATOMIC_RELAXED));
     return false;
 }
-
-static oe_ui_obj_t *(*const watch_page_create_fn[WATCH_PAGE__COUNT])(void) = { watch_page_home_create, watch_page_settings_create };
-static void (*const watch_page_forget_fn[WATCH_PAGE__COUNT])(void) = { watch_page_home_forget, watch_page_settings_forget };
-static const bool watch_page_keep[WATCH_PAGE__COUNT] = { true, false };
-static oe_ui_obj_t *watch_page_obj[WATCH_PAGE__COUNT];
-static int watch_cur = -1;
-#define WATCH_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} watch_hist[WATCH_HISTORY];
-static uint8_t watch_hist_n;
 
 static oe_ui_scr_anim_t watch_reverse(oe_ui_scr_anim_t a)
 {
@@ -631,13 +645,8 @@ static void watch_load(watch_page_t page, oe_ui_scr_anim_t anim, uint32_t ms)
 {
     const int from = watch_cur;
     oe_ui_obj_t *scr = watch_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !watch_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !watch_page_keep[from]) {
-        watch_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        watch_page_obj[from] = NULL;
-        del = true;
-    }
     watch_cur = (int)page;
     (void)oe_ui_screen_load_anim(watch_ctx, scr, anim, ms, 0, del);
 }
@@ -676,7 +685,11 @@ void watch_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *bac
     memset(watch_binds, 0, sizeof watch_binds);
     memset(watch_page_obj, 0, sizeof watch_page_obj);
     memset(&watch_ui, 0, sizeof watch_ui);
-
+    __atomic_store_n(&watch_af_volume, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&watch_af_batt, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&watch_af_dnd, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&watch_af_brightness, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&watch_af_timeout, 0, __ATOMIC_RELAXED);
     watch_st = watch_st0;
     watch_lang = 0;
     if (!ctx) return;
@@ -698,10 +711,10 @@ bool watch_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = watch_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !watch_fb) return false;
-    dt_ms = watch_have_last ? (now_us - watch_last_us) / 1000 : 16;
+    dt_s = (watch_have_last && now_us > watch_last_us) ? (float)(now_us - watch_last_us) * 1e-6f : 0.016f;
     watch_last_us = now_us;
     watch_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -715,7 +728,7 @@ bool watch_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, watch_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, watch_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(watch_fb)) {
         int rects = 0;
         oe_gfx_flush(watch_fb, &rects);
@@ -725,7 +738,7 @@ bool watch_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *watch_front(void) { return watch_fb; }
-void watch_set_wake(void (*fn)(void)) { watch_wake = fn; }
+void watch_set_wake(void (*fn)(void)) { __atomic_store_n(&watch_wake, fn, __ATOMIC_RELEASE); }
 
 void watch_set_language(const char *lang)
 {
@@ -734,7 +747,7 @@ void watch_set_language(const char *lang)
         if (lang && strcmp(lang, watch_tr_langs[i]) == 0) {
             if (watch_lang == i) return;
             watch_lang = i;
-            watch_notify_lang_();
+            watch__notify_lang();
             return;
         }
     }
@@ -751,9 +764,11 @@ void watch_set_volume(int32_t v)
 int32_t watch_get_volume(void) { return watch_st.volume; }
 void watch_set_volume_async(int32_t v)
 {
+    watch_wake_fn_t w;
     __atomic_store_n(&watch_av_volume, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&watch_af_volume, (uint8_t)1, __ATOMIC_RELEASE);
-    if (watch_wake) watch_wake();
+    w = __atomic_load_n(&watch_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void watch_set_batt(int32_t v)
 {
@@ -765,9 +780,11 @@ void watch_set_batt(int32_t v)
 int32_t watch_get_batt(void) { return watch_st.batt; }
 void watch_set_batt_async(int32_t v)
 {
+    watch_wake_fn_t w;
     __atomic_store_n(&watch_av_batt, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&watch_af_batt, (uint8_t)1, __ATOMIC_RELEASE);
-    if (watch_wake) watch_wake();
+    w = __atomic_load_n(&watch_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void watch_set_dnd(bool v)
 {
@@ -778,9 +795,11 @@ void watch_set_dnd(bool v)
 bool watch_get_dnd(void) { return watch_st.dnd; }
 void watch_set_dnd_async(bool v)
 {
+    watch_wake_fn_t w;
     __atomic_store_n(&watch_av_dnd, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&watch_af_dnd, (uint8_t)1, __ATOMIC_RELEASE);
-    if (watch_wake) watch_wake();
+    w = __atomic_load_n(&watch_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void watch_set_brightness(int32_t v)
 {
@@ -792,9 +811,11 @@ void watch_set_brightness(int32_t v)
 int32_t watch_get_brightness(void) { return watch_st.brightness; }
 void watch_set_brightness_async(int32_t v)
 {
+    watch_wake_fn_t w;
     __atomic_store_n(&watch_av_brightness, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&watch_af_brightness, (uint8_t)1, __ATOMIC_RELEASE);
-    if (watch_wake) watch_wake();
+    w = __atomic_load_n(&watch_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void watch_set_timeout(int32_t v)
 {
@@ -805,9 +826,11 @@ void watch_set_timeout(int32_t v)
 int32_t watch_get_timeout(void) { return watch_st.timeout; }
 void watch_set_timeout_async(int32_t v)
 {
+    watch_wake_fn_t w;
     __atomic_store_n(&watch_av_timeout, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&watch_af_timeout, (uint8_t)1, __ATOMIC_RELEASE);
-    if (watch_wake) watch_wake();
+    w = __atomic_load_n(&watch_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

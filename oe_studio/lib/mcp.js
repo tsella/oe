@@ -92,7 +92,7 @@ function localBackend(ws) {
     set_text: (a) => ws.setText(a.path, a.text, { rev: a.rev }),
     undo: (a) => ws.undo(a.path),
     redo: (a) => ws.redo(a.path),
-    save: (a) => ws.save(a.path, { message: a.message }),
+    save: (a) => ws.save(a.path, { message: a.message, baseVersion: a.baseVersion }),
     history: (a) => ({ history: ws.history(a.path) }),
     diff: (a) => ({ diff: ws.diff(a.path, a.a, a.b ?? 'working') }),
     restore: (a) => ws.restore(a.path, a.n),
@@ -102,28 +102,29 @@ function localBackend(ws) {
     list_tests: (a) => ws.listTests(a.path),
     write_test: (a) => ws.writeTest(a.path, { name: a.name, xml: a.xml }),
     run_tests: (a) => ws.test(a.path, { update: !!a.update, name: a.name }),
-    add_image: (a) => ws.addAsset(a.path, { name: a.name, data: a.data, replace: !!a.replace }),
+    add_image: (a) => ws.addAsset(a.path, { name: a.name, data: a.data, replace: !!a.replace, rev: a.rev }),
     boards: async () => ({ boards: (await import('./boards.js')).BOARDS }),
     preview: async (a) => {
       const r = await ws.preview(a.path, { page: a.page, lang: a.lang, ms: a.ms, set: a.set || {} });
       return { png: r.png.toString('base64'), page: r.page, pool: r.pool, rects: r.rects };
     },
-    interact: (a) => ws.interact(a.path, { page: a.page, lang: a.lang, set: a.set, x: a.x, y: a.y, action: a.action, history: a.history }),
+    interact: (a) => ws.interact(a.path, { page: a.page, lang: a.lang, set: a.set, x: a.x, y: a.y, action: a.action, history: a.history, drag: !!a.drag, event: a.event, targetLine: a.targetLine, targetCol: a.targetCol }),
   };
 }
 
 /** HTTP backend: a running `oe-studio serve` on the same workspace. */
 function httpBackend(url, token, { onDisconnect } = {}) {
-  const call = async (method, route, body) => {
+  const call = async (method, route, body, timeoutMs = 30_000) => {
     let res;
     try {
       res = await fetch(`${url}${route}`, {
         method,
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
+      if (e?.name !== 'TimeoutError' && e?.name !== 'AbortError') e._isConnectionError = true;
       if (onDisconnect) onDisconnect(e);
       throw e;
     }
@@ -134,6 +135,7 @@ function httpBackend(url, token, { onDisconnect } = {}) {
   const q = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString();
   return {
     kind: 'server', url,
+    _probe: () => call('GET', '/api/projects', undefined, 1500),
     list_projects: () => call('GET', '/api/projects'),
     create_project: (a) => call('POST', '/api/projects', a),
     delete_project: (a) => call('POST', '/api/delete', a),
@@ -147,7 +149,7 @@ function httpBackend(url, token, { onDisconnect } = {}) {
     set_text: (a) => call('POST', '/api/text', a),
     undo: (a) => call('POST', '/api/undo', a),
     redo: (a) => call('POST', '/api/redo', a),
-    save: (a) => call('POST', '/api/save', a),
+    save: (a) => call('POST', '/api/save', { path: a.path, message: a.message, baseVersion: a.baseVersion }),
     history: (a) => call('GET', `/api/history?${q({ path: a.path })}`),
     diff: (a) => call('GET', `/api/diff?${q({ path: a.path, a: a.a, b: a.b ?? 'working' })}`),
     restore: (a) => call('POST', '/api/restore', a),
@@ -157,31 +159,61 @@ function httpBackend(url, token, { onDisconnect } = {}) {
     list_tests: (a) => call('GET', `/api/tests?${q({ path: a.path })}`),
     write_test: (a) => call('POST', '/api/tests', a),
     run_tests: (a) => call('POST', '/api/test', a),
-    add_image: (a) => call('POST', '/api/assets', a),
+    add_image: (a) => call('POST', '/api/assets', { path: a.path, name: a.name, data: a.data, replace: !!a.replace, rev: a.rev }),
     boards: () => call('GET', '/api/boards'),
     preview: (a) => {
       const p = { path: a.path, page: a.page, lang: a.lang, ms: a.ms, format: 'json' };
       for (const [k, v] of Object.entries(a.set || {})) p[`set.${k}`] = v;
       return call('GET', `/api/preview?${q(p)}`);
     },
-    interact: (a) => call('POST', '/api/interact', a),
+    interact: (a) => call('POST', '/api/interact', { page: a.page, lang: a.lang, set: a.set, x: a.x, y: a.y, action: a.action, history: a.history, drag: !!a.drag, event: a.event, targetLine: a.targetLine, targetCol: a.targetCol, path: a.path }),
   };
+}
+
+function lockStatSig(lock) {
+  try {
+    const st = fs.lstatSync(lock);
+    return `${st.ino}:${st.mtimeMs}:${st.size}:${st.mode}`;
+  } catch {
+    return null;
+  }
+}
+
+function readValidLock(root) {
+  const lock = lockFile(root);
+  try {
+    const dirSt = fs.lstatSync(path.dirname(lock));
+    if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) return null;
+    const st = fs.lstatSync(lock);
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) return null;
+    const info = JSON.parse(fs.readFileSync(lock, 'utf8'));
+    if (!info || typeof info !== 'object') return null;
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(info.url) || typeof info.token !== 'string' || !info.token) return null;
+    if (!Number.isInteger(info.pid) || info.pid <= 0) return null;
+    process.kill(info.pid, 0);
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+async function tryOpenHttpBackend(root, opts = {}) {
+  const info = readValidLock(root);
+  if (!info) return null;
+  try {
+    const be = httpBackend(info.url, info.token, opts);
+    const r = await be._probe();
+    if (Array.isArray(r?.projects)) return be;
+  } catch { /* Stale lock: fall back */ }
+  return null;
 }
 
 /** Pick the backend: a live server announced in the workspace, else in-process. */
 export async function openBackend(dir, opts = {}) {
   const root = fs.realpathSync(dir);
-  const lock = lockFile(root);
-  if (fs.existsSync(lock)) {
-    try {
-      const { url, token } = JSON.parse(fs.readFileSync(lock, 'utf8'));
-      if (/^http:\/\/127\.0\.0\.1:\d+$/.test(url) && typeof token === 'string') {
-        const be = httpBackend(url, token, opts);
-        await be.list_projects();
-        return be;
-      }
-    } catch { /* Stale lock: fall back */ }
-  }
+  const httpBe = await tryOpenHttpBackend(root, opts);
+  if (httpBe) return httpBe;
   return localBackend(new Workspace(root));
 }
 
@@ -194,10 +226,13 @@ const summarize = (st) => {
 
 /** Handle one JSON-RPC message; returns the response object or null for notifications. */
 export async function handle(msg, ctx) {
-  const reply = (result) => ({ jsonrpc: '2.0', id: msg.id, result });
-  const error = (code, message) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
-  if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return error(-32600, 'invalid request');
-  const isNote = msg.id === undefined;
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    const badId = (msg && typeof msg === 'object' && !Array.isArray(msg) && Object.hasOwn(msg, 'id')) ? msg.id : null;
+    return { jsonrpc: '2.0', id: badId ?? null, error: { code: -32600, message: 'invalid request' } };
+  }
+  const isNote = !Object.hasOwn(msg, 'id') || msg.id === undefined;
+  const reply = (result) => (isNote ? null : { jsonrpc: '2.0', id: msg.id, result });
+  const error = (code, message) => (isNote ? null : { jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
   switch (msg.method) {
     case 'initialize': {
       const want = msg.params?.protocolVersion;
@@ -215,6 +250,7 @@ export async function handle(msg, ctx) {
       const name = msg.params?.name;
       const args = msg.params?.arguments || {};
       if (!TOOLS.some((t) => t.name === name)) return error(-32602, `unknown tool ${name}`);
+      if (isNote) return null;
       try {
         if (name === 'dialect_reference') return reply({ content: [{ type: 'text', text: fs.readFileSync(path.join(here, '../../docs/OE_XML.md'), 'utf8') }] });
         if (name === 'schema') {
@@ -229,8 +265,18 @@ export async function handle(msg, ctx) {
           const brief = { widgets: Object.fromEntries(Object.entries(sc.widgets).map(([k, v]) => [k, v.desc])), sub: Object.keys(sc.sub), look: Object.keys(sc.look), parts: sc.parts, states: sc.states, events: sc.events, anims: sc.anims, eases: sc.eases, fonts: sc.fonts };
           return reply({ content: [{ type: 'text', text: JSON.stringify(brief, null, 1) }] });
         }
-        const be = await ctx.backend();
-        const r = await be[name](args);
+        let be = await ctx.backend();
+        let r;
+        try {
+          r = await be[name](args);
+        } catch (e) {
+          if (e?._isConnectionError && typeof ctx.fallbackLocal === 'function') {
+            be = ctx.fallbackLocal();
+            r = await be[name](args);
+          } else {
+            throw e;
+          }
+        }
         if (name === 'preview' || name === 'interact') {
           const { png, ...meta } = r;
           if (args.rects === false) delete meta.rects;
@@ -244,38 +290,100 @@ export async function handle(msg, ctx) {
       }
     }
     default:
-      return isNote ? null : error(-32601, `method not found: ${msg.method}`);
+      return error(-32601, `method not found: ${msg.method}`);
   }
 }
 
+const MAX_LINE_BYTES = 16 * 1024 * 1024;
+
 /** Serve MCP over stdio. */
 export function serveStdio(dir, { input = process.stdin, output = process.stdout } = {}) {
+  const root = fs.realpathSync(dir);
+  const lock = lockFile(root);
+  let curBe = null;
   let bePromise = null;
-  const resetBackend = () => { bePromise = null; };
+  let rejectedLockSig = null;
+  const resetBackend = () => { curBe = null; bePromise = null; };
+  const fallbackLocal = () => {
+    rejectedLockSig = lockStatSig(lock);
+    curBe = localBackend(new Workspace(root));
+    bePromise = Promise.resolve(curBe);
+    return curBe;
+  };
   const ctx = {
-    backend: () => {
-      if (!bePromise) bePromise = openBackend(dir, { onDisconnect: resetBackend }).catch((e) => { bePromise = null; throw e; });
+    fallbackLocal,
+    backend: async () => {
+      if (curBe?.kind === 'local') {
+        if (fs.existsSync(lock)) {
+          const sig = lockStatSig(lock);
+          if (sig && sig !== rejectedLockSig) {
+            const httpBe = await tryOpenHttpBackend(root, { onDisconnect: resetBackend });
+            if (httpBe) {
+              curBe = httpBe;
+              bePromise = Promise.resolve(curBe);
+              rejectedLockSig = null;
+              return curBe;
+            }
+            rejectedLockSig = sig;
+          }
+        } else {
+          rejectedLockSig = null;
+        }
+      }
+      if (curBe) return curBe;
+      if (!bePromise) {
+        bePromise = openBackend(root, { onDisconnect: resetBackend }).then((be) => {
+          curBe = be;
+          rejectedLockSig = be.kind === 'local' ? lockStatSig(lock) : null;
+          return be;
+        }).catch((e) => { bePromise = null; throw e; });
+      }
       return bePromise;
     },
   };
+  output.on?.('error', () => {});
+  const writeMsg = (obj) => {
+    try { output.write(`${JSON.stringify(obj)}\n`); } catch { /* ignore closed output */ }
+  };
   let buf = '';
+  let dropping = false;
   let chain = Promise.resolve();
   input.setEncoding('utf8');
   input.on('data', (chunk) => {
-    buf += chunk;
-    if (buf.length > 16 * 1024 * 1024) buf = ''; // Drop runaway input
+    if (dropping) {
+      const nl = chunk.indexOf('\n');
+      if (nl < 0) return;
+      dropping = false;
+      buf = chunk.slice(nl + 1);
+    } else {
+      buf += chunk;
+    }
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
+      const rawLine = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
+      if (Buffer.byteLength(rawLine, 'utf8') > MAX_LINE_BYTES) {
+        chain = chain.then(() => {
+          writeMsg({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'invalid request: message exceeds 16 MB' } });
+        });
+        continue;
+      }
+      const line = rawLine.trim();
       if (!line) continue;
       chain = chain.then(async () => {
         let msg;
-        try { msg = JSON.parse(line); } catch { output.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`); return; }
+        try { msg = JSON.parse(line); } catch { writeMsg({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); return; }
         const res = await handle(msg, ctx);
-        if (res) output.write(`${JSON.stringify(res)}\n`);
+        if (res) writeMsg(res);
       }).catch((e) => {
         process.stderr.write(`oe-studio mcp: ${e?.stack || e}\n`);
+      });
+    }
+    if (!dropping && Buffer.byteLength(buf, 'utf8') > MAX_LINE_BYTES) {
+      buf = '';
+      dropping = true;
+      chain = chain.then(() => {
+        writeMsg({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'invalid request: message exceeds 16 MB' } });
       });
     }
   });

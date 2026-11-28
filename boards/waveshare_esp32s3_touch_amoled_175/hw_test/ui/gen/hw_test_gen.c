@@ -54,7 +54,8 @@ static oe_ui_ctx_t *hw_test_ctx;
 static oe_gfx_surface_t *hw_test_fb, *hw_test_bb;
 static int64_t hw_test_last_us;
 static bool hw_test_have_last;
-static void (*hw_test_wake)(void);
+typedef void (*hw_test_wake_fn_t)(void);
+static hw_test_wake_fn_t hw_test_wake;
 static void (*hw_test_watch)(oe_ui_obj_t *obj);
 
 /* Keep o current with fn (called now and whenever a var it reads changes) */
@@ -910,12 +911,11 @@ static oe_ui_obj_t *hw_test_page_sys_create(void)
     hw_test_ui.sys_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_1);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 36, 5);
@@ -930,12 +930,11 @@ static oe_ui_obj_t *hw_test_page_sys_create(void)
     hw_test_ui.sys_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_2);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 40, 5);
@@ -983,12 +982,11 @@ static oe_ui_obj_t *hw_test_page_sys_create(void)
     hw_test_ui.sys_run = o8;
     oe_ui_prop_size(ctx, o8, 240, 42);
     oe_ui_set_pos(ctx, o8, 40, 156);
-    hw_test_site(o8, 1);
-    hw_test_casc_3(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "RUN SELFTEST");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o8); // Now its label exists too
+    hw_test_site(o8, 1);
+    hw_test_casc_3(o8);
     hw_test_on(o8, hw_test_ev_4);
     oe_ui_obj_t *o9 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o9, 48, 7);
@@ -1003,12 +1001,11 @@ static oe_ui_obj_t *hw_test_page_sys_create(void)
     hw_test_ui.sys_test = o10;
     oe_ui_prop_size(ctx, o10, 150, 38);
     oe_ui_set_pos(ctx, o10, 158, 384);
-    hw_test_site(o10, 1);
-    hw_test_casc_3(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "SELFTEST");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o10); // Now its label exists too
+    hw_test_site(o10, 1);
+    hw_test_casc_3(o10);
     hw_test_on(o10, hw_test_ev_4);
     oe_ui_obj_t *o11 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o11, 53, 5);
@@ -1033,12 +1030,11 @@ static oe_ui_obj_t *hw_test_page_disp_create(void)
     hw_test_ui.disp_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_5);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 60, 5);
@@ -1053,12 +1049,11 @@ static oe_ui_obj_t *hw_test_page_disp_create(void)
     hw_test_ui.disp_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_6);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 64, 5);
@@ -1089,72 +1084,66 @@ static oe_ui_obj_t *hw_test_page_disp_create(void)
     hw_test_ui.disp_bri_btn = o6;
     oe_ui_prop_size(ctx, o6, 88, 38);
     oe_ui_set_pos(ctx, o6, 20, 78);
-    hw_test_site(o6, 2);
-    hw_test_casc_8(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
     oe_ui_label_set_text(ctx, o6_l, "BRI");
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o6); // Now its label exists too
+    hw_test_site(o6, 2);
+    hw_test_casc_8(o6);
     hw_test_on(o6, hw_test_ev_9);
     oe_ui_obj_t *o7 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o7, 70, 7);
     hw_test_ui.disp_aod_btn = o7;
     oe_ui_prop_size(ctx, o7, 88, 38);
     oe_ui_set_pos(ctx, o7, 116, 78);
-    hw_test_site(o7, 2);
-    hw_test_casc_8(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_label_set_text(ctx, o7_l, "AOD");
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o7); // Now its label exists too
+    hw_test_site(o7, 2);
+    hw_test_casc_8(o7);
     hw_test_on(o7, hw_test_ev_10);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o8, 73, 7);
     hw_test_ui.disp_ptl_btn = o8;
     oe_ui_prop_size(ctx, o8, 88, 38);
     oe_ui_set_pos(ctx, o8, 212, 78);
-    hw_test_site(o8, 2);
-    hw_test_casc_8(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "PARTIAL");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o8); // Now its label exists too
+    hw_test_site(o8, 2);
+    hw_test_casc_8(o8);
     hw_test_on(o8, hw_test_ev_11);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o9, 76, 7);
     hw_test_ui.disp_inv_btn = o9;
     oe_ui_prop_size(ctx, o9, 88, 38);
     oe_ui_set_pos(ctx, o9, 20, 126);
-    hw_test_site(o9, 1);
-    hw_test_casc_3(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     oe_ui_label_set_text(ctx, o9_l, "INVERT");
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o9); // Now its label exists too
+    hw_test_site(o9, 1);
+    hw_test_casc_3(o9);
     hw_test_on(o9, hw_test_ev_12);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o10, 79, 7);
     hw_test_ui.disp_mir_btn = o10;
     oe_ui_prop_size(ctx, o10, 88, 38);
     oe_ui_set_pos(ctx, o10, 116, 126);
-    hw_test_site(o10, 2);
-    hw_test_casc_8(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "MIRROR");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o10); // Now its label exists too
+    hw_test_site(o10, 2);
+    hw_test_casc_8(o10);
     hw_test_on(o10, hw_test_ev_13);
     oe_ui_obj_t *o11 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o11, 82, 7);
     hw_test_ui.disp_dim_btn = o11;
     oe_ui_prop_size(ctx, o11, 88, 38);
     oe_ui_set_pos(ctx, o11, 212, 126);
-    hw_test_site(o11, 2);
-    hw_test_casc_8(o11);
     oe_ui_obj_t *o11_l = oe_ui_prop_label_create(ctx, o11);
     oe_ui_label_set_text(ctx, o11_l, "SMOOTH");
     oe_ui_prop_align(ctx, o11_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o11); // Now its label exists too
+    hw_test_site(o11, 2);
+    hw_test_casc_8(o11);
     hw_test_on(o11, hw_test_ev_14);
     oe_ui_obj_t *o12 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o12, 85, 7);
@@ -1169,12 +1158,11 @@ static oe_ui_obj_t *hw_test_page_disp_create(void)
     hw_test_ui.disp_test = o13;
     oe_ui_prop_size(ctx, o13, 150, 38);
     oe_ui_set_pos(ctx, o13, 158, 384);
-    hw_test_site(o13, 1);
-    hw_test_casc_3(o13);
     oe_ui_obj_t *o13_l = oe_ui_prop_label_create(ctx, o13);
     oe_ui_label_set_text(ctx, o13_l, "SELFTEST");
     oe_ui_prop_align(ctx, o13_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o13); // Now its label exists too
+    hw_test_site(o13, 1);
+    hw_test_casc_3(o13);
     hw_test_on(o13, hw_test_ev_4);
     oe_ui_obj_t *o14 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o14, 90, 5);
@@ -1200,12 +1188,11 @@ static oe_ui_obj_t *hw_test_page_touch_create(void)
     hw_test_ui.tp_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_15);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 97, 5);
@@ -1220,12 +1207,11 @@ static oe_ui_obj_t *hw_test_page_touch_create(void)
     hw_test_ui.tp_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_16);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 101, 5);
@@ -1273,12 +1259,11 @@ static oe_ui_obj_t *hw_test_page_touch_create(void)
     hw_test_ui.tp_lp = o8;
     oe_ui_prop_size(ctx, o8, 220, 40);
     oe_ui_set_pos(ctx, o8, 50, 154);
-    hw_test_site(o8, 2);
-    hw_test_casc_8(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "LP GESTURE");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o8); // Now its label exists too
+    hw_test_site(o8, 2);
+    hw_test_casc_8(o8);
     hw_test_on(o8, hw_test_ev_17);
     oe_ui_obj_t *o9 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o9, 109, 7);
@@ -1293,12 +1278,11 @@ static oe_ui_obj_t *hw_test_page_touch_create(void)
     hw_test_ui.tp_test = o10;
     oe_ui_prop_size(ctx, o10, 150, 38);
     oe_ui_set_pos(ctx, o10, 158, 384);
-    hw_test_site(o10, 1);
-    hw_test_casc_3(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "SELFTEST");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o10); // Now its label exists too
+    hw_test_site(o10, 1);
+    hw_test_casc_3(o10);
     hw_test_on(o10, hw_test_ev_4);
     oe_ui_obj_t *o11 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o11, 114, 5);
@@ -1323,12 +1307,11 @@ static oe_ui_obj_t *hw_test_page_imu_create(void)
     hw_test_ui.imu_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_18);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 121, 5);
@@ -1343,12 +1326,11 @@ static oe_ui_obj_t *hw_test_page_imu_create(void)
     hw_test_ui.imu_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_19);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 125, 5);
@@ -1425,48 +1407,44 @@ static oe_ui_obj_t *hw_test_page_imu_create(void)
     hw_test_ui.imu_rng = o12;
     oe_ui_prop_size(ctx, o12, 136, 36);
     oe_ui_set_pos(ctx, o12, 20, 142);
-    hw_test_site(o12, 2);
-    hw_test_casc_8(o12);
     oe_ui_obj_t *o12_l = oe_ui_prop_label_create(ctx, o12);
     oe_ui_label_set_text(ctx, o12_l, "RANGE");
     oe_ui_prop_align(ctx, o12_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o12); // Now its label exists too
+    hw_test_site(o12, 2);
+    hw_test_casc_8(o12);
     hw_test_on(o12, hw_test_ev_23);
     oe_ui_obj_t *o13 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o13, 137, 7);
     hw_test_ui.imu_pedo = o13;
     oe_ui_prop_size(ctx, o13, 136, 36);
     oe_ui_set_pos(ctx, o13, 164, 142);
-    hw_test_site(o13, 1);
-    hw_test_casc_3(o13);
     oe_ui_obj_t *o13_l = oe_ui_prop_label_create(ctx, o13);
     oe_ui_label_set_text(ctx, o13_l, "PEDO");
     oe_ui_prop_align(ctx, o13_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o13); // Now its label exists too
+    hw_test_site(o13, 1);
+    hw_test_casc_3(o13);
     hw_test_on(o13, hw_test_ev_24);
     oe_ui_obj_t *o14 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o14, 140, 7);
     hw_test_ui.imu_fifo = o14;
     oe_ui_prop_size(ctx, o14, 136, 36);
     oe_ui_set_pos(ctx, o14, 20, 186);
-    hw_test_site(o14, 2);
-    hw_test_casc_8(o14);
     oe_ui_obj_t *o14_l = oe_ui_prop_label_create(ctx, o14);
     oe_ui_label_set_text(ctx, o14_l, "FIFO");
     oe_ui_prop_align(ctx, o14_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o14); // Now its label exists too
+    hw_test_site(o14, 2);
+    hw_test_casc_8(o14);
     hw_test_on(o14, hw_test_ev_25);
     oe_ui_obj_t *o15 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o15, 143, 7);
     hw_test_ui.imu_st = o15;
     oe_ui_prop_size(ctx, o15, 136, 36);
     oe_ui_set_pos(ctx, o15, 164, 186);
-    hw_test_site(o15, 2);
-    hw_test_casc_8(o15);
     oe_ui_obj_t *o15_l = oe_ui_prop_label_create(ctx, o15);
     oe_ui_label_set_text(ctx, o15_l, "ST/CAL");
     oe_ui_prop_align(ctx, o15_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o15); // Now its label exists too
+    hw_test_site(o15, 2);
+    hw_test_casc_8(o15);
     hw_test_on(o15, hw_test_ev_26);
     oe_ui_obj_t *o16 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o16, 146, 7);
@@ -1481,12 +1459,11 @@ static oe_ui_obj_t *hw_test_page_imu_create(void)
     hw_test_ui.imu_test = o17;
     oe_ui_prop_size(ctx, o17, 150, 38);
     oe_ui_set_pos(ctx, o17, 158, 384);
-    hw_test_site(o17, 1);
-    hw_test_casc_3(o17);
     oe_ui_obj_t *o17_l = oe_ui_prop_label_create(ctx, o17);
     oe_ui_label_set_text(ctx, o17_l, "SELFTEST");
     oe_ui_prop_align(ctx, o17_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o17); // Now its label exists too
+    hw_test_site(o17, 1);
+    hw_test_casc_3(o17);
     hw_test_on(o17, hw_test_ev_4);
     oe_ui_obj_t *o18 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o18, 151, 5);
@@ -1514,12 +1491,11 @@ static oe_ui_obj_t *hw_test_page_pmic_create(void)
     hw_test_ui.pmic_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_27);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 158, 5);
@@ -1534,12 +1510,11 @@ static oe_ui_obj_t *hw_test_page_pmic_create(void)
     hw_test_ui.pmic_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_28);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 162, 5);
@@ -1579,48 +1554,44 @@ static oe_ui_obj_t *hw_test_page_pmic_create(void)
     hw_test_ui.pmic_ichg = o7;
     oe_ui_prop_size(ctx, o7, 136, 36);
     oe_ui_set_pos(ctx, o7, 20, 108);
-    hw_test_site(o7, 2);
-    hw_test_casc_8(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_label_set_text(ctx, o7_l, "ICHG");
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o7); // Now its label exists too
+    hw_test_site(o7, 2);
+    hw_test_casc_8(o7);
     hw_test_on(o7, hw_test_ev_29);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o8, 169, 7);
     hw_test_ui.pmic_iinlim = o8;
     oe_ui_prop_size(ctx, o8, 136, 36);
     oe_ui_set_pos(ctx, o8, 164, 108);
-    hw_test_site(o8, 2);
-    hw_test_casc_8(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "IINLIM");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o8); // Now its label exists too
+    hw_test_site(o8, 2);
+    hw_test_casc_8(o8);
     hw_test_on(o8, hw_test_ev_30);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o9, 172, 7);
     hw_test_ui.pmic_led = o9;
     oe_ui_prop_size(ctx, o9, 136, 36);
     oe_ui_set_pos(ctx, o9, 20, 152);
-    hw_test_site(o9, 1);
-    hw_test_casc_3(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     oe_ui_label_set_text(ctx, o9_l, "CHGLED");
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o9); // Now its label exists too
+    hw_test_site(o9, 1);
+    hw_test_casc_3(o9);
     hw_test_on(o9, hw_test_ev_31);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o10, 175, 7);
     hw_test_ui.pmic_irq = o10;
     oe_ui_prop_size(ctx, o10, 136, 36);
     oe_ui_set_pos(ctx, o10, 164, 152);
-    hw_test_site(o10, 2);
-    hw_test_casc_8(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "IRQ/WDT");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o10); // Now its label exists too
+    hw_test_site(o10, 2);
+    hw_test_casc_8(o10);
     hw_test_on(o10, hw_test_ev_32);
     oe_ui_obj_t *o11 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o11, 178, 7);
@@ -1635,12 +1606,11 @@ static oe_ui_obj_t *hw_test_page_pmic_create(void)
     hw_test_ui.pmic_test = o12;
     oe_ui_prop_size(ctx, o12, 150, 38);
     oe_ui_set_pos(ctx, o12, 158, 384);
-    hw_test_site(o12, 1);
-    hw_test_casc_3(o12);
     oe_ui_obj_t *o12_l = oe_ui_prop_label_create(ctx, o12);
     oe_ui_label_set_text(ctx, o12_l, "SELFTEST");
     oe_ui_prop_align(ctx, o12_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o12); // Now its label exists too
+    hw_test_site(o12, 1);
+    hw_test_casc_3(o12);
     hw_test_on(o12, hw_test_ev_4);
     oe_ui_obj_t *o13 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o13, 183, 5);
@@ -1665,12 +1635,11 @@ static oe_ui_obj_t *hw_test_page_audio_create(void)
     hw_test_ui.aud_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_33);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 190, 5);
@@ -1685,12 +1654,11 @@ static oe_ui_obj_t *hw_test_page_audio_create(void)
     hw_test_ui.aud_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_34);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 194, 5);
@@ -1729,70 +1697,64 @@ static oe_ui_obj_t *hw_test_page_audio_create(void)
     hw_test_ui.aud_mic = o7;
     oe_ui_prop_size(ctx, o7, 88, 38);
     oe_ui_set_pos(ctx, o7, 20, 102);
-    hw_test_site(o7, 1);
-    hw_test_casc_3(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o7); // Now its label exists too
+    hw_test_site(o7, 1);
+    hw_test_casc_3(o7);
     hw_test_on(o7, hw_test_ev_37);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o8, 201, 7);
     hw_test_ui.aud_gain = o8;
     oe_ui_prop_size(ctx, o8, 88, 38);
     oe_ui_set_pos(ctx, o8, 116, 102);
-    hw_test_site(o8, 2);
-    hw_test_casc_8(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o8); // Now its label exists too
+    hw_test_site(o8, 2);
+    hw_test_casc_8(o8);
     hw_test_on(o8, hw_test_ev_39);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o9, 204, 7);
     hw_test_ui.aud_chime = o9;
     oe_ui_prop_size(ctx, o9, 88, 38);
     oe_ui_set_pos(ctx, o9, 212, 102);
-    hw_test_site(o9, 3);
-    hw_test_casc_40(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     oe_ui_label_set_text(ctx, o9_l, "CHIME");
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_40(o9); // Now its label exists too
+    hw_test_site(o9, 3);
+    hw_test_casc_40(o9);
     hw_test_on(o9, hw_test_ev_41);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o10, 207, 7);
     hw_test_ui.aud_tone = o10;
     oe_ui_prop_size(ctx, o10, 88, 38);
     oe_ui_set_pos(ctx, o10, 20, 150);
-    hw_test_site(o10, 2);
-    hw_test_casc_8(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "1kHz");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o10); // Now its label exists too
+    hw_test_site(o10, 2);
+    hw_test_casc_8(o10);
     hw_test_on(o10, hw_test_ev_42);
     oe_ui_obj_t *o11 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o11, 210, 7);
     hw_test_ui.aud_drc = o11;
     oe_ui_prop_size(ctx, o11, 88, 38);
     oe_ui_set_pos(ctx, o11, 116, 150);
-    hw_test_site(o11, 2);
-    hw_test_casc_8(o11);
     oe_ui_obj_t *o11_l = oe_ui_prop_label_create(ctx, o11);
     oe_ui_label_set_text(ctx, o11_l, "DRC");
     oe_ui_prop_align(ctx, o11_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o11); // Now its label exists too
+    hw_test_site(o11, 2);
+    hw_test_casc_8(o11);
     hw_test_on(o11, hw_test_ev_43);
     oe_ui_obj_t *o12 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o12, 213, 7);
     hw_test_ui.aud_loop = o12;
     oe_ui_prop_size(ctx, o12, 88, 38);
     oe_ui_set_pos(ctx, o12, 212, 150);
-    hw_test_site(o12, 1);
-    hw_test_casc_3(o12);
     oe_ui_obj_t *o12_l = oe_ui_prop_label_create(ctx, o12);
     oe_ui_label_set_text(ctx, o12_l, "LOOP");
     oe_ui_prop_align(ctx, o12_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o12); // Now its label exists too
+    hw_test_site(o12, 1);
+    hw_test_casc_3(o12);
     hw_test_on(o12, hw_test_ev_44);
     oe_ui_obj_t *o13 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o13, 216, 7);
@@ -1807,12 +1769,11 @@ static oe_ui_obj_t *hw_test_page_audio_create(void)
     hw_test_ui.aud_test = o14;
     oe_ui_prop_size(ctx, o14, 150, 38);
     oe_ui_set_pos(ctx, o14, 158, 384);
-    hw_test_site(o14, 1);
-    hw_test_casc_3(o14);
     oe_ui_obj_t *o14_l = oe_ui_prop_label_create(ctx, o14);
     oe_ui_label_set_text(ctx, o14_l, "SELFTEST");
     oe_ui_prop_align(ctx, o14_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o14); // Now its label exists too
+    hw_test_site(o14, 1);
+    hw_test_casc_3(o14);
     hw_test_on(o14, hw_test_ev_4);
     oe_ui_obj_t *o15 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o15, 221, 5);
@@ -1840,12 +1801,11 @@ static oe_ui_obj_t *hw_test_page_radio_create(void)
     hw_test_ui.rad_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_45);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 228, 5);
@@ -1860,12 +1820,11 @@ static oe_ui_obj_t *hw_test_page_radio_create(void)
     hw_test_ui.rad_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_46);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 232, 5);
@@ -1897,72 +1856,66 @@ static oe_ui_obj_t *hw_test_page_radio_create(void)
     hw_test_ui.rad_adv = o6;
     oe_ui_prop_size(ctx, o6, 88, 40);
     oe_ui_set_pos(ctx, o6, 20, 100);
-    hw_test_site(o6, 3);
-    hw_test_casc_40(o6);
     oe_ui_obj_t *o6_l = oe_ui_prop_label_create(ctx, o6);
     oe_ui_label_set_text(ctx, o6_l, "BLE ADV");
     oe_ui_prop_align(ctx, o6_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_40(o6); // Now its label exists too
+    hw_test_site(o6, 3);
+    hw_test_casc_40(o6);
     hw_test_on(o6, hw_test_ev_47);
     oe_ui_obj_t *o7 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o7, 238, 7);
     hw_test_ui.rad_rename = o7;
     oe_ui_prop_size(ctx, o7, 88, 40);
     oe_ui_set_pos(ctx, o7, 116, 100);
-    hw_test_site(o7, 2);
-    hw_test_casc_8(o7);
     oe_ui_obj_t *o7_l = oe_ui_prop_label_create(ctx, o7);
     oe_ui_label_set_text(ctx, o7_l, "RENAME");
     oe_ui_prop_align(ctx, o7_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o7); // Now its label exists too
+    hw_test_site(o7, 2);
+    hw_test_casc_8(o7);
     hw_test_on(o7, hw_test_ev_48);
     oe_ui_obj_t *o8 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o8, 241, 7);
     hw_test_ui.rad_bcn = o8;
     oe_ui_prop_size(ctx, o8, 88, 40);
     oe_ui_set_pos(ctx, o8, 212, 100);
-    hw_test_site(o8, 3);
-    hw_test_casc_40(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "BEACON");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_40(o8); // Now its label exists too
+    hw_test_site(o8, 3);
+    hw_test_casc_40(o8);
     hw_test_on(o8, hw_test_ev_49);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o9, 244, 7);
     hw_test_ui.rad_scan = o9;
     oe_ui_prop_size(ctx, o9, 88, 40);
     oe_ui_set_pos(ctx, o9, 20, 152);
-    hw_test_site(o9, 1);
-    hw_test_casc_3(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     oe_ui_label_set_text(ctx, o9_l, "SCAN");
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o9); // Now its label exists too
+    hw_test_site(o9, 1);
+    hw_test_casc_3(o9);
     hw_test_on(o9, hw_test_ev_50);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o10, 247, 7);
     hw_test_ui.rad_ap = o10;
     oe_ui_prop_size(ctx, o10, 88, 40);
     oe_ui_set_pos(ctx, o10, 116, 152);
-    hw_test_site(o10, 2);
-    hw_test_casc_8(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "AP");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o10); // Now its label exists too
+    hw_test_site(o10, 2);
+    hw_test_casc_8(o10);
     hw_test_on(o10, hw_test_ev_51);
     oe_ui_obj_t *o11 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o11, 250, 7);
     hw_test_ui.rad_now = o11;
     oe_ui_prop_size(ctx, o11, 88, 40);
     oe_ui_set_pos(ctx, o11, 212, 152);
-    hw_test_site(o11, 2);
-    hw_test_casc_8(o11);
     oe_ui_obj_t *o11_l = oe_ui_prop_label_create(ctx, o11);
     oe_ui_label_set_text(ctx, o11_l, "ESPNOW");
     oe_ui_prop_align(ctx, o11_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o11); // Now its label exists too
+    hw_test_site(o11, 2);
+    hw_test_casc_8(o11);
     hw_test_on(o11, hw_test_ev_52);
     oe_ui_obj_t *o12 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o12, 253, 7);
@@ -1977,12 +1930,11 @@ static oe_ui_obj_t *hw_test_page_radio_create(void)
     hw_test_ui.rad_test = o13;
     oe_ui_prop_size(ctx, o13, 150, 38);
     oe_ui_set_pos(ctx, o13, 158, 384);
-    hw_test_site(o13, 1);
-    hw_test_casc_3(o13);
     oe_ui_obj_t *o13_l = oe_ui_prop_label_create(ctx, o13);
     oe_ui_label_set_text(ctx, o13_l, "SELFTEST");
     oe_ui_prop_align(ctx, o13_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o13); // Now its label exists too
+    hw_test_site(o13, 1);
+    hw_test_casc_3(o13);
     hw_test_on(o13, hw_test_ev_4);
     oe_ui_obj_t *o14 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o14, 258, 5);
@@ -2007,12 +1959,11 @@ static oe_ui_obj_t *hw_test_page_io_create(void)
     hw_test_ui.io_prev = o0;
     oe_ui_prop_size(ctx, o0, 44, 36);
     oe_ui_set_pos(ctx, o0, 108, 42);
-    hw_test_site(o0, 0);
-    hw_test_casc_0(o0);
     oe_ui_obj_t *o0_l = oe_ui_prop_label_create(ctx, o0);
     oe_ui_label_set_text(ctx, o0_l, "<");
     oe_ui_prop_align(ctx, o0_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o0); // Now its label exists too
+    hw_test_site(o0, 0);
+    hw_test_casc_0(o0);
     hw_test_on(o0, hw_test_ev_53);
     oe_ui_obj_t *o1 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o1, 265, 5);
@@ -2027,12 +1978,11 @@ static oe_ui_obj_t *hw_test_page_io_create(void)
     hw_test_ui.io_next = o2;
     oe_ui_prop_size(ctx, o2, 44, 36);
     oe_ui_set_pos(ctx, o2, 314, 42);
-    hw_test_site(o2, 0);
-    hw_test_casc_0(o2);
     oe_ui_obj_t *o2_l = oe_ui_prop_label_create(ctx, o2);
     oe_ui_label_set_text(ctx, o2_l, ">");
     oe_ui_prop_align(ctx, o2_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_0(o2); // Now its label exists too
+    hw_test_site(o2, 0);
+    hw_test_casc_0(o2);
     hw_test_on(o2, hw_test_ev_54);
     oe_ui_obj_t *o3 = oe_ui_card_create(ctx, scr, 120, 60);
     HW_TEST_SRC(o3, 269, 5);
@@ -2080,36 +2030,33 @@ static oe_ui_obj_t *hw_test_page_io_create(void)
     hw_test_ui.io_sdb = o8;
     oe_ui_prop_size(ctx, o8, 88, 42);
     oe_ui_set_pos(ctx, o8, 20, 148);
-    hw_test_site(o8, 1);
-    hw_test_casc_3(o8);
     oe_ui_obj_t *o8_l = oe_ui_prop_label_create(ctx, o8);
     oe_ui_label_set_text(ctx, o8_l, "SD");
     oe_ui_prop_align(ctx, o8_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o8); // Now its label exists too
+    hw_test_site(o8, 1);
+    hw_test_casc_3(o8);
     hw_test_on(o8, hw_test_ev_55);
     oe_ui_obj_t *o9 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o9, 277, 7);
     hw_test_ui.io_pwmb = o9;
     oe_ui_prop_size(ctx, o9, 88, 42);
     oe_ui_set_pos(ctx, o9, 116, 148);
-    hw_test_site(o9, 2);
-    hw_test_casc_8(o9);
     oe_ui_obj_t *o9_l = oe_ui_prop_label_create(ctx, o9);
     oe_ui_label_set_text(ctx, o9_l, "PWM17");
     oe_ui_prop_align(ctx, o9_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o9); // Now its label exists too
+    hw_test_site(o9, 2);
+    hw_test_casc_8(o9);
     hw_test_on(o9, hw_test_ev_56);
     oe_ui_obj_t *o10 = oe_ui_button_create(ctx, o3, "", 120, 44);
     HW_TEST_SRC(o10, 280, 7);
     hw_test_ui.io_adcb = o10;
     oe_ui_prop_size(ctx, o10, 88, 42);
     oe_ui_set_pos(ctx, o10, 212, 148);
-    hw_test_site(o10, 2);
-    hw_test_casc_8(o10);
     oe_ui_obj_t *o10_l = oe_ui_prop_label_create(ctx, o10);
     oe_ui_label_set_text(ctx, o10_l, "ADC17");
     oe_ui_prop_align(ctx, o10_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_8(o10); // Now its label exists too
+    hw_test_site(o10, 2);
+    hw_test_casc_8(o10);
     hw_test_on(o10, hw_test_ev_57);
     oe_ui_obj_t *o11 = oe_ui_prop_label_create(ctx, o3);
     HW_TEST_SRC(o11, 283, 7);
@@ -2124,12 +2071,11 @@ static oe_ui_obj_t *hw_test_page_io_create(void)
     hw_test_ui.io_test = o12;
     oe_ui_prop_size(ctx, o12, 150, 38);
     oe_ui_set_pos(ctx, o12, 158, 384);
-    hw_test_site(o12, 1);
-    hw_test_casc_3(o12);
     oe_ui_obj_t *o12_l = oe_ui_prop_label_create(ctx, o12);
     oe_ui_label_set_text(ctx, o12_l, "SELFTEST");
     oe_ui_prop_align(ctx, o12_l, OE_UI_ANCHOR_CENTER, 0, 0);
-    hw_test_casc_3(o12); // Now its label exists too
+    hw_test_site(o12, 1);
+    hw_test_casc_3(o12);
     hw_test_on(o12, hw_test_ev_4);
     oe_ui_obj_t *o13 = oe_ui_prop_label_create(ctx, scr);
     HW_TEST_SRC(o13, 288, 5);
@@ -2291,10 +2237,30 @@ static void hw_test_page_io_forget(void)
     hw_test_ui.io_foot = NULL;
 }
 
+static oe_ui_obj_t *(*const hw_test_page_create_fn[HW_TEST_PAGE__COUNT])(void) = { hw_test_page_sys_create, hw_test_page_disp_create, hw_test_page_touch_create, hw_test_page_imu_create, hw_test_page_pmic_create, hw_test_page_audio_create, hw_test_page_radio_create, hw_test_page_io_create };
+static void (*const hw_test_page_forget_fn[HW_TEST_PAGE__COUNT])(void) = { hw_test_page_sys_forget, hw_test_page_disp_forget, hw_test_page_touch_forget, hw_test_page_imu_forget, hw_test_page_pmic_forget, hw_test_page_audio_forget, hw_test_page_radio_forget, hw_test_page_io_forget };
+static const bool hw_test_page_keep[HW_TEST_PAGE__COUNT] = { true, true, true, true, true, true, true, true };
+static oe_ui_obj_t *hw_test_page_obj[HW_TEST_PAGE__COUNT];
+static int hw_test_cur = -1;
+#define HW_TEST_HISTORY 8
+static struct {
+    uint8_t page;
+    uint8_t anim;
+    uint16_t ms;
+} hw_test_hist[HW_TEST_HISTORY];
+static uint8_t hw_test_hist_n;
+
 static void hw_test_on_delete(oe_ui_obj_t *obj, uint16_t idx, void *hook_ctx)
 {
     uint16_t i;
+    int p;
     (void)idx; (void)hook_ctx;
+    for (p = 0; p < HW_TEST_PAGE__COUNT; p++) {
+        if (hw_test_page_obj[p] == obj) {
+            if (!hw_test_page_keep[p]) hw_test_page_forget_fn[p]();
+            hw_test_page_obj[p] = NULL;
+        }
+    }
     for (i = 0; i < HW_TEST_BINDS; i++) {
         if (hw_test_binds[i].o == obj || hw_test_binds[i].ud == obj) memset(&hw_test_binds[i], 0, sizeof hw_test_binds[i]);
     }
@@ -2323,19 +2289,6 @@ static bool hw_test_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx)
     if (__atomic_exchange_n(&hw_test_af_mic_on, 0, __ATOMIC_ACQUIRE)) hw_test_set_mic_on(__atomic_load_n(&hw_test_av_mic_on, __ATOMIC_RELAXED) != 0);
     return false;
 }
-
-static oe_ui_obj_t *(*const hw_test_page_create_fn[HW_TEST_PAGE__COUNT])(void) = { hw_test_page_sys_create, hw_test_page_disp_create, hw_test_page_touch_create, hw_test_page_imu_create, hw_test_page_pmic_create, hw_test_page_audio_create, hw_test_page_radio_create, hw_test_page_io_create };
-static void (*const hw_test_page_forget_fn[HW_TEST_PAGE__COUNT])(void) = { hw_test_page_sys_forget, hw_test_page_disp_forget, hw_test_page_touch_forget, hw_test_page_imu_forget, hw_test_page_pmic_forget, hw_test_page_audio_forget, hw_test_page_radio_forget, hw_test_page_io_forget };
-static const bool hw_test_page_keep[HW_TEST_PAGE__COUNT] = { true, true, true, true, true, true, true, true };
-static oe_ui_obj_t *hw_test_page_obj[HW_TEST_PAGE__COUNT];
-static int hw_test_cur = -1;
-#define HW_TEST_HISTORY 8
-static struct {
-    uint8_t page;
-    uint8_t anim;
-    uint16_t ms;
-} hw_test_hist[HW_TEST_HISTORY];
-static uint8_t hw_test_hist_n;
 
 static oe_ui_scr_anim_t hw_test_reverse(oe_ui_scr_anim_t a)
 {
@@ -2369,13 +2322,8 @@ static void hw_test_load(hw_test_page_t page, oe_ui_scr_anim_t anim, uint32_t ms
 {
     const int from = hw_test_cur;
     oe_ui_obj_t *scr = hw_test_page(page);
-    bool del = false;
+    bool del = from >= 0 && from != (int)page && !hw_test_page_keep[from];
     if (!scr) return;
-    if (from >= 0 && from != (int)page && !hw_test_page_keep[from]) {
-        hw_test_page_forget_fn[from]();   // Handles to the old page go stale; the screen is deleted after the load
-        hw_test_page_obj[from] = NULL;
-        del = true;
-    }
     hw_test_cur = (int)page;
     (void)oe_ui_screen_load_anim(hw_test_ctx, scr, anim, ms, 0, del);
 }
@@ -2414,7 +2362,13 @@ void hw_test_init(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, oe_gfx_surface_t *b
     memset(hw_test_binds, 0, sizeof hw_test_binds);
     memset(hw_test_page_obj, 0, sizeof hw_test_page_obj);
     memset(&hw_test_ui, 0, sizeof hw_test_ui);
-
+    __atomic_store_n(&hw_test_af_imu_ax, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&hw_test_af_imu_ay, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&hw_test_af_imu_az, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&hw_test_af_mic_rms, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&hw_test_af_disp_bri, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&hw_test_af_mic_gain_db, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&hw_test_af_mic_on, 0, __ATOMIC_RELAXED);
     hw_test_st = hw_test_st0;
     if (!ctx) return;
     ctx->on_delete = hw_test_on_delete;
@@ -2442,10 +2396,10 @@ bool hw_test_frame(const oe_touch_sample_t *tp, int64_t now_us)
 {
     oe_ui_ctx_t *ctx = hw_test_ctx;
     oe_ui_scr_step_t st;
-    int64_t dt_ms;
+    float dt_s;
     bool busy;
     if (!ctx || !hw_test_fb) return false;
-    dt_ms = hw_test_have_last ? (now_us - hw_test_last_us) / 1000 : 16;
+    dt_s = (hw_test_have_last && now_us > hw_test_last_us) ? (float)(now_us - hw_test_last_us) * 1e-6f : 0.016f;
     hw_test_last_us = now_us;
     hw_test_have_last = true;
     // An animated page change owns the frame (prep band or composite push; input ignored)
@@ -2459,7 +2413,7 @@ bool hw_test_frame(const oe_touch_sample_t *tp, int64_t now_us)
         }
         return true;
     }
-    busy = oe_ui_step_and_render(ctx, hw_test_fb, tp, now_us, (float)dt_ms * 0.001f);
+    busy = oe_ui_step_and_render(ctx, hw_test_fb, tp, now_us, dt_s);
     if (oe_gfx_is_dirty(hw_test_fb)) {
         int rects = 0;
         oe_gfx_flush(hw_test_fb, &rects);
@@ -2469,7 +2423,7 @@ bool hw_test_frame(const oe_touch_sample_t *tp, int64_t now_us)
 }
 
 oe_gfx_surface_t *hw_test_front(void) { return hw_test_fb; }
-void hw_test_set_wake(void (*fn)(void)) { hw_test_wake = fn; }
+void hw_test_set_wake(void (*fn)(void)) { __atomic_store_n(&hw_test_wake, fn, __ATOMIC_RELEASE); }
 
 void hw_test_set_imu_ax(int32_t v)
 {
@@ -2481,9 +2435,11 @@ void hw_test_set_imu_ax(int32_t v)
 int32_t hw_test_get_imu_ax(void) { return hw_test_st.imu_ax; }
 void hw_test_set_imu_ax_async(int32_t v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_imu_ax, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_imu_ax, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void hw_test_set_imu_ay(int32_t v)
 {
@@ -2495,9 +2451,11 @@ void hw_test_set_imu_ay(int32_t v)
 int32_t hw_test_get_imu_ay(void) { return hw_test_st.imu_ay; }
 void hw_test_set_imu_ay_async(int32_t v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_imu_ay, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_imu_ay, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void hw_test_set_imu_az(int32_t v)
 {
@@ -2509,9 +2467,11 @@ void hw_test_set_imu_az(int32_t v)
 int32_t hw_test_get_imu_az(void) { return hw_test_st.imu_az; }
 void hw_test_set_imu_az_async(int32_t v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_imu_az, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_imu_az, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void hw_test_set_mic_rms(int32_t v)
 {
@@ -2523,9 +2483,11 @@ void hw_test_set_mic_rms(int32_t v)
 int32_t hw_test_get_mic_rms(void) { return hw_test_st.mic_rms; }
 void hw_test_set_mic_rms_async(int32_t v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_mic_rms, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_mic_rms, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void hw_test_set_disp_bri(int32_t v)
 {
@@ -2537,9 +2499,11 @@ void hw_test_set_disp_bri(int32_t v)
 int32_t hw_test_get_disp_bri(void) { return hw_test_st.disp_bri; }
 void hw_test_set_disp_bri_async(int32_t v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_disp_bri, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_disp_bri, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void hw_test_set_mic_gain_db(int32_t v)
 {
@@ -2551,9 +2515,11 @@ void hw_test_set_mic_gain_db(int32_t v)
 int32_t hw_test_get_mic_gain_db(void) { return hw_test_st.mic_gain_db; }
 void hw_test_set_mic_gain_db_async(int32_t v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_mic_gain_db, (uint32_t)v, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_mic_gain_db, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 void hw_test_set_mic_on(bool v)
 {
@@ -2564,9 +2530,11 @@ void hw_test_set_mic_on(bool v)
 bool hw_test_get_mic_on(void) { return hw_test_st.mic_on; }
 void hw_test_set_mic_on_async(bool v)
 {
+    hw_test_wake_fn_t w;
     __atomic_store_n(&hw_test_av_mic_on, (v ? 1u : 0u), __ATOMIC_RELAXED);
     __atomic_store_n(&hw_test_af_mic_on, (uint8_t)1, __ATOMIC_RELEASE);
-    if (hw_test_wake) hw_test_wake();
+    w = __atomic_load_n(&hw_test_wake, __ATOMIC_ACQUIRE);
+    if (w) w();
 }
 
 #ifdef OE_STUDIO_PREVIEW

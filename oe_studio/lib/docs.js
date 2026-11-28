@@ -3,8 +3,11 @@
 // Markdown reference tables generated from the schema (docs/OE_XML.md §9 is this output).
 import { WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, PARTS, STATES } from './schema.js';
 
+const fmtDesc = (d = '') => d
+  .replace(/\|/g, '\\|')
+  .replace(/<(?:fade|theme|page|flavor)>/g, (m) => `\`${m}\``);
 const typeName = (s) => (s.type === 'enum' ? s.values.map((v) => `\`${v}\``).join(' \\| ') : s.type === 'flags' ? `flags: ${s.values.map((v) => `\`${v}\``).join(' ')}` : `\`${s.type}\``);
-const row = (name, s) => `| \`${name}\`${s.required ? ' *' : ''} | ${typeName(s)} | ${s.default !== undefined ? `\`${s.default}\`` : ''} | ${s.desc || ''} |`;
+const row = (name, s) => `| \`${name}\`${s.required ? ' *' : ''} | ${typeName(s)} | ${s.default !== undefined ? `\`${s.default}\`` : ''} | ${fmtDesc(s.desc)} |`;
 const table = (attrs) => {
   const lines = ['| Attribute | Type | Default | Meaning |', '| :--- | :--- | :--- | :--- |'];
   for (const [k, s] of Object.entries(attrs)) lines.push(row(k, s));
@@ -17,7 +20,7 @@ export function schemaMarkdown() {
   out.push('### Look properties\n', 'Usable on any widget, page or container sub-element, and in `<look>` (except where noted). Prefix a part and suffix a state: `items.bg.checked`.', '');
   out.push(`Parts: ${Object.keys(PARTS).map((p) => `\`${p}\``).join(', ')}. States: ${Object.keys(STATES).map((p) => `\`${p}\``).join(', ')}.`, '');
   const lp = ['| Property | Type | In `<look>` | Meaning |', '| :--- | :--- | :-: | :--- |'];
-  for (const [k, s] of Object.entries(LOOK_PROPS)) lp.push(`| \`${k}\` | ${typeName(s)} | ${s.shared ? 'yes' : 'no'} | ${s.desc} |`);
+  for (const [k, s] of Object.entries(LOOK_PROPS)) lp.push(`| \`${k}\` | ${typeName(s)} | ${s.shared ? 'yes' : 'no'} | ${fmtDesc(s.desc)} |`);
   out.push(lp.join('\n'), '');
   out.push('### Widgets\n');
   for (const [k, w] of Object.entries(WIDGETS)) {
@@ -45,3 +48,5 @@ export function schemaMarkdown() {
   out.push(`Easings: ${Object.keys(EASES).map((x) => `\`${x}\``).join(', ')}, \`bezier(x1,y1,x2,y2)\`.`, '');
   return out.join('\n');
 }
+
+export { schemaMarkdown as markdownReference };
