@@ -209,6 +209,7 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
                        (!s_irq_ever_fired.load(std::memory_order_relaxed) && (now_us - s_last_poll_us >= 25000LL));
 
     if (!should_read) {
+        s_mt.pinch_delta_px = 0;
         oe_touch_fsm_idle_frame(&s_fsm, out);
         return;
     }
@@ -262,6 +263,7 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
             // Controller ACKed on I2C cleanly, simply no new touch packet (data[6] == 0x00).
             // NOT a hardware ESD fault and NOT bus contention (Code Review P1-3): a stationary
             // held finger must stay pressed so long-press works.
+            s_mt.pinch_delta_px = 0;
             read_res = is_down ? OE_TP_READ_NO_PACKET : OE_TP_READ_RELEASED;
         } else {
             // Genuine I2C NACK / bus error -> counts toward 5-error ESD reset threshold (INV-T3).
@@ -277,6 +279,10 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
     bool need_hw_reset = false;
     oe_touch_fsm_step(&s_fsm, read_res, nx, ny, now_us, out, &need_hw_reset);
     out->i2c_us = i2c_us;
+    if (s_fsm.state == OE_TP_ST_IDLE) {
+        memset(&s_mt, 0, sizeof(s_mt));
+        s_prev_pinch_px = 0;
+    }
 
     if (need_hw_reset) {
         ESP_LOGW(TAG, "CST9217 ESD/wedge recovery #%lu: pulsing TP_RST (GPIO %d)",
@@ -313,6 +319,9 @@ esp_err_t oe_cst9217_set_sleep(bool sleep) {
         oe_i2c_unlock();
         if (err == ESP_OK) {
             s_sleeping = true;
+            uint32_t rec = s_fsm.recovery_count;
+            oe_touch_fsm_init(&s_fsm);
+            s_fsm.recovery_count = rec;
             memset(&s_mt, 0, sizeof(s_mt));
             s_prev_pinch_px = 0;
         }
@@ -335,7 +344,7 @@ bool oe_cst9217_is_sleeping(void) {
 }
 
 esp_err_t oe_cst9217_set_lp_gesture_mode(bool enable) {
-    if (!s_initialized || !s_tp_dev) return ESP_ERR_INVALID_STATE;
+    if (!s_initialized || !s_tp_dev || s_sleeping) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
     esp_err_t err = cst_write_reg(enable ? REG_TP_LP_GESTURE : REG_TP_NORMAL, NULL, 0);
     oe_i2c_unlock();
