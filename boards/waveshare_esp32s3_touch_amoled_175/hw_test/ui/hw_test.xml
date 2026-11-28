@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
 <oe-project name="hw_test" version="0" studio-version="0.7.0" target="native" start="sys">
+  <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr"   type="color" v="#060A10"/>
     <value name="bg_card"  type="color" v="#0D1320"/>

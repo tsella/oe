@@ -459,12 +459,17 @@ export function analyze(src, opts = {}) {
   if (panels.length > 1) error(panels[1], 'duplicate', 'only one <panel>');
   if (panels[0]) {
     const p = checkAttrs(panels[0], PROJECT.panel.attrs).a;
-    model.panel = { w: p.w ?? 466, h: p.h ?? 466, shape: p.shape ?? 'round', board: p.board ?? null };
+    const b = p.board ? boardById(p.board) : null;
+    model.panel = {
+      w: p.w ?? (b ? b.w : 466),
+      h: p.h ?? (b ? b.h : 466),
+      shape: p.shape ?? (b ? b.shape : 'round'),
+      board: p.board ?? null,
+    };
     if (model.panel.w < PANEL_MIN || model.panel.h < PANEL_MIN) error(panels[0], 'panel', `panel is too small (at least ${PANEL_MIN} px)`);
     else if (model.panel.w > PANEL_MAX || model.panel.h > PANEL_MAX) error(panels[0], 'panel', `panel is too large (at most ${PANEL_MAX} px)`);
     else if (model.panel.w % 2 || model.panel.h % 2) error(panels[0], 'panel', 'panel sizes are even (the display pushes 2-px aligned windows)');
     if (p.board) {
-      const b = boardById(p.board);
       if (!b) warn(panels[0], 'board', `unknown board '${p.board}' (oe-studio boards lists them)`);
       else if (b.w !== model.panel.w || b.h !== model.panel.h || b.shape !== model.panel.shape) error(panels[0], 'board', `board '${b.id}' is ${b.w}×${b.h} ${b.shape}; the panel says ${model.panel.w}×${model.panel.h} ${model.panel.shape}`);
     }
