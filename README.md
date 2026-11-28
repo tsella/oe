@@ -111,15 +111,15 @@ One LVGL source file ([`bench/common/bench_scenes.cpp`](bench/common/bench_scene
   </picture>
 </p>
 
-| Scene (ms/frame avg · *Waveshare AMOLED 1.75C*) | Stock BSP + LVGL 8.4 | LVGL 8.4 on `oe` drivers | **`optimi_embedded`** |
+| Scene (ms/frame avg · *Waveshare AMOLED 1.75C*, `v0.7.0`) | Stock BSP + LVGL 8.4 | LVGL 8.4 on `oe` drivers | **`optimi_embedded`** |
 | :--- | :---: | :---: | :---: |
 | Idle (nothing changes) | 0 frames | 0 frames | **0 frames** |
-| Label (one text update) | 2.02 | 1.71 | **0.67** |
-| Widgets (slider + arc + bar) | 7.74 | 6.39 | **2.10** |
-| Full-screen redraw | 39.63 (107 slow) | 30.15 (161 slow) | **9.42** † (0 slow) |
-| Scroll (20-row list) | 34.77 (119 slow) | 25.78 (185 slow) | **8.41** † (0 slow) |
-| Slide screen load | 38.35 (74 slow) | 28.25 (124 slow) | **10.33** (0 slow) |
-| Fade screen load | 99.67 (38 slow) | 89.88 (42 slow) | **14.40** (0 slow) |
+| Label (one text update) | 2.01 | 1.72 | **0.64** |
+| Widgets (slider + arc + bar) | 7.75 | 6.41 | **2.17** |
+| Full-screen redraw | 39.60 (107 slow) | 30.18 (161 slow) | **9.34** † (0 slow) |
+| Scroll (20-row list) | 34.77 (119 slow) | 25.82 (185 slow) | **8.34** † (0 slow) |
+| Slide screen load | 38.25 (74 slow) | 28.27 (123 slow) | **9.98** (0 slow) |
+| Fade screen load | 99.61 (38 slow) | 89.95 (42 slow) | **14.41** (0 slow) |
 
 † Spread over 3 frames to stay under 16 ms (`~21/s` full screens vs `32/s` for LVGL on `oe_co5300`). Full method & build projects: [`bench/README.md`](bench/README.md).
 

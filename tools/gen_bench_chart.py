@@ -17,14 +17,14 @@ STACKS = [  # (label, detail)
 ]
 # scene, what, avg ms per stack, slow frames per stack, banded (oe paints 1/3 of the screen per frame)
 SMALL = [
-    ("Label", "one text update", (2.02, 1.71, 0.67), (0, 0, 0), False),
-    ("Widgets", "slider + arc + bar", (7.74, 6.39, 2.10), (0, 0, 0), False),
+    ("Label", "one text update", (2.01, 1.72, 0.64), (0, 0, 0), False),
+    ("Widgets", "slider + arc + bar", (7.75, 6.41, 2.17), (0, 0, 0), False),
 ]
 LARGE = [
-    ("Full redraw", "screen colour per frame", (39.63, 30.15, 9.42), (107, 161, 0), True),
-    ("Scroll", "20-row list, 6 px/frame", (34.77, 25.78, 8.41), (119, 185, 0), True),
-    ("Slide", "MOVE_LEFT screen load", (38.35, 28.25, 10.33), (74, 124, 0), False),
-    ("Fade", "FADE_ON screen load", (99.67, 89.88, 14.40), (38, 42, 0), False),
+    ("Full redraw", "screen colour per frame", (39.60, 30.18, 9.34), (107, 161, 0), True),
+    ("Scroll", "20-row list, 6 px/frame", (34.77, 25.82, 8.34), (119, 185, 0), True),
+    ("Slide", "MOVE_LEFT screen load", (38.25, 28.27, 9.98), (74, 123, 0), False),
+    ("Fade", "FADE_ON screen load", (99.61, 89.95, 14.41), (38, 42, 0), False),
 ]
 
 THEMES = {
@@ -108,8 +108,8 @@ def render(mode):
                      "Idle: 0 frames on all three.", 12.5, t["ink2"]))
     # Hero numbers (vs stock)
     y += 52
-    heroes = [("6.9×", "faster screen fades"), ("3.7×", "faster screen slides"),
-              ("4.1×", "faster scrolling"), ("0", "frames over 16 ms")]
+    heroes = [("6.9×", "faster screen fades"), ("3.8×", "faster screen slides"),
+              ("4.2×", "faster scrolling"), ("0", "frames over 16 ms")]
     cw = (W - 64 - 3 * 12) / 4
     for i, (big, small) in enumerate(heroes):
         x = 32 + i * (cw + 12)
