@@ -43,6 +43,15 @@ void oe_co5300_set_idle_mode(bool enabled);
 void oe_co5300_set_partial_rows(int y0, int y1);
 void oe_co5300_set_normal_mode(void);
 
+// Hardware MIPI-DCS display controls: invert (0x21/0x20), mirror (0x36 MADCTL),
+// smooth dimming (0x53 WRCTRLD DD bit), all-pixels diagnostic (0x23/0x22), and TE scanline (0x35/0x44).
+void oe_co5300_set_invert(bool invert);
+bool oe_co5300_get_invert(void);
+void oe_co5300_set_mirror(bool mirror_x, bool mirror_y);
+void oe_co5300_set_smooth_dimming(bool enabled);
+void oe_co5300_set_all_pixels(bool on);
+void oe_co5300_set_te_scanline(bool enable, uint16_t scanline);
+
 // Push a single dirty rectangle (returns 0 immediately if SLEEPING or UNINIT).
 uint32_t oe_co5300_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int y1);
 

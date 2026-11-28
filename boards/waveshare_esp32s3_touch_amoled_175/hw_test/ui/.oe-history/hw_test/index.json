@@ -26,5 +26,12 @@
   "message": "Add AXP2101 IINLIM, CHGLED, TS NTC & rail readback controls to PMIC page",
   "bytes": 15831,
   "studioVersion": "0.7.0"
+ },
+ {
+  "n": 5,
+  "time": "2026-11-28T05:13:56.344Z",
+  "message": "Add CO5300 invert, mirror & smooth dimming controls to DISP page",
+  "bytes": 16271,
+  "studioVersion": "0.7.0"
  }
 ]

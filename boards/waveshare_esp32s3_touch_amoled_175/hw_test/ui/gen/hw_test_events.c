@@ -111,3 +111,18 @@ void on_pmic_led(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_disp_invert(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_disp_mirror(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_disp_smooth(const oe_ui_event_t *e)
+{
+    (void)e;
+}

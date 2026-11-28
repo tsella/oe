@@ -2113,6 +2113,16 @@ static bool test_T126_axp2101_extended_encoders() {
     return true;
 }
 
+static bool test_T127_co5300_dcs_encoders() {
+    ASSERT_TRUE(oe_co5300_madctl_encode(false, false, false) == 0x00u, "MADCTL normal");
+    ASSERT_TRUE(oe_co5300_madctl_encode(true, false, false)  == 0x40u, "MADCTL MX");
+    ASSERT_TRUE(oe_co5300_madctl_encode(false, true, false)  == 0x80u, "MADCTL MY");
+    ASSERT_TRUE(oe_co5300_madctl_encode(true, true, true)    == 0xC8u, "MADCTL MX|MY|BGR");
+    ASSERT_TRUE(oe_co5300_wrctrld_encode(true, false) == 0x20u, "WRCTRLD BCTRL only");
+    ASSERT_TRUE(oe_co5300_wrctrld_encode(true, true)  == 0x28u, "WRCTRLD BCTRL+DD smooth dim");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2177,6 +2187,7 @@ int main() {
     RUN_TEST("T124 oe_qmi   QMI8658 range/ODR/LPF encoders, 24-bit pedometer & motion status decode", test_T124_qmi8658_extended_encoders_and_decoders);
     RUN_TEST("T125 oe_cst   CST9217 2-finger multi-touch, pinch distance & palm-cover decoder", test_T125_cst9217_multitouch_and_palm_decoder);
     RUN_TEST("T126 oe_pmic  AXP2101 IINLIM, low-batt SOC, LDO voltage & WDT encoders", test_T126_axp2101_extended_encoders);
+    RUN_TEST("T127 oe_disp  CO5300 MADCTL mirror & WRCTRLD smooth dimming encoders", test_T127_co5300_dcs_encoders);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

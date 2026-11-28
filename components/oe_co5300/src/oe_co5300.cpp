@@ -341,6 +341,70 @@ void oe_co5300_set_normal_mode(void) {
     xSemaphoreGive(s_disp_mutex);
 }
 
+static bool s_inverted = false;
+
+void oe_co5300_set_invert(bool invert) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (s_state == OE_DISP_ST_ACTIVE) {
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(invert ? 0x21 : 0x20, NULL, 0); // INVON / INVOFF
+        spi_device_release_bus(s_spi);
+        s_inverted = invert;
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
+bool oe_co5300_get_invert(void) { return s_inverted; }
+
+void oe_co5300_set_mirror(bool mirror_x, bool mirror_y) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (s_state == OE_DISP_ST_ACTIVE) {
+        uint8_t madctl = oe_co5300_madctl_encode(mirror_x, mirror_y, false);
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(0x36, &madctl, 1); // MADCTL
+        spi_device_release_bus(s_spi);
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
+void oe_co5300_set_smooth_dimming(bool enabled) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (s_state == OE_DISP_ST_ACTIVE) {
+        uint8_t val = oe_co5300_wrctrld_encode(true, enabled);
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(0x53, &val, 1); // WRCTRLD (BCTRL=1, DD=enabled)
+        spi_device_release_bus(s_spi);
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
+void oe_co5300_set_all_pixels(bool on) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (s_state == OE_DISP_ST_ACTIVE) {
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        tx_cmd(on ? 0x23 : 0x22, NULL, 0); // ALLPON / ALLPOFF
+        spi_device_release_bus(s_spi);
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
+void oe_co5300_set_te_scanline(bool enable, uint16_t scanline) {
+    if (!s_disp_mutex || xSemaphoreTake(s_disp_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (s_state == OE_DISP_ST_ACTIVE) {
+        spi_device_acquire_bus(s_spi, portMAX_DELAY);
+        if (enable) {
+            uint8_t sl[2] = { (uint8_t)(scanline >> 8), (uint8_t)(scanline & 0xFFu) };
+            uint8_t mode = 0x00u; // V-blanking only
+            tx_cmd(0x44, sl, 2);   // STESL
+            tx_cmd(0x35, &mode, 1); // TEON
+        } else {
+            tx_cmd(0x34, NULL, 0); // TEOFF
+        }
+        spi_device_release_bus(s_spi);
+    }
+    xSemaphoreGive(s_disp_mutex);
+}
+
 struct rect_dma_ctx_t {
     const uint16_t       *fb_be;
     oe_co5300_rect_t      r;

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="4" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="5" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -62,18 +62,27 @@
       <on tap="go:touch move-left 180"/>
     </button>
     <box id="disp_card" x="73" y="92" w="320" h="278" look="panel">
-      <label id="disp_info" x="22" y="20" w="276" text="CO5300 466x466" text-color="$cyan" text-align="center"/>
-      <label id="disp_bri_lbl" x="22" y="54" w="276" text="{fmt('Brightness: %d/255', disp_bri)}" text-color="$ink" text-align="center"/>
-      <button id="disp_bri_btn" x="22" y="102" w="86" h="42" look="act_btn" text="BRI">
+      <label id="disp_info" x="20" y="12" w="280" text="CO5300 466x466" text-color="$cyan" text-align="center"/>
+      <label id="disp_bri_lbl" x="20" y="40" w="280" text="{fmt('Brightness: %d/255', disp_bri)}" text-color="$ink" text-align="center"/>
+      <button id="disp_bri_btn" x="20" y="78" w="88" h="38" look="act_btn" text="BRI">
         <on tap="call:on_disp_bri"/>
       </button>
-      <button id="disp_aod_btn" x="117" y="102" w="86" h="42" look="act_btn" text="AOD">
+      <button id="disp_aod_btn" x="116" y="78" w="88" h="38" look="act_btn" text="AOD">
         <on tap="call:on_disp_aod"/>
       </button>
-      <button id="disp_ptl_btn" x="212" y="102" w="86" h="42" look="act_btn" text="PARTIAL">
+      <button id="disp_ptl_btn" x="212" y="78" w="88" h="38" look="act_btn" text="PARTIAL">
         <on tap="call:on_disp_partial"/>
       </button>
-      <label id="disp_stat" x="22" y="182" w="276" text="Normal full mode" text-color="$amber" text-align="center"/>
+      <button id="disp_inv_btn" x="20" y="126" w="88" h="38" look="pri_btn" text="INVERT">
+        <on tap="call:on_disp_invert"/>
+      </button>
+      <button id="disp_mir_btn" x="116" y="126" w="88" h="38" look="act_btn" text="MIRROR">
+        <on tap="call:on_disp_mirror"/>
+      </button>
+      <button id="disp_dim_btn" x="212" y="126" w="88" h="38" look="act_btn" text="SMOOTH">
+        <on tap="call:on_disp_smooth"/>
+      </button>
+      <label id="disp_stat" x="20" y="194" w="280" text="Normal full mode" text-color="$amber" text-align="center"/>
     </box>
     <button id="disp_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
       <on tap="call:on_run_selftest"/>

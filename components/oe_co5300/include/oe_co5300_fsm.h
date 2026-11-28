@@ -124,6 +124,21 @@ static inline bool oe_co5300_can_push(oe_co5300_state_t st) {
     return st == OE_DISP_ST_ACTIVE;
 }
 
+static inline uint8_t oe_co5300_madctl_encode(bool mirror_x, bool mirror_y, bool bgr) {
+    uint8_t v = 0u;
+    if (mirror_y) v |= 0x80u; // MY
+    if (mirror_x) v |= 0x40u; // MX
+    if (bgr)      v |= 0x08u; // BGR
+    return v;
+}
+
+static inline uint8_t oe_co5300_wrctrld_encode(bool bctrl, bool smooth_dim) {
+    uint8_t v = 0u;
+    if (bctrl)      v |= 0x20u; // BCTRL
+    if (smooth_dim) v |= 0x08u; // DD (hardware smooth dimming)
+    return v;
+}
+
 #ifdef __cplusplus
 }
 #endif

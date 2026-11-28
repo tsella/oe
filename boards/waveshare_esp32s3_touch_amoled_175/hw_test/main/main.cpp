@@ -47,8 +47,10 @@ static oe_board_t                   s_board;
 // Runtime hardware test state
 static uint32_t          s_boot_presses = 0;
 static uint32_t          s_pwr_presses  = 0;
-static bool              s_disp_aod     = false;
-static bool              s_disp_partial = false;
+static bool              s_disp_aod       = false;
+static bool              s_disp_partial   = false;
+static bool              s_disp_mirror_x  = false;
+static bool              s_disp_smooth    = false;
 static oe_touch_sample_t s_last_tp      = {};
 static bool              s_tp_lp_on     = false;
 static bool              s_imu_pedo_on  = false;
@@ -229,6 +231,27 @@ void on_disp_partial(const oe_ui_event_t *e) {
         oe_co5300_set_normal_mode();
         set_lbl(hw_test_ui.disp_stat, "Normal full mode");
     }
+}
+
+void on_disp_invert(const oe_ui_event_t *e) {
+    (void)e;
+    bool inv = !oe_co5300_get_invert();
+    oe_co5300_set_invert(inv);
+    set_lbl(hw_test_ui.disp_stat, inv ? "Display Invert: ON" : "Display Invert: OFF");
+}
+
+void on_disp_mirror(const oe_ui_event_t *e) {
+    (void)e;
+    s_disp_mirror_x = !s_disp_mirror_x;
+    oe_co5300_set_mirror(s_disp_mirror_x, false);
+    set_lbl(hw_test_ui.disp_stat, s_disp_mirror_x ? "Mirror X: ON" : "Mirror X: OFF");
+}
+
+void on_disp_smooth(const oe_ui_event_t *e) {
+    (void)e;
+    s_disp_smooth = !s_disp_smooth;
+    oe_co5300_set_smooth_dimming(s_disp_smooth);
+    set_lbl(hw_test_ui.disp_stat, s_disp_smooth ? "Smooth Dimming: ON" : "Smooth Dimming: OFF");
 }
 
 void on_tp_lp(const oe_ui_event_t *e) {
