@@ -105,6 +105,8 @@ esp_err_t oe_btn_init(const oe_btn_cfg_t *cfg) {
     }
     oe_btn_gesture_init(&s_boot_gest, OE_BTN_DEFAULT_LONG_PRESS_US, OE_BTN_DEFAULT_DBL_CLICK_US);
     oe_btn_gesture_init(&s_pwr_gest,  OE_BTN_DEFAULT_LONG_PRESS_US, OE_BTN_DEFAULT_DBL_CLICK_US);
+    s_boot_gest.down = s_prev_boot;
+    s_pwr_gest.down  = s_prev_pwr;
     s_inited = true;
     return ESP_OK;
 }

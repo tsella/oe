@@ -117,15 +117,28 @@ static inline oe_btn_event_t oe_btn_gesture_update(oe_btn_gesture_t *g, bool dow
     if (!g) return OE_BTN_EV_NONE;
     if (down && !g->down) {
         // Rising press edge
-        g->down       = true;
-        g->long_fired = false;
-        g->press_us   = now_us;
-        g->hold_us    = 0;
-        if (g->pending_click && (uint32_t)(now_us - g->release_us) <= g->dbl_click_us) {
-            g->pending_click          = false;
-            g->suppress_release_click = true;
-            return OE_BTN_EV_DOUBLE_CLICK;
+        if (g->pending_click) {
+            const uint32_t gap = (uint32_t)(now_us - g->release_us);
+            if (gap < OE_BTN_RELEASE_DEBOUNCE_US) {
+                // Contact bounce (<30 ms after release): resume original press, never double-click
+                g->down          = true;
+                g->pending_click = false;
+                return OE_BTN_EV_NONE;
+            }
+            if (gap <= g->dbl_click_us) {
+                g->down                   = true;
+                g->long_fired             = false;
+                g->press_us               = now_us;
+                g->hold_us                = 0;
+                g->pending_click          = false;
+                g->suppress_release_click = true;
+                return OE_BTN_EV_DOUBLE_CLICK;
+            }
         }
+        g->down                   = true;
+        g->long_fired             = false;
+        g->press_us               = now_us;
+        g->hold_us                = 0;
         g->pending_click          = false;
         g->suppress_release_click = false;
         return OE_BTN_EV_NONE;

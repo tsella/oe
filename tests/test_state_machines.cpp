@@ -2143,8 +2143,10 @@ static bool test_T128_es8311_volume_encoder() {
 static bool test_T129_btn_gesture_and_pcf85063_encoders() {
     oe_btn_gesture_t g;
     oe_btn_gesture_init(&g, 800000u, 350000u);
-    // Single click: press @ 100ms, release @ 150ms, click fires @ 500ms
+    // Single click with 10ms contact bounce: must NOT false-fire DOUBLE_CLICK
     ASSERT_TRUE(oe_btn_gesture_update(&g, true,  100000u) == OE_BTN_EV_NONE, "press down");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 108000u) == OE_BTN_EV_NONE, "bounce off");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  118000u) == OE_BTN_EV_NONE, "bounce back on != dbl");
     ASSERT_TRUE(oe_btn_gesture_update(&g, false, 150000u) == OE_BTN_EV_NONE, "short release waits");
     ASSERT_TRUE(oe_btn_gesture_update(&g, false, 499999u) == OE_BTN_EV_NONE, "still in dbl window");
     ASSERT_TRUE(oe_btn_gesture_update(&g, false, 500000u) == OE_BTN_EV_CLICK, "single click fires");

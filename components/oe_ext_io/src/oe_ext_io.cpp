@@ -113,6 +113,24 @@ static void stop_pwm_slot_locked(int gpio) {
     }
 }
 
+static adc_oneshot_unit_handle_t s_adc2          = nullptr;
+static adc_cali_handle_t         s_adc2_cali     = nullptr;
+static uint8_t                   s_adc2_cfg_mask = 0;
+
+static bool gpio_to_adc2_ch(int gpio, adc_channel_t *out_ch) {
+    if (gpio == (int)OE_EXT_GPIO_16) { *out_ch = ADC_CHANNEL_5; return true; }
+    if (gpio == (int)OE_EXT_GPIO_17) { *out_ch = ADC_CHANNEL_6; return true; }
+    if (gpio == (int)OE_EXT_GPIO_18) { *out_ch = ADC_CHANNEL_7; return true; }
+    return false;
+}
+
+static void clear_adc2_cfg_locked(int gpio) {
+    adc_channel_t ch = ADC_CHANNEL_6;
+    if (gpio_to_adc2_ch(gpio, &ch)) {
+        s_adc2_cfg_mask &= (uint8_t)~(1u << (unsigned)ch);
+    }
+}
+
 bool oe_ext_gpio_is_safe(int gpio) {
     if (gpio == (int)OE_EXT_GPIO_17 || gpio == (int)OE_EXT_GPIO_18) {
         return true;
@@ -216,6 +234,7 @@ esp_err_t oe_ext_gpio_config_in(int gpio, bool pull_up, bool pull_down) {
     }
     if (!ext_lock()) return ESP_ERR_NO_MEM;
     stop_pwm_slot_locked(gpio);
+    clear_adc2_cfg_locked(gpio);
 
     gpio_config_t cfg = {};
     cfg.pin_bit_mask  = (1ULL << (uint32_t)gpio);
@@ -236,6 +255,7 @@ esp_err_t oe_ext_gpio_config_out(int gpio, int initial_level) {
     }
     if (!ext_lock()) return ESP_ERR_NO_MEM;
     stop_pwm_slot_locked(gpio);
+    clear_adc2_cfg_locked(gpio);
 
     // Pre-load output latch before enabling the output driver to prevent a startup glitch
     (void)gpio_set_level((gpio_num_t)gpio, initial_level ? 1 : 0);
@@ -280,6 +300,7 @@ esp_err_t oe_ext_pwm_init(int gpio, uint32_t freq_hz) {
         ext_unlock();
         return ESP_ERR_NOT_FOUND;
     }
+    clear_adc2_cfg_locked(gpio);
 
     ledc_timer_config_t tcfg = {};
     tcfg.speed_mode          = LEDC_LOW_SPEED_MODE;
@@ -355,17 +376,6 @@ esp_err_t oe_ext_pwm_deinit(int gpio) {
 }
 
 // --- Safe Expansion Header Analog Read (ESP32-S3 ADC2: GPIO 16=CH5, 17=CH6, 18=CH7) ---
-static adc_oneshot_unit_handle_t s_adc2      = nullptr;
-static adc_cali_handle_t         s_adc2_cali = nullptr;
-static uint8_t                   s_adc2_cfg_mask = 0;
-
-static bool gpio_to_adc2_ch(int gpio, adc_channel_t *out_ch) {
-    if (gpio == (int)OE_EXT_GPIO_16) { *out_ch = ADC_CHANNEL_5; return true; }
-    if (gpio == (int)OE_EXT_GPIO_17) { *out_ch = ADC_CHANNEL_6; return true; }
-    if (gpio == (int)OE_EXT_GPIO_18) { *out_ch = ADC_CHANNEL_7; return true; }
-    return false;
-}
-
 esp_err_t oe_ext_adc_read_mv(int gpio, int *out_mv) {
     if (!out_mv) return ESP_ERR_INVALID_ARG;
     *out_mv = 0;
