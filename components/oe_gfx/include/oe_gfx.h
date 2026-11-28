@@ -61,6 +61,7 @@ typedef struct {
 // Surface & dirty-rectangle management
 bool     oe_gfx_surface_alloc(oe_gfx_surface_t *s);
 bool     oe_gfx_surface_alloc_h(oe_gfx_surface_t *s, int height);
+void     oe_gfx_surface_init_static(oe_gfx_surface_t *s, uint16_t *px_be, int height);
 void     oe_gfx_surface_free(oe_gfx_surface_t *s);
 void     oe_gfx_mark_dirty(oe_gfx_surface_t *s, int x0, int y0, int x1, int y1);
 void     oe_gfx_mark_full(oe_gfx_surface_t *s);

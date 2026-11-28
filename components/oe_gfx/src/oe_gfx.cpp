@@ -65,6 +65,21 @@ bool oe_gfx_surface_alloc(oe_gfx_surface_t *s) {
     return oe_gfx_surface_alloc_h(s, OE_DISP_H);
 }
 
+static inline void ensure_dirty_dims(oe_gfx_surface_t *s) {
+    if (s && s->height > 0 && (s->dirty.width == 0 || s->dirty.height == 0)) {
+        s->dirty.width  = OE_DISP_W;
+        s->dirty.height = s->height;
+    }
+}
+
+void oe_gfx_surface_init_static(oe_gfx_surface_t *s, uint16_t *px_be, int height) {
+    if (!s) return;
+    memset(s, 0, sizeof(*s));
+    s->px     = px_be;
+    s->height = (int16_t)(height > 0 ? height : OE_DISP_H);
+    oe_dirty_init(&s->dirty, OE_DISP_W, s->height);
+}
+
 void oe_gfx_surface_free(oe_gfx_surface_t *s) {
     if (!s) return;
     if (s->px) {
@@ -76,11 +91,15 @@ void oe_gfx_surface_free(oe_gfx_surface_t *s) {
 }
 
 void oe_gfx_mark_full(oe_gfx_surface_t *s) {
-    if (s) oe_dirty_mark_full(&s->dirty);
+    if (!s) return;
+    ensure_dirty_dims(s);
+    oe_dirty_mark_full(&s->dirty);
 }
 
 void oe_gfx_clear_dirty(oe_gfx_surface_t *s) {
-    if (s) oe_dirty_clear(&s->dirty);
+    if (!s) return;
+    ensure_dirty_dims(s);
+    oe_dirty_clear(&s->dirty);
 }
 
 bool oe_gfx_is_dirty(const oe_gfx_surface_t *s) {
@@ -88,12 +107,15 @@ bool oe_gfx_is_dirty(const oe_gfx_surface_t *s) {
 }
 
 void oe_gfx_mark_dirty(oe_gfx_surface_t *s, int x0, int y0, int x1, int y1) {
-    if (s) oe_dirty_mark(&s->dirty, x0, y0, x1, y1);
+    if (!s) return;
+    ensure_dirty_dims(s);
+    oe_dirty_mark(&s->dirty, x0, y0, x1, y1);
 }
 
 uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
     if (out_rects) *out_rects = 0;
     if (!s || !s->px) return 0;
+    ensure_dirty_dims(s);
 
     // INV-G4: Never pass a tall/non-screen surface directly to oe_co5300_push_*!
     if (!oe_dirty_can_flush_direct(&s->dirty, OE_DISP_H)) {
