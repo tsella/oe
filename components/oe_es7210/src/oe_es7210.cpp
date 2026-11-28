@@ -231,8 +231,12 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF3,    0x2A);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF4,    0x0A);
 
-    // Slave mode (ESP32-S3 is I2S master), 16-bit Philips I2S / optional 4-slot TDM
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MODE_CONFIG, 0x00); // Slave mode (MS=0)
+    // Slave mode (ESP32-S3 is I2S master), 16-bit Philips I2S / optional 4-slot TDM.
+    // CRITICAL: REG_MODE_CONFIG (0x08) bits [7:4] set LRCK_RATE_MODE (1 = 2ch stereo,
+    // 2 = 4ch TDM) and bit 0 is MS (0 = slave). Writing 0x00 zeroes LRCK_RATE_MODE and
+    // causes ES7210 to emit only 2 valid frames per 16 LRCK cycles (87.5% zeros)!
+    const uint8_t mode_cfg = (cfg->mode == OE_MIC_MODE_AEC_TDM_4CH) ? 0x20 : 0x10;
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MODE_CONFIG, mode_cfg);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF1,     0x60); // 16-bit Philips I2S
     if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF2,     sdp_if2);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC12_MUTE,  0x00); // Unmuted
@@ -284,6 +288,10 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
         detach();
         return ret;
     }
+
+    // Allow CSM / VMID / MICBIAS startup (~120 ms with TIME_CTL0/1=0x30) to settle
+    // so the very first capture after cold init isn't all zeros.
+    vTaskDelay(pdMS_TO_TICKS(120));
 
     s_i2s_rx     = rx;
     s_in_standby = false;

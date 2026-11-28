@@ -63,6 +63,11 @@ When configuring Espressif's Audio Front-End (`esp_afe_sr_iface_t`):
 * When using TDM or multi-channel capture from the ES7210, the channel ordering string for `afe_config_init()` is typically **`"MMNR"`** or **`"MMR"`** (`M` = Microphone, `R` = Reference playback loopback, `N` = Unused channel) depending on whether TDM 4-slot or standard 2-ch stereo mode is enabled in the ES7210 driver.
 * This hardware loopback allows the board to hear your voice ("Wake word" / interruption) even while the speaker is actively talking or playing music!
 
+### Direct ES7210 Register Gotchas (Verified on `-1.75C` Silicon)
+* **`REG_MODE_CONFIG` (`0x08`)**: Do **not** write `0x00` to select slave mode! Bits `[7:4]` encode `LRCK_RATE_MODE` (`0x10` = 2-ch stereo slave, `0x20` = 4-ch TDM slave) while bit `0` is `MS` (`0` = slave). Writing `0x00` zeroes `LRCK_RATE_MODE` and causes the ES7210 to output only 2 valid frames per 16 LRCK cycles (87.5% exact zeros $\rightarrow$ raspy, quiet audio).
+* **CSM / MICBIAS Startup Settle**: After toggling `REG_RESET` (`0x00`) `0x71 → 0x41` with `TIME_CTL0/1 = 0x30`, wait **~120 ms** before the first I²S RX read so the analog VMID/MICBIAS and CSM state machine finish waking up (earlier reads return all zeros).
+* **PGA Gain**: Default `+24 dB` (`REG 0x43/0x44 = 0x18`, bit 4 `PGA_EN` set); `+30 dB`–`+37.5 dB` is recommended for room-distance voice capture. Keep gain $\ge 21\text{ dB}$ when analog supply is low.
+
 ---
 
 ## 4. Pop-Free Startup & Power Saving (`PA_CTRL` / `GPIO 46`)

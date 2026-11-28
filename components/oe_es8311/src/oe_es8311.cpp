@@ -105,7 +105,11 @@ static bool hw_codec_unmute(int vol_pct, void *ctx) {
     esp_err_t e1 = es_write_reg(0x31, 0x00);
     esp_err_t e2 = es_write_reg(0x32, es8311_vol_from_percent(vol_pct));
     oe_i2c_unlock();
-    return (e1 == ESP_OK && e2 == ESP_OK);
+    if (e1 == ESP_OK && e2 == ESP_OK) {
+        s_live_vol_pct = (vol_pct < 0) ? 0 : (vol_pct > 100 ? 100 : vol_pct);
+        return true;
+    }
+    return false;
 }
 
 static bool hw_codec_mute(void *ctx) {
@@ -304,6 +308,7 @@ esp_err_t oe_es8311_init_cfg(const oe_es8311_cfg_t *cfg, int initial_volume_pct)
         release_hw();
         return ret;
     }
+    s_live_vol_pct = (initial_volume_pct < 0) ? 0 : (initial_volume_pct > 100 ? 100 : initial_volume_pct);
     oe_audio_fsm_mark_ready(&s_fsm);
     return ESP_OK;
 }

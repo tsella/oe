@@ -437,12 +437,14 @@ void on_aud_loop(const oe_ui_event_t *e) {
     int16_t *mo = (int16_t *)heap_caps_malloc(n_frames * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (st && mo) {
         size_t got = 0;
+        // Flush any stale RX DMA frames before recording the 1.0s clip
+        oe_es7210_read_pcm(st, 256, &got, 200);
         esp_err_t err = oe_es7210_read_pcm(st, n_frames, &got, 1500);
         if (err == ESP_OK && got > 0) {
             for (size_t i = 0; i < got; i++) {
                 mo[i] = (int16_t)(((int32_t)st[i * 2] + (int32_t)st[i * 2 + 1]) / 2);
             }
-            oe_es8311_play_pcm_mono(mo, got, 80);
+            oe_es8311_play_pcm_mono(mo, got, 85);
             char buf[48];
             snprintf(buf, sizeof(buf), "Loopback %u smp OK", (unsigned)got);
             set_lbl(hw_test_ui.aud_stat, buf);
@@ -677,6 +679,29 @@ static void handle_cli_line(const char *line) {
         }
     } else if (strcmp(line, "chime") == 0) {
         oe_es8311_play_chime(75);
+    } else if (strcmp(line, "micdiag") == 0) {
+        if (!s_mic_inited && oe_es7210_init() == ESP_OK) s_mic_inited = true;
+        if (s_mic_running) { oe_es7210_stop_capture(); s_mic_running = false; hw_test_set_mic_on(false); }
+        int16_t buf[512]; // 256 stereo frames (16 ms)
+        size_t got = 0;
+        oe_es7210_read_pcm(buf, 256, &got, 200);
+        esp_err_t err = oe_es7210_read_pcm(buf, 256, &got, 200);
+        int lz = 0, rz = 0;
+        int32_t lpk = 0, rpk = 0;
+        int64_t lsq = 0, rsq = 0;
+        for (size_t i = 0; i < got; i++) {
+            int32_t l = buf[i * 2], r = buf[i * 2 + 1];
+            if (l == 0) lz++;
+            if (r == 0) rz++;
+            if (abs(l) > lpk) lpk = abs(l);
+            if (abs(r) > rpk) rpk = abs(r);
+            lsq += (int64_t)l * l;
+            rsq += (int64_t)r * r;
+        }
+        printf("MICDIAG err=%s got=%u L(z=%d pk=%ld rms=%lu) R(z=%d pk=%ld rms=%lu)\n",
+               esp_err_to_name(err), (unsigned)got,
+               lz, (long)lpk, got ? (unsigned long)oe_mic_isqrt64((uint64_t)(lsq / (int64_t)got)) : 0UL,
+               rz, (long)rpk, got ? (unsigned long)oe_mic_isqrt64((uint64_t)(rsq / (int64_t)got)) : 0UL);
     } else if (strcmp(line, "ble") == 0) {
         on_ble_toggle(NULL);
     } else if (line[0] != '\0') {

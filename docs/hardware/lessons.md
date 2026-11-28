@@ -18,6 +18,14 @@ When we plug in the physical board for the first time, let's verify and record:
 
 ## Lessons Log
 
+### 2026-11-28 — ES7210 `REG_MODE_CONFIG (0x08)` 87.5% Zero-Sample Bug & CO5300 Mirror Repaint
+* **1. ES7210 `REG_MODE_CONFIG` (`0x08`) Must Keep `LRCK_RATE_MODE` (`0x10` for 2-ch, `0x20` for 4-ch TDM)**:
+  * **Symptom**: Microphone loopback sounds raspy and very quiet; raw 16 kHz stereo PCM captures show **224 of 256 frames (87.5%) are exact zeros** — a deterministic 2-on / 14-off pattern repeating every 16 LRCK frames.
+  * **Root Cause**: In ES7210 Register `0x08` (`MODE_CONFIG`, reset default `0x10`), bit `0` is `MS` (`0` = Slave, `1` = Master) while bits `[7:4]` are `LRCK_RATE_MODE` (`1` = 2-channel stereo, `2` = 4-channel TDM). Writing `0x00` to select slave mode clears `LRCK_RATE_MODE` to `0`, corrupting the LRCK frame counter into a 1:8 cycle.
+  * **Verified Fix** ([`oe_es7210.cpp`](../../components/oe_es7210/src/oe_es7210.cpp)): Write **`0x10`** (2-ch stereo slave) or **`0x20`** (4-ch TDM slave) to `REG_MODE_CONFIG (0x08)` instead of `0x00`, and allow **~120 ms** after `REG_RESET` (`0x71 → 0x41`) for CSM/VMID/MICBIAS startup to settle before the first capture. Cross-referenced in [audio.md](audio.md).
+* **2. CO5300 `MADCTL` (`0x36`) Mirror Requires Full-Frame Flush**:
+  * Changing `MADCTL` (`0x36`, e.g. `MX`/`MY` mirror) only alters GRAM scan direction for *subsequent* pixel writes; existing GRAM contents remain unmirrored until overwritten. Always trigger an atomic full-frame flush (`oe_gfx_mark_full()`) after `oe_co5300_set_mirror()`.
+
 ### 2026-10-20 — First Hardware Handshake & Toolchain Verification
 * **Hardware Verified via `esptool flash_id`**:
   * **Port**: `/dev/cu.usbmodem101`
