@@ -9,6 +9,7 @@ The pre-rasterized bitmap fonts in [`components/oe_gfx/src/oe_fonts.c`](componen
 | `oe_font_ui_20`, `oe_font_ui_15` (Arabic & Presentation Forms-B) | **Noto Sans Arabic** | Copyright 2012–2023 The Noto Project Authors (https://github.com/notofonts/arabic) | SIL Open Font License 1.1 |
 | `oe_font_mono_15`, `oe_font_pixel_14` | **JetBrains Mono** | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | SIL Open Font License 1.1 |
 | `oe_font_serif_16` | **Noto Serif** | Copyright 2012–2023 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) | SIL Open Font License 1.1 |
+| `oe_font_ui_26`, `oe_font_ui_20`, `oe_font_ui_15` (`OE_SYMBOL_*` / `LV_SYMBOL_*` 75-icon set) | **Phosphor Icons (Fill)** | Copyright (c) 2020 Phosphor Icons (https://github.com/phosphor-icons/web) | MIT License |
 
 ### Vectorized Demo Silhouettes
 

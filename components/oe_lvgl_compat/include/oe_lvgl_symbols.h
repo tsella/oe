@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Tom Sella (@tsella)
+// SPDX-License-Identifier: MIT
+//
+// oe_lvgl_symbols.h — 1:1 LVGL v8/v9 LV_SYMBOL_* aliases backed by oe_symbols.h
+// (Phosphor Fill, MIT License). All 62 standard LVGL symbols map directly to
+// their identical UTF-8 codepoints in oe_font_ui_15 / 20 / 26.
+#pragma once
+
+#include "oe_symbols.h"
+
+#define LV_SYMBOL_AUDIO          OE_SYMBOL_AUDIO
+#define LV_SYMBOL_VIDEO          OE_SYMBOL_VIDEO
+#define LV_SYMBOL_LIST           OE_SYMBOL_LIST
+#define LV_SYMBOL_OK             OE_SYMBOL_OK
+#define LV_SYMBOL_CLOSE          OE_SYMBOL_CLOSE
+#define LV_SYMBOL_POWER          OE_SYMBOL_POWER
+#define LV_SYMBOL_SETTINGS       OE_SYMBOL_SETTINGS
+#define LV_SYMBOL_HOME           OE_SYMBOL_HOME
+#define LV_SYMBOL_DOWNLOAD       OE_SYMBOL_DOWNLOAD
+#define LV_SYMBOL_DRIVE          OE_SYMBOL_DRIVE
+#define LV_SYMBOL_REFRESH        OE_SYMBOL_REFRESH
+#define LV_SYMBOL_MUTE           OE_SYMBOL_MUTE
+#define LV_SYMBOL_VOLUME_MID     OE_SYMBOL_VOLUME_MID
+#define LV_SYMBOL_VOLUME_MAX     OE_SYMBOL_VOLUME_MAX
+#define LV_SYMBOL_IMAGE          OE_SYMBOL_IMAGE
+#define LV_SYMBOL_TINT           OE_SYMBOL_TINT
+#define LV_SYMBOL_PREV           OE_SYMBOL_PREV
+#define LV_SYMBOL_PLAY           OE_SYMBOL_PLAY
+#define LV_SYMBOL_PAUSE          OE_SYMBOL_PAUSE
+#define LV_SYMBOL_STOP           OE_SYMBOL_STOP
+#define LV_SYMBOL_NEXT           OE_SYMBOL_NEXT
+#define LV_SYMBOL_EJECT          OE_SYMBOL_EJECT
+#define LV_SYMBOL_LEFT           OE_SYMBOL_LEFT
+#define LV_SYMBOL_RIGHT          OE_SYMBOL_RIGHT
+#define LV_SYMBOL_PLUS           OE_SYMBOL_PLUS
+#define LV_SYMBOL_MINUS          OE_SYMBOL_MINUS
+#define LV_SYMBOL_EYE_OPEN       OE_SYMBOL_EYE_OPEN
+#define LV_SYMBOL_EYE_CLOSE      OE_SYMBOL_EYE_CLOSE
+#define LV_SYMBOL_WARNING        OE_SYMBOL_WARNING
+#define LV_SYMBOL_SHUFFLE        OE_SYMBOL_SHUFFLE
+#define LV_SYMBOL_UP             OE_SYMBOL_UP
+#define LV_SYMBOL_DOWN           OE_SYMBOL_DOWN
+#define LV_SYMBOL_LOOP           OE_SYMBOL_LOOP
+#define LV_SYMBOL_DIRECTORY      OE_SYMBOL_DIRECTORY
+#define LV_SYMBOL_UPLOAD         OE_SYMBOL_UPLOAD
+#define LV_SYMBOL_CALL           OE_SYMBOL_CALL
+#define LV_SYMBOL_CUT            OE_SYMBOL_CUT
+#define LV_SYMBOL_COPY           OE_SYMBOL_COPY
+#define LV_SYMBOL_SAVE           OE_SYMBOL_SAVE
+#define LV_SYMBOL_BARS           OE_SYMBOL_BARS
+#define LV_SYMBOL_ENVELOPE       OE_SYMBOL_ENVELOPE
+#define LV_SYMBOL_CHARGE         OE_SYMBOL_CHARGE
+#define LV_SYMBOL_PASTE          OE_SYMBOL_PASTE
+#define LV_SYMBOL_BELL           OE_SYMBOL_BELL
+#define LV_SYMBOL_KEYBOARD       OE_SYMBOL_KEYBOARD
+#define LV_SYMBOL_GPS            OE_SYMBOL_GPS
+#define LV_SYMBOL_FILE           OE_SYMBOL_FILE
+#define LV_SYMBOL_WIFI           OE_SYMBOL_WIFI
+#define LV_SYMBOL_BATTERY_FULL   OE_SYMBOL_BATTERY_FULL
+#define LV_SYMBOL_BATTERY_3      OE_SYMBOL_BATTERY_3
+#define LV_SYMBOL_BATTERY_2      OE_SYMBOL_BATTERY_2
+#define LV_SYMBOL_BATTERY_1      OE_SYMBOL_BATTERY_1
+#define LV_SYMBOL_BATTERY_EMPTY  OE_SYMBOL_BATTERY_EMPTY
+#define LV_SYMBOL_USB            OE_SYMBOL_USB
+#define LV_SYMBOL_BLUETOOTH      OE_SYMBOL_BLUETOOTH
+#define LV_SYMBOL_TRASH          OE_SYMBOL_TRASH
+#define LV_SYMBOL_EDIT           OE_SYMBOL_EDIT
+#define LV_SYMBOL_BACKSPACE      OE_SYMBOL_BACKSPACE
+#define LV_SYMBOL_SD_CARD        OE_SYMBOL_SD_CARD
+#define LV_SYMBOL_NEW_LINE       OE_SYMBOL_NEW_LINE
+#define LV_SYMBOL_BULLET         OE_SYMBOL_BULLET
+#define LV_SYMBOL_DUMMY          OE_SYMBOL_DUMMY

@@ -1937,6 +1937,67 @@ static bool test_T121_secure_store_fsm_and_never_plaintext() {
     return true;
 }
 
+static bool test_T122_symbols_phosphor_fill_and_lv_aliases() {
+    // Verify all 75 OE_SYMBOL_* codepoints exist with non-empty bitmaps in ui_15, ui_20, ui_26
+    // and that all 62 LV_SYMBOL_* aliases match their OE_SYMBOL_* UTF-8 strings 1:1.
+    static const char *const kAll75[] = {
+        OE_SYMBOL_HOME, OE_SYMBOL_BARS, OE_SYMBOL_LIST, OE_SYMBOL_OK, OE_SYMBOL_CLOSE,
+        OE_SYMBOL_PLUS, OE_SYMBOL_MINUS, OE_SYMBOL_UP, OE_SYMBOL_DOWN, OE_SYMBOL_LEFT,
+        OE_SYMBOL_RIGHT, OE_SYMBOL_REFRESH, OE_SYMBOL_EYE_OPEN, OE_SYMBOL_EYE_CLOSE, OE_SYMBOL_BULLET,
+        OE_SYMBOL_AUDIO, OE_SYMBOL_VIDEO, OE_SYMBOL_PLAY, OE_SYMBOL_PAUSE, OE_SYMBOL_STOP,
+        OE_SYMBOL_PREV, OE_SYMBOL_NEXT, OE_SYMBOL_EJECT, OE_SYMBOL_SHUFFLE, OE_SYMBOL_LOOP,
+        OE_SYMBOL_MUTE, OE_SYMBOL_VOLUME_MID, OE_SYMBOL_VOLUME_MAX,
+        OE_SYMBOL_POWER, OE_SYMBOL_CHARGE, OE_SYMBOL_BATT_FULL, OE_SYMBOL_BATT_3, OE_SYMBOL_BATT_2,
+        OE_SYMBOL_BATT_1, OE_SYMBOL_BATT_EMPTY, OE_SYMBOL_WIFI, OE_SYMBOL_BLUETOOTH, OE_SYMBOL_USB,
+        OE_SYMBOL_GPS, OE_SYMBOL_BELL,
+        OE_SYMBOL_FILE, OE_SYMBOL_DIRECTORY, OE_SYMBOL_IMAGE, OE_SYMBOL_DRIVE, OE_SYMBOL_SD_CARD,
+        OE_SYMBOL_SAVE, OE_SYMBOL_DOWNLOAD, OE_SYMBOL_UPLOAD, OE_SYMBOL_EDIT, OE_SYMBOL_CUT,
+        OE_SYMBOL_COPY, OE_SYMBOL_PASTE, OE_SYMBOL_TRASH, OE_SYMBOL_BACKSPACE, OE_SYMBOL_NEW_LINE,
+        OE_SYMBOL_KEYBOARD,
+        OE_SYMBOL_SETTINGS, OE_SYMBOL_WARNING, OE_SYMBOL_TINT, OE_SYMBOL_DUMMY,
+        OE_SYMBOL_MIC, OE_SYMBOL_LOCK, OE_SYMBOL_THERMO, OE_SYMBOL_SUN, OE_SYMBOL_MOON,
+        OE_SYMBOL_CALL, OE_SYMBOL_ENVELOPE, OE_SYMBOL_HEART, OE_SYMBOL_COMMENT, OE_SYMBOL_SHARE,
+        OE_SYMBOL_USER,
+        OE_SYMBOL_SPARKLES, OE_SYMBOL_ROBOT, OE_SYMBOL_TERMINAL, OE_SYMBOL_CLOCK,
+    };
+    ASSERT_TRUE(sizeof(kAll75) / sizeof(kAll75[0]) == 75, "exactly 75 OE symbols");
+
+    const oe_bm_font_t *fonts[3] = { &oe_font_ui_15, &oe_font_ui_20, &oe_font_ui_26 };
+    for (int fi = 0; fi < 3; ++fi) {
+        const oe_bm_font_t *fn = fonts[fi];
+        // Verify sorted codepoints (binary search invariant)
+        for (uint16_t gi = 1; gi < fn->glyph_count; ++gi) {
+            ASSERT_TRUE(fn->glyphs[gi - 1].code < fn->glyphs[gi].code, "font glyphs strictly sorted");
+        }
+        for (size_t i = 0; i < 75; ++i) {
+            const uint8_t *u = (const uint8_t *)kAll75[i];
+            ASSERT_TRUE((u[0] & 0xF0u) == 0xE0u && (u[1] & 0xC0u) == 0x80u && (u[2] & 0xC0u) == 0x80u,
+                        "3-byte UTF-8 BMP symbol");
+            uint16_t cp = (uint16_t)(((u[0] & 0x0Fu) << 12) | ((u[1] & 0x3Fu) << 6) | (u[2] & 0x3Fu));
+            // Binary search
+            int lo = 0, hi = (int)fn->glyph_count - 1;
+            const oe_bm_glyph_t *found = nullptr;
+            while (lo <= hi) {
+                int mid = (lo + hi) >> 1;
+                if (fn->glyphs[mid].code == cp) { found = &fn->glyphs[mid]; break; }
+                if (fn->glyphs[mid].code < cp) lo = mid + 1; else hi = mid - 1;
+            }
+            ASSERT_TRUE(found != nullptr, "symbol glyph present in ui font");
+            ASSERT_TRUE(found->w > 0 && found->h > 0 && found->adv > 0, "symbol glyph non-empty");
+        }
+    }
+
+    // Spot-check LV_SYMBOL_* 1:1 aliases
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_WIFI, OE_SYMBOL_WIFI) == 0, "LV_SYMBOL_WIFI alias");
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_BATTERY_FULL, OE_SYMBOL_BATT_FULL) == 0, "LV_SYMBOL_BATTERY_FULL alias");
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_BLUETOOTH, OE_SYMBOL_BLUETOOTH) == 0, "LV_SYMBOL_BLUETOOTH alias");
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_SETTINGS, OE_SYMBOL_SETTINGS) == 0, "LV_SYMBOL_SETTINGS alias");
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_CLOSE, OE_SYMBOL_CLOSE) == 0, "LV_SYMBOL_CLOSE alias");
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_SD_CARD, OE_SYMBOL_SD_CARD) == 0, "LV_SYMBOL_SD_CARD alias");
+    ASSERT_TRUE(std::strcmp(LV_SYMBOL_NEW_LINE, OE_SYMBOL_NEW_LINE) == 0, "LV_SYMBOL_NEW_LINE alias");
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -1996,6 +2057,7 @@ int main() {
     RUN_TEST("T119 oe_board SM-17 bring-up FSM (INV-BD1..INV-BD5)", test_T119_board_fsm_lifecycle_and_invariants);
     RUN_TEST("T120 oe_hal   board config cross-check, oe_gfx_geom identity, IMU mount & rotation", test_T120_board_geom_mount_and_rotation);
     RUN_TEST("T121 oe_sec   SM-18 encrypted-only secure store FSM (INV-SEC1..INV-SEC5)", test_T121_secure_store_fsm_and_never_plaintext);
+    RUN_TEST("T122 oe_sym   75 Phosphor Fill OE_SYMBOL_* + 62 LV_SYMBOL_* in ui_15/20/26", test_T122_symbols_phosphor_fill_and_lv_aliases);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

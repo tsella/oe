@@ -9,9 +9,9 @@ lv_obj_t *oe_lv_msgbox_create1(lv_obj_t *parent) { return oe_ui_msgbox_create(oe
 lv_obj_t *lv_msgbox_add_title(lv_obj_t *mb, const char *title) { return oe_ui_msgbox_add_title(oe_lvgl_get_ctx(), mb, title); }
 
 lv_obj_t *lv_msgbox_add_header_button(lv_obj_t *mb, const void *icon) {
-    // Text icons draw as text; LV_SYMBOL_* (UTF-8 private use) and images need E3 support
+    // Accepts printable ASCII and UTF-8 LV_SYMBOL_* / OE_SYMBOL_* strings (Phosphor Fill)
     const char *s = (const char *)icon;
-    const char *txt = (s && (uint8_t)s[0] >= 0x20 && (uint8_t)s[0] < 0x80) ? s : "";
+    const char *txt = (s && (uint8_t)s[0] >= 0x20u) ? s : "";
     return oe_ui_msgbox_add_header_button(oe_lvgl_get_ctx(), mb, txt);
 }
 

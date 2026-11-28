@@ -7,10 +7,18 @@ lv_obj_t *lv_list_create(lv_obj_t *parent) { return oe_ui_list_create(oe_lvgl_ge
 
 lv_obj_t *lv_list_add_text(lv_obj_t *list, const char *txt) { return oe_ui_list_add_text(oe_lvgl_get_ctx(), list, txt); }
 
-// LV_SYMBOL_* icon strings need an icon font the shim does not have: accepted and not drawn
-// (deferred item E3); image descriptors are drawn at the left
 lv_obj_t *lv_list_add_button(lv_obj_t *list, const void *icon, const char *txt) {
-    return oe_ui_list_add_button(oe_lvgl_get_ctx(), list, oe_lv_img_src_dsc(icon), txt);
+    const oe_ui_img_dsc_t *dsc = oe_lv_img_src_dsc(icon);
+    if (!dsc && icon) {
+        const char *sym = (const char *)icon;
+        if ((uint8_t)sym[0] >= 0x20u) {
+            char buf[64];
+            if (txt && txt[0]) snprintf(buf, sizeof(buf), "%s %s", sym, txt);
+            else snprintf(buf, sizeof(buf), "%s", sym);
+            return oe_ui_list_add_button(oe_lvgl_get_ctx(), list, NULL, buf);
+        }
+    }
+    return oe_ui_list_add_button(oe_lvgl_get_ctx(), list, dsc, txt);
 }
 
 const char *lv_list_get_button_text(lv_obj_t *list, lv_obj_t *btn) {

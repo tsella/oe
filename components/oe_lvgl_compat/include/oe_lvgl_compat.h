@@ -21,6 +21,7 @@
 #define EXT_RAM_BSS_ATTR
 #endif
 #include "oe_gfx.h"
+#include "oe_lvgl_symbols.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdbool.h>
