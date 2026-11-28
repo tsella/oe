@@ -22,3 +22,7 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # Board selection
 CONFIG_OE_BOARD_WAVESHARE_AMOLED_175=y
+
+# FatFs Long Filenames (heap-backed for MicroSD on bare -1.75)
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255

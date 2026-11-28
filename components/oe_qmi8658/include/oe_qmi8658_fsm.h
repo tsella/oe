@@ -111,9 +111,13 @@ static inline uint32_t oe_qmi8658_decode_steps_u24(uint8_t lo, uint8_t mid, uint
 static inline void oe_qmi8658_decode_motion_status(uint8_t status1, uint8_t tap_status,
                                                    oe_imu_motion_events_t *out) {
     if (!out) return;
-    out->single_tap     = ((status1 & 0x02u) != 0u) && ((tap_status & 0x40u) != 0u);
-    out->double_tap     = ((status1 & 0x02u) != 0u) && ((tap_status & 0x80u) != 0u);
-    out->tap_axis       = (uint8_t)(tap_status & 0x03u);
+    // QMI8658A TAP_STATUS (0x59): bits[1:0] = TAP_NUM (1=single, 2=double), bits[5:4] = TAP_AXIS (1=X, 2=Y, 3=Z)
+    const bool    tap_ev = (status1 & 0x02u) != 0u;
+    const uint8_t tnum   = tap_status & 0x03u;
+    const uint8_t taxis  = (tap_status >> 4) & 0x03u;
+    out->single_tap     = tap_ev && (tnum == 1u);
+    out->double_tap     = tap_ev && (tnum == 2u);
+    out->tap_axis       = (taxis >= 1u && taxis <= 3u) ? (uint8_t)(taxis - 1u) : 0u;
     out->pedometer_step = (status1 & 0x10u) != 0u;
     out->any_motion     = (status1 & 0x20u) != 0u;
     out->no_motion      = (status1 & 0x40u) != 0u;

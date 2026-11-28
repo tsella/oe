@@ -68,7 +68,12 @@ static inline void oe_ble_cts_encode(const oe_ble_cts_time_t *t, uint8_t out[10]
 static inline bool oe_ble_cts_decode(const uint8_t *buf, size_t len, oe_ble_cts_time_t *out) {
     if (!buf || !out || len < 10u) return false;
     uint16_t yr = (uint16_t)((uint16_t)buf[0] | ((uint16_t)buf[1] << 8));
-    if (buf[2] > 12u || buf[3] > 31u || buf[4] > 23u || buf[5] > 59u || buf[6] > 59u || buf[7] > 7u) {
+    if (!(yr == 0u || (yr >= 1582u && yr <= 9999u))) {
+        return false;
+    }
+    if (buf[2] < 1u || buf[2] > 12u ||
+        buf[3] < 1u || buf[3] > 31u ||
+        buf[4] > 23u || buf[5] > 59u || buf[6] > 59u || buf[7] > 7u) {
         return false;
     }
     out->year          = yr;
@@ -114,7 +119,7 @@ typedef enum {
     OE_BLE_AMS_CMD_VOL_DOWN    = 6,
 } oe_ble_ams_cmd_t;
 
-// ---- Wi-Fi Provisioning Frame Parser ("SSID\nPASSWORD", bounded, no control chars) ----
+// ---- Wi-Fi Provisioning Frame Parser ("SSID\nPASSWORD" or "SSID" open network, bounded, no control chars) ----
 static inline bool oe_ble_wifi_prov_parse(const uint8_t *buf, size_t len,
                                           char *ssid_out, size_t ssid_cap,
                                           char *pass_out, size_t pass_cap) {
@@ -123,13 +128,14 @@ static inline bool oe_ble_wifi_prov_parse(const uint8_t *buf, size_t len,
     while (nl < len && buf[nl] != '\n') nl++;
     if (nl == 0u || nl > 32u || nl >= ssid_cap) return false;
     size_t plen = (nl < len) ? (len - nl - 1u) : 0u;
-    if (plen > 63u || plen >= pass_cap) return false;
+    if (!(plen == 0u || (plen >= 8u && plen <= 64u)) || plen >= pass_cap) return false;
     for (size_t i = 0u; i < nl; ++i) {
-        if (buf[i] == '\0' || buf[i] == '\r') return false;
+        uint8_t c = buf[i];
+        if (c < 0x20u || c == 0x7Fu) return false;
     }
     for (size_t i = 0u; i < plen; ++i) {
         uint8_t c = buf[nl + 1u + i];
-        if (c == '\0' || c == '\r' || c == '\n') return false;
+        if (c < 0x20u || c == 0x7Fu) return false;
     }
     memcpy(ssid_out, buf, nl);
     ssid_out[nl] = '\0';

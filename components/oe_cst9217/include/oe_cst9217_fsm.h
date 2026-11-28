@@ -317,9 +317,10 @@ typedef struct {
 } oe_touch_mt_t;
 
 static inline uint16_t oe_cst9217_isqrt32(uint32_t v) {
+    if (v == 0u) return 0u;
     uint32_t res = 0u;
-    uint32_t bit = 1u << 30;
-    while (bit > v) bit >>= 2;
+    int shift = (30 - (__builtin_clz(v) & ~1));
+    uint32_t bit = 1u << shift;
     while (bit != 0u) {
         if (v >= res + bit) {
             v -= res + bit;
@@ -353,7 +354,9 @@ static inline bool oe_cst9217_decode_raw_frame(const uint8_t raw[12], oe_touch_m
         out->pts[valid].pressure = raw[4];
         valid++;
     }
-    if (n >= 2u && (raw[7] & 0x0Fu) == 0x06u) {
+    // Check slot 1 whenever valid < n (including when Finger 0 lifted first and n == 1, leaving
+    // the surviving finger in slot 1 raw[7..11] with status 0x06).
+    if (n >= 1u && valid < n && (raw[7] & 0x0Fu) == 0x06u) {
         out->pts[valid].pressed  = true;
         out->pts[valid].id       = (uint8_t)(raw[7] >> 4);
         out->pts[valid].x        = (int16_t)(((uint16_t)raw[8] << 4) | (raw[10] >> 4));

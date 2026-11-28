@@ -18,6 +18,29 @@ When we plug in the physical board for the first time, let's verify and record:
 
 ## Lessons Log
 
+### 2026-11-28 — Full Driver Codebase Pressure Test, Silicon Quirks & Hot-Path Coalescing
+* **1. Everest Semi ES7210 (`0x40`) NACKs Multi-Byte I²C Register Writes (`ESP_ERR_INVALID_STATE`)**:
+  * **Symptom**: Sending `[reg_addr, v0, v1, ...]` to `ES7210` over ESP-IDF `i2c_master_transmit()` immediately fails with `ESP_ERR_INVALID_STATE` (data-phase NACK on byte 2).
+  * **Root Cause**: Unlike `AXP2101` (`0x34`) and `PCF85063` (`0x51`), the `ES7210` I²C slave state machine does **not** auto-increment register addresses across multi-byte writes (similar to TI `TCA9554` on multi-byte reads).
+  * **Verified Fix** ([`oe_es7210.cpp`](../../components/oe_es7210/src/oe_es7210.cpp)): Always issue 2-byte `[reg, val]` transactions (`es7210_write_reg`), paired with register shadow-caching (`s_fsm.gain_reg`) to skip unchanged writes completely. Also disable `I2S` RX (`hw_enable_rx(false)`) after one-shot `oe_es7210_read_pcm()` so GDMA never free-runs at 66.7 ISRs/s while idle.
+* **2. CST9217 (`0x5A`) Low-Power Gesture Mode (`0xD106`) Sleeps Its I²C Slave**:
+  * **Symptom**: After entering `REG_TP_LP_GESTURE` (`0xD106`), subsequent I²C writes (`REG_TP_NORMAL` `0xD109` or `REG_TP_SLEEP` `0xD105`) NACK until a touch interrupt wakes the chip.
+  * **Verified Fix** ([`oe_cst9217.cpp`](../../components/oe_cst9217/src/oe_cst9217.cpp)): Pulse `TP_RST` (`cst_hw_reset()`) before sending `0xD109` or `0xD105` whenever `s_lp_gesture` is active. Added lock-free atomic `OE_TP_ST_IDLE` fast path (`2.7 µs → 1.6 µs`, `0` I²C tx/s untouched).
+* **3. QST QMI8658C (`0x6B`, `rev=0x7C`) Silicon Quirks (`TAP_STATUS=0x59`, `ADDR_AI=0` FIFO Bursts, `t0=150ms` Reset & `STATUS0` Settle)**:
+  * **`REG_TAP_STATUS` is `0x59` (decimal 89, not `0x49`)** with `TAP_NUM = bits[1:0]` and `TAP_AXIS = bits[5:4]`.
+  * **FIFO Burst Reads (`0x17`) Require `CTRL1.ADDR_AI = 0`**: Leaving `ADDR_AI = 1` during multi-byte reads from `REG_FIFO_DATA (0x17)` walks the address pointer into reserved `0x18..0x22` after byte 0! Latch `REQ_FIFO` first, read `FIFO_SMPL`, temporarily clear `ADDR_AI` (`0x40`) for 192-byte chunked reads of `0x17`, then restore `CTRL1` (`0x48` = `BE=0` Little-Endian, `ADDR_AI=1`, `INT1_EN=1`).
+  * **`CTRL9` Back-to-Back Handshake**: After `STATUSINT.bit7 == 1` and writing `CTRL9 = 0x00` (`NOP`), wait for `STATUSINT.bit7` to clear to `0` before issuing a second `CTRL9` command (e.g. `CFG_PEDO` p1 → p2).
+  * **Gyro Self-Test Spin-Up & `QMI8658C` `t0 = 150 ms` Soft-Reset**: From `CTRL7 = 0x00`, the MEMS Coriolis drive ring requires ~150–300 ms (`STATUSINT.bit0 == 1`) before `dVX..dVZ` exceed `300 dps` (25 ms always failed `G=0`). On `QMI8658C` (`rev >= 0x7B`), `REG_RESET = 0xB0` takes `t0 = 150 ms` (vs 15 ms on `QMI8658A`) before accepting `CTRL` writes.
+  * **Wake-from-Standby `0x8000` / `0x7FFF` Rail Sentinels & `STATUS0` + 100 ms (`4τ`) `CTRL5` LPF Settle**: Immediately after `CTRL7 = 0x00 → 0x03`, `QMI8658C` feeds `0x0000`, `0x8000` (`-4g`), or `0x7FFF` (`+4g`) into its `6.65 Hz` (`2.66% × 250 Hz`, $\tau \approx 24\text{ ms}$) hardware biquad LPF for ~150–250 ms while the gyroscope locks. Requiring `STATUS0 (0x2E) & 0x03 == 0x03` (`aDA+gDA`) plus 100 ms (`~4.2τ`) of non-railed decay during active warmup (or immediate fast-path if `>= 450 ms` already elapsed since `CTRL7=0x03` write; `0` extra I²C bytes once settled) guarantees zero phantom wake shake/tap spikes.
+  * **Avoid `std::atomic<int64_t>` on 32-bit Xtensa LX7**: 64-bit atomics are not lock-free on ESP32-S3 and pull in `libatomic` spinlocks; use `portMUX_TYPE` spinlocks for 64-bit timestamps.
+* **4. ESP-IDF v5.5 GPIO Reservation Across `LEDC` & `ADC2` (`oe_ext_io.cpp`)**:
+  * `ledc_stop()` and `adc_oneshot` keep internal `esp_gpio_reserve()` bits set, spamming `W (...) ledc: GPIO 17 is not usable, maybe conflict with others` on pin-mux reuse unless `gpio_reset_pin()` and `adc_oneshot_del_unit()` (when `cfg_mask == 0`) are called on teardown.
+* **5. Measured Hot-Path Speedups (@ 240 MHz on `-1.75C`)**:
+  * **CO5300**: Zero-ISR `spi_device_polling_start/end` ping-pong GDMA in `push_rect*` (`32×32` rect `149.7 → 124.2 µs`, `-17.0%`), contiguous same-`[x0..x1]` band `RASET` + `CS_KEEP_ACTIVE` coalescing (`disp_circle_full` `9972 → 9922 µs`, `ui_full_repaint_3b` `27904 → 27540 µs`), and lock-free `s_brightness` shadow (`29.6 → 1.0 µs`, **29.6×**).
+  * **QMI8658**: 12B 6-DoF burst + 4 Hz amortized 14B `TEMP_L..GZ_H` fusion (`imu_read_temp` `195.4 → 2.8 µs` **69.8×**, `imu_read_both` `616.8 → 427.9 µs` **-30.6%**).
+  * **AXP2101**: Contiguous register bursts cut I²C transactions across `pmic_status` (`693.4 → 553.0 µs`, `-20.2%`), `pmic_telemetry` (`875.1 → 735.6 µs`, `-15.9%`), and `pmic_rails` (`598.1 → 452.4 µs`, `-24.4%`).
+  * **ES7210 Meter**: 32-bit CLZ `oe_mic_isqrt64` fast path + 4× unrolled stride loop (`15.2 → 12.3 µs`, `-19.1%`).
+
 ### 2026-11-28 — ES7210 `REG_MODE_CONFIG (0x08)` 87.5% Zero-Sample Bug & CO5300 Mirror Repaint
 * **1. ES7210 `REG_MODE_CONFIG` (`0x08`) Must Keep `LRCK_RATE_MODE` (`0x10` for 2-ch, `0x20` for 4-ch TDM)**:
   * **Symptom**: Microphone loopback sounds raspy and very quiet; raw 16 kHz stereo PCM captures show **224 of 256 frames (87.5%) are exact zeros** — a deterministic 2-on / 14-off pattern repeating every 16 LRCK frames.

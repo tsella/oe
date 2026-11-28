@@ -206,6 +206,10 @@ A living log of **SoC-wide and SDK-wide** performance tricks for **`optimi_embed
 * **Pitfall**: `for (i < n) d[i] = pal[s[i]]` compiles to a 6-instruction Xtensa `loop` with no branch overhead. Unrolling it by two (to issue both loads before the stores) cost the `loop` form and made sprite filling slower: **4.4 → 5.2–5.9 ms** per frame on the same scenes. Check the disassembly (`xtensa-esp32s3-elf-objdump -d`, look for `loop`) before and after.
 * **Where**: `oe_demos/demos/dot_burst.h` (`span_copy`).
 
+### 38. Amortize slow-changing I²C telemetry & avoid `std::atomic<int64_t>` on 32-bit Xtensa LX7
+* **Trick**: On 400 kHz `I2C_NUM_0`, each extra register transaction costs ~140–195 µs. Burst contiguous PMIC status/ADC/LDO blocks (`oe_axp2101.cpp`: `pmic_status` **693 → 553 µs**, `pmic_telemetry` **875 → 736 µs**, `pmic_rails` **598 → 452 µs**), fuse QMI8658 die-temperature (`0x33..0x34`) into the 6-DoF `0x35..0x40` burst at 4 Hz (`imu_read_temp` **195.4 → 2.8 µs**, `imu_read_both` **616.8 → 427.9 µs** with zero 60 Hz 6-DoF regression), and guard 64-bit timestamps with `portMUX_TYPE` rather than `std::atomic<int64_t>` (which is non-lock-free on 32-bit LX7 and invokes `libatomic`).
+* **Where**: `components/oe_qmi8658/src/oe_qmi8658.cpp`, `components/oe_axp2101/src/oe_axp2101.cpp`, `components/oe_cst9217/src/oe_cst9217.cpp`.
+
 ---
 
 ## How to measure

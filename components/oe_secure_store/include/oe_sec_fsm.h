@@ -79,6 +79,16 @@ static inline bool oe_sec_valid_name(const char *s) {
     return true;
 }
 
+// Validate dedicated encrypted NVS partition label:
+// must be a valid 1..15 printable ASCII name and MUST NOT collide with default "nvs".
+static inline bool oe_sec_valid_partition_label(const char *label) {
+    if (!oe_sec_valid_name(label)) return false;
+    if (label[0] == 'n' && label[1] == 'v' && label[2] == 's' && label[3] == '\0') {
+        return false;
+    }
+    return true;
+}
+
 // Compiler-barrier-safe zeroization for secret buffers in RAM.
 static inline void oe_sec_zeroize(void *ptr, size_t len) {
     if (!ptr || len == 0) return;
@@ -86,6 +96,9 @@ static inline void oe_sec_zeroize(void *ptr, size_t len) {
     while (len--) {
         *p++ = 0;
     }
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" : : "r"(ptr) : "memory");
+#endif
 }
 
 // Transition on init attempt (INV-SEC1, INV-SEC2).
@@ -98,23 +111,27 @@ static inline bool oe_sec_fsm_on_init(oe_sec_fsm_t *f,
                                       bool mount_ok) {
     if (!f) return false;
     if (!hw_enc_compiled || scheme == OE_SEC_SCHEME_NONE) {
-        f->state  = OE_SEC_ST_UNAVAILABLE;
-        f->scheme = OE_SEC_SCHEME_NONE;
+        f->state                 = OE_SEC_ST_UNAVAILABLE;
+        f->scheme                = OE_SEC_SCHEME_NONE;
+        f->default_nvs_encrypted = false;
         return false;
     }
     f->scheme = scheme;
     // Flash-encryption scheme MUST have hardware flash encryption enabled
     // so nvs_keys can never exist in plaintext.
     if (scheme == OE_SEC_SCHEME_FLASH_ENC && !flash_enc_active) {
-        f->state = OE_SEC_ST_UNAVAILABLE;
+        f->state                 = OE_SEC_ST_UNAVAILABLE;
+        f->default_nvs_encrypted = false;
         return false;
     }
     if (!key_present) {
-        f->state = OE_SEC_ST_UNPROVISIONED;
+        f->state                 = OE_SEC_ST_UNPROVISIONED;
+        f->default_nvs_encrypted = false;
         return false;
     }
     if (!mount_ok) {
-        f->state = OE_SEC_ST_FAULT;
+        f->state                 = OE_SEC_ST_FAULT;
+        f->default_nvs_encrypted = false;
         return false;
     }
     f->state = OE_SEC_ST_READY;

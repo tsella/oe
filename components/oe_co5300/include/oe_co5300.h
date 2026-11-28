@@ -71,10 +71,10 @@ uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx);
 uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1,
                                     oe_co5300_stream_cb_t cb, void *user_ctx);
 
-// Code Review P2-4: arm (fb_be != NULL) or disarm (NULL) a one-shot "tee" that also copies every
-// streamed chunk into a 466x466 RGB565-BE PSRAM surface. Stream demos never write their live
-// frame to PSRAM; arming this for ONE frame before a swipe / wake captures the exact current
-// frame (costs PSRAM writes, so never leave it armed during normal rendering).
+// Code Review P2-4: arm (fb_be != NULL) or disarm (NULL) a stream "tee" that copies every
+// streamed chunk into a 466x466 RGB565-BE PSRAM surface until explicitly disarmed with NULL.
+// Stream demos never write their live frame to PSRAM; arming this for ONE frame before a swipe /
+// wake captures the exact current frame (costs PSRAM writes, so disarm with NULL immediately after).
 void oe_co5300_set_stream_capture(uint16_t *fb_be);
 bool oe_co5300_stream_capture_armed(void);
 uint32_t oe_co5300_stream_capture_chunks(void); // Partial-rect streamers should push full frames while armed

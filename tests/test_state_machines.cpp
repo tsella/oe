@@ -2066,7 +2066,7 @@ static bool test_T124_qmi8658_extended_encoders_and_decoders() {
     ASSERT_TRUE(oe_qmi8658_decode_steps_u24(0x34u, 0x12u, 0x01u) == 0x011234u, "24-bit pedometer step decode");
 
     oe_imu_motion_events_t ev = {};
-    oe_qmi8658_decode_motion_status(0xB2u, 0x82u, &ev); // sig(0x80)|any(0x20)|pedo(0x10)|tap(0x02), double-tap Z
+    oe_qmi8658_decode_motion_status(0xB2u, 0x32u, &ev); // sig(0x80)|any(0x20)|pedo(0x10)|tap(0x02), double-tap Z (TAP_AXIS=3<<4 | TAP_NUM=2)
     ASSERT_TRUE(ev.double_tap && !ev.single_tap && ev.tap_axis == 2u, "Double tap on Z");
     ASSERT_TRUE(ev.sig_motion && ev.any_motion && !ev.no_motion && ev.pedometer_step, "Motion/pedo status bits");
     return true;
@@ -2192,6 +2192,325 @@ static bool test_T130_wifi_softap_and_espnow_validators() {
     return true;
 }
 
+#include "oe_co5300_compose.h"
+
+static uint64_t fuzz_xorshift64(uint64_t *st) {
+    uint64_t x = *st;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *st = x;
+    return x;
+}
+
+static bool test_T131_sec_partition_label_and_zeroize_invariants() {
+    ASSERT_TRUE(oe_sec_valid_partition_label("oe_sec"), "oe_sec partition label valid");
+    ASSERT_TRUE(oe_sec_valid_partition_label("nvs_sec"), "nvs_sec valid");
+    ASSERT_TRUE(!oe_sec_valid_partition_label("nvs"), "default plaintext 'nvs' rejected (INV-SEC1)");
+    ASSERT_TRUE(!oe_sec_valid_partition_label(nullptr), "NULL rejected");
+    ASSERT_TRUE(!oe_sec_valid_partition_label(""), "empty rejected");
+    ASSERT_TRUE(!oe_sec_valid_partition_label("1234567890123456"), "16-char label rejected");
+    ASSERT_TRUE(!oe_sec_valid_partition_label("bad label"), "space rejected");
+
+    uint8_t secret[32];
+    std::memset(secret, 0xA5, sizeof(secret));
+    oe_sec_zeroize(secret, sizeof(secret));
+    for (size_t i = 0; i < sizeof(secret); ++i) {
+        ASSERT_TRUE(secret[i] == 0u, "oe_sec_zeroize wiped byte");
+    }
+
+    oe_sec_fsm_t f;
+    oe_sec_fsm_reset(&f);
+    f.default_nvs_encrypted = true;
+    ASSERT_TRUE(!oe_sec_fsm_on_init(&f, true, OE_SEC_SCHEME_HMAC_EFUSE, false, false, false), "unprovisioned");
+    ASSERT_TRUE(!f.default_nvs_encrypted && f.state == OE_SEC_ST_UNPROVISIONED,
+                "default_nvs_encrypted cleared when init not READY");
+    return true;
+}
+
+static bool test_T132_power_dimmed_imu_gate_and_pmic_wdt_bits() {
+    oe_pwr_cfg_t cfg = {};
+    cfg.default_profile   = OE_PWR_PROFILE_BALANCED;
+    cfg.active_brightness = 215;
+    cfg.saver_brightness  = 145;
+    cfg.dim_brightness    = 32;
+    cfg.dim_timeout_s     = 20;
+    cfg.sleep_timeout_s   = 45;
+    cfg.saver_fps_cap     = 30;
+    cfg.gate_imu_idle     = true;
+    cfg.light_sleep_batt  = true;
+
+    oe_pwr_fsm_t pf;
+    oe_pwr_fsm_init(&pf, &cfg, 0);
+    // Advance into DIMMED (25 s idle) with demo_needs_imu=false -> IMU gated off
+    oe_pwr_fsm_step(&pf, 25LL * 1000000LL, true, false);
+    ASSERT_TRUE(pf.state == OE_PWR_ST_DIMMED && !pf.want_imu_active, "DIMMED gates IMU off when unused");
+    // Same DIMMED state with demo_needs_imu=true -> IMU stays active ([P1-10])
+    oe_pwr_fsm_step(&pf, 25LL * 1000000LL, true, true);
+    ASSERT_TRUE(pf.state == OE_PWR_ST_DIMMED && pf.want_imu_active, "DIMMED keeps IMU on when demo needs it");
+
+    // Profile switch updates force_wifi_sleep immediately
+    oe_pwr_fsm_set_profile(&pf, OE_PWR_PROFILE_SAVER, 26LL * 1000000LL);
+    ASSERT_TRUE(pf.force_wifi_sleep, "SAVER immediately sets force_wifi_sleep");
+    oe_pwr_fsm_set_profile(&pf, OE_PWR_PROFILE_PERFORMANCE, 26LL * 1000000LL);
+    ASSERT_TRUE(!pf.force_wifi_sleep, "PERFORMANCE clears force_wifi_sleep");
+
+    // AXP2101 Reg 0x19[5:4] WDT action bits
+    ASSERT_TRUE(oe_axp2101_wdt_action_bits(OE_PMIC_WDT_IRQ_ONLY) == 0x00u, "WDT 00b");
+    ASSERT_TRUE(oe_axp2101_wdt_action_bits(OE_PMIC_WDT_IRQ_AND_RESET) == 0x01u, "WDT 01b");
+    ASSERT_TRUE(oe_axp2101_wdt_action_bits(OE_PMIC_WDT_IRQ_AND_POWER_CYCLE) == 0x03u, "WDT 11b power cycle");
+    return true;
+}
+
+static bool test_T133_qmi8658_tap_status_and_cst9217_slot1_survival() {
+    oe_imu_motion_events_t ev = {};
+    // Single tap on X: TAP_AXIS=1 (1<<4 = 0x10) | TAP_NUM=1 -> 0x11
+    oe_qmi8658_decode_motion_status(0x02u, 0x11u, &ev);
+    ASSERT_TRUE(ev.single_tap && !ev.double_tap && ev.tap_axis == 0u, "Single tap X");
+    // Double tap on Y: TAP_AXIS=2 (2<<4 = 0x20) | TAP_NUM=2 -> 0x22
+    oe_qmi8658_decode_motion_status(0x02u, 0x22u, &ev);
+    ASSERT_TRUE(!ev.single_tap && ev.double_tap && ev.tap_axis == 1u, "Double tap Y");
+
+    // CST9217 [P1-5]: Finger 0 lifted in slot 0 while Finger 1 remains active in slot 1 (n==1)
+    uint8_t raw[12] = {};
+    raw[0]  = 0x00u; // slot 0 released (status != 0x06)
+    raw[5]  = 0x01u; // n == 1 active touch reported
+    raw[6]  = 0xABu; // valid ACK
+    raw[7]  = 0x16u; // slot 1 id=1, status=0x06 (pressed!)
+    raw[8]  = (uint8_t)(220 >> 4);
+    raw[9]  = (uint8_t)(310 >> 4);
+    raw[10] = (uint8_t)(((220 & 0x0F) << 4) | (310 & 0x0F));
+    raw[11] = 50u;
+    oe_touch_mt_t mt = {};
+    ASSERT_TRUE(oe_cst9217_decode_raw_frame(raw, &mt), "Decode slot-1 survivor frame");
+    ASSERT_TRUE(mt.count == 1u && mt.pts[0].id == 1u && mt.pts[0].x == 220 && mt.pts[0].y == 310,
+                "Slot-1 active finger preserved when slot-0 lifts first");
+
+    // oe_cst9217_isqrt32 edge + fuzz verification
+    ASSERT_TRUE(oe_cst9217_isqrt32(0u) == 0u && oe_cst9217_isqrt32(1u) == 1u, "isqrt32 0/1");
+    ASSERT_TRUE(oe_cst9217_isqrt32(0xFFFFFFFFu) == 65535u, "isqrt32 UINT32_MAX");
+    uint64_t rng = 0xCAFEBABE12345678ULL;
+    for (int i = 0; i < 5000; ++i) {
+        uint32_t v = (uint32_t)fuzz_xorshift64(&rng);
+        uint32_t r = oe_cst9217_isqrt32(v);
+        ASSERT_TRUE((uint64_t)r * r <= v && (uint64_t)(r + 1u) * (r + 1u) > v, "isqrt32 exact floor");
+    }
+    return true;
+}
+
+static bool test_T134_audio_vad_block0_int16min_and_isqrt64_fuzz() {
+    // [C-P1-5] Block-0 loud speech must NOT overwrite noise_floor and must trigger VAD immediately
+    oe_mic_meter_t m;
+    oe_mic_meter_init(&m);
+    int16_t loud[64];
+    for (int i = 0; i < 64; ++i) loud[i] = (i & 1) ? 6000 : -6000;
+    oe_mic_meter_process(&m, loud, 64, 1);
+    ASSERT_TRUE(m.vad_active, "Loud block 0 immediately triggers VAD");
+    ASSERT_TRUE(m.noise_floor < (600u << 8), "Noise floor not poisoned by loud block 0");
+
+    // INT16_MIN (-32768) full-scale negative rail without signed-overflow UB
+    int16_t rail[16];
+    for (int i = 0; i < 16; ++i) rail[i] = INT16_MIN;
+    oe_mic_meter_init(&m);
+    oe_mic_meter_process(&m, rail, 16, 1);
+    ASSERT_TRUE(m.peak_abs == 32768u && m.rms == 32768u, "INT16_MIN saturates cleanly to 32768");
+
+    // [C-P0-1] Generation-based preemption helper wraparound safety
+    ASSERT_TRUE(!oe_audio_gen_preempted(42u, 42u), "Matching gen is not preempted");
+    ASSERT_TRUE(oe_audio_gen_preempted(42u, 43u), "Incremented gen preempts");
+    ASSERT_TRUE(oe_audio_gen_preempted(0xFFFFFFFFu, 0u), "Wraparound gen preempts");
+
+    // Fuzz oe_mic_isqrt64 across 32-bit fast path and 64-bit path
+    ASSERT_TRUE(oe_mic_isqrt64(0ULL) == 0u && oe_mic_isqrt64(1ULL) == 1u, "isqrt64 0/1");
+    ASSERT_TRUE(oe_mic_isqrt64(0xFFFFFFFFULL) == 65535u, "isqrt64 32-bit max");
+    ASSERT_TRUE(oe_mic_isqrt64(0xFFFFFFFFFFFFFFFFULL) == 0xFFFFFFFFu, "isqrt64 64-bit max");
+    uint64_t rng = 0x9E3779B97F4A7C15ULL;
+    for (int i = 0; i < 10000; ++i) {
+        uint64_t x = fuzz_xorshift64(&rng);
+        if ((i & 1) == 0) x &= 0xFFFFFFFFULL; // Hammer 32-bit CLZ fast path
+        uint64_t r = oe_mic_isqrt64(x);
+        ASSERT_TRUE(r * r <= x, "isqrt64 lower bound");
+        if (r < 0xFFFFFFFFULL) {
+            ASSERT_TRUE((r + 1ULL) * (r + 1ULL) > x, "isqrt64 upper bound");
+        }
+    }
+    return true;
+}
+
+static bool test_T135_btn_gesture_universal_release_bounce_and_fuzz() {
+    oe_btn_gesture_t g;
+    oe_btn_gesture_init(&g, 800000u, 350000u);
+
+    // [C-P1-6] Long-press -> release -> 12 ms contact bounce -> final release must NOT emit CLICK!
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  100000u)  == OE_BTN_EV_NONE, "lp down");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  950000u)  == OE_BTN_EV_LONG_PRESS, "lp fires");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 1000000u) == OE_BTN_EV_RELEASE, "lp release");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  1012000u) == OE_BTN_EV_NONE, "12ms bounce ignored");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 1020000u) == OE_BTN_EV_NONE, "bounce end");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 1500000u) == OE_BTN_EV_NONE, "no phantom click after lp bounce");
+
+    // Double-click -> release -> 10 ms contact bounce -> final release must NOT emit CLICK!
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  2000000u) == OE_BTN_EV_NONE, "dc p1");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 2050000u) == OE_BTN_EV_NONE, "dc r1");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  2180000u) == OE_BTN_EV_DOUBLE_CLICK, "dc p2");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 2230000u) == OE_BTN_EV_NONE, "dc r2");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  2240000u) == OE_BTN_EV_NONE, "dc 10ms bounce");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 2248000u) == OE_BTN_EV_NONE, "dc bounce end");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 2800000u) == OE_BTN_EV_NONE, "no phantom click after dc bounce");
+
+    // 5,000-step randomized bounce stream fuzzing
+    uint64_t rng = 0x123456789ABCDEF0ULL;
+    uint32_t t = 3000000u;
+    for (int i = 0; i < 5000; ++i) {
+        uint64_t r = fuzz_xorshift64(&rng);
+        t += (uint32_t)(r % 120000ULL);
+        (void)oe_btn_gesture_update(&g, (r & 0x100ULL) != 0ULL, t);
+    }
+    return true;
+}
+
+static bool test_T136_wifi_fsm_wake_preempt_pending_reconnect_and_fuzz() {
+    oe_wifi_fsm_t f;
+    oe_wifi_fsm_init(&f);
+    oe_wifi_ev_params_t p = {};
+    p.has_ssid = true;
+
+    // [P0-W1] Sleep -> WAKE_BEGIN -> preempting STA_START before WAKE_OK must connect!
+    oe_wifi_fsm_handle(&f, OE_WIFI_EV_INIT_OK, &p);
+    oe_wifi_fsm_handle(&f, OE_WIFI_EV_SLEEP_TIMER, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_STOPPED_SLEEP, "entered sleep");
+    auto wb = oe_wifi_fsm_handle(&f, OE_WIFI_EV_WAKE_BEGIN, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_STARTING && (wb.actions & OE_WIFI_ACT_CANCEL_WAKE), "WAKE_BEGIN -> STARTING");
+    auto ss = oe_wifi_fsm_handle(&f, OE_WIFI_EV_STA_START, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_CONNECTING && (ss.actions & OE_WIFI_ACT_CONNECT), "preempting STA_START connects");
+    oe_wifi_fsm_handle(&f, OE_WIFI_EV_WAKE_OK, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_CONNECTING, "WAKE_OK after STA_START is safe no-op");
+
+    // [P0-W2] Manual reconnect while scanning queues pending_reconnect and connects on SCAN_DONE
+    oe_wifi_fsm_handle(&f, OE_WIFI_EV_USER_SCAN, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_SCANNING_MANUAL, "manual scan active");
+    oe_wifi_fsm_handle(&f, OE_WIFI_EV_MANUAL_RECONNECT, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_SCANNING_MANUAL && f.pending_reconnect, "queued pending_reconnect");
+    auto sd = oe_wifi_fsm_handle(&f, OE_WIFI_EV_SCAN_DONE, &p);
+    ASSERT_TRUE(f.state == OE_WIFI_ST_CONNECTING && (sd.actions & OE_WIFI_ACT_APPLY_NEW_CREDS_CONNECT),
+                "SCAN_DONE applies queued credentials");
+
+    // [P1-W5] User disconnect suppresses auto-reconnect on WIFI_EVENT_STA_DISCONNECTED
+    oe_wifi_fsm_handle(&f, OE_WIFI_EV_GOT_IP, &p);
+    auto ud = oe_wifi_fsm_handle(&f, OE_WIFI_EV_USER_DISCONNECT, &p);
+    ASSERT_TRUE((ud.actions & OE_WIFI_ACT_DISCONNECT) && f.manual_disconnected, "user disconnect action");
+    p.has_known_aps = true;
+    auto dc = oe_wifi_fsm_handle(&f, OE_WIFI_EV_DISCONNECTED, &p);
+    ASSERT_TRUE((dc.actions & (OE_WIFI_ACT_ARM_BACKOFF | OE_WIFI_ACT_SPAWN_ROAM_SCAN)) == 0,
+                "no auto-reconnect or roam after explicit user disconnect");
+
+    // 5,000-step randomized FSM transition fuzzing checking INV-W2 on every step
+    uint64_t rng = 0xA5A5F0F013572468ULL;
+    for (int i = 0; i < 5000; ++i) {
+        uint64_t r = fuzz_xorshift64(&rng);
+        oe_wifi_ev_params_t fp = {};
+        fp.is_no_ap_found  = (r & 1u) != 0;
+        fp.has_known_aps   = (r & 2u) != 0;
+        fp.has_ssid        = (r & 4u) != 0;
+        fp.ext_power       = (r & 8u) != 0;
+        fp.matched_new_ap  = (r & 16u) != 0;
+        fp.still_connected = (r & 32u) != 0;
+        fp.wake_start_ok   = (r & 64u) != 0;
+        fp.keep_radio_on   = (r & 128u) != 0;
+        oe_wifi_event_t ev = (oe_wifi_event_t)((r >> 8) % 14u);
+        (void)oe_wifi_fsm_handle(&f, ev, &fp);
+        ASSERT_TRUE(!(oe_wifi_fsm_is_connected(&f) && oe_wifi_fsm_is_sleeping(&f)), "INV-W2 holds under fuzz");
+    }
+    return true;
+}
+
+static bool test_T137_ble_congested_self_heal_and_protocol_fuzzer() {
+    oe_ble_fsm_t bf;
+    oe_ble_fsm_init(&bf, OE_BLE_PWR_PERF, true);
+    oe_ble_ev_params_t bp = { 1u, 247u, OE_BLE_PWR_PERF };
+    oe_ble_fsm_handle(&bf, OE_BLE_EV_INIT_OK, &bp);
+
+    // [P0-B2] Central connect directly from SCANNING stops scan cleanly
+    oe_ble_fsm_handle(&bf, OE_BLE_EV_START_SCAN, &bp);
+    auto cr = oe_ble_fsm_handle(&bf, OE_BLE_EV_CONNECTED, &bp);
+    ASSERT_TRUE(bf.state == OE_BLE_ST_CONNECTED && (cr.actions & OE_BLE_ACT_STOP_SCAN),
+                "CONNECTED from SCANNING stops scan");
+
+    // [P0-B3] tx_congested blocks immediate retry but self-heals after >= 20 ms
+    oe_ble_fsm_set_notify_subscribed(&bf, true);
+    oe_ble_fsm_set_congested(&bf, true);
+    oe_ble_fsm_record_tx(&bf, 100000ULL, 20, false);
+    ASSERT_TRUE(!oe_ble_fsm_can_notify(&bf, 115000ULL), "blocked within 20ms congestion backoff");
+    ASSERT_TRUE(oe_ble_fsm_can_notify(&bf, 125000ULL), "self-heals after >= 20ms so ENOMEM never deadlocks");
+
+    // [P1-B9] Reject <8B WPA2 password & out-of-range CTS years
+    char ssid[33] = {}, pass[65] = {};
+    const uint8_t bad_wpa[] = "MyNet\nshort";
+    ASSERT_TRUE(!oe_ble_wifi_prov_parse(bad_wpa, sizeof(bad_wpa) - 1u, ssid, sizeof(ssid), pass, sizeof(pass)),
+                "WPA2 <8B rejected");
+    uint8_t bad_cts[10] = { 0x01, 0x05, 11, 28, 12, 0, 0, 1, 0, 0 }; // year 0x0501 = 1281 < 1582
+    oe_ble_cts_time_t ct = {};
+    ASSERT_TRUE(!oe_ble_cts_decode(bad_cts, sizeof(bad_cts), &ct), "CTS year < 1582 rejected");
+
+    // 5,000-iteration hostile packet fuzzing across Wi-Fi Prov, CTS, and ANCS parsers
+    uint64_t rng = 0xDEADBEEF42424242ULL;
+    uint8_t pkt[128];
+    oe_ble_ancs_event_t ancs = {};
+    for (int i = 0; i < 5000; ++i) {
+        size_t len = (size_t)(fuzz_xorshift64(&rng) % sizeof(pkt));
+        for (size_t k = 0; k < len; ++k) {
+            pkt[k] = (uint8_t)fuzz_xorshift64(&rng);
+        }
+        if (oe_ble_wifi_prov_parse(pkt, len, ssid, sizeof(ssid), pass, sizeof(pass))) {
+            size_t sl = std::strlen(ssid), pl = std::strlen(pass);
+            ASSERT_TRUE(sl >= 1u && sl <= 32u && (pl == 0u || (pl >= 8u && pl <= 64u)), "parsed bounds");
+        }
+        (void)oe_ble_cts_decode(pkt, len, &ct);
+        (void)oe_ble_ancs_parse_event(pkt, len, &ancs);
+    }
+    return true;
+}
+
+static void ref_crossfade_scalar(uint16_t *dst, const uint16_t *a, const uint16_t *b, int n, uint32_t alpha) {
+    uint32_t w = alpha >> 3;
+    if (w == 0)  { std::memcpy(dst, a, (size_t)n * sizeof(uint16_t)); return; }
+    if (w >= 32) { std::memcpy(dst, b, (size_t)n * sizeof(uint16_t)); return; }
+    uint32_t iw = 32u - w;
+    for (int i = 0; i < n; ++i) {
+        uint32_t pa = (uint16_t)((a[i] >> 8) | (a[i] << 8));
+        uint32_t pb = (uint16_t)((b[i] >> 8) | (b[i] << 8));
+        pa = (pa | (pa << 16)) & 0x07E0F81Fu;
+        pb = (pb | (pb << 16)) & 0x07E0F81Fu;
+        uint32_t m = ((pa * iw + pb * w) >> 5) & 0x07E0F81Fu;
+        uint16_t c = (uint16_t)(m | (m >> 16));
+        dst[i] = (uint16_t)((c >> 8) | (c << 8));
+    }
+}
+
+static bool test_T138_co5300_crossfade_swar_bit_exactness() {
+    alignas(4) uint16_t a[72], b[72], out_fast[72], out_ref[72];
+    uint64_t rng = 0x778899AABBCCDDEEULL;
+    for (int i = 0; i < 72; ++i) {
+        a[i] = (uint16_t)fuzz_xorshift64(&rng);
+        b[i] = (uint16_t)fuzz_xorshift64(&rng);
+    }
+    for (uint32_t alpha = 0; alpha <= 256u; alpha += 7u) {
+        // Aligned even + odd lengths
+        for (int n : { 1, 2, 3, 16, 33, 64, 67 }) {
+            oe_co5300_crossfade_row(out_fast, a, b, n, alpha);
+            ref_crossfade_scalar(out_ref, a, b, n, alpha);
+            ASSERT_TRUE(std::memcmp(out_fast, out_ref, (size_t)n * sizeof(uint16_t)) == 0,
+                        "aligned paired crossfade bit-exact");
+            // Unaligned (+1 uint16_t = +2B offset) fallback
+            oe_co5300_crossfade_row(out_fast + 1, a + 1, b + 1, n, alpha);
+            ref_crossfade_scalar(out_ref + 1, a + 1, b + 1, n, alpha);
+            ASSERT_TRUE(std::memcmp(out_fast + 1, out_ref + 1, (size_t)n * sizeof(uint16_t)) == 0,
+                        "unaligned crossfade bit-exact");
+        }
+    }
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2260,6 +2579,14 @@ int main() {
     RUN_TEST("T128 oe_aud   ES8311 volume percent-to-register encoder", test_T128_es8311_volume_encoder);
     RUN_TEST("T129 oe_io    button gesture FSM & PCF85063 offset/CLKOUT encoders", test_T129_btn_gesture_and_pcf85063_encoders);
     RUN_TEST("T130 oe_wifi  SoftAP config & ESP-NOW payload validators", test_T130_wifi_softap_and_espnow_validators);
+    RUN_TEST("T131 oe_sec   partition label guard (!='nvs'), zeroize & non-READY reset", test_T131_sec_partition_label_and_zeroize_invariants);
+    RUN_TEST("T132 oe_power DIMMED IMU gate polarity, profile Wi-Fi sync & AXP2101 WDT 11b", test_T132_power_dimmed_imu_gate_and_pmic_wdt_bits);
+    RUN_TEST("T133 oe_qmi   TAP_STATUS (0x59) decode, CST9217 slot-1 survivor & isqrt32 fuzz", test_T133_qmi8658_tap_status_and_cst9217_slot1_survival);
+    RUN_TEST("T134 oe_aud   block-0 loud VAD, INT16_MIN rail, gen wrap & 10k isqrt64 fuzz", test_T134_audio_vad_block0_int16min_and_isqrt64_fuzz);
+    RUN_TEST("T135 oe_btn   universal post-LP/DC release bounce guard & 5k bounce fuzz", test_T135_btn_gesture_universal_release_bounce_and_fuzz);
+    RUN_TEST("T136 oe_wifi  WAKE_BEGIN preemption, scan-queued reconnect & 5k INV-W2 fuzz", test_T136_wifi_fsm_wake_preempt_pending_reconnect_and_fuzz);
+    RUN_TEST("T137 oe_ble   tx_congested self-heal, scan->connect & 5k hostile packet fuzz", test_T137_ble_congested_self_heal_and_protocol_fuzzer);
+    RUN_TEST("T138 oe_disp  32-bit paired SWAR crossfade bit-exactness (aligned/unaligned)", test_T138_co5300_crossfade_swar_bit_exactness);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

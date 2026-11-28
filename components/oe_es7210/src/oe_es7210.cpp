@@ -34,6 +34,12 @@ static constexpr uint8_t REG_SDP_IF1       = 0x11;
 static constexpr uint8_t REG_SDP_IF2       = 0x12;
 static constexpr uint8_t REG_ADC34_MUTE    = 0x14;
 static constexpr uint8_t REG_ADC12_MUTE    = 0x15;
+static constexpr uint8_t REG_ALC_SEL       = 0x16;
+static constexpr uint8_t REG_ALC_COM_CFG1  = 0x17;
+static constexpr uint8_t REG_ADC1_MAX_GAIN = 0x1B;
+static constexpr uint8_t REG_ADC2_MAX_GAIN = 0x1C;
+static constexpr uint8_t REG_ADC3_MAX_GAIN = 0x1D;
+static constexpr uint8_t REG_ADC4_MAX_GAIN = 0x1E;
 static constexpr uint8_t REG_ADC_HPF4      = 0x20;
 static constexpr uint8_t REG_ADC_HPF3      = 0x21;
 static constexpr uint8_t REG_ADC_HPF2      = 0x22;
@@ -69,6 +75,8 @@ static bool                    s_in_standby   = false;
 static TaskHandle_t            s_cap_task     = NULL;
 static SemaphoreHandle_t       s_cap_done_sem = NULL;
 static std::atomic<bool>       s_cap_run{false};
+static std::atomic<bool>       s_cap_stop_self{false};
+static std::atomic<bool>       s_cap_standby_self{false};
 static oe_es7210_capture_cb_t  s_cap_cb       = NULL;
 static void                   *s_cap_ctx      = NULL;
 
@@ -84,7 +92,17 @@ static esp_err_t es7210_read_reg(uint8_t reg, uint8_t *out) {
     return i2c_master_transmit_receive(s_es7210_dev, &reg, 1, out, 1, 40);
 }
 
+static inline oe_mic_state_t read_fsm_state(void) {
+    portENTER_CRITICAL(&s_meter_mux);
+    oe_mic_state_t st = s_fsm.state;
+    portEXIT_CRITICAL(&s_meter_mux);
+    return st;
+}
+
 // Caller must hold s_mic_mutex
+// NOTE (Everest Semi ES7210 silicon quirk): ES7210's I2C slave port does NOT auto-increment
+// register addresses across multi-byte writes (it NACKs byte 2 with ESP_ERR_INVALID_STATE).
+// Every register write MUST be a 2-byte [reg_addr, reg_data] transaction!
 static esp_err_t hw_power_standby(bool enter_standby) {
     if (!s_es7210_dev) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(200)) return ESP_ERR_TIMEOUT;
@@ -109,8 +127,14 @@ static esp_err_t hw_power_standby(bool enter_standby) {
 
     if (ret == ESP_OK) {
         s_in_standby = enter_standby;
+        if (!enter_standby) {
+            // Allow CSM / VMID / MICBIAS startup (~120 ms with TIME_CTL0/1=0x30) to settle
+            vTaskDelay(pdMS_TO_TICKS(120));
+        }
     } else {
+        portENTER_CRITICAL(&s_meter_mux);
         s_fsm.i2c_error_count++;
+        portEXIT_CRITICAL(&s_meter_mux);
     }
     return ret;
 }
@@ -123,14 +147,18 @@ static esp_err_t hw_enable_rx(bool enable) {
     esp_err_t ret = enable ? i2s_channel_enable(s_i2s_rx)
                            : i2s_channel_disable(s_i2s_rx);
     if (ret != ESP_OK) {
+        portENTER_CRITICAL(&s_meter_mux);
         s_fsm.i2s_error_count++;
+        portEXIT_CRITICAL(&s_meter_mux);
         return ret;
     }
+    portENTER_CRITICAL(&s_meter_mux);
     if (enable) {
         oe_mic_fsm_begin_capture(&s_fsm);
     } else {
         oe_mic_fsm_end_capture(&s_fsm);
     }
+    portEXIT_CRITICAL(&s_meter_mux);
     return ESP_OK;
 }
 
@@ -145,7 +173,7 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
         ESP_LOGW(TAG, "OE_MIC_MODE_AEC_TDM_4CH is not supported on shared 2-slot STD I2S_NUM_0");
         return ESP_ERR_NOT_SUPPORTED;
     }
-    if (s_fsm.state != OE_MIC_ST_UNINIT) {
+    if (read_fsm_state() != OE_MIC_ST_UNINIT) {
         return ESP_OK; // Idempotent
     }
 
@@ -233,20 +261,19 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
 
     // Slave mode (ESP32-S3 is I2S master), 16-bit Philips I2S / optional 4-slot TDM.
     // CRITICAL: REG_MODE_CONFIG (0x08) bits [7:4] set LRCK_RATE_MODE (1 = 2ch stereo,
-    // 2 = 4ch TDM) and bit 0 is MS (0 = slave). Writing 0x00 zeroes LRCK_RATE_MODE and
-    // causes ES7210 to emit only 2 valid frames per 16 LRCK cycles (87.5% zeros)!
+    // 2 = 4ch TDM) and bit 0 is MS (0 = slave).
     const uint8_t mode_cfg = (cfg->mode == OE_MIC_MODE_AEC_TDM_4CH) ? 0x20 : 0x10;
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MODE_CONFIG, mode_cfg);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF1,     0x60); // 16-bit Philips I2S
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF1,     0x60);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_SDP_IF2,     sdp_if2);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC12_MUTE,  0x00); // Unmuted
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC12_MUTE,  0x00);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC34_MUTE,  0x00);
 
     // Clocks: 4.096 MHz MCLK -> 16 kHz LRCK (DLL=1, doubler=1, adc_div=1, OSR=32, LRCK_DIV=256)
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MAINCLK,     0xC1); // DLL + doubler + div=1
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MASTER_CLK,  0x20); // Default master clock div
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_LRCK_DIVH,   0x01); // 256 >> 8
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_LRCK_DIVL,   0x00); // 256 & 0xFF
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MAINCLK,     0xC1);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MASTER_CLK,  0x20);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_LRCK_DIVH,   0x01);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_LRCK_DIVL,   0x00);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_OSR,         0x20); // OSR = 32
 
     // Analog VMID, MICBIAS (2.87 V), per-channel PGA gain, and channel analog power
@@ -254,18 +281,18 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC12_BIAS,  0x70);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC34_BIAS,  0x70);
 
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC1_GAIN,   (ch_mask & OE_MIC_CH1_MASK) ? gain_reg : 0x00);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC2_GAIN,   (ch_mask & OE_MIC_CH2_MASK) ? gain_reg : 0x00);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC3_GAIN,   (ch_mask & OE_MIC_CH3_MASK) ? gain_reg : 0x00);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC4_GAIN,   (ch_mask & OE_MIC_CH4_MASK) ? gain_reg : 0x00);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC1_GAIN,   (ch_mask & OE_MIC_CH1_MASK) ? gain_reg : 0x00u);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC2_GAIN,   (ch_mask & OE_MIC_CH2_MASK) ? gain_reg : 0x00u);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC3_GAIN,   (ch_mask & OE_MIC_CH3_MASK) ? gain_reg : 0x00u);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC4_GAIN,   (ch_mask & OE_MIC_CH4_MASK) ? gain_reg : 0x00u);
 
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC1_POWER,  (ch_mask & OE_MIC_CH1_MASK) ? 0x08 : 0xFF);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC2_POWER,  (ch_mask & OE_MIC_CH2_MASK) ? 0x08 : 0xFF);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC3_POWER,  (ch_mask & OE_MIC_CH3_MASK) ? 0x08 : 0xFF);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC4_POWER,  (ch_mask & OE_MIC_CH4_MASK) ? 0x08 : 0xFF);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC1_POWER,  (ch_mask & OE_MIC_CH1_MASK) ? 0x08u : 0xFFu);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC2_POWER,  (ch_mask & OE_MIC_CH2_MASK) ? 0x08u : 0xFFu);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC3_POWER,  (ch_mask & OE_MIC_CH3_MASK) ? 0x08u : 0xFFu);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC4_POWER,  (ch_mask & OE_MIC_CH4_MASK) ? 0x08u : 0xFFu);
 
-    const uint8_t pwr12 = (ch_mask & (OE_MIC_CH1_MASK | OE_MIC_CH2_MASK)) ? 0x00 : 0xFF;
-    const uint8_t pwr34 = (ch_mask & (OE_MIC_CH3_MASK | OE_MIC_CH4_MASK)) ? 0x00 : 0xFF;
+    const uint8_t pwr12 = (ch_mask & (OE_MIC_CH1_MASK | OE_MIC_CH2_MASK)) ? 0x00u : 0xFFu;
+    const uint8_t pwr34 = (ch_mask & (OE_MIC_CH3_MASK | OE_MIC_CH4_MASK)) ? 0x00u : 0xFFu;
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC12_POWER, pwr12);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_MIC34_POWER, pwr34);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_POWER_DOWN,  0x00); // Power up analog & ADC
@@ -295,9 +322,9 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
 
     s_i2s_rx     = rx;
     s_in_standby = false;
+    portENTER_CRITICAL(&s_meter_mux);
     oe_mic_fsm_init(&s_fsm);
     oe_mic_fsm_mark_ready(&s_fsm, cfg->mode, ch_mask, gain_reg);
-    portENTER_CRITICAL(&s_meter_mux);
     oe_mic_meter_init(&s_meter);
     portEXIT_CRITICAL(&s_meter_mux);
 
@@ -308,83 +335,111 @@ esp_err_t oe_es7210_init_cfg(const oe_es7210_cfg_t *cfg) {
 }
 
 oe_mic_state_t oe_es7210_get_state(void) {
-    return s_fsm.state;
+    return read_fsm_state();
 }
 
 esp_err_t oe_es7210_set_gain_db(uint8_t ch_mask, float db) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
     ch_mask &= OE_MIC_CH_ALL;
     if (ch_mask == 0) return ESP_ERR_INVALID_ARG;
 
     if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
-    const uint8_t reg_val = oe_es7210_gain_db_to_reg(db);
-    esp_err_t ret = ESP_OK;
+    const uint8_t reg_val  = oe_es7210_gain_db_to_reg(db);
+    const uint8_t eff_mask = (uint8_t)(ch_mask & s_fsm.enabled_ch_mask);
+
+    uint8_t next_gain[4];
+    int first = -1;
+    int last  = -1;
+    for (int i = 0; i < 4; i++) {
+        next_gain[i] = (eff_mask & (1u << i)) ? reg_val : s_fsm.gain_reg[i];
+        if (next_gain[i] != s_fsm.gain_reg[i]) {
+            if (first < 0) first = i;
+            last = i;
+        }
+    }
+
+    // Skip I2C completely when all masked enabled channels already match reg_val
+    if (first < 0) {
+        xSemaphoreGive(s_mic_mutex);
+        return ESP_OK;
+    }
+
     if (!oe_i2c_lock(200)) {
         xSemaphoreGive(s_mic_mutex);
         return ESP_ERR_TIMEOUT;
     }
-    static const uint8_t k_gain_regs[4] = {
-        REG_MIC1_GAIN, REG_MIC2_GAIN, REG_MIC3_GAIN, REG_MIC4_GAIN
-    };
-    for (int i = 0; i < 4 && ret == ESP_OK; i++) {
-        if (ch_mask & (1u << i)) {
-            ret = es7210_write_reg(k_gain_regs[i], reg_val);
-            if (ret == ESP_OK) {
-                s_fsm.gain_reg[i] = reg_val;
-            }
+
+    esp_err_t ret = ESP_OK;
+    for (int i = first; i <= last && ret == ESP_OK; i++) {
+        if (next_gain[i] != s_fsm.gain_reg[i]) {
+            ret = es7210_write_reg((uint8_t)(REG_MIC1_GAIN + i), next_gain[i]);
         }
     }
     oe_i2c_unlock();
 
-    if (ret != ESP_OK) {
+    portENTER_CRITICAL(&s_meter_mux);
+    if (ret == ESP_OK) {
+        memcpy(s_fsm.gain_reg, next_gain, sizeof(s_fsm.gain_reg));
+    } else {
         s_fsm.i2c_error_count++;
     }
+    portEXIT_CRITICAL(&s_meter_mux);
+
     xSemaphoreGive(s_mic_mutex);
     return ret;
 }
 
 esp_err_t oe_es7210_set_mute(bool mute) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
     if (!oe_i2c_lock(200)) {
         xSemaphoreGive(s_mic_mutex);
         return ESP_ERR_TIMEOUT;
     }
-    const uint8_t mute_val = mute ? 0x03 : 0x00;
+    const uint8_t mute_val = mute ? 0x03u : 0x00u;
     esp_err_t ret = es7210_write_reg(REG_ADC12_MUTE, mute_val);
     if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC34_MUTE, mute_val);
     oe_i2c_unlock();
 
+    portENTER_CRITICAL(&s_meter_mux);
     if (ret == ESP_OK) {
         oe_mic_fsm_set_mute(&s_fsm, mute);
     } else {
         s_fsm.i2c_error_count++;
     }
+    portEXIT_CRITICAL(&s_meter_mux);
+
     xSemaphoreGive(s_mic_mutex);
     return ret;
 }
 
 esp_err_t oe_es7210_set_hpf(bool enable) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
     if (!oe_i2c_lock(200)) {
         xSemaphoreGive(s_mic_mutex);
         return ESP_ERR_TIMEOUT;
     }
-    esp_err_t ret = es7210_write_reg(REG_ADC_HPF1, enable ? 0x2A : 0x00);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF2, enable ? 0x0A : 0x00);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF3, enable ? 0x2A : 0x00);
-    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF4, enable ? 0x0A : 0x00);
+    const uint8_t hpf24 = enable ? 0x0Au : 0x00u;
+    const uint8_t hpf13 = enable ? 0x2Au : 0x00u;
+    esp_err_t ret = es7210_write_reg(REG_ADC_HPF1, hpf13);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF2, hpf24);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF3, hpf13);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF4, hpf24);
     oe_i2c_unlock();
-    if (ret != ESP_OK) s_fsm.i2c_error_count++;
+    if (ret != ESP_OK) {
+        portENTER_CRITICAL(&s_meter_mux);
+        s_fsm.i2c_error_count++;
+        portEXIT_CRITICAL(&s_meter_mux);
+    }
     xSemaphoreGive(s_mic_mutex);
     return ret;
 }
 
 esp_err_t oe_es7210_set_alc(uint8_t ch_mask, bool enable) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
     ch_mask &= OE_MIC_CH_ALL;
     if (ch_mask == 0) return ESP_ERR_INVALID_ARG;
     if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
@@ -393,24 +448,43 @@ esp_err_t oe_es7210_set_alc(uint8_t ch_mask, bool enable) {
         return ESP_ERR_TIMEOUT;
     }
     uint8_t cur = 0;
-    esp_err_t ret = es7210_read_reg(0x16, &cur); // ALC_SEL (bits 1:0=CH1/CH2, bits 3:2=CH3/CH4)
+    esp_err_t ret = es7210_read_reg(REG_ALC_SEL, &cur); // 0x16 ALC_SEL
     if (ret == ESP_OK) {
         const uint8_t bits = oe_es7210_alc_sel_mask(ch_mask);
-        uint8_t next = enable ? (uint8_t)(cur | bits) : (uint8_t)(cur & ~bits);
-        ret = es7210_write_reg(0x16, next);
+        const uint8_t next = enable ? (uint8_t)(cur | bits) : (uint8_t)(cur & ~bits);
+        const uint8_t mg   = enable ? 0xCFu : 0xBFu;
+        if (ch_mask & OE_MIC_CH1_MASK) ret = es7210_write_reg(REG_ADC1_MAX_GAIN, mg);
+        if (ret == ESP_OK && (ch_mask & OE_MIC_CH2_MASK)) ret = es7210_write_reg(REG_ADC2_MAX_GAIN, mg);
+        if (ret == ESP_OK && (ch_mask & OE_MIC_CH3_MASK)) ret = es7210_write_reg(REG_ADC3_MAX_GAIN, mg);
+        if (ret == ESP_OK && (ch_mask & OE_MIC_CH4_MASK)) ret = es7210_write_reg(REG_ADC4_MAX_GAIN, mg);
+        if (ret == ESP_OK && next != 0u) {
+            ret = es7210_write_reg(REG_ALC_COM_CFG1, 0x11u); // 0x17 ALC timing/level
+        }
+        if (ret == ESP_OK) {
+            ret = es7210_write_reg(REG_ALC_SEL, next);
+        }
     }
     oe_i2c_unlock();
-    if (ret != ESP_OK) s_fsm.i2c_error_count++;
+    if (ret != ESP_OK) {
+        portENTER_CRITICAL(&s_meter_mux);
+        s_fsm.i2c_error_count++;
+        portEXIT_CRITICAL(&s_meter_mux);
+    }
     xSemaphoreGive(s_mic_mutex);
     return ret;
 }
 
 esp_err_t oe_es7210_set_standby(bool standby) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
-    if (standby && s_cap_task) {
-        oe_es7210_stop_capture();
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    if (standby && s_cap_task != NULL) {
+        if (xTaskGetCurrentTaskHandle() == s_cap_task) {
+            s_cap_standby_self.store(true, std::memory_order_release);
+            return oe_es7210_stop_capture();
+        }
+        esp_err_t stop_err = oe_es7210_stop_capture();
+        if (stop_err != ESP_OK) return stop_err;
     }
-    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(300)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
     esp_err_t ret = ESP_OK;
     if (standby) {
@@ -431,10 +505,21 @@ esp_err_t oe_es7210_read_pcm(int16_t *dst,
                              uint32_t timeout_ms) {
     if (out_frames) *out_frames = 0;
     if (!dst || max_frames == 0) return ESP_ERR_INVALID_ARG;
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex || !s_i2s_rx) return ESP_ERR_INVALID_STATE;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex || !s_i2s_rx) return ESP_ERR_INVALID_STATE;
     if (s_cap_task) return ESP_ERR_INVALID_STATE; // Async worker owns I2S RX
 
-    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(250)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (s_cap_task) {
+        xSemaphoreGive(s_mic_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const int channels       = oe_mic_mode_channels(s_fsm.mode);
+    const size_t frame_bytes = (size_t)channels * sizeof(int16_t);
+    if (frame_bytes == 0 || max_frames > SIZE_MAX / frame_bytes) {
+        xSemaphoreGive(s_mic_mutex);
+        return ESP_ERR_INVALID_ARG;
+    }
 
     esp_err_t ret = ESP_OK;
     if (s_in_standby) {
@@ -448,41 +533,48 @@ esp_err_t oe_es7210_read_pcm(int16_t *dst,
         return ret;
     }
 
-    const int channels = oe_mic_mode_channels(s_fsm.mode);
-    const size_t frame_bytes = (size_t)channels * sizeof(int16_t);
-    if (frame_bytes == 0 || max_frames > SIZE_MAX / frame_bytes) {
-        xSemaphoreGive(s_mic_mutex);
-        return ESP_ERR_INVALID_ARG;
-    }
-    const size_t req_bytes   = max_frames * frame_bytes;
-    size_t bytes_read        = 0;
+    const size_t req_bytes = max_frames * frame_bytes;
+    size_t bytes_read      = 0;
 
     ret = i2s_channel_read(s_i2s_rx, dst, req_bytes, &bytes_read, pdMS_TO_TICKS(timeout_ms));
     if (ret != ESP_OK) {
         if (ret != ESP_ERR_TIMEOUT) {
+            portENTER_CRITICAL(&s_meter_mux);
             s_fsm.i2s_error_count++;
+            portEXIT_CRITICAL(&s_meter_mux);
         }
+        (void)hw_enable_rx(false);
         xSemaphoreGive(s_mic_mutex);
         return ret;
     }
 
     const size_t frames = bytes_read / frame_bytes;
-    if (s_fsm.muted && frames > 0) {
+    portENTER_CRITICAL(&s_meter_mux);
+    const bool muted       = s_fsm.muted;
+    const uint8_t ch_mask  = s_fsm.enabled_ch_mask;
+    if (frames > 0) {
+        s_fsm.frames_captured += (uint32_t)frames;
+    }
+    oe_mic_meter_t local_meter = s_meter;
+    portEXIT_CRITICAL(&s_meter_mux);
+
+    if (muted && frames > 0) {
         memset(dst, 0, frames * frame_bytes);
     }
 
     if (frames > 0) {
-        s_fsm.frames_captured += (uint32_t)frames;
-        oe_mic_meter_t local_meter;
-        portENTER_CRITICAL(&s_meter_mux);
-        local_meter = s_meter;
-        portEXIT_CRITICAL(&s_meter_mux);
-        oe_mic_meter_process(&local_meter, dst, frames, channels);
+        const bool ch2_only = !(ch_mask & OE_MIC_CH1_MASK) &&
+                              (ch_mask & OE_MIC_CH2_MASK) &&
+                              (channels >= 2);
+        const int16_t *meter_src = ch2_only ? (dst + 1) : dst;
+        oe_mic_meter_process(&local_meter, meter_src, frames, channels);
         portENTER_CRITICAL(&s_meter_mux);
         s_meter = local_meter;
         portEXIT_CRITICAL(&s_meter_mux);
     }
 
+    // Disable I2S RX after one-shot read so idle GDMA RX never runs at 66.7 ISRs/s or buffers stale audio
+    (void)hw_enable_rx(false);
     if (out_frames) *out_frames = frames;
     xSemaphoreGive(s_mic_mutex);
     return ESP_OK;
@@ -502,7 +594,9 @@ static void capture_worker(void *arg) {
             continue;
         }
         if (err != ESP_OK) {
+            portENTER_CRITICAL(&s_meter_mux);
             s_fsm.i2s_error_count++;
+            portEXIT_CRITICAL(&s_meter_mux);
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
@@ -510,18 +604,25 @@ static void capture_worker(void *arg) {
         const size_t frames = bytes_read / frame_bytes;
         if (frames == 0) continue;
 
-        if (s_fsm.muted) {
+        portENTER_CRITICAL(&s_meter_mux);
+        const bool muted      = s_fsm.muted;
+        const uint8_t ch_mask = s_fsm.enabled_ch_mask;
+        s_fsm.frames_captured += (uint32_t)frames;
+        oe_mic_meter_t snap = s_meter;
+        portEXIT_CRITICAL(&s_meter_mux);
+
+        if (muted) {
             memset(s_capture_buf, 0, frames * frame_bytes);
         }
 
-        s_fsm.frames_captured += (uint32_t)frames;
-        oe_mic_meter_t         snap;
+        const bool ch2_only = !(ch_mask & OE_MIC_CH1_MASK) &&
+                              (ch_mask & OE_MIC_CH2_MASK) &&
+                              (channels >= 2);
+        const int16_t *meter_src = ch2_only ? (s_capture_buf + 1) : s_capture_buf;
+        oe_mic_meter_process(&snap, meter_src, frames, channels);
+
         oe_es7210_capture_cb_t cb  = NULL;
         void                  *ctx = NULL;
-        portENTER_CRITICAL(&s_meter_mux);
-        snap = s_meter;
-        portEXIT_CRITICAL(&s_meter_mux);
-        oe_mic_meter_process(&snap, s_capture_buf, frames, channels);
         portENTER_CRITICAL(&s_meter_mux);
         s_meter = snap;
         cb      = s_cap_cb;
@@ -533,13 +634,27 @@ static void capture_worker(void *arg) {
         }
     }
 
+    if (s_cap_stop_self.exchange(false, std::memory_order_acq_rel)) {
+        if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(300)) == pdTRUE) {
+            s_cap_task = NULL;
+            (void)hw_enable_rx(false);
+            if (s_cap_standby_self.exchange(false, std::memory_order_acq_rel) && !s_in_standby) {
+                (void)hw_power_standby(true);
+            }
+            xSemaphoreGive(s_mic_mutex);
+        } else {
+            s_cap_standby_self.store(false, std::memory_order_release);
+            s_cap_task = NULL;
+        }
+    }
+
     xSemaphoreGive(s_cap_done_sem);
     vTaskDelete(NULL);
 }
 
 esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex || !s_i2s_rx) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex || !s_i2s_rx) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(300)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
     if (s_cap_task) {
         // Already running: update callback atomically under s_meter_mux
@@ -567,8 +682,10 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
     s_cap_cb  = cb;
     s_cap_ctx = ctx;
     portEXIT_CRITICAL(&s_meter_mux);
-    // Clear any stale token before launching
+    // Clear any stale flags/tokens before launching
     xSemaphoreTake(s_cap_done_sem, 0);
+    s_cap_stop_self.store(false, std::memory_order_release);
+    s_cap_standby_self.store(false, std::memory_order_release);
     s_cap_run.store(true, std::memory_order_release);
 
     if (xTaskCreatePinnedToCoreWithCaps(capture_worker, "oe_mic", 4096, NULL, 5, &s_cap_task, 0,
@@ -579,7 +696,7 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
         s_cap_cb  = NULL;
         s_cap_ctx = NULL;
         portEXIT_CRITICAL(&s_meter_mux);
-        hw_enable_rx(false);
+        (void)hw_enable_rx(false);
         xSemaphoreGive(s_mic_mutex);
         return ESP_ERR_NO_MEM;
     }
@@ -589,12 +706,24 @@ esp_err_t oe_es7210_start_capture(oe_es7210_capture_cb_t cb, void *ctx) {
 }
 
 esp_err_t oe_es7210_stop_capture(void) {
-    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (read_fsm_state() == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+
+    // Self-call guard: if invoked directly from capture_worker's callback, signal async teardown
+    if (s_cap_task != NULL && xTaskGetCurrentTaskHandle() == s_cap_task) {
+        s_cap_stop_self.store(true, std::memory_order_release);
+        s_cap_run.store(false, std::memory_order_release);
+        portENTER_CRITICAL(&s_meter_mux);
+        s_cap_cb  = NULL;
+        s_cap_ctx = NULL;
+        portEXIT_CRITICAL(&s_meter_mux);
+        return ESP_OK;
+    }
+
+    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(300)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
     if (s_cap_task) {
         s_cap_run.store(false, std::memory_order_release);
-        // Wait for capture_worker to exit its 50 ms i2s_channel_read loop (P0-9)
+        // Wait for capture_worker to exit its 50 ms i2s_channel_read loop
         if (xSemaphoreTake(s_cap_done_sem, pdMS_TO_TICKS(500)) != pdTRUE) {
             ESP_LOGE(TAG, "capture_worker did not exit within 500 ms; leaving RX active");
             xSemaphoreGive(s_mic_mutex);

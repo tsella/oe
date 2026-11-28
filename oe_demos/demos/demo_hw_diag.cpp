@@ -633,7 +633,7 @@ static void poll_active_tab(int64_t now_us) {
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_x, (int32_t)(imu.ax * 100.0f), false);
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_y, (int32_t)(imu.ay * 100.0f), false);
             oe_ui_bar_set_value(&s_ctx, s_imu_bar_z, (int32_t)(imu.az * 100.0f), false);
-            oe_imu_gesture_t g = oe_imu_gesture_fsm_step(&s_gest_fsm, imu.ax, imu.ay, imu.az,
+            oe_imu_gesture_t g = oe_imu_gesture_fsm_step(&s_gest_fsm, imu.raw_ax, imu.raw_ay, imu.raw_az,
                                                          (uint32_t)(now_us / 1000));
             if (g != OE_IMU_GESTURE_NONE) {
                 s_last_gest = g;

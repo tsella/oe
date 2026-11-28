@@ -319,7 +319,7 @@ void compose_cb(uint16_t *dst_be, int x0, int y0, int w, int h, void *user) {
     for (int j = 0; j < h; j++) compose_row(dst_be + (size_t)j * w, x0, x0 + w - 1, y0 + j, c);
 }
 
-void push_composite(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, float d) {
+uint32_t push_composite(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, float d) {
     oe_ui_swipe_t &sw = ctx->swipe;
     compose_ctx_t c;
     c.front = front->px;
@@ -329,8 +329,8 @@ void push_composite(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, float d) {
     c.dir   = sw.dir ? sw.dir : 1;
     c.axis  = sw.axis ? sw.axis : 1;
     const bool full = sw.r.x0 == 0 && sw.r.y0 == 0 && sw.r.x1 == OE_DISP_W - 1 && sw.r.y1 == OE_DISP_H - 1;
-    if (full) oe_disp_push_frame_stream(compose_cb, &c);   // Skips the round panel's corners
-    else      oe_disp_push_rect_stream(sw.r.x0, sw.r.y0, sw.r.x1, sw.r.y1, compose_cb, &c);
+    if (full) return oe_disp_push_frame_stream(compose_cb, &c); // Skips the round panel's corners
+    return oe_disp_push_rect_stream(sw.r.x0, sw.r.y0, sw.r.x1, sw.r.y1, compose_cb, &c);
 }
 
 bool rects_meet(const oe_gfx_rect_t &a, const oe_gfx_rect_t &b) {
@@ -428,16 +428,15 @@ bool frame(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front) {
             return true;
         case OE_UI_SWIPE_DONE: {
             handle_dirt(ctx, front);
-            push_composite(ctx, front, sw.final_d);
+            uint32_t pushed = push_composite(ctx, front, sw.final_d);
             const bool committed = sw.committed;
             oe_gfx_rect_t r = sw.r;
             bool had = sw.has_deferred;
             oe_gfx_rect_t dd = sw.deferred;
             memset(&sw, 0, sizeof(sw));
             ctx->layout_dirty = true;
-            // The panel shows the end state; bring the front surface up to date (a committed
-            // swipe repaints the new tile into it: identical pixels reach the panel)
-            if (committed) oe_dirty_mark(&ctx->dirty, r.x0, r.y0, r.x1, r.y1);
+            // The panel shows the end state; bring the front surface up to date (or retry if panel rejected push)
+            if (committed || pushed == 0) oe_dirty_mark(&ctx->dirty, r.x0, r.y0, r.x1, r.y1);
             if (had) oe_dirty_mark(&ctx->dirty, dd.x0, dd.y0, dd.x1, dd.y1);
             return true;
         }

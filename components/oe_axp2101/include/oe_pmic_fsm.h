@@ -88,6 +88,17 @@ typedef enum {
     OE_PMIC_WDT_IRQ_AND_POWER_CYCLE = 2,
 } oe_pmic_wdt_action_t;
 
+// Map oe_pmic_wdt_action_t to AXP2101 reg 0x19[5:4] wdt_rst_cfg bits:
+// 00b = IRQ only, 01b = IRQ + reset, 11b = IRQ + reset + DCDC/LDO power cycle.
+static inline uint8_t oe_axp2101_wdt_action_bits(oe_pmic_wdt_action_t a) {
+    switch (a) {
+        case OE_PMIC_WDT_IRQ_ONLY:            return 0x00u;
+        case OE_PMIC_WDT_IRQ_AND_RESET:       return 0x01u;
+        case OE_PMIC_WDT_IRQ_AND_POWER_CYCLE: return 0x03u;
+        default:                              return 0x00u;
+    }
+}
+
 // ----------------------------------------------------------------------------
 // 2. AXP2101 IRQ Status Decoder (regs 0x48, 0x49, 0x4A)
 // ----------------------------------------------------------------------------

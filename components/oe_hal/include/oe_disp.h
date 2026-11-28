@@ -110,28 +110,44 @@ uint32_t oe_disp_push_frame_crossfade(const uint16_t *a_be, const uint16_t *b_be
 static inline void oe_touch_map_rotation(int raw_x, int raw_y, int panel_w, int panel_h,
                                          uint16_t rotation_deg, bool glass_rot180,
                                          int *out_x, int *out_y) {
+    if (panel_w <= 0 || panel_h <= 0) {
+        if (out_x) *out_x = 0;
+        if (out_y) *out_y = 0;
+        return;
+    }
     int x = glass_rot180 ? (panel_w - 1 - raw_x) : raw_x;
     int y = glass_rot180 ? (panel_h - 1 - raw_y) : raw_y;
-    if (x < 0) x = 0; else if (x >= panel_w) x = panel_w - 1;
-    if (y < 0) y = 0; else if (y >= panel_h) y = panel_h - 1;
-    switch (rotation_deg % 360) {
+    if (x < 0) {
+        x = 0;
+    } else if (x >= panel_w) {
+        x = panel_w - 1;
+    }
+    if (y < 0) {
+        y = 0;
+    } else if (y >= panel_h) {
+        y = panel_h - 1;
+    }
+    uint16_t rot = (rotation_deg < 360u) ? rotation_deg : (uint16_t)(rotation_deg % 360u);
+    int rx = x;
+    int ry = y;
+    switch (rot) {
         case 90:
-            *out_x = panel_h - 1 - y;
-            *out_y = x;
+            rx = panel_h - 1 - y;
+            ry = x;
             break;
         case 180:
-            *out_x = panel_w - 1 - x;
-            *out_y = panel_h - 1 - y;
+            rx = panel_w - 1 - x;
+            ry = panel_h - 1 - y;
             break;
         case 270:
-            *out_x = y;
-            *out_y = panel_w - 1 - x;
+            rx = y;
+            ry = panel_w - 1 - x;
             break;
         default:
-            *out_x = x;
-            *out_y = y;
             break;
     }
+    if (out_x) *out_x = rx;
+    if (out_y) *out_y = ry;
 }
 
 #ifdef __cplusplus

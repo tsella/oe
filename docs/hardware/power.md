@@ -23,8 +23,8 @@ The **X-Powers AXP2101** sits on the primary I²C bus (`SDA = GPIO 15`, `SCL = G
 ### Standard Rail Configuration (`3300 mV`)
 On the Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C:
 * **`DCDC1` (`3.3V`)**: Primary `3V3` system rail powering the ESP32-S3 and core logic. **Never disable `DCDC1`!**
-* **`ALDO1` / `ALDO2` / `ALDO3` / `ALDO4` & `BLDO1` / `DLDO1` (`3.3V`)**: Supply power to onboard peripheral domains (AMOLED analog/IO, Touch, Audio codecs, IMU, SD card).
-* In official Waveshare initialization routines (using `XPowersAXP2101`), peripheral rails are set to **`3300 mV`** (`3.3V`) and enabled during boot:
+* **`ALDO1` / `ALDO2` (`3.3V`) & `ALDO3` / `ALDO4` (PMIC OTP defaults)**: Supply power to onboard peripheral domains (AMOLED analog/IO, Touch, Audio codecs, IMU, SD card). **Never rewrite `ALDO4` or `BLDO1` (`1.8V` / `1.2V` rails) (`Q-RAILS-NEVER`)!**
+* During initialization, set `ALDO1` and `ALDO2` to **`3300 mV`** (`3.3V`) and enable `ALDO1`–`ALDO4` without touching `ALDO4` or `BLDO1` voltage registers:
 
 ```cpp
 #include "XPowersLib.h"
@@ -49,13 +49,12 @@ bool initPMIC() {
     pmu.enableBattVoltageMeasure();
     pmu.enableSystemVoltageMeasure();
 
-    // Ensure peripheral 3.3V LDO rails are set to 3300mV and enabled
+    // Set ALDO1/ALDO2 peripheral rails to 3300mV and enable ALDO1..ALDO4.
+    // Q-RAILS-NEVER: NEVER rewrite ALDO4 or BLDO1 (1.8V / 1.2V panel/codec rails)!
     pmu.setALDO1Voltage(3300); pmu.enableALDO1();
     pmu.setALDO2Voltage(3300); pmu.enableALDO2();
-    pmu.setALDO3Voltage(3300); pmu.enableALDO3();
-    pmu.setALDO4Voltage(3300); pmu.enableALDO4();
-    pmu.setBLDO1Voltage(3300); pmu.enableBLDO1();
-    pmu.setDLDO1Voltage(3300); pmu.enableDLDO1();
+    pmu.enableALDO3();
+    pmu.enableALDO4();
 
     // Charging parameters (safe for typical 300mAh - 500mAh badge LiPo)
     pmu.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_300MA);

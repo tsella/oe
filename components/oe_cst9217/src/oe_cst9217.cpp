@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
@@ -27,20 +28,39 @@ static constexpr uint16_t   REG_TP_CHECKCODE  = 0xD1FC;
 static constexpr uint16_t   REG_TP_PROJECT_ID = 0xD204;
 static constexpr uint8_t    CST9217_ACK       = 0xAB;
 
-static bool                    s_initialized   = false;
-static bool                    s_sleeping      = false;
-static i2c_master_dev_handle_t s_tp_dev        = NULL;
-static gpio_num_t              s_tp_rst        = GPIO_NUM_2;
-static oe_cst9217_info_t       s_info          = {};
-static oe_touch_fsm_t          s_fsm           = {};
-static oe_touch_mt_t           s_mt            = {};
-static uint16_t                s_prev_pinch_px = 0;
-static int64_t                 s_last_poll_us  = 0;
+static std::atomic<bool>       s_initialized{false};
+static std::atomic<bool>       s_sleeping{false};
+static bool                    s_lp_gesture        = false;
+static StaticSemaphore_t       s_tp_mutex_buf;
+static SemaphoreHandle_t       s_tp_mutex          = NULL;
+static i2c_master_dev_handle_t s_tp_dev            = NULL;
+static gpio_num_t              s_tp_rst            = GPIO_NUM_NC;
+static oe_cst9217_info_t       s_info              = {};
+static oe_touch_fsm_t          s_fsm               = {};
+static oe_touch_mt_t           s_mt                = {};
+static uint16_t                s_prev_pinch_px     = 0;
+static uint8_t                 s_primary_id        = 0xFFu;
+static uint8_t                 s_boot_sanity_polls = 0;
+static int64_t                 s_last_poll_us      = 0;
 
 // INV-T4: Atomic ISR flags prevent edge loss across dual-core Xtensa LX7.
 static std::atomic<bool>         s_tp_irq_flag{false};
 static std::atomic<bool>         s_irq_ever_fired{false};
 static std::atomic<TaskHandle_t> s_notify_task{NULL};
+// Lock-free idle fast path: packed (x | (y << 16)) updated under s_tp_mutex when state == IDLE
+static std::atomic<bool>         s_idle_fast_ok{false};
+static std::atomic<uint32_t>     s_idle_cur_xy{(233u) | (233u << 16)};
+static std::atomic<uint32_t>     s_idle_start_xy{(233u) | (233u << 16)};
+
+static inline void sync_idle_fast_locked(void) {
+    uint32_t cxy = (uint32_t)(uint16_t)s_fsm.cur_x   | ((uint32_t)(uint16_t)s_fsm.cur_y   << 16);
+    uint32_t sxy = (uint32_t)(uint16_t)s_fsm.start_x | ((uint32_t)(uint16_t)s_fsm.start_y << 16);
+    s_idle_cur_xy.store(cxy, std::memory_order_relaxed);
+    s_idle_start_xy.store(sxy, std::memory_order_relaxed);
+    bool ok = (s_fsm.state == OE_TP_ST_IDLE) &&
+              (s_irq_ever_fired.load(std::memory_order_relaxed) || s_boot_sanity_polls >= 2u);
+    s_idle_fast_ok.store(ok, std::memory_order_release);
+}
 
 static void IRAM_ATTR tp_int_isr_handler(void *arg) {
     (void)arg;
@@ -92,7 +112,7 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
     const gpio_num_t rst_gpio = cfg->rst_gpio;
     if (!GPIO_IS_VALID_GPIO(cfg->int_gpio)) return ESP_ERR_INVALID_ARG;
     if (rst_gpio != GPIO_NUM_NC && !GPIO_IS_VALID_OUTPUT_GPIO(rst_gpio)) return ESP_ERR_INVALID_ARG;
-    if (s_initialized) {
+    if (s_initialized.load(std::memory_order_acquire)) {
         if (out_info) *out_info = s_info;
         return ESP_OK;
     }
@@ -103,8 +123,16 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
         return ESP_ERR_INVALID_STATE;
     }
 
-    s_cfg    = *cfg;
-    s_tp_rst = rst_gpio;
+    if (!s_tp_mutex) {
+        s_tp_mutex = xSemaphoreCreateMutexStatic(&s_tp_mutex_buf);
+        if (!s_tp_mutex) return ESP_ERR_NO_MEM;
+    }
+
+    s_cfg               = *cfg;
+    s_tp_rst            = rst_gpio;
+    s_lp_gesture        = false;
+    s_primary_id        = 0xFFu;
+    s_boot_sanity_polls = 0;
     oe_touch_fsm_init(&s_fsm);
 
     // 1. Configure TP_RST and TP_INT (GPIO 11, falling edge)
@@ -131,27 +159,35 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
     // 2. Hardware reset CST9217
     cst_hw_reset();
 
-    // 3. Attach CST9217 (0x5A) and query datasheet registers under shared I2C mutex
-    if (!oe_i2c_lock(500)) {
-        gpio_isr_handler_remove(s_cfg.int_gpio);
-        return ESP_ERR_TIMEOUT;
-    }
-
+    // 3. Attach CST9217 (0x5A) and query datasheet registers (never hold oe_i2c_lock across vTaskDelay!)
     i2c_device_config_t tp_cfg = {};
     tp_cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
     tp_cfg.device_address  = ADDR_CST9217;
     tp_cfg.scl_speed_hz    = 400000;
     esp_err_t ret = i2c_master_bus_add_device(bus, &tp_cfg, &s_tp_dev);
     if (ret != ESP_OK) {
-        oe_i2c_unlock();
         gpio_isr_handler_remove(s_cfg.int_gpio);
         ESP_LOGE(TAG, "Failed to add CST9217 device: %s", esp_err_to_name(ret));
         return ret;
     }
 
-    uint8_t dummy = 0;
+    if (!oe_i2c_lock(500)) {
+        i2c_master_bus_rm_device(s_tp_dev);
+        s_tp_dev = NULL;
+        gpio_isr_handler_remove(s_cfg.int_gpio);
+        return ESP_ERR_TIMEOUT;
+    }
     esp_err_t probe_cmd = cst_write_reg(REG_TP_CMD_MODE, NULL, 0);
-    vTaskDelay(pdMS_TO_TICKS(10));
+    oe_i2c_unlock();
+
+    vTaskDelay(pdMS_TO_TICKS(10)); // Q-I2C-SHARED: unlocked during CST9217 command-mode settle
+
+    if (!oe_i2c_lock(500)) {
+        i2c_master_bus_rm_device(s_tp_dev);
+        s_tp_dev = NULL;
+        gpio_isr_handler_remove(s_cfg.int_gpio);
+        return ESP_ERR_TIMEOUT;
+    }
 
     uint8_t buf[4] = {0};
     esp_err_t probe_chk = cst_read_reg(REG_TP_CHECKCODE, buf, 4);
@@ -175,11 +211,14 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
         s_info.project_id = (uint16_t)((buf[1] << 8) | buf[0]);
         s_info.chip_type  = (uint16_t)((buf[3] << 8) | buf[2]);
     }
+    uint8_t dummy = 0;
     cst_write_reg(REG_TP_NORMAL, &dummy, 0);
-    vTaskDelay(pdMS_TO_TICKS(10));
     oe_i2c_unlock();
 
-    s_initialized = true;
+    vTaskDelay(pdMS_TO_TICKS(10)); // Q-I2C-SHARED: unlocked during normal-mode settle
+
+    s_sleeping.store(false, std::memory_order_release);
+    s_initialized.store(true, std::memory_order_release);
     ESP_LOGI(TAG, "CST9217 ready @ 0x5A (chip=0x%04X proj=0x%04X res=%ux%u RST=GPIO%d INT=GPIO%d)",
              s_info.chip_type, s_info.project_id, s_info.res_x, s_info.res_y,
              (int)s_tp_rst, (int)s_cfg.int_gpio);
@@ -189,13 +228,43 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
 }
 
 bool oe_cst9217_has_pending_irq(void) {
+    if (!s_initialized.load(std::memory_order_acquire) || s_sleeping.load(std::memory_order_acquire)) {
+        return false;
+    }
     return s_tp_irq_flag.load(std::memory_order_acquire) || (gpio_get_level(s_cfg.int_gpio) == 0);
 }
 
 void oe_cst9217_poll(oe_touch_sample_t *out) {
     if (!out) return;
-    if (!s_initialized || s_sleeping) {
+    if (!s_initialized.load(std::memory_order_acquire) ||
+        s_sleeping.load(std::memory_order_acquire) ||
+        !s_tp_mutex) {
         memset(out, 0, sizeof(*out));
+        return;
+    }
+
+    // Lock-free idle fast path (<1 us): when state == IDLE, boot sanity polls have completed,
+    // and neither ISR flag nor TP_INT is asserted, emit the idle sample with zero mutex overhead!
+    if (s_idle_fast_ok.load(std::memory_order_acquire) &&
+        !s_tp_irq_flag.load(std::memory_order_acquire) &&
+        gpio_get_level(s_cfg.int_gpio) != 0) {
+        memset(out, 0, sizeof(*out));
+        uint32_t cxy = s_idle_cur_xy.load(std::memory_order_relaxed);
+        uint32_t sxy = s_idle_start_xy.load(std::memory_order_relaxed);
+        out->x       = (int16_t)(cxy & 0xFFFFu);
+        out->y       = (int16_t)(cxy >> 16);
+        out->start_x = (int16_t)(sxy & 0xFFFFu);
+        out->start_y = (int16_t)(sxy >> 16);
+        return;
+    }
+
+    if (xSemaphoreTake(s_tp_mutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    if (s_sleeping.load(std::memory_order_relaxed)) {
+        memset(out, 0, sizeof(*out));
+        xSemaphoreGive(s_tp_mutex);
         return;
     }
 
@@ -204,29 +273,44 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
     bool irq_fired = s_tp_irq_flag.load(std::memory_order_acquire);
     bool int_low   = (gpio_get_level(s_cfg.int_gpio) == 0);
 
+    // In LP gesture mode (0xD106), CST9217 sleeps its I2C slave until TP_INT asserts low
+    if (s_lp_gesture && !irq_fired && !int_low) {
+        s_mt.pinch_delta_px = 0;
+        oe_touch_fsm_idle_frame(&s_fsm, out);
+        xSemaphoreGive(s_tp_mutex);
+        return;
+    }
+
     bool should_read = irq_fired || int_low ||
                        (is_down && (now_us - s_last_poll_us >= 10000LL)) ||
-                       (!s_irq_ever_fired.load(std::memory_order_relaxed) && (now_us - s_last_poll_us >= 25000LL));
+                       (!s_irq_ever_fired.load(std::memory_order_relaxed) &&
+                        s_boot_sanity_polls < 2u &&
+                        (now_us - s_last_poll_us >= 25000LL));
 
     if (!should_read) {
         s_mt.pinch_delta_px = 0;
         oe_touch_fsm_idle_frame(&s_fsm, out);
+        xSemaphoreGive(s_tp_mutex);
         return;
     }
 
     // INV-T4: Atomically clear IRQ flag BEFORE reading I2C so an edge arriving mid-read is preserved.
     s_tp_irq_flag.exchange(false, std::memory_order_acq_rel);
-    s_last_poll_us = now_us;
 
     uint8_t data[12] = {0};
     int64_t t0 = esp_timer_get_time();
     oe_touch_read_res_t read_res = OE_TP_READ_BUS_BUSY;
     int16_t nx = s_fsm.cur_x;
     int16_t ny = s_fsm.cur_y;
+    bool switched_finger_id = false;
 
     if (oe_i2c_lock(15)) {
+        s_last_poll_us = now_us;
+        if (s_boot_sanity_polls < 2u) s_boot_sanity_polls++;
+
         esp_err_t err = cst_read_reg(REG_TP_DATA, data, sizeof(data));
         if (err == ESP_OK && data[6] == CST9217_ACK) {
+            s_lp_gesture = false;
             uint8_t ack_byte = CST9217_ACK;
             cst_write_reg(REG_TP_DATA, &ack_byte, 1);
 
@@ -243,38 +327,71 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
                 mt.pts[i].y = (int16_t)my;
             }
             if (mt.count == 2u) {
+                int32_t pdx = (int32_t)mt.pts[1].x - (int32_t)mt.pts[0].x;
+                int32_t pdy = (int32_t)mt.pts[1].y - (int32_t)mt.pts[0].y;
+                mt.pinch_dist_px = oe_cst9217_isqrt32((uint32_t)(pdx * pdx + pdy * pdy));
                 mt.pinch_delta_px = (s_prev_pinch_px > 0)
                                         ? (int16_t)((int32_t)mt.pinch_dist_px - (int32_t)s_prev_pinch_px)
                                         : 0;
                 s_prev_pinch_px = mt.pinch_dist_px;
             } else {
-                s_prev_pinch_px = 0;
+                mt.pinch_dist_px  = 0;
+                mt.pinch_delta_px = 0;
+                s_prev_pinch_px   = 0;
             }
             s_mt = mt;
 
             if (mt.count > 0u) {
-                nx = mt.pts[0].x;
-                ny = mt.pts[0].y;
+                uint8_t chosen = 0u;
+                if (is_down && s_primary_id != 0xFFu) {
+                    bool matched = false;
+                    for (uint8_t i = 0; i < mt.count; i++) {
+                        if (mt.pts[i].id == s_primary_id) {
+                            chosen  = i;
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (!matched) {
+                        switched_finger_id = true;
+                    }
+                }
+                s_primary_id = mt.pts[chosen].id;
+                nx = mt.pts[chosen].x;
+                ny = mt.pts[chosen].y;
                 read_res = OE_TP_READ_PRESSED;
             } else {
+                s_primary_id = 0xFFu;
                 read_res = OE_TP_READ_RELEASED;
             }
         } else if (err == ESP_OK) {
-            // Controller ACKed on I2C cleanly, simply no new touch packet (data[6] == 0x00).
-            // NOT a hardware ESD fault and NOT bus contention (Code Review P1-3): a stationary
-            // held finger must stay pressed so long-press works.
             s_mt.pinch_delta_px = 0;
             read_res = is_down ? OE_TP_READ_NO_PACKET : OE_TP_READ_RELEASED;
         } else {
-            // Genuine I2C NACK / bus error -> counts toward 5-error ESD reset threshold (INV-T3).
             read_res = OE_TP_READ_I2C_ERR;
         }
         oe_i2c_unlock();
     } else {
+        // Re-arm unread falling-edge flag so a quick tap during I2C bus contention is never lost!
+        if (irq_fired) {
+            s_tp_irq_flag.store(true, std::memory_order_release);
+        }
         read_res = OE_TP_READ_BUS_BUSY;
     }
 
     uint32_t i2c_us = (uint32_t)(esp_timer_get_time() - t0);
+
+    // Re-anchor primary tracking smoothly if Finger 0 lifted while Finger 1 remained down
+    if (switched_finger_id && is_down) {
+        s_fsm.cur_x    = nx;
+        s_fsm.cur_y    = ny;
+        s_fsm.start_x  = nx;
+        s_fsm.start_y  = ny;
+        s_fsm.vx       = 0.0f;
+        s_fsm.vy       = 0.0f;
+        s_fsm.hist_cnt = 1;
+        s_fsm.hist[0]  = { nx, ny, now_us };
+    }
 
     bool need_hw_reset = false;
     oe_touch_fsm_step(&s_fsm, read_res, nx, ny, now_us, out, &need_hw_reset);
@@ -282,6 +399,7 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
     if (s_fsm.state == OE_TP_ST_IDLE) {
         memset(&s_mt, 0, sizeof(s_mt));
         s_prev_pinch_px = 0;
+        s_primary_id    = 0xFFu;
     }
 
     if (need_hw_reset) {
@@ -293,60 +411,142 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
             cst_write_reg(REG_TP_NORMAL, &dummy, 0);
             oe_i2c_unlock();
         }
+        s_lp_gesture = false;
         s_tp_irq_flag.store(false, std::memory_order_release);
     }
+
+    sync_idle_fast_locked();
+    xSemaphoreGive(s_tp_mutex);
 }
 
 oe_touch_state_enum_t oe_cst9217_get_state(void) {
-    return s_fsm.state;
+    if (!s_tp_mutex) return s_fsm.state;
+    oe_touch_state_enum_t st = OE_TP_ST_IDLE;
+    if (xSemaphoreTake(s_tp_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        st = s_fsm.state;
+        xSemaphoreGive(s_tp_mutex);
+    }
+    return st;
 }
 
 uint32_t oe_cst9217_get_recovery_count(void) {
-    return s_fsm.recovery_count;
+    if (!s_tp_mutex) return s_fsm.recovery_count;
+    uint32_t rc = 0;
+    if (xSemaphoreTake(s_tp_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        rc = s_fsm.recovery_count;
+        xSemaphoreGive(s_tp_mutex);
+    }
+    return rc;
 }
 
 void oe_cst9217_get_multitouch(oe_touch_mt_t *out) {
-    if (out) *out = s_mt;
+    if (!out) return;
+    if (!s_tp_mutex) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    if (xSemaphoreTake(s_tp_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        *out = s_mt;
+        xSemaphoreGive(s_tp_mutex);
+    } else {
+        memset(out, 0, sizeof(*out));
+    }
 }
 
 esp_err_t oe_cst9217_set_sleep(bool sleep) {
-    if (!s_initialized || !s_tp_dev) return ESP_ERR_INVALID_STATE;
-    if (sleep == s_sleeping) return ESP_OK;
+    if (!s_initialized.load(std::memory_order_acquire) || !s_tp_dev || !s_tp_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_tp_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (sleep == s_sleeping.load(std::memory_order_relaxed)) {
+        xSemaphoreGive(s_tp_mutex);
+        return ESP_OK;
+    }
 
+    esp_err_t err = ESP_OK;
     if (sleep) {
-        if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
-        esp_err_t err = cst_write_reg(REG_TP_SLEEP, NULL, 0);
+        // CST9217 in LP gesture mode (0xD106) NACKs I2C until woken via TP_RST
+        if (s_lp_gesture) {
+            cst_hw_reset();
+            s_lp_gesture = false;
+        }
+        if (!oe_i2c_lock(100)) {
+            xSemaphoreGive(s_tp_mutex);
+            return ESP_ERR_TIMEOUT;
+        }
+        err = cst_write_reg(REG_TP_SLEEP, NULL, 0);
         oe_i2c_unlock();
         if (err == ESP_OK) {
-            s_sleeping = true;
+            s_sleeping.store(true, std::memory_order_release);
             uint32_t rec = s_fsm.recovery_count;
             oe_touch_fsm_init(&s_fsm);
             s_fsm.recovery_count = rec;
             memset(&s_mt, 0, sizeof(s_mt));
             s_prev_pinch_px = 0;
+            s_primary_id    = 0xFFu;
+            sync_idle_fast_locked();
         }
-        return err;
     } else {
         cst_hw_reset();
-        if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
-        esp_err_t err = cst_write_reg(REG_TP_NORMAL, NULL, 0);
-        oe_i2c_unlock();
-        if (err == ESP_OK) {
-            s_sleeping = false;
-            s_tp_irq_flag.store(false, std::memory_order_release);
+        s_lp_gesture = false;
+        if (oe_i2c_lock(150)) {
+            err = cst_write_reg(REG_TP_NORMAL, NULL, 0);
+            oe_i2c_unlock();
+        } else {
+            err = ESP_ERR_TIMEOUT;
         }
-        return err;
+        // Hardware reset already woke the CST9217 controller; sync software state even if I2C was busy
+        s_sleeping.store(false, std::memory_order_release);
+        s_tp_irq_flag.store(false, std::memory_order_release);
+        sync_idle_fast_locked();
     }
+    xSemaphoreGive(s_tp_mutex);
+    return err;
 }
 
 bool oe_cst9217_is_sleeping(void) {
-    return s_sleeping;
+    return s_sleeping.load(std::memory_order_acquire);
 }
 
 esp_err_t oe_cst9217_set_lp_gesture_mode(bool enable) {
-    if (!s_initialized || !s_tp_dev || s_sleeping) return ESP_ERR_INVALID_STATE;
-    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
-    esp_err_t err = cst_write_reg(enable ? REG_TP_LP_GESTURE : REG_TP_NORMAL, NULL, 0);
-    oe_i2c_unlock();
+    if (!s_initialized.load(std::memory_order_acquire) || !s_tp_dev || !s_tp_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_tp_mutex, pdMS_TO_TICKS(200)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (s_sleeping.load(std::memory_order_relaxed)) {
+        xSemaphoreGive(s_tp_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (enable == s_lp_gesture) {
+        xSemaphoreGive(s_tp_mutex);
+        return ESP_OK;
+    }
+
+    esp_err_t err = ESP_OK;
+    if (enable) {
+        if (!oe_i2c_lock(50)) {
+            xSemaphoreGive(s_tp_mutex);
+            return ESP_ERR_TIMEOUT;
+        }
+        err = cst_write_reg(REG_TP_LP_GESTURE, NULL, 0);
+        oe_i2c_unlock();
+        if (err == ESP_OK) {
+            s_lp_gesture = true;
+            s_tp_irq_flag.store(false, std::memory_order_release);
+        }
+    } else {
+        // Exiting LP gesture mode (0xD106) requires pulsing TP_RST because CST9217's I2C slave sleeps in LP mode!
+        cst_hw_reset();
+        if (!oe_i2c_lock(100)) {
+            s_lp_gesture = false;
+            xSemaphoreGive(s_tp_mutex);
+            return ESP_ERR_TIMEOUT;
+        }
+        err = cst_write_reg(REG_TP_NORMAL, NULL, 0);
+        oe_i2c_unlock();
+        s_lp_gesture = false;
+        s_tp_irq_flag.store(false, std::memory_order_release);
+    }
+    xSemaphoreGive(s_tp_mutex);
     return err;
 }

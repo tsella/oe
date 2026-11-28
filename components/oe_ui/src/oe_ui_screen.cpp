@@ -175,16 +175,20 @@ oe_ui_scr_step_t oe_ui_screen_trans_step(oe_ui_ctx_t *ctx, oe_gfx_surface_t *fro
             if (t < 0) t = 0;
             oe_co5300_layers_t l;
             uint32_t alpha = 0;
+            uint32_t pushed = 0;
             if (oe_ui_screen_trans_layers((oe_ui_scr_anim_t)tr->anim, front->px, back->px, t, &l, &alpha)) {
                 // A full-screen blend reads both PSRAM surfaces (~27 ms): interlace it, half the
                 // bands per frame (each refreshed at 30 Hz); the last frame is a single-read copy.
                 uint32_t mask = (t >= Q15_ONE) ? OE_DISP_BANDS_ALL
                                                : ((tr->fade_phase ^= 1) ? OE_DISP_BANDS_ODD : OE_DISP_BANDS_EVEN);
-                oe_disp_push_frame_crossfade(front->px, back->px, alpha, mask);
+                pushed = oe_disp_push_frame_crossfade(front->px, back->px, alpha, mask);
             } else {
-                oe_disp_push_frame_compose(&l);
+                pushed = oe_disp_push_frame_compose(&l);
             }
             if (t < Q15_ONE) return OE_UI_SCR_STEP_BUSY;
+            if (pushed == 0) {
+                oe_gfx_mark_full(back); // Panel was sleeping/busy on final push -> flush after surface swap
+            }
             oe_ui_obj_t *from = tr->from, *to = tr->to;
             bool ad = tr->auto_del;
             tr->state = OE_UI_SCR_IDLE;

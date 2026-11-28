@@ -55,14 +55,40 @@ static inline void oe_co5300_compose_row(uint16_t *dst, int x0, int x1, int y, c
 }
 
 // dst[i] = a[i] blended toward b[i] by alpha/256 (alpha 0..256), RGB565-BE in and out. Classic
-// 565 split-field blend: 5-bit weight, one multiply per pixel, no divide.
-static inline void oe_co5300_crossfade_row(uint16_t *dst, const uint16_t *a, const uint16_t *b, int n,
-                                           uint32_t alpha) {
+// 565 split-field blend: 5-bit weight, paired 32-bit PSRAM loads + dual-lane byte swap, no divide.
+static inline void oe_co5300_crossfade_row(uint16_t * __restrict dst,
+                                           const uint16_t * __restrict a,
+                                           const uint16_t * __restrict b,
+                                           int n, uint32_t alpha) {
     uint32_t w = alpha >> 3; // 0..32
     if (w == 0)  { memcpy(dst, a, (size_t)n * sizeof(uint16_t)); return; }
     if (w >= 32) { memcpy(dst, b, (size_t)n * sizeof(uint16_t)); return; }
-    uint32_t iw = 32 - w;
-    for (int i = 0; i < n; i++) {
+    uint32_t iw = 32u - w;
+    int i = 0;
+    if ((((uintptr_t)dst | (uintptr_t)a | (uintptr_t)b) & 3u) == 0u) {
+        for (; i + 1 < n; i += 2) {
+            uint32_t a2 = *(const uint32_t *)(a + i);
+            uint32_t b2 = *(const uint32_t *)(b + i);
+            a2 = ((a2 >> 8) & 0x00FF00FFu) | ((a2 & 0x00FF00FFu) << 8);
+            b2 = ((b2 >> 8) & 0x00FF00FFu) | ((b2 & 0x00FF00FFu) << 8);
+
+            uint32_t pa0 = ((a2 & 0xFFFFu) | (a2 << 16)) & 0x07E0F81Fu;
+            uint32_t pb0 = ((b2 & 0xFFFFu) | (b2 << 16)) & 0x07E0F81Fu;
+            uint32_t m0  = ((pa0 * iw + pb0 * w) >> 5) & 0x07E0F81Fu;
+            uint32_t c0  = (uint16_t)(m0 | (m0 >> 16));
+
+            uint32_t ah  = a2 >> 16;
+            uint32_t bh  = b2 >> 16;
+            uint32_t pa1 = (ah | (ah << 16)) & 0x07E0F81Fu;
+            uint32_t pb1 = (bh | (bh << 16)) & 0x07E0F81Fu;
+            uint32_t m1  = ((pa1 * iw + pb1 * w) >> 5) & 0x07E0F81Fu;
+            uint32_t c1  = (uint16_t)(m1 | (m1 >> 16));
+
+            uint32_t out2 = c0 | (c1 << 16);
+            *(uint32_t *)(dst + i) = ((out2 >> 8) & 0x00FF00FFu) | ((out2 & 0x00FF00FFu) << 8);
+        }
+    }
+    for (; i < n; i++) {
         uint32_t pa = (uint16_t)((a[i] >> 8) | (a[i] << 8)); // BE -> native 565
         uint32_t pb = (uint16_t)((b[i] >> 8) | (b[i] << 8));
         pa = (pa | (pa << 16)) & 0x07E0F81Fu;                 // G in the high half, R/B low

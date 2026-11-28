@@ -65,7 +65,10 @@ When configuring Espressif's Audio Front-End (`esp_afe_sr_iface_t`):
 
 ### Direct ES7210 Register Gotchas (Verified on `-1.75C` Silicon)
 * **`REG_MODE_CONFIG` (`0x08`)**: Do **not** write `0x00` to select slave mode! Bits `[7:4]` encode `LRCK_RATE_MODE` (`0x10` = 2-ch stereo slave, `0x20` = 4-ch TDM slave) while bit `0` is `MS` (`0` = slave). Writing `0x00` zeroes `LRCK_RATE_MODE` and causes the ES7210 to output only 2 valid frames per 16 LRCK cycles (87.5% exact zeros $\rightarrow$ raspy, quiet audio).
-* **CSM / MICBIAS Startup Settle**: After toggling `REG_RESET` (`0x00`) `0x71 → 0x41` with `TIME_CTL0/1 = 0x30`, wait **~120 ms** before the first I²S RX read so the analog VMID/MICBIAS and CSM state machine finish waking up (earlier reads return all zeros).
+* **CSM / MICBIAS Startup Settle**: After toggling `REG_RESET` (`0x00`) `0x71 → 0x41` with `TIME_CTL0/1 = 0x30` (both at cold init and when waking from standby), wait **~120 ms** before the first I²S RX read so the analog VMID/MICBIAS and CSM state machine finish waking up (earlier reads return all zeros).
+* **No Multi-Byte I²C Auto-Increment on ES7210 Writes**: Everest Semi `ES7210` (`0x40`) NACKs byte 2 of multi-byte register bursts (`[reg, d0, d1, ...]`) with `ESP_ERR_INVALID_STATE`. Always send individual 2-byte `[reg, val]` writes and skip unchanged registers via software shadow caching.
+* **Stop One-Shot I²S RX GDMA After `read_pcm`**: Disable the `I2S` RX channel (`i2s_channel_disable`) after synchronous one-shot captures so background GDMA does not fire 66.7 ISRs/s or return stale ring-buffer audio on the next call.
+* **Generation-Counter Preemption (`oe_es8311`)**: Use a monotonic `uint32_t` preemption generation counter rather than a sticky boolean `abort` flag so `oe_es8311_stop()` while idle never silences subsequent synchronous chimes or voice tokens.
 * **PGA Gain**: Default `+24 dB` (`REG 0x43/0x44 = 0x18`, bit 4 `PGA_EN` set); `+30 dB`–`+37.5 dB` is recommended for room-distance voice capture. Keep gain $\ge 21\text{ dB}$ when analog supply is low.
 
 ---

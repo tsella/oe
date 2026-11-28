@@ -53,11 +53,14 @@ static bool board_has_sd_slot(void) {
 }
 
 static void ensure_fsm_initialized_locked(void) {
+    const bool has_slot = board_has_sd_slot();
     if (!s_fsm_ready) {
-        oe_sd_fsm_init(&s_fsm, board_has_sd_slot());
-        if (oe_i2c_get_bus() != nullptr) {
-            s_fsm_ready = true;
-        }
+        oe_sd_fsm_init(&s_fsm, has_slot);
+        s_fsm_ready = true;
+    } else if ((s_fsm.state == OE_SD_ST_UNMOUNTED || s_fsm.state == OE_SD_ST_UNSUPPORTED) &&
+               s_fsm.board_has_sd_slot != has_slot) {
+        // Re-evaluate if queried before oe_board_set_info() latched variant capability
+        oe_sd_fsm_init(&s_fsm, has_slot);
     }
 }
 
@@ -110,7 +113,23 @@ static void unmount_hw_locked(void) {
     s_bus_mode = OE_SD_BUS_NONE;
 }
 
+static void record_io_error_locked(void) {
+    if (oe_sd_fsm_on_io_error(&s_fsm)) {
+        ESP_LOGE(TAG, "MicroSD entered FAULT state; unmounting stale VFS/bus handles");
+        unmount_hw_locked();
+    }
+}
+
 static esp_err_t try_mount_sdmmc_locked(int max_freq_khz) {
+    // Hold DAT3/CS (GPIO 41) HIGH via internal pull-up during CMD0 so card enters native SDMMC mode
+    gpio_config_t cs_cfg = {};
+    cs_cfg.pin_bit_mask  = (1ULL << OE_SD_PIN_CS);
+    cs_cfg.mode          = GPIO_MODE_INPUT;
+    cs_cfg.pull_up_en    = GPIO_PULLUP_ENABLE;
+    cs_cfg.pull_down_en  = GPIO_PULLDOWN_DISABLE;
+    cs_cfg.intr_type     = GPIO_INTR_DISABLE;
+    (void)gpio_config(&cs_cfg);
+
     esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {};
     mount_cfg.format_if_mount_failed           = false;
     mount_cfg.max_files                        = 5;
@@ -176,8 +195,13 @@ esp_err_t oe_sd_mount(void) {
     }
 
     if (s_fsm.state == OE_SD_ST_MOUNTED) {
-        sd_unlock();
-        return ESP_OK;
+        if (s_card != nullptr && sdmmc_get_status(s_card) == ESP_OK) {
+            sd_unlock();
+            return ESP_OK;
+        }
+        ESP_LOGW(TAG, "Previously mounted card no longer responds; unmounting stale handle");
+        unmount_hw_locked();
+        oe_sd_fsm_on_unmount(&s_fsm);
     }
 
     if (s_fsm.state == OE_SD_ST_FAULT) {
@@ -245,6 +269,13 @@ esp_err_t oe_sd_unmount(void) {
         sd_unlock();
         return ESP_ERR_NOT_SUPPORTED;
     }
+    if (s_fsm.state == OE_SD_ST_FAULT) {
+        unmount_hw_locked();
+        oe_sd_fsm_recover(&s_fsm);
+        ESP_LOGI(TAG, "MicroSD cleaned up from FAULT -> UNMOUNTED");
+        sd_unlock();
+        return ESP_OK;
+    }
     if (s_fsm.state != OE_SD_ST_MOUNTED) {
         sd_unlock();
         return ESP_ERR_INVALID_STATE;
@@ -270,6 +301,16 @@ esp_err_t oe_sd_get_info(oe_sd_info_t *out) {
     if (!sd_lock()) return ESP_ERR_NO_MEM;
     ensure_fsm_initialized_locked();
 
+    bool card_alive = false;
+    if (s_fsm.state == OE_SD_ST_MOUNTED && s_card != nullptr) {
+        if (sdmmc_get_status(s_card) == ESP_OK) {
+            card_alive = true;
+        } else {
+            ESP_LOGW(TAG, "sdmmc_get_status failed; card removed or unresponsive");
+            record_io_error_locked();
+        }
+    }
+
     memset(out, 0, sizeof(*out));
     out->state        = s_fsm.state;
     out->bus_mode     = s_bus_mode;
@@ -279,7 +320,7 @@ esp_err_t oe_sd_get_info(oe_sd_info_t *out) {
     out->write_ops    = s_fsm.write_ops;
     out->total_errors = s_fsm.total_errors;
 
-    if (s_fsm.state == OE_SD_ST_MOUNTED && s_card != nullptr) {
+    if (card_alive && s_fsm.state == OE_SD_ST_MOUNTED && s_card != nullptr) {
         uint64_t total_bytes = 0, free_bytes = 0;
         if (esp_vfs_fat_info(OE_SD_MOUNT_POINT, &total_bytes, &free_bytes) == ESP_OK) {
             oe_sd_fsm_update_capacity(&s_fsm, total_bytes / 1024ULL, free_bytes / 1024ULL);
@@ -300,11 +341,16 @@ esp_err_t oe_sd_write_file_atomic(const char *rel_path, const void *data, size_t
     if (!rel_path || (len > 0 && !data)) return ESP_ERR_INVALID_ARG;
 
     char full_path[256];
-    char tmp_path[264];
+    char tmp_path[272];
     if (!build_safe_path(rel_path, full_path, sizeof(full_path))) {
         return ESP_ERR_INVALID_ARG;
     }
-    int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", full_path);
+
+    // Build 8.3-valid sibling temp filename "<parent_dir>/_OETMP_.TMP" (serialized by sd_lock)
+    const char *slash = strrchr(full_path, '/');
+    if (!slash) return ESP_ERR_INVALID_ARG;
+    const size_t dir_len = (size_t)(slash - full_path);
+    int tn = snprintf(tmp_path, sizeof(tmp_path), "%.*s/_OETMP_.TMP", (int)dir_len, full_path);
     if (tn <= 0 || (size_t)tn >= sizeof(tmp_path)) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -323,7 +369,7 @@ esp_err_t oe_sd_write_file_atomic(const char *rel_path, const void *data, size_t
 
     FILE *f = fopen(tmp_path, "wb");
     if (!f) {
-        oe_sd_fsm_on_io_error(&s_fsm);
+        record_io_error_locked();
         ESP_LOGE(TAG, "fopen('%s') failed (errno=%d)", tmp_path, errno);
         sd_unlock();
         return ESP_FAIL;
@@ -342,7 +388,7 @@ esp_err_t oe_sd_write_file_atomic(const char *rel_path, const void *data, size_t
 
     if (!ok) {
         unlink(tmp_path);
-        oe_sd_fsm_on_io_error(&s_fsm);
+        record_io_error_locked();
         ESP_LOGE(TAG, "Atomic write failed for '%s'", full_path);
         sd_unlock();
         return ESP_FAIL;
@@ -350,10 +396,24 @@ esp_err_t oe_sd_write_file_atomic(const char *rel_path, const void *data, size_t
 
     // FATFS rename fails with EEXIST if target already exists; unlink and retry only on EEXIST.
     if (rename(tmp_path, full_path) != 0) {
-        if (errno != EEXIST || unlink(full_path) != 0 || rename(tmp_path, full_path) != 0) {
-            int e = errno;
-            unlink(tmp_path);
-            oe_sd_fsm_on_io_error(&s_fsm);
+        int e = errno;
+        bool unlinked_target = false;
+        bool renamed         = false;
+        if (e == EEXIST && unlink(full_path) == 0) {
+            unlinked_target = true;
+            if (rename(tmp_path, full_path) == 0) {
+                renamed = true;
+            } else {
+                e = errno;
+            }
+        }
+        if (!renamed) {
+            if (!unlinked_target) {
+                unlink(tmp_path);
+            } else {
+                ESP_LOGW(TAG, "Preserving synced '%s' after target unlink + rename failure", tmp_path);
+            }
+            record_io_error_locked();
             ESP_LOGE(TAG, "Atomic rename '%s' -> '%s' failed (errno=%d)",
                      tmp_path, full_path, e);
             sd_unlock();
@@ -394,7 +454,7 @@ esp_err_t oe_sd_read_file(const char *rel_path, void *dst, size_t max_len, size_
             sd_unlock();
             return ESP_ERR_NOT_FOUND;
         }
-        oe_sd_fsm_on_io_error(&s_fsm);
+        record_io_error_locked();
         sd_unlock();
         return ESP_FAIL;
     }
@@ -402,7 +462,7 @@ esp_err_t oe_sd_read_file(const char *rel_path, void *dst, size_t max_len, size_
     struct stat st = {};
     if (fstat(fileno(f), &st) != 0) {
         fclose(f);
-        oe_sd_fsm_on_io_error(&s_fsm);
+        record_io_error_locked();
         sd_unlock();
         return ESP_FAIL;
     }
@@ -426,7 +486,7 @@ esp_err_t oe_sd_read_file(const char *rel_path, void *dst, size_t max_len, size_
     fclose(f);
 
     if (io_err) {
-        oe_sd_fsm_on_io_error(&s_fsm);
+        record_io_error_locked();
         sd_unlock();
         return ESP_FAIL;
     }

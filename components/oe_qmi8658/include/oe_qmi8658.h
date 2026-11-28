@@ -25,6 +25,8 @@ typedef struct {
     float tilt_x;     // Clamped smoothed horizontal tilt in [-1.0 .. +1.0]
     float tilt_y;     // Clamped smoothed vertical tilt in [-1.0 .. +1.0]
     float shake;      // Instantaneous |accel - 1g| magnitude (for shake gestures)
+    float raw_ax, raw_ay, raw_az; // Unsmoothed mount-aligned accel in g (preserves sharp tap impulses)
+    float temp_c;     // On-chip die temperature in C captured atomically in the 14B burst
 } oe_imu_sample_t;
 
 // Configure board-specific IMU axis mounting (from board.yaml). Default: Waveshare swap_xy.

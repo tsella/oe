@@ -3,14 +3,20 @@
 #include "oe_tca9554.h"
 #include "oe_i2c_bus.h"
 
-static i2c_master_dev_handle_t s_tca_dev = NULL;
-static bool                    s_present = false;
+static i2c_master_dev_handle_t s_tca_dev     = NULL;
+static bool                    s_present     = false;
+static uint8_t                 s_inputs_mask = 0;
+static uint8_t                 s_out_shadow  = 0xFFu;
+static uint8_t                 s_cfg_shadow  = 0xFFu;
 
 esp_err_t oe_tca9554_init(uint8_t i2c_addr, uint8_t inputs_mask) {
-    if (s_present) return ESP_OK;
     i2c_master_bus_handle_t bus = oe_i2c_get_bus();
     if (!bus) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(500)) return ESP_ERR_TIMEOUT;
+    if (s_present) {
+        oe_i2c_unlock();
+        return ESP_OK;
+    }
 
     if (i2c_master_probe(bus, i2c_addr, 15) != ESP_OK) {
         oe_i2c_unlock();
@@ -23,14 +29,35 @@ esp_err_t oe_tca9554_init(uint8_t i2c_addr, uint8_t inputs_mask) {
     tca_cfg.scl_speed_hz    = 400000;
     esp_err_t err = i2c_master_bus_add_device(bus, &tca_cfg, &s_tca_dev);
     if (err != ESP_OK) {
+        s_tca_dev = NULL;
         oe_i2c_unlock();
         return err;
     }
 
-    uint8_t cfg = inputs_mask;
-    oe_i2c_read_regs(s_tca_dev, 0x03, &cfg, 1);
-    oe_i2c_write_reg(s_tca_dev, 0x03, (uint8_t)(cfg | inputs_mask));
-    s_present = true;
+    // Note: TI TCA9554 command byte does NOT auto-increment across registers
+    // (a multi-byte read repeats the same register), so read 0x01, 0x02, 0x03 individually.
+    uint8_t out_reg = 0xFFu, pol = 0x00u, cfg = 0xFFu;
+    err = oe_i2c_read_regs(s_tca_dev, 0x01, &out_reg, 1);
+    if (err == ESP_OK) err = oe_i2c_read_regs(s_tca_dev, 0x02, &pol, 1);
+    if (err == ESP_OK) err = oe_i2c_read_regs(s_tca_dev, 0x03, &cfg, 1);
+    if (err == ESP_OK && pol != 0x00u) {
+        err = oe_i2c_write_reg(s_tca_dev, 0x02, 0x00u);
+    }
+    uint8_t next_cfg = (uint8_t)(cfg | inputs_mask);
+    if (err == ESP_OK) {
+        err = oe_i2c_write_reg(s_tca_dev, 0x03, next_cfg);
+    }
+    if (err != ESP_OK) {
+        i2c_master_bus_rm_device(s_tca_dev);
+        s_tca_dev = NULL;
+        oe_i2c_unlock();
+        return err;
+    }
+
+    s_inputs_mask = inputs_mask;
+    s_out_shadow  = out_reg;
+    s_cfg_shadow  = next_cfg;
+    s_present     = true;
     oe_i2c_unlock();
     return ESP_OK;
 }
@@ -40,14 +67,20 @@ bool oe_tca9554_is_present(void) { return s_present; }
 esp_err_t oe_tca9554_set_dir(uint8_t pin, bool is_input) {
     if (pin > 7u) return ESP_ERR_INVALID_ARG;
     if (!s_tca_dev) return ESP_ERR_NOT_SUPPORTED;
+    uint8_t mask = (uint8_t)(1u << pin);
+    if (!is_input && (s_inputs_mask & mask) != 0u) {
+        return ESP_ERR_INVALID_ARG; // Q-IOEXP-INPUTS: protected input pin
+    }
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
 
-    uint8_t cfg = 0;
-    esp_err_t err = oe_i2c_read_regs(s_tca_dev, 0x03, &cfg, 1);
+    uint8_t next = is_input ? (uint8_t)(s_cfg_shadow | mask) : (uint8_t)(s_cfg_shadow & ~mask);
+    if (next == s_cfg_shadow) {
+        oe_i2c_unlock();
+        return ESP_OK;
+    }
+    esp_err_t err = oe_i2c_write_reg(s_tca_dev, 0x03, next);
     if (err == ESP_OK) {
-        uint8_t mask = (uint8_t)(1u << pin);
-        cfg = is_input ? (uint8_t)(cfg | mask) : (uint8_t)(cfg & ~mask);
-        err = oe_i2c_write_reg(s_tca_dev, 0x03, cfg);
+        s_cfg_shadow = next;
     }
     oe_i2c_unlock();
     return err;
@@ -58,12 +91,15 @@ esp_err_t oe_tca9554_write_pin(uint8_t pin, bool high) {
     if (!s_tca_dev) return ESP_ERR_NOT_SUPPORTED;
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
 
-    uint8_t out_reg = 0;
-    esp_err_t err = oe_i2c_read_regs(s_tca_dev, 0x01, &out_reg, 1);
+    uint8_t mask = (uint8_t)(1u << pin);
+    uint8_t next = high ? (uint8_t)(s_out_shadow | mask) : (uint8_t)(s_out_shadow & ~mask);
+    if (next == s_out_shadow) {
+        oe_i2c_unlock();
+        return ESP_OK;
+    }
+    esp_err_t err = oe_i2c_write_reg(s_tca_dev, 0x01, next);
     if (err == ESP_OK) {
-        uint8_t mask = (uint8_t)(1u << pin);
-        out_reg = high ? (uint8_t)(out_reg | mask) : (uint8_t)(out_reg & ~mask);
-        err = oe_i2c_write_reg(s_tca_dev, 0x01, out_reg);
+        s_out_shadow = next;
     }
     oe_i2c_unlock();
     return err;

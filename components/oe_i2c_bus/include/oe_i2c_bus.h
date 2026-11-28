@@ -20,6 +20,7 @@ typedef struct {
     gpio_num_t lcd_rst_gpio;
     gpio_num_t tp_rst_gpio;
     gpio_num_t i2s_mclk_gpio;
+    bool       latched;
 } oe_board_info_t;
 
 // Open shared I2C_NUM_0 master bus + create mutex (idempotent).

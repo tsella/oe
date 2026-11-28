@@ -52,9 +52,25 @@ static constexpr bool k_default_auto_readv = true;
 static constexpr bool k_default_auto_readv = false;
 #endif
 
+#ifdef CONFIG_SPIRAM
+#define OE_BLE_EXT_BSS EXT_RAM_BSS_ATTR
+#else
+#define OE_BLE_EXT_BSS
+#endif
+
+#ifdef CONFIG_OE_BLE_PASSKEY_PAIRING
+#define OE_BLE_F_RD_SEC  (BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN)
+#define OE_BLE_F_WR_SEC  (BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN)
+#define OE_BLE_F_NTF_SEC (BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC | BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN)
+#else
+#define OE_BLE_F_RD_SEC  (BLE_GATT_CHR_F_READ_ENC)
+#define OE_BLE_F_WR_SEC  (BLE_GATT_CHR_F_WRITE_ENC)
+#define OE_BLE_F_NTF_SEC (BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC)
+#endif
+
 // Standard C++20-safe UUID constants (no C99 compound literals)
-static const ble_uuid16_t  k_uuid_bas_svc    = BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_SVC);
-static const ble_uuid16_t  k_uuid_bas_lvl    = BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_LVL);
+static const ble_uuid16_t  k_uuid_bas_svc      = BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_SVC);
+static const ble_uuid16_t  k_uuid_bas_lvl      = BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_LVL);
 static const ble_uuid128_t k_uuid_optimi_svc   = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_SVC_BYTES);
 static const ble_uuid128_t k_uuid_optimi_rx    = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_RX_BYTES);
 static const ble_uuid128_t k_uuid_optimi_tx    = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_TX_BYTES);
@@ -63,38 +79,40 @@ static const ble_uuid128_t k_uuid_optimi_audio = BLE_UUID128_INIT(OE_BLE_UUID128
 namespace {
 
 struct BleDriverState {
-    SemaphoreHandle_t lock             = nullptr;
-    SemaphoreHandle_t sync_sem         = nullptr;
-    SemaphoreHandle_t host_done_sem    = nullptr;
-    TaskHandle_t      host_task        = nullptr;
-    bool              initialized      = false;
-    bool              synced           = false;
-    uint8_t           own_addr_type    = BLE_OWN_ADDR_PUBLIC;
-    uint8_t           battery_pct      = 100u;
-    bool              bas_subscribed   = false;
-    bool              audio_subscribed = false;
-    uint16_t          appearance       = OE_BLE_APPEARANCE_HEADSET;
-    uint16_t          bas_val_handle   = 0u;
-    uint16_t          tx_val_handle    = 0u;
-    uint16_t          rx_val_handle    = 0u;
-    uint16_t          audio_val_handle = 0u;
-    char              device_name[32] = {};
-    int8_t            tx_power_dbm    = 0;
-    oe_ble_rx_cb_t    rx_cb           = nullptr;
-    oe_ble_conn_cb_t  conn_cb         = nullptr;
-    oe_ble_scan_cb_t  scan_cb         = nullptr;
-    void             *user_ctx        = nullptr;
-    uint8_t           last_tx_buf[OE_BLE_MTU_MAX] = {};
-    uint16_t          last_tx_len     = 0u;
-    oe_ble_fsm_t      fsm             = {};
+    SemaphoreHandle_t lock               = nullptr;
+    SemaphoreHandle_t sync_sem           = nullptr;
+    SemaphoreHandle_t host_done_sem      = nullptr;
+    TaskHandle_t      host_task          = nullptr;
+    bool              initialized        = false;
+    bool              synced             = false;
+    bool              conn_encrypted     = false;
+    bool              beacon_active      = false;
+    bool              central_connecting = false;
+    uint8_t           own_addr_type      = BLE_OWN_ADDR_PUBLIC;
+    uint8_t           battery_pct        = 100u;
+    bool              bas_subscribed     = false;
+    bool              audio_subscribed   = false;
+    uint16_t          appearance         = OE_BLE_APPEARANCE_HEADSET;
+    uint16_t          bas_val_handle     = 0u;
+    uint16_t          tx_val_handle      = 0u;
+    uint16_t          rx_val_handle      = 0u;
+    uint16_t          audio_val_handle   = 0u;
+    char              device_name[32]    = {};
+    int8_t            tx_power_dbm       = 0;
+    oe_ble_rx_cb_t    rx_cb              = nullptr;
+    oe_ble_conn_cb_t  conn_cb            = nullptr;
+    oe_ble_scan_cb_t  scan_cb            = nullptr;
+    void             *user_ctx           = nullptr;
+    uint16_t          last_tx_len        = 0u;
+    oe_ble_fsm_t      fsm                = {};
 };
 
 BleDriverState s_ble;
 
-// Static PSRAM scratch buffers for GATT access callbacks on the single-threaded oe_ble_host task
-// (keeps 2 x OE_BLE_MTU_MAX off the internal DRAM task stack — P0-6).
-EXT_RAM_BSS_ATTR static uint8_t s_ble_tx_scratch[OE_BLE_MTU_MAX];
-EXT_RAM_BSS_ATTR static uint8_t s_ble_rx_scratch[OE_BLE_MTU_MAX];
+// Static PSRAM BSS buffers (frees 3 x OE_BLE_MTU_MAX from internal DRAM / task stack).
+OE_BLE_EXT_BSS static uint8_t s_ble_last_tx_buf[OE_BLE_MTU_MAX];
+OE_BLE_EXT_BSS static uint8_t s_ble_tx_scratch[OE_BLE_MTU_MAX];
+OE_BLE_EXT_BSS static uint8_t s_ble_rx_scratch[OE_BLE_MTU_MAX];
 
 static esp_power_level_t dbm_to_esp_pwr_lvl(int8_t dbm) {
     if (dbm <= -23) return ESP_PWR_LVL_N24;
@@ -207,6 +225,16 @@ static esp_err_t hw_apply_conn_params(uint16_t conn_handle, const oe_ble_link_pa
     return ESP_OK;
 }
 
+static bool query_conn_encrypted(uint16_t conn_handle) {
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(conn_handle, &desc) != 0) return false;
+#ifdef CONFIG_OE_BLE_PASSKEY_PAIRING
+    return (desc.sec_state.encrypted != 0) && (desc.sec_state.authenticated != 0);
+#else
+    return (desc.sec_state.encrypted != 0);
+#endif
+}
+
 static int gatt_bas_access(uint16_t conn_handle, uint16_t attr_handle,
                            struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)conn_handle;
@@ -234,7 +262,7 @@ static int gatt_optimi_tx_access(uint16_t conn_handle, uint16_t attr_handle,
         if (s_ble.lock && xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             len = s_ble.last_tx_len;
             if (len > OE_BLE_MTU_MAX) len = OE_BLE_MTU_MAX;
-            if (len > 0u) memcpy(s_ble_tx_scratch, s_ble.last_tx_buf, len);
+            if (len > 0u) memcpy(s_ble_tx_scratch, s_ble_last_tx_buf, len);
             xSemaphoreGive(s_ble.lock);
         }
         if (len > 0u) {
@@ -314,7 +342,7 @@ static const struct ble_gatt_chr_def s_optimi_chrs[] = {
         gatt_optimi_tx_access,
         nullptr,
         nullptr,
-        BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY,
+        BLE_GATT_CHR_F_READ | OE_BLE_F_RD_SEC | BLE_GATT_CHR_F_NOTIFY | OE_BLE_F_NTF_SEC,
         0,
         &s_ble.tx_val_handle,
         nullptr,
@@ -324,7 +352,7 @@ static const struct ble_gatt_chr_def s_optimi_chrs[] = {
         gatt_optimi_rx_access,
         nullptr,
         nullptr,
-        BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_NO_RSP,
+        BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | OE_BLE_F_WR_SEC,
         0,
         &s_ble.rx_val_handle,
         nullptr,
@@ -334,7 +362,7 @@ static const struct ble_gatt_chr_def s_optimi_chrs[] = {
         gatt_optimi_audio_access,
         nullptr,
         nullptr,
-        BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY,
+        BLE_GATT_CHR_F_READ | OE_BLE_F_RD_SEC | BLE_GATT_CHR_F_NOTIFY | OE_BLE_F_NTF_SEC,
         0,
         &s_ble.audio_val_handle,
         nullptr,
@@ -365,6 +393,7 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT: {
             if (event->connect.status == 0) {
+                const bool initial_enc = query_conn_encrypted(event->connect.conn_handle);
                 oe_ble_ev_params_t p = {
                     event->connect.conn_handle,
                     OE_BLE_MTU_MIN,
@@ -377,6 +406,11 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                 uint16_t             mtu = OE_BLE_MTU_MIN;
 
                 if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                    s_ble.central_connecting = false;
+                    s_ble.beacon_active      = false;
+                    s_ble.conn_encrypted     = initial_enc;
+                    s_ble.bas_subscribed     = false;
+                    s_ble.audio_subscribed   = false;
                     res = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_CONNECTED, &p);
                     lp  = s_ble.fsm.link_params;
                     mtu = s_ble.fsm.mtu;
@@ -385,6 +419,9 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                     xSemaphoreGive(s_ble.lock);
                 }
                 if (res.transitioned) {
+                    if (res.actions & OE_BLE_ACT_STOP_SCAN) {
+                        (void)ble_gap_disc_cancel();
+                    }
                     if (res.actions & OE_BLE_ACT_APPLY_CONN_PARAMS) {
                         (void)hw_apply_conn_params(event->connect.conn_handle, lp);
                     }
@@ -398,13 +435,14 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                     (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
                 }
             } else {
-                // Connect attempt failed; resume advertising if FSM is still in ADVERTISING
+                // Connect attempt failed; resume advertising if FSM is still in connectable ADVERTISING
                 oe_ble_link_params_t lp = {};
                 char name[32]           = {};
                 uint8_t addr_type       = BLE_OWN_ADDR_PUBLIC;
                 bool should_adv         = false;
                 if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
-                    should_adv = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING);
+                    s_ble.central_connecting = false;
+                    should_adv = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING && !s_ble.beacon_active);
                     lp         = s_ble.fsm.link_params;
                     addr_type  = s_ble.own_addr_type;
                     memcpy(name, s_ble.device_name, sizeof(name));
@@ -432,7 +470,8 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                 }
                 s_ble.bas_subscribed   = false;
                 s_ble.audio_subscribed = false;
-                memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
+                s_ble.conn_encrypted   = false;
+                memset(s_ble_last_tx_buf, 0, sizeof(s_ble_last_tx_buf));
                 s_ble.last_tx_len = 0u;
                 res       = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_DISCONNECTED, nullptr);
                 lp        = s_ble.fsm.link_params;
@@ -496,8 +535,16 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
         }
 
         case BLE_GAP_EVENT_ENC_CHANGE: {
-            ESP_LOGI(TAG, "Encryption change: status=%d hdl=%u",
-                     event->enc_change.status, event->enc_change.conn_handle);
+            const bool enc = (event->enc_change.status == 0) &&
+                             query_conn_encrypted(event->enc_change.conn_handle);
+            if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                if (event->enc_change.conn_handle == s_ble.fsm.conn_handle) {
+                    s_ble.conn_encrypted = enc;
+                }
+                xSemaphoreGive(s_ble.lock);
+            }
+            ESP_LOGI(TAG, "Encryption change: status=%d hdl=%u enc=%d",
+                     event->enc_change.status, event->enc_change.conn_handle, enc ? 1 : 0);
             return 0;
         }
 
@@ -533,7 +580,9 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
             uint8_t addr_type       = BLE_OWN_ADDR_PUBLIC;
             bool should_adv         = false;
             if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
-                should_adv = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING && s_ble.fsm.auto_readvertise);
+                should_adv = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING &&
+                              s_ble.fsm.auto_readvertise &&
+                              !s_ble.beacon_active);
                 lp         = s_ble.fsm.link_params;
                 addr_type  = s_ble.own_addr_type;
                 memcpy(name, s_ble.device_name, sizeof(name));
@@ -598,7 +647,12 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
 static void oe_ble_on_reset(int reason) {
     ESP_LOGE(TAG, "NimBLE host reset: reason=%d", reason);
     if (s_ble.lock && xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(100)) == pdTRUE) {
-        s_ble.synced = false;
+        s_ble.synced             = false;
+        s_ble.conn_encrypted     = false;
+        s_ble.bas_subscribed     = false;
+        s_ble.audio_subscribed   = false;
+        s_ble.beacon_active      = false;
+        s_ble.central_connecting = false;
         (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_FAULT, nullptr);
         xSemaphoreGive(s_ble.lock);
     }
@@ -655,10 +709,14 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
         return ESP_OK;
     }
 
-    // Ensure NVS is ready (NimBLE & PHY calibration depend on NVS)
+    // Ensure NVS is ready without aborting on failure
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_erase();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "nvs_flash_erase failed: %s", esp_err_to_name(err));
+            return err;
+        }
         err = nvs_flash_init();
     }
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
@@ -691,16 +749,20 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
 #endif
     }
 
-    s_ble.tx_power_dbm   = c.tx_power_dbm;
-    s_ble.rx_cb          = c.rx_cb;
-    s_ble.conn_cb        = c.conn_cb;
-    s_ble.scan_cb        = c.scan_cb;
-    s_ble.user_ctx       = c.user_ctx;
-    s_ble.synced           = false;
-    s_ble.bas_subscribed   = false;
-    s_ble.audio_subscribed = false;
-    s_ble.appearance       = c.appearance;
-    s_ble.last_tx_len      = 0u;
+    s_ble.tx_power_dbm       = c.tx_power_dbm;
+    s_ble.rx_cb              = c.rx_cb;
+    s_ble.conn_cb            = c.conn_cb;
+    s_ble.scan_cb            = c.scan_cb;
+    s_ble.user_ctx           = c.user_ctx;
+    s_ble.synced             = false;
+    s_ble.conn_encrypted     = false;
+    s_ble.beacon_active      = false;
+    s_ble.central_connecting = false;
+    s_ble.bas_subscribed     = false;
+    s_ble.audio_subscribed   = false;
+    s_ble.appearance         = c.appearance;
+    s_ble.last_tx_len        = 0u;
+    memset(s_ble_last_tx_buf, 0, sizeof(s_ble_last_tx_buf));
     oe_ble_fsm_init(&s_ble.fsm, c.power_profile, k_default_auto_readv);
 
     ESP_LOGI(TAG, "nimble_port_init: free internal=%uB (largest=%uB) dma=%uB",
@@ -795,32 +857,57 @@ esp_err_t oe_ble_deinit(void) {
 
     oe_ble_step_result_t res = { OE_BLE_ACT_NONE, false };
     uint16_t conn_hdl        = OE_BLE_CONN_HANDLE_NONE;
+    oe_ble_conn_cb_t cb      = nullptr;
+    void *ctx                = nullptr;
+    bool was_central_conn    = false;
+
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
-        conn_hdl = s_ble.fsm.conn_handle;
-        memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
+        conn_hdl                 = s_ble.fsm.conn_handle;
+        cb                       = s_ble.conn_cb;
+        ctx                      = s_ble.user_ctx;
+        was_central_conn         = s_ble.central_connecting;
+        s_ble.central_connecting = false;
+        s_ble.beacon_active      = false;
+        s_ble.bas_subscribed     = false;
+        s_ble.audio_subscribed   = false;
+        s_ble.conn_encrypted     = false;
+        memset(s_ble_last_tx_buf, 0, sizeof(s_ble_last_tx_buf));
         s_ble.last_tx_len = 0u;
-        res      = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_DEINIT, nullptr);
+        res = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_DEINIT, nullptr);
         xSemaphoreGive(s_ble.lock);
     }
 
+    if (was_central_conn) (void)ble_gap_conn_cancel();
     if (res.actions & OE_BLE_ACT_STOP_ADV)  (void)ble_gap_adv_stop();
     if (res.actions & OE_BLE_ACT_STOP_SCAN) (void)ble_gap_disc_cancel();
     if ((res.actions & OE_BLE_ACT_DISCONNECT) && conn_hdl != OE_BLE_CONN_HANDLE_NONE) {
         (void)ble_gap_terminate(conn_hdl, BLE_ERR_REM_USER_CONN_TERM);
+        oe_ble_ext_on_disconnect();
+        if (cb) {
+            cb(false, conn_hdl, OE_BLE_MTU_MIN, ctx);
+        }
     }
 
     int rc = nimble_port_stop();
-    if (rc == 0 && s_ble.host_done_sem) {
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        ESP_LOGE(TAG, "nimble_port_stop failed: %d", rc);
+        return ESP_FAIL;
+    }
+    if (s_ble.host_task != nullptr && s_ble.host_done_sem) {
         if (xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(1500)) != pdTRUE) {
             ESP_LOGE(TAG, "Timed out waiting for oe_ble_host to exit; skipping nimble_port_deinit()");
             return ESP_ERR_TIMEOUT;
         }
+        s_ble.host_task = nullptr;
     }
-    s_ble.host_task   = nullptr;
     s_ble.synced      = false;
     s_ble.initialized = false;
 
-    return nimble_port_deinit();
+    esp_err_t derr = nimble_port_deinit();
+    if (derr != ESP_OK) {
+        ESP_LOGE(TAG, "nimble_port_deinit failed: %s", esp_err_to_name(derr));
+    }
+    return derr;
 }
 
 esp_err_t oe_ble_start_advertising(void) {
@@ -830,8 +917,11 @@ esp_err_t oe_ble_start_advertising(void) {
     oe_ble_link_params_t lp  = {};
     char name[32]            = {};
     uint8_t addr_type        = BLE_OWN_ADDR_PUBLIC;
+    bool was_beacon          = false;
 
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+        was_beacon          = s_ble.beacon_active;
+        s_ble.beacon_active = false;
         res       = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_START_ADV, nullptr);
         lp        = s_ble.fsm.link_params;
         addr_type = s_ble.own_addr_type;
@@ -839,7 +929,11 @@ esp_err_t oe_ble_start_advertising(void) {
         xSemaphoreGive(s_ble.lock);
     }
 
-    if (res.actions & OE_BLE_ACT_START_ADV) {
+    if ((res.actions & OE_BLE_ACT_START_ADV) ||
+        (was_beacon && oe_ble_get_state() == OE_BLE_ST_ADVERTISING)) {
+        if (was_beacon) {
+            (void)ble_gap_adv_stop();
+        }
         esp_err_t err = hw_start_adv(lp, name, addr_type);
         if (err != ESP_OK) {
             if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
@@ -858,6 +952,7 @@ esp_err_t oe_ble_stop_advertising(void) {
 
     oe_ble_step_result_t res = { OE_BLE_ACT_NONE, false };
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+        s_ble.beacon_active = false;
         res = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
         xSemaphoreGive(s_ble.lock);
     }
@@ -876,9 +971,14 @@ esp_err_t oe_ble_start_scan(uint32_t duration_ms, bool active) {
 
     oe_ble_step_result_t res = { OE_BLE_ACT_NONE, false };
     uint8_t addr_type        = BLE_OWN_ADDR_PUBLIC;
+    oe_ble_pwr_profile_t prof = OE_BLE_PWR_BALANCED;
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
         res       = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_START_SCAN, nullptr);
+        if (res.actions & OE_BLE_ACT_STOP_ADV) {
+            s_ble.beacon_active = false;
+        }
         addr_type = s_ble.own_addr_type;
+        prof      = s_ble.fsm.profile;
         xSemaphoreGive(s_ble.lock);
     }
 
@@ -894,8 +994,10 @@ esp_err_t oe_ble_start_scan(uint32_t duration_ms, bool active) {
     memset(&dp, 0, sizeof(dp));
     dp.passive           = active ? 0 : 1;
     dp.filter_duplicates = 1;
-    dp.itvl              = 0;
-    dp.window            = 0;
+    // Coexistence-friendly scan window (30% duty cycle in PERF/BALANCED, 15% in SAVER)
+    dp.itvl              = (prof == OE_BLE_PWR_SAVER) ? BLE_GAP_SCAN_ITVL_MS(200)
+                                                      : BLE_GAP_SCAN_ITVL_MS(100);
+    dp.window            = BLE_GAP_SCAN_WIN_MS(30);
 
     int32_t dur = BLE_HS_FOREVER;
     if (duration_ms != 0u) {
@@ -946,7 +1048,7 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
     if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(20)) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
     }
-    can_send    = oe_ble_fsm_can_notify(&s_ble.fsm, now_us);
+    can_send    = s_ble.conn_encrypted && oe_ble_fsm_can_notify(&s_ble.fsm, now_us);
     conn_hdl    = s_ble.fsm.conn_handle;
     val_hdl     = s_ble.tx_val_handle;
     max_payload = oe_ble_fsm_max_payload(&s_ble.fsm);
@@ -963,8 +1065,8 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
     // Reserve rate-limit slot under lock before sending to eliminate TOCTOU race
     s_ble.fsm.last_notify_us = now_us;
     s_ble.fsm.has_notified   = true;
-    // Cache latest snapshot for GATT Read (zero heap allocation)
-    memcpy(s_ble.last_tx_buf, data, len);
+    // Cache latest snapshot for GATT Read in PSRAM BSS (zero heap allocation)
+    memcpy(s_ble_last_tx_buf, data, len);
     s_ble.last_tx_len = static_cast<uint16_t>(len);
     xSemaphoreGive(s_ble.lock);
 
@@ -1002,8 +1104,133 @@ extern "C" uint16_t oe_ble_priv_conn_handle(void) {
     return h;
 }
 
+extern "C" bool oe_ble_priv_conn_encrypted(void) {
+    if (!s_ble.initialized || !s_ble.lock) return false;
+    bool enc = false;
+    if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+        enc = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) && s_ble.conn_encrypted;
+        xSemaphoreGive(s_ble.lock);
+    }
+    return enc;
+}
+
 extern "C" uint8_t oe_ble_priv_own_addr_type(void) { return s_ble.own_addr_type; }
 extern "C" bool    oe_ble_priv_is_initialized(void) { return s_ble.initialized; }
+
+extern "C" bool oe_ble_priv_lock(uint32_t timeout_ms) {
+    if (!s_ble.lock) return false;
+    TickType_t ticks = (timeout_ms == UINT32_MAX) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    return xSemaphoreTake(s_ble.lock, ticks) == pdTRUE;
+}
+
+extern "C" void oe_ble_priv_unlock(void) {
+    if (s_ble.lock) {
+        xSemaphoreGive(s_ble.lock);
+    }
+}
+
+extern "C" esp_err_t oe_ble_priv_connect(const uint8_t addr[6], uint8_t addr_type) {
+    if (!addr) return ESP_ERR_INVALID_ARG;
+    if (!s_ble.initialized || !s_ble.lock) return ESP_ERR_INVALID_STATE;
+
+    oe_ble_step_result_t res = { OE_BLE_ACT_NONE, false };
+    uint8_t own_addr_type    = BLE_OWN_ADDR_PUBLIC;
+
+    if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (s_ble.fsm.state == OE_BLE_ST_CONNECTED ||
+        s_ble.fsm.state == OE_BLE_ST_SLEEPING ||
+        s_ble.fsm.state == OE_BLE_ST_UNINIT ||
+        s_ble.fsm.state == OE_BLE_ST_FAULT ||
+        s_ble.central_connecting) {
+        xSemaphoreGive(s_ble.lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_ble.fsm.state == OE_BLE_ST_SCANNING) {
+        res = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_SCAN, nullptr);
+    } else if (s_ble.fsm.state == OE_BLE_ST_ADVERTISING) {
+        s_ble.beacon_active = false;
+        res = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
+    }
+    s_ble.central_connecting = true;
+    own_addr_type            = s_ble.own_addr_type;
+    xSemaphoreGive(s_ble.lock);
+
+    if (res.actions & OE_BLE_ACT_STOP_SCAN) (void)ble_gap_disc_cancel();
+    if (res.actions & OE_BLE_ACT_STOP_ADV)  (void)ble_gap_adv_stop();
+
+    ble_addr_t peer = {};
+    peer.type = addr_type;
+    memcpy(peer.val, addr, 6);
+
+    int rc = ble_gap_connect(own_addr_type, &peer, 10000, nullptr, oe_ble_gap_event, nullptr);
+    if (rc != 0) {
+        if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+            s_ble.central_connecting = false;
+            xSemaphoreGive(s_ble.lock);
+        }
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+extern "C" esp_err_t oe_ble_priv_start_beacon(const struct ble_hs_adv_fields *fields, uint16_t itvl_units) {
+    if (!fields) return ESP_ERR_INVALID_ARG;
+    if (!s_ble.initialized || !s_ble.lock) return ESP_ERR_INVALID_STATE;
+
+    uint8_t addr_type = BLE_OWN_ADDR_PUBLIC;
+    bool stop_scan    = false;
+
+    if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (s_ble.fsm.state == OE_BLE_ST_CONNECTED ||
+        s_ble.fsm.state == OE_BLE_ST_SLEEPING ||
+        s_ble.fsm.state == OE_BLE_ST_UNINIT ||
+        s_ble.fsm.state == OE_BLE_ST_FAULT) {
+        xSemaphoreGive(s_ble.lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_ble.fsm.state == OE_BLE_ST_SCANNING) {
+        oe_ble_step_result_t rscan = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_SCAN, nullptr);
+        stop_scan = (rscan.actions & OE_BLE_ACT_STOP_SCAN) != 0;
+    }
+    (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_START_ADV, nullptr);
+    s_ble.beacon_active = true;
+    addr_type           = s_ble.own_addr_type;
+    xSemaphoreGive(s_ble.lock);
+
+    if (stop_scan) (void)ble_gap_disc_cancel();
+    (void)ble_gap_adv_stop();
+    (void)ble_gap_adv_rsp_set_data(nullptr, 0);
+
+    if (ble_gap_adv_set_fields(fields) != 0) {
+        if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+            s_ble.beacon_active = false;
+            (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
+            xSemaphoreGive(s_ble.lock);
+        }
+        return ESP_FAIL;
+    }
+
+    struct ble_gap_adv_params adv = {};
+    adv.conn_mode = BLE_GAP_CONN_MODE_NON;
+    adv.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    adv.itvl_min  = itvl_units;
+    adv.itvl_max  = itvl_units;
+
+    int rc = ble_gap_adv_start(addr_type, nullptr, BLE_HS_FOREVER, &adv, oe_ble_gap_event, nullptr);
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+            s_ble.beacon_active = false;
+            (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
+            xSemaphoreGive(s_ble.lock);
+        }
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
 
 esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) {
     if (!out || out_len < 6u) return ESP_ERR_INVALID_ARG;
@@ -1016,28 +1243,37 @@ esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) 
 }
 
 esp_err_t oe_ble_set_device_name(const char *name) {
-    if (!name || name[0] == '\0') return ESP_ERR_INVALID_ARG;
+    if (!name || name[0] == '\0' || strlen(name) > 31u) return ESP_ERR_INVALID_ARG;
     if (!s_ble.initialized || !s_ble.lock) return ESP_ERR_INVALID_STATE;
 
     oe_ble_link_params_t lp = {};
     char copy[32]           = {};
     uint8_t addr_type       = BLE_OWN_ADDR_PUBLIC;
     bool was_adv            = false;
+    bool was_beacon         = false;
 
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
         strncpy(s_ble.device_name, name, sizeof(s_ble.device_name) - 1);
         s_ble.device_name[sizeof(s_ble.device_name) - 1] = '\0';
         memcpy(copy, s_ble.device_name, sizeof(copy));
-        was_adv   = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING);
-        lp        = s_ble.fsm.link_params;
-        addr_type = s_ble.own_addr_type;
+        was_adv    = (s_ble.fsm.state == OE_BLE_ST_ADVERTISING);
+        was_beacon = s_ble.beacon_active;
+        lp         = s_ble.fsm.link_params;
+        addr_type  = s_ble.own_addr_type;
         xSemaphoreGive(s_ble.lock);
     }
 
     (void)ble_svc_gap_device_name_set(copy);
-    if (was_adv) {
+    if (was_adv && !was_beacon) {
         (void)ble_gap_adv_stop();
-        return hw_start_adv(lp, copy, addr_type);
+        esp_err_t err = hw_start_adv(lp, copy, addr_type);
+        if (err != ESP_OK) {
+            if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
+                (void)oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_STOP_ADV, nullptr);
+                xSemaphoreGive(s_ble.lock);
+            }
+            return err;
+        }
     }
     return ESP_OK;
 }
@@ -1061,7 +1297,9 @@ bool oe_ble_is_audio_subscribed(void) {
     if (!s_ble.initialized || !s_ble.lock) return false;
     bool sub = false;
     if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(10)) == pdTRUE) {
-        sub = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) && s_ble.audio_subscribed;
+        sub = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) &&
+              s_ble.conn_encrypted &&
+              s_ble.audio_subscribed;
         xSemaphoreGive(s_ble.lock);
     }
     return sub;
@@ -1077,14 +1315,20 @@ esp_err_t oe_ble_notify_audio(const uint8_t *data, size_t len) {
     bool     ready    = false;
 
     if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(10)) == pdTRUE) {
-        ready    = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) && s_ble.audio_subscribed;
+        ready    = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) &&
+                   s_ble.conn_encrypted &&
+                   s_ble.audio_subscribed;
         conn_hdl = s_ble.fsm.conn_handle;
         val_hdl  = s_ble.audio_val_handle;
         max_pay  = oe_ble_fsm_max_payload(&s_ble.fsm);
         xSemaphoreGive(s_ble.lock);
     }
     if (!ready || conn_hdl == OE_BLE_CONN_HANDLE_NONE) return ESP_ERR_INVALID_STATE;
-    if (len > max_pay) len = max_pay;
+    if (len > max_pay) {
+        len = static_cast<size_t>(max_pay & ~static_cast<uint16_t>(1u));
+    }
+    len &= ~static_cast<size_t>(1u);
+    if (len == 0u) return ESP_ERR_INVALID_SIZE;
 
     struct os_mbuf *om = ble_hs_mbuf_from_flat(data, static_cast<uint16_t>(len));
     if (!om) return ESP_ERR_NO_MEM;
@@ -1126,12 +1370,14 @@ esp_err_t oe_ble_set_power_profile(oe_ble_pwr_profile_t profile) {
     uint16_t conn_hdl        = OE_BLE_CONN_HANDLE_NONE;
     char name[32]            = {};
     uint8_t addr_type        = BLE_OWN_ADDR_PUBLIC;
+    bool was_beacon          = false;
 
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
-        res       = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_SET_PROFILE, &p);
-        lp        = s_ble.fsm.link_params;
-        conn_hdl  = s_ble.fsm.conn_handle;
-        addr_type = s_ble.own_addr_type;
+        was_beacon = s_ble.beacon_active;
+        res        = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_SET_PROFILE, &p);
+        lp         = s_ble.fsm.link_params;
+        conn_hdl   = s_ble.fsm.conn_handle;
+        addr_type  = s_ble.own_addr_type;
         memcpy(name, s_ble.device_name, sizeof(name));
         xSemaphoreGive(s_ble.lock);
     }
@@ -1139,7 +1385,7 @@ esp_err_t oe_ble_set_power_profile(oe_ble_pwr_profile_t profile) {
     if (res.actions & OE_BLE_ACT_APPLY_CONN_PARAMS) {
         return hw_apply_conn_params(conn_hdl, lp);
     }
-    if (res.actions & OE_BLE_ACT_RESTART_ADV) {
+    if ((res.actions & OE_BLE_ACT_RESTART_ADV) && !was_beacon) {
         (void)ble_gap_adv_stop();
         esp_err_t err = hw_start_adv(lp, name, addr_type);
         if (err != ESP_OK) {
@@ -1217,26 +1463,47 @@ esp_err_t oe_ble_sleep(bool enter) {
     uint16_t conn_hdl        = OE_BLE_CONN_HANDLE_NONE;
     char name[32]            = {};
     uint8_t addr_type        = BLE_OWN_ADDR_PUBLIC;
+    oe_ble_conn_cb_t cb      = nullptr;
+    void *ctx                = nullptr;
+    bool was_central_conn    = false;
 
     if (xSemaphoreTake(s_ble.lock, portMAX_DELAY) == pdTRUE) {
-        conn_hdl  = s_ble.fsm.conn_handle;
+        conn_hdl = s_ble.fsm.conn_handle;
+        bool was_beacon = s_ble.beacon_active;
         if (enter) {
-            memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
-            s_ble.last_tx_len = 0u;
+            memset(s_ble_last_tx_buf, 0, sizeof(s_ble_last_tx_buf));
+            s_ble.last_tx_len        = 0u;
+            s_ble.bas_subscribed     = false;
+            s_ble.audio_subscribed   = false;
+            s_ble.conn_encrypted     = false;
+            s_ble.beacon_active      = false;
+            was_central_conn         = s_ble.central_connecting;
+            s_ble.central_connecting = false;
+            cb                       = s_ble.conn_cb;
+            ctx                      = s_ble.user_ctx;
         }
         res       = oe_ble_fsm_handle(&s_ble.fsm,
                                       enter ? OE_BLE_EV_SLEEP_ENTER : OE_BLE_EV_SLEEP_EXIT,
                                       nullptr);
+        if (enter && was_beacon && s_ble.fsm.state == OE_BLE_ST_SLEEPING) {
+            // Do not auto-resume connectable advertising on wake when pre-sleep adv was a beacon
+            s_ble.fsm.pre_sleep_state = OE_BLE_ST_IDLE;
+        }
         lp        = s_ble.fsm.link_params;
         addr_type = s_ble.own_addr_type;
         memcpy(name, s_ble.device_name, sizeof(name));
         xSemaphoreGive(s_ble.lock);
     }
 
+    if (was_central_conn) (void)ble_gap_conn_cancel();
     if (res.actions & OE_BLE_ACT_STOP_ADV)  (void)ble_gap_adv_stop();
     if (res.actions & OE_BLE_ACT_STOP_SCAN) (void)ble_gap_disc_cancel();
     if ((res.actions & OE_BLE_ACT_DISCONNECT) && conn_hdl != OE_BLE_CONN_HANDLE_NONE) {
         (void)ble_gap_terminate(conn_hdl, BLE_ERR_REM_USER_CONN_TERM);
+        oe_ble_ext_on_disconnect();
+        if (cb) {
+            cb(false, conn_hdl, OE_BLE_MTU_MIN, ctx);
+        }
     }
     if (res.actions & OE_BLE_ACT_START_ADV) {
         esp_err_t err = hw_start_adv(lp, name, addr_type);
@@ -1256,6 +1523,13 @@ esp_err_t oe_ble_sleep(bool enter) {
 #else // !(CONFIG_BT_ENABLED && CONFIG_BT_NIMBLE_ENABLED)
 
 extern "C" {
+
+bool oe_ble_priv_lock(uint32_t timeout_ms) {
+    (void)timeout_ms;
+    return false;
+}
+
+void oe_ble_priv_unlock(void) {}
 
 esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     (void)cfg;

@@ -154,13 +154,25 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
     }
 
     uint32_t total_px = 0;
-    int n = s->dirty.count;
+    int n        = s->dirty.count;
+    int pushed_n = 0;
+    int rem_n    = 0;
     for (int i = 0; i < n; i++) {
-        const oe_gfx_rect_t *r = &s->dirty.rects[i];
-        total_px += oe_disp_push_rect(s->px, r->x0, r->y0, r->x1, r->y1);
+        const oe_gfx_rect_t r = s->dirty.rects[i];
+        uint32_t px = oe_disp_push_rect(s->px, r.x0, r.y0, r.x1, r.y1);
+        if (px > 0) {
+            total_px += px;
+            pushed_n++;
+        } else {
+            s->dirty.rects[rem_n++] = r;
+        }
     }
-    if (total_px > 0) oe_dirty_clear(&s->dirty);
-    if (out_rects) *out_rects = n;
+    if (rem_n == 0) {
+        oe_dirty_clear(&s->dirty);
+    } else {
+        s->dirty.count = rem_n;
+    }
+    if (out_rects) *out_rects = pushed_n;
     return total_px;
 }
 
@@ -170,7 +182,7 @@ uint32_t oe_gfx_flush_viewport(oe_gfx_surface_t *s, int scroll_y) {
     if (scroll_y < 0) scroll_y = 0;
     if (scroll_y > max_scroll) scroll_y = max_scroll;
     uint32_t px = oe_disp_push_frame_full(s->px + (size_t)scroll_y * OE_DISP_W);
-    oe_dirty_clear(&s->dirty);
+    if (px > 0) oe_dirty_clear(&s->dirty);
     return px;
 }
 

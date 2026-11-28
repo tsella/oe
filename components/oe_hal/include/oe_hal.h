@@ -28,9 +28,9 @@ static inline void oe_imu_apply_mount(const oe_imu_mount_t *m,
         if (m->invert_y) y = -y;
         if (m->invert_z) z = -z;
     }
-    *out_x = x;
-    *out_y = y;
-    *out_z = z;
+    if (out_x) *out_x = x;
+    if (out_y) *out_y = y;
+    if (out_z) *out_z = z;
 }
 
 // Board-supplied radio RF limits (separate from generic router compatibility fixes in oe_wifi)

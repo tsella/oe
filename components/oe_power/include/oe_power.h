@@ -19,6 +19,7 @@ typedef struct {
     int  wake_boot_gpio;              // -1 if board has no BOOT wake pin
     int  wake_pwr_gpio;               // -1 if PWR button has no direct RTC GPIO
     bool wake_pwr_active_high;        // true = EXT0 high, false = EXT0 low
+    esp_err_t (*enable_imu_wom)(uint16_t threshold_mg); // Optional: arm low-power IMU WoM before deep sleep
 } oe_power_ops_t;
 
 // Register board callbacks & wake GPIOs (call from board.cpp before/after oe_power_init)

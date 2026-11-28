@@ -3,17 +3,21 @@
 #include "oe_ext_io.h"
 #include "oe_i2c_bus.h"
 
+#include <atomic>
 #include "driver/ledc.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 static const char *TAG = "oe_ext_io";
 
-static bool              s_uart_init      = false;
+static std::atomic<bool> s_uart_init{false};
+static std::atomic<bool> s_uart_closing{false};
 static StaticSemaphore_t s_mutex_buf;
 static SemaphoreHandle_t s_mutex          = nullptr;
 static StaticSemaphore_t s_uart_rx_mutex_buf;
@@ -108,7 +112,9 @@ static ext_pwm_slot_t *find_pwm_slot(int gpio) {
 static void stop_pwm_slot_locked(int gpio) {
     ext_pwm_slot_t *slot = find_pwm_slot(gpio);
     if (slot && slot->active) {
-        ledc_stop(LEDC_LOW_SPEED_MODE, slot->channel, 0);
+        (void)ledc_stop(LEDC_LOW_SPEED_MODE, slot->channel, 0);
+        // Return pin to high-Z and revoke LEDC's esp_gpio_reserve() bit
+        (void)gpio_reset_pin((gpio_num_t)gpio);
         slot->active = false;
     }
 }
@@ -126,8 +132,22 @@ static bool gpio_to_adc2_ch(int gpio, adc_channel_t *out_ch) {
 
 static void clear_adc2_cfg_locked(int gpio) {
     adc_channel_t ch = ADC_CHANNEL_6;
-    if (gpio_to_adc2_ch(gpio, &ch)) {
-        s_adc2_cfg_mask &= (uint8_t)~(1u << (unsigned)ch);
+    if (!gpio_to_adc2_ch(gpio, &ch)) return;
+    const uint8_t bit = (uint8_t)(1u << (unsigned)ch);
+    if (s_adc2_cfg_mask & bit) {
+        s_adc2_cfg_mask &= (uint8_t)~bit;
+        if (s_adc2_cfg_mask == 0 && s_adc2 != nullptr) {
+            if (s_adc2_cali != nullptr) {
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
+                (void)adc_cali_delete_scheme_curve_fitting(s_adc2_cali);
+#endif
+                s_adc2_cali = nullptr;
+            }
+            (void)adc_oneshot_del_unit(s_adc2);
+            s_adc2 = nullptr;
+        }
+        // Release adc_oneshot GPIO reservation and return pin to clean state
+        (void)gpio_reset_pin((gpio_num_t)gpio);
     }
 }
 
@@ -154,7 +174,7 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     if (tx_buf_size > 16384) tx_buf_size = 16384;
 
     if (!uart_lock_both()) return ESP_ERR_NO_MEM;
-    if (s_uart_init) {
+    if (s_uart_init.load(std::memory_order_acquire)) {
         uart_unlock_both();
         return ESP_ERR_INVALID_STATE;
     }
@@ -167,26 +187,27 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
     cfg.flow_ctrl     = UART_HW_FLOWCTRL_DISABLE;
     cfg.source_clk    = UART_SCLK_DEFAULT;
 
-    esp_err_t err = uart_driver_install(OE_EXT_UART_PORT, rx_buf_size, tx_buf_size, 0, nullptr, 0);
+    // Configure baud/framing and pins BEFORE installing the UART ISR/ringbuffers
+    esp_err_t err = uart_param_config(OE_EXT_UART_PORT, &cfg);
+    if (err == ESP_OK) {
+        err = uart_set_pin(OE_EXT_UART_PORT, OE_EXT_UART_TX_GPIO, OE_EXT_UART_RX_GPIO,
+                           UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "UART0 config/pin failed: %s", esp_err_to_name(err));
+        uart_unlock_both();
+        return err;
+    }
+
+    err = uart_driver_install(OE_EXT_UART_PORT, rx_buf_size, tx_buf_size, 0, nullptr, 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
         uart_unlock_both();
         return err;
     }
 
-    err = uart_param_config(OE_EXT_UART_PORT, &cfg);
-    if (err == ESP_OK) {
-        err = uart_set_pin(OE_EXT_UART_PORT, OE_EXT_UART_TX_GPIO, OE_EXT_UART_RX_GPIO,
-                           UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    }
-    if (err != ESP_OK) {
-        uart_driver_delete(OE_EXT_UART_PORT);
-        ESP_LOGE(TAG, "UART0 config/pin failed: %s", esp_err_to_name(err));
-        uart_unlock_both();
-        return err;
-    }
-
-    s_uart_init = true;
+    s_uart_closing.store(false, std::memory_order_release);
+    s_uart_init.store(true, std::memory_order_release);
     ESP_LOGI(TAG, "UART0 initialized on TX=%d RX=%d @ %d bps",
              (int)OE_EXT_UART_TX_GPIO, (int)OE_EXT_UART_RX_GPIO, baud_rate);
     uart_unlock_both();
@@ -196,33 +217,87 @@ esp_err_t oe_ext_uart_init(int baud_rate, int rx_buf_size, int tx_buf_size) {
 int oe_ext_uart_write(const void *data, size_t len) {
     if (!data || len == 0) return 0;
     if (!uart_tx_lock()) return -1;
-    int n = s_uart_init ? uart_write_bytes(OE_EXT_UART_PORT, data, len) : -1;
+    int n = (s_uart_init.load(std::memory_order_acquire) &&
+             !s_uart_closing.load(std::memory_order_acquire))
+                ? uart_write_bytes(OE_EXT_UART_PORT, data, len)
+                : -1;
     uart_tx_unlock();
     return n;
 }
 
 int oe_ext_uart_read(void *dst, size_t max_len, uint32_t timeout_ms) {
     if (!dst || max_len == 0) return 0;
-    if (!uart_rx_lock()) return -1;
-    int n = s_uart_init ? uart_read_bytes(OE_EXT_UART_PORT, dst, max_len, pdMS_TO_TICKS(timeout_ms)) : -1;
-    uart_rx_unlock();
-    return n;
+
+    if (timeout_ms == 0) {
+        if (!uart_rx_lock()) return -1;
+        int n = (s_uart_init.load(std::memory_order_acquire) &&
+                 !s_uart_closing.load(std::memory_order_acquire))
+                    ? uart_read_bytes(OE_EXT_UART_PORT, dst, max_len, 0)
+                    : -1;
+        uart_rx_unlock();
+        return n;
+    }
+
+    // Chunk waits into <= 50 ms slices so oe_ext_uart_deinit() never blocks on long timeouts
+    uint8_t *out    = (uint8_t *)dst;
+    size_t   total  = 0;
+    uint32_t rem_ms = timeout_ms;
+
+    for (;;) {
+        if (s_uart_closing.load(std::memory_order_acquire)) {
+            return (total > 0) ? (int)total : -1;
+        }
+        if (!uart_rx_lock()) {
+            return (total > 0) ? (int)total : -1;
+        }
+        if (!s_uart_init.load(std::memory_order_acquire) ||
+            s_uart_closing.load(std::memory_order_acquire)) {
+            uart_rx_unlock();
+            return (total > 0) ? (int)total : -1;
+        }
+
+        const uint32_t slice_ms = (rem_ms > 50u) ? 50u : rem_ms;
+        TickType_t ticks = pdMS_TO_TICKS(slice_ms);
+        if (ticks == 0 && slice_ms > 0) ticks = 1;
+
+        int got = uart_read_bytes(OE_EXT_UART_PORT, out + total, max_len - total, ticks);
+        uart_rx_unlock();
+
+        if (got < 0) {
+            return (total > 0) ? (int)total : -1;
+        }
+        total += (size_t)got;
+        if (total >= max_len || rem_ms <= slice_ms) {
+            break;
+        }
+        rem_ms -= slice_ms;
+    }
+    return (int)total;
 }
 
 esp_err_t oe_ext_uart_deinit(void) {
-    if (!uart_lock_both()) return ESP_ERR_NO_MEM;
-    if (!s_uart_init) {
+    if (!s_uart_init.load(std::memory_order_acquire)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_uart_closing.store(true, std::memory_order_release);
+    if (!uart_lock_both()) {
+        s_uart_closing.store(false, std::memory_order_release);
+        return ESP_ERR_NO_MEM;
+    }
+    if (!s_uart_init.load(std::memory_order_acquire)) {
+        s_uart_closing.store(false, std::memory_order_release);
         uart_unlock_both();
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = uart_driver_delete(OE_EXT_UART_PORT);
-    s_uart_init   = false;
+    s_uart_init.store(false, std::memory_order_release);
+    s_uart_closing.store(false, std::memory_order_release);
     uart_unlock_both();
     return err;
 }
 
 bool oe_ext_uart_is_initialized(void) {
-    return s_uart_init;
+    return s_uart_init.load(std::memory_order_acquire);
 }
 
 // --- Safe Expansion Header GPIO ---
@@ -262,7 +337,7 @@ esp_err_t oe_ext_gpio_config_out(int gpio, int initial_level) {
 
     gpio_config_t cfg = {};
     cfg.pin_bit_mask  = (1ULL << (uint32_t)gpio);
-    cfg.mode          = GPIO_MODE_OUTPUT;
+    cfg.mode          = GPIO_MODE_INPUT_OUTPUT; // Keep input buffer enabled so oe_ext_gpio_read() reads back output
     cfg.pull_up_en    = GPIO_PULLUP_DISABLE;
     cfg.pull_down_en  = GPIO_PULLDOWN_DISABLE;
     cfg.intr_type     = GPIO_INTR_DISABLE;
@@ -300,6 +375,7 @@ esp_err_t oe_ext_pwm_init(int gpio, uint32_t freq_hz) {
         ext_unlock();
         return ESP_ERR_NOT_FOUND;
     }
+    stop_pwm_slot_locked(gpio);
     clear_adc2_cfg_locked(gpio);
 
     ledc_timer_config_t tcfg = {};
@@ -338,9 +414,6 @@ esp_err_t oe_ext_pwm_set_duty(int gpio, uint32_t duty_0_1023) {
     if (!oe_ext_gpio_is_safe(gpio)) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (duty_0_1023 > OE_EXT_PWM_MAX_DUTY) {
-        duty_0_1023 = OE_EXT_PWM_MAX_DUTY;
-    }
     if (!ext_lock()) return ESP_ERR_NO_MEM;
 
     ext_pwm_slot_t *slot = find_pwm_slot(gpio);
@@ -349,7 +422,9 @@ esp_err_t oe_ext_pwm_set_duty(int gpio, uint32_t duty_0_1023) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    esp_err_t err = ledc_set_duty(LEDC_LOW_SPEED_MODE, slot->channel, duty_0_1023);
+    // Map >= 1023 (OE_EXT_PWM_MAX_DUTY) to 1024 (1u << 10) for glitch-free 100% DC high
+    const uint32_t hw_duty = (duty_0_1023 >= OE_EXT_PWM_MAX_DUTY) ? (1u << 10) : duty_0_1023;
+    esp_err_t err = ledc_set_duty(LEDC_LOW_SPEED_MODE, slot->channel, hw_duty);
     if (err == ESP_OK) {
         err = ledc_update_duty(LEDC_LOW_SPEED_MODE, slot->channel);
     }
@@ -370,6 +445,7 @@ esp_err_t oe_ext_pwm_deinit(int gpio) {
     }
 
     esp_err_t err = ledc_stop(LEDC_LOW_SPEED_MODE, slot->channel, 0);
+    (void)gpio_reset_pin((gpio_num_t)gpio);
     slot->active  = false;
     ext_unlock();
     return err;
@@ -415,7 +491,18 @@ esp_err_t oe_ext_adc_read_mv(int gpio, int *out_mv) {
     }
     int raw = 0;
     if (err == ESP_OK) {
-        err = adc_oneshot_read(s_adc2, ch, &raw);
+        // Retry up to 5 times on ESP_ERR_TIMEOUT during transient Wi-Fi/BLE RF ADC2 arbitration
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            err = adc_oneshot_read(s_adc2, ch, &raw);
+            if (err != ESP_ERR_TIMEOUT) {
+                break;
+            }
+            if (attempt < 2) {
+                esp_rom_delay_us(250);
+            } else if (attempt < 4) {
+                vTaskDelay(1);
+            }
+        }
     }
     if (err == ESP_OK) {
         int mv = 0;

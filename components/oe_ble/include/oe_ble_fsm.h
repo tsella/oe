@@ -14,10 +14,11 @@
 extern "C" {
 #endif
 
-#define OE_BLE_MTU_MIN           23u
-#define OE_BLE_MTU_MAX           517u
-#define OE_BLE_ATT_OVERHEAD      3u
-#define OE_BLE_CONN_HANDLE_NONE  0xFFFFu
+#define OE_BLE_MTU_MIN                 23u
+#define OE_BLE_MTU_MAX                 517u
+#define OE_BLE_ATT_OVERHEAD            3u
+#define OE_BLE_CONN_HANDLE_NONE        0xFFFFu
+#define OE_BLE_CONGESTION_RETRY_MIN_US 20000ULL
 
 typedef enum {
     OE_BLE_ST_UNINIT = 0,
@@ -229,12 +230,23 @@ static inline void oe_ble_fsm_set_congested(oe_ble_fsm_t *fsm, bool congested) {
     fsm->tx_congested = congested;
 }
 
-// Rate-limiting & backpressure gate for GATT notifications.
+// Rate-limiting & self-healing backpressure gate for GATT notifications.
+// Note: NimBLE only emits BLE_GAP_EVENT_NOTIFY_TX when ble_gatts_notify_custom() succeeds,
+// so tx_congested set on ENOMEM must self-heal after max(min_notify_interval_us, 20 ms).
 static inline bool oe_ble_fsm_can_notify(const oe_ble_fsm_t *fsm, uint64_t now_us) {
     if (!fsm) return false;
     if (fsm->state != OE_BLE_ST_CONNECTED) return false;
     if (!fsm->notify_subscribed) return false;
-    if (fsm->tx_congested) return false;
+    if (fsm->tx_congested) {
+        if (!fsm->has_notified || now_us < fsm->last_notify_us) return false;
+        uint64_t retry_us = (uint64_t)fsm->min_notify_interval_us;
+        if (retry_us < OE_BLE_CONGESTION_RETRY_MIN_US) {
+            retry_us = OE_BLE_CONGESTION_RETRY_MIN_US;
+        }
+        if ((now_us - fsm->last_notify_us) < retry_us) {
+            return false;
+        }
+    }
     if (fsm->has_notified) {
         if (now_us < fsm->last_notify_us) return false;
         if ((now_us - fsm->last_notify_us) < (uint64_t)fsm->min_notify_interval_us) {
@@ -256,6 +268,10 @@ static inline void oe_ble_fsm_record_tx(oe_ble_fsm_t *fsm,
         fsm->has_notified   = true;
     } else {
         fsm->drop_count++;
+        if (!fsm->has_notified && fsm->tx_congested) {
+            fsm->last_notify_us = now_us;
+            fsm->has_notified   = true;
+        }
     }
 }
 
@@ -362,7 +378,12 @@ static inline oe_ble_step_result_t oe_ble_fsm_handle(oe_ble_fsm_t *fsm,
             break;
 
         case OE_BLE_EV_CONNECTED:
-            if (fsm->state == OE_BLE_ST_ADVERTISING || fsm->state == OE_BLE_ST_IDLE) {
+            if (fsm->state == OE_BLE_ST_ADVERTISING ||
+                fsm->state == OE_BLE_ST_IDLE ||
+                fsm->state == OE_BLE_ST_SCANNING) {
+                if (fsm->state == OE_BLE_ST_SCANNING) {
+                    out.actions |= OE_BLE_ACT_STOP_SCAN;
+                }
                 oe_ble_fsm_clear_link(fsm);
                 fsm->conn_handle = p.conn_handle;
                 fsm->state       = OE_BLE_ST_CONNECTED;

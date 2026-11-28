@@ -20,10 +20,13 @@ static int64_t utc_to_epoch(int y, int m, int d, int hh, int mm, int ss) {
 }
 
 esp_err_t oe_pcf85063_init(uint8_t i2c_addr) {
-    if (s_present) return ESP_OK;
     i2c_master_bus_handle_t bus = oe_i2c_get_bus();
     if (!bus) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(500)) return ESP_ERR_TIMEOUT;
+    if (s_present) {
+        oe_i2c_unlock();
+        return ESP_OK;
+    }
 
     if (i2c_master_probe(bus, i2c_addr, 15) != ESP_OK) {
         oe_i2c_unlock();
@@ -36,23 +39,53 @@ esp_err_t oe_pcf85063_init(uint8_t i2c_addr) {
     rtc_cfg.scl_speed_hz    = 400000;
     esp_err_t err = i2c_master_bus_add_device(bus, &rtc_cfg, &s_rtc_dev);
     if (err != ESP_OK) {
+        s_rtc_dev = NULL;
         oe_i2c_unlock();
         return err;
     }
 
+    uint8_t ctrl1 = 0;
     uint8_t regs[7] = {0};
-    if (oe_i2c_read_regs(s_rtc_dev, 0x04, regs, 7) == ESP_OK) {
-        auto bcd = [](uint8_t v) -> int { return ((v >> 4) * 10) + (v & 0x0F); };
-        int sec  = bcd(regs[0] & 0x7F);
-        int min  = bcd(regs[1] & 0x7F);
-        int hour = bcd(regs[2] & 0x3F);
-        int mday = bcd(regs[3] & 0x3F);
-        int mon  = bcd(regs[5] & 0x1F) - 1;
-        int year = bcd(regs[6]) + 100;
-        if (year >= 125 && mon >= 0 && mon < 12 && mday >= 1 && mday <= 31) {
-            time_t t = (time_t)utc_to_epoch(year + 1900, mon + 1, mday, hour, min, sec);
-            struct timeval tv = { .tv_sec = t, .tv_usec = 0 };
-            settimeofday(&tv, NULL);
+    err = oe_i2c_read_regs(s_rtc_dev, 0x00, &ctrl1, 1);
+    if (err == ESP_OK && (ctrl1 & 0x22u) != 0u) {
+        // Clear STOP (bit 5) and 12_24 (bit 1) so RTC runs in 24-hour mode
+        err = oe_i2c_write_reg(s_rtc_dev, 0x00, (uint8_t)(ctrl1 & ~0x22u));
+    }
+    if (err == ESP_OK) {
+        err = oe_i2c_read_regs(s_rtc_dev, 0x04, regs, sizeof(regs));
+    }
+    if (err != ESP_OK) {
+        i2c_master_bus_rm_device(s_rtc_dev);
+        s_rtc_dev = NULL;
+        oe_i2c_unlock();
+        return err;
+    }
+
+    if ((regs[0] & 0x80u) == 0u) { // OS == 0: oscillator integrity valid
+        auto valid_bcd = [](uint8_t v) -> bool {
+            return ((v >> 4) <= 9u) && ((v & 0x0Fu) <= 9u);
+        };
+        uint8_t s_raw  = (uint8_t)(regs[0] & 0x7Fu);
+        uint8_t m_raw  = (uint8_t)(regs[1] & 0x7Fu);
+        uint8_t h_raw  = (uint8_t)(regs[2] & 0x3Fu);
+        uint8_t d_raw  = (uint8_t)(regs[3] & 0x3Fu);
+        uint8_t mo_raw = (uint8_t)(regs[5] & 0x1Fu);
+        uint8_t y_raw  = regs[6];
+        if (valid_bcd(s_raw) && valid_bcd(m_raw) && valid_bcd(h_raw) &&
+            valid_bcd(d_raw) && valid_bcd(mo_raw) && valid_bcd(y_raw)) {
+            auto bcd = [](uint8_t v) -> int { return ((v >> 4) * 10) + (v & 0x0F); };
+            int sec  = bcd(s_raw);
+            int min  = bcd(m_raw);
+            int hour = bcd(h_raw);
+            int mday = bcd(d_raw);
+            int mon  = bcd(mo_raw) - 1;
+            int year = bcd(y_raw) + 100;
+            if (sec <= 59 && min <= 59 && hour <= 23 &&
+                mday >= 1 && mday <= 31 && mon >= 0 && mon <= 11 && year >= 125) {
+                time_t t = (time_t)utc_to_epoch(year + 1900, mon + 1, mday, hour, min, sec);
+                struct timeval tv = { .tv_sec = t, .tv_usec = 0 };
+                settimeofday(&tv, NULL);
+            }
         }
     }
     s_present = true;
@@ -63,15 +96,21 @@ esp_err_t oe_pcf85063_init(uint8_t i2c_addr) {
 bool oe_pcf85063_is_present(void) { return s_present; }
 
 void oe_rtc_save_utc(time_t now_utc) {
-    if (!s_rtc_dev || !oe_i2c_lock(50)) return;
-    struct tm tm_utc;
+    if (!s_rtc_dev) return;
+    struct tm tm_utc = {};
     gmtime_r(&now_utc, &tm_utc);
+    if (tm_utc.tm_year < 125 || tm_utc.tm_year > 199) return;
+    if (!oe_i2c_lock(50)) return;
     auto bcd = [](int v) -> uint8_t { return (uint8_t)(((v / 10) << 4) | (v % 10)); };
     uint8_t buf[8] = {
         0x04,
-        bcd(tm_utc.tm_sec), bcd(tm_utc.tm_min), bcd(tm_utc.tm_hour),
-        bcd(tm_utc.tm_mday), bcd(tm_utc.tm_wday), bcd(tm_utc.tm_mon + 1),
-        bcd((tm_utc.tm_year + 1900) % 100),
+        (uint8_t)(bcd(tm_utc.tm_sec) & 0x7Fu),
+        bcd(tm_utc.tm_min),
+        bcd(tm_utc.tm_hour),
+        bcd(tm_utc.tm_mday),
+        bcd(tm_utc.tm_wday),
+        bcd(tm_utc.tm_mon + 1),
+        bcd(tm_utc.tm_year - 100),
     };
     i2c_master_transmit(s_rtc_dev, buf, sizeof(buf), 40);
     oe_i2c_unlock();
@@ -98,7 +137,8 @@ esp_err_t oe_rtc_set_alarm(int hour, int min, int sec) {
         uint8_t ctrl2 = 0;
         err = oe_i2c_read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
         if (err == ESP_OK) {
-            ctrl2 = (uint8_t)((ctrl2 & ~0x40u) | 0x80u);
+            // Preserve RW0C TF (bit 3 = 1) while clearing AF (bit 6 = 0) and enabling AIE (bit 7 = 1)
+            ctrl2 = (uint8_t)(((ctrl2 | 0x08u) & ~0x40u) | 0x80u);
             err = oe_i2c_write_reg(s_rtc_dev, 0x01, ctrl2);
         }
     }
@@ -115,8 +155,8 @@ esp_err_t oe_rtc_clear_alarm(void) {
     if (err == ESP_OK) {
         uint8_t ctrl2 = 0;
         err = oe_i2c_read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
-        if (err == ESP_OK) {
-            ctrl2 = (uint8_t)(ctrl2 & ~(0x80u | 0x40u));
+        if (err == ESP_OK && (ctrl2 & (0x80u | 0x40u)) != 0u) {
+            ctrl2 = (uint8_t)((ctrl2 | 0x08u) & ~(0x80u | 0x40u));
             err = oe_i2c_write_reg(s_rtc_dev, 0x01, ctrl2);
         }
     }
@@ -131,12 +171,14 @@ esp_err_t oe_rtc_set_timer(uint8_t seconds) {
     esp_err_t err = oe_i2c_write_reg(s_rtc_dev, 0x11, 0x00u);
     if (err == ESP_OK) {
         uint8_t ctrl2 = 0;
-        if (oe_i2c_read_regs(s_rtc_dev, 0x01, &ctrl2, 1) == ESP_OK) {
-            oe_i2c_write_reg(s_rtc_dev, 0x01, (uint8_t)(ctrl2 & ~0x08u));
+        err = oe_i2c_read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
+        if (err == ESP_OK && (ctrl2 & 0x08u) != 0u) {
+            // Preserve RW0C AF (bit 6 = 1) while clearing TF (bit 3 = 0)
+            err = oe_i2c_write_reg(s_rtc_dev, 0x01, (uint8_t)((ctrl2 | 0x40u) & ~0x08u));
         }
-        err = oe_i2c_write_reg(s_rtc_dev, 0x10, seconds);
-        if (err == ESP_OK && seconds > 0u) {
-            err = oe_i2c_write_reg(s_rtc_dev, 0x11, 0x16u);
+        if (err == ESP_OK) {
+            uint8_t tmr[3] = { 0x10u, seconds, (uint8_t)(seconds > 0u ? 0x16u : 0x00u) };
+            err = i2c_master_transmit(s_rtc_dev, tmr, sizeof(tmr), 40);
         }
     }
     oe_i2c_unlock();
@@ -158,10 +200,12 @@ esp_err_t oe_rtc_poll_irq(bool *alarm_fired, bool *timer_fired) {
             uint8_t next = (uint8_t)(ctrl2 | 0x40u | 0x08u);
             if (af) next &= (uint8_t)~0x40u;
             if (tf) next &= (uint8_t)~0x08u;
-            oe_i2c_write_reg(s_rtc_dev, 0x01, next);
+            err = oe_i2c_write_reg(s_rtc_dev, 0x01, next);
         }
-        if (alarm_fired) *alarm_fired = af;
-        if (timer_fired) *timer_fired = tf;
+        if (err == ESP_OK) {
+            if (alarm_fired) *alarm_fired = af;
+            if (timer_fired) *timer_fired = tf;
+        }
     }
     oe_i2c_unlock();
     return err;
@@ -204,11 +248,12 @@ esp_err_t oe_rtc_read_ram(uint8_t *out_val) {
 }
 
 esp_err_t oe_rtc_set_clkout(oe_rtc_clkout_t freq) {
+    if ((unsigned)freq > (unsigned)OE_RTC_CLKOUT_OFF) return ESP_ERR_INVALID_ARG;
     if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
     if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
     uint8_t ctrl2 = 0;
     esp_err_t err = oe_i2c_read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
-    if (err == ESP_OK) {
+    if (err == ESP_OK && (ctrl2 & 0x07u) != ((uint8_t)freq & 0x07u)) {
         err = oe_i2c_write_reg(s_rtc_dev, 0x01, oe_pcf85063_ctrl2_with_clkout(ctrl2, freq));
     }
     oe_i2c_unlock();

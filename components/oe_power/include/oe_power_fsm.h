@@ -90,10 +90,12 @@ static inline void oe_pwr_fsm_set_user_brightness(oe_pwr_fsm_t *f, uint8_t level
 
 static inline void oe_pwr_fsm_set_profile(oe_pwr_fsm_t *f, oe_pwr_profile_t p, int64_t now_us) {
     if (!f) return;
-    if (p > OE_PWR_PROFILE_SAVER) p = OE_PWR_PROFILE_PERFORMANCE;
+    if ((unsigned)p > (unsigned)OE_PWR_PROFILE_SAVER) p = OE_PWR_PROFILE_PERFORMANCE;
     f->profile             = p;
     f->user_brightness_set = false;
     f->last_activity_us    = now_us;
+    f->force_wifi_sleep    = (f->profile == OE_PWR_PROFILE_SAVER) ||
+                             (f->state == OE_PWR_ST_SLEEPING && f->allow_cpu_light_sleep);
 }
 
 static inline void oe_pwr_fsm_force_sleep(oe_pwr_fsm_t *f, int64_t now_us) {
@@ -150,7 +152,7 @@ static inline oe_pwr_actions_t oe_pwr_fsm_step(oe_pwr_fsm_t *f,
         f->want_display_sleep    = false;
         f->target_brightness     = f->cfg.dim_brightness;
         f->target_frame_us       = 50000u; // 20 Hz when dimmed
-        f->want_imu_active       = demo_needs_imu && !f->cfg.gate_imu_idle;
+        f->want_imu_active       = f->cfg.gate_imu_idle ? demo_needs_imu : true;
         f->allow_cpu_light_sleep = false;
     } else {
         f->want_display_sleep    = false;

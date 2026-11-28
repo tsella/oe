@@ -208,7 +208,7 @@ rf:
 quirks:
   - { id: Q-PSRAM-OCTAL, applies_to: board, severity: boot_panic, summary: "PSRAM is Octal (OPI) at 80 MHz; Quad PSRAM config panics at boot", handled_by: boards/waveshare_esp32s3_touch_amoled_175/sdkconfig.board, doc: AGENTS.md }
   - { id: Q-RAILS-FIRST, applies_to: pmic, severity: silent_failure, summary: "AXP2101 ALDO1/ALDO2 3.3 V must be up before probing or resetting display, touch, codec", handled_by: boards/waveshare_esp32s3_touch_amoled_175/board.cpp, invariant: INV-B1, doc: docs/hardware/power.md }
-  - { id: Q-RAILS-NEVER, applies_to: pmic, severity: brick, summary: "Never disable DCDC1 or rewrite the 1.8 V / 1.2 V rails; never set an LDO above 3.3 V", handled_by: components/oe_i2c_bus, doc: docs/hardware/power.md }
+  - { id: Q-RAILS-NEVER, applies_to: pmic, severity: brick, summary: "Never disable DCDC1 or rewrite the 1.8 V / 1.2 V rails; never set an LDO above 3.3 V", handled_by: components/oe_axp2101, doc: docs/hardware/power.md }
   - { id: Q-VARIANT-PINS, applies_to: board, severity: silent_failure, summary: "LCD_RST, TP_RST, I2S_MCLK and PWR_BTN differ between -1.75 and -1.75C; detect via TCA9554 at 0x20", handled_by: boards/waveshare_esp32s3_touch_amoled_175/board.cpp, invariant: INV-B2, doc: AGENTS.md }
   - { id: Q-I2C-SHARED, applies_to: i2c0, severity: glitch, summary: "Touch, IMU, PMIC, RTC, codecs and expander share I2C_NUM_0; every transaction takes oe_i2c_lock()", handled_by: components/oe_i2c_bus, invariant: INV-B3, doc: docs/hardware/controls.md }
   - { id: Q-TOUCH-IRQ-GATED, applies_to: touch, severity: perf, summary: "Read CST9217 only after TP_INT (GPIO 11) falls; idle = 0 I2C polls", handled_by: components/oe_cst9217, doc: docs/hardware/controls.md }
@@ -223,7 +223,7 @@ quirks:
   - { id: Q-AUDIO-MCLK-FIRST, applies_to: dac, severity: silent_failure, summary: "Start I2S MCLK before any ES8311 register write; wrong MCLK pin (42 on -1.75C) = silence", handled_by: components/oe_es8311, doc: docs/hardware/audio.md }
   - { id: Q-AUDIO-PA, applies_to: amp, severity: glitch, summary: "PA_CTRL (GPIO 46) LOW at boot and between sounds; HIGH only while playing", handled_by: components/oe_es8311, invariant: INV-A1, doc: docs/hardware/audio.md }
   - { id: Q-AUDIO-SHARED-I2S, applies_to: i2s0, severity: silent_failure, summary: "ES8311 and ES7210 share MCLK/BCLK/WS on I2S_NUM_0", handled_by: components/oe_es8311, doc: docs/hardware/audio.md }
-  - { id: Q-IOEXP-INPUTS, applies_to: tca9554, severity: glitch, summary: "Keep TCA9554 config reg 0x03 bits 3..6 = 1 (0x78)", handled_by: components/oe_i2c_bus, doc: docs/hardware/controls.md }
+  - { id: Q-IOEXP-INPUTS, applies_to: tca9554, severity: glitch, summary: "Keep TCA9554 config reg 0x03 bits 3..6 = 1 (0x78)", handled_by: components/oe_tca9554, doc: docs/hardware/controls.md }
   - { id: Q-IMU-AXES, applies_to: imu, severity: glitch, summary: "QMI8658 X/Y are swapped relative to the display frame (screen X = raw Y)", handled_by: components/oe_qmi8658 }
   - { id: Q-WIFI-ROUTER, applies_to: radio, severity: silent_failure, summary: "Clear WPA3 SAE before esp_wifi_init, disable PMF after set_config, HT20, PS_NONE", handled_by: components/oe_wifi, doc: AGENTS.md }
   - { id: Q-WIFI-TXPWR, applies_to: radio, severity: silent_failure, summary: "Cap TX power at 52 (13 dBm) for clean linear TX on this antenna", handled_by: components/oe_wifi }

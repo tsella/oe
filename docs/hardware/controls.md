@@ -26,6 +26,8 @@ All control peripherals share a single I²C bus on the ESP32-S3:
 * **Reset Sequence**: Pull `TP_RST` Low for `10 ms`, pull High, then wait at least **`50 ms`** before polling `0x5A` on I²C. Polling too early during boot causes I²C NACKs.
 * **Interrupt-Driven Polling**: Instead of hammering the I²C bus on every 5ms LVGL tick when no finger is on the glass, check `gpio_get_level(GPIO_NUM_11) == 0` (or latch an ISR flag on falling edge of `GPIO 11`) before issuing the I²C read to `0x5A`. This reduces I²C bus traffic by >90% and frees bandwidth for the IMU and audio controls.
 * **Coordinate Clamping**: The CST9217 reports `X` and `Y` in `0..465`. If rotating the display via software (`90°`, `180°`, `270°`), apply matching `swap_xy`, `mirror_x`, and `mirror_y` flags in the touch driver config.
+* **Exiting Low-Power Gesture Mode (`0xD106`)**: Sending `0xD106` puts the CST9217 I²C slave to sleep until a gesture asserts `TP_INT`. To return to normal mode (`0xD109`) or enter deep sleep (`0xD105`) programmatically while untouched, pulse `TP_RST` first so the controller ACKs I²C.
+* **Multi-Touch Primary ID Tracking**: When Finger 0 lifts first during a 2-finger pinch, CST9217 may report the surviving Finger 1 in slot 1 (`raw[7..11]`) with `points == 1` (`raw[5] & 0x0F == 1`). Scan both slots and re-anchor `start_x/y` + velocity history on finger-ID handoff to avoid a sudden coordinate jump.
 
 ---
 
@@ -78,8 +80,10 @@ The physical `PWR` button is connected to the AXP2101 `PWRON` pin and level-shif
 * **Libraries**:
   * **Arduino**: `SensorQMI8658` inside `lewisxhe/SensorLib`.
   * **ESP-IDF**: `waveshare/qmi8658` or included via the Waveshare BSP.
-* **Tips**:
-  * For wrist-raise wake or tilt-controlled UIs, `ODR` of `100 Hz`–`200 Hz` with a low-pass filter enabled gives responsive, jitter-free readings.
+* **Tips & Silicon Quirks**:
+  * For wrist-raise wake or tilt-controlled UIs, `ODR` of `100 Hz`–`250 Hz` with a low-pass filter enabled gives responsive, jitter-free readings; feed unsmoothed mount-aligned accel (`raw_ax/ay/az`) to tap/impulse detectors so EMA smoothing doesn't attenuate sharp taps.
+  * **`TAP_STATUS` (`0x59`) & FIFO (`0x17`)**: `TAP_STATUS` sits at `0x59` (`TAP_NUM = bits[1:0]`, `TAP_AXIS = bits[5:4]`). Before multi-byte burst reads of `FIFO_DATA` (`0x17`), clear `CTRL1.ADDR_AI` (`0x40`) so the register pointer stays on `0x17`, then restore `ADDR_AI = 1` immediately after.
+  * **Wake-from-Standby Blanking & Gyro Self-Test**: After `CTRL7 = 0x00 → 0x03`, QMI8658 outputs `0x8000` (`INT16_MIN`) followed by a ~20–35 ms MEMS capacitive bridge ramp; blank reads for 40 ms on wake to avoid false shake spikes. Gyro self-test (`gST`) needs 150–300 ms (`STATUSINT.bit0 == 1`) from cold power-down, followed by soft-reset (`0x60 = 0xB0`).
   * When entering sleep, put the QMI8658 into power-down or low-power Wake-on-Motion mode (`enableWakeOnMotion()`) so it draws $< 15\ \mu\text{A}$ instead of $\sim 650\ \mu\text{A}$.
 
 ---

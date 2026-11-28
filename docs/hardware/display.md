@@ -69,8 +69,8 @@ There is **no backlight GPIO pin**. AMOLED pixels emit their own light, controll
 | `0x51` | `WRDISBV` | `0x00`–`0xFF` | Set display brightness (`0x00` = completely off, `0xFF` = 100% max nits) |
 | `0x28` | `DISPOFF` | None | Blank display output |
 | `0x29` | `DISPON` | None | Unblank display output |
-| `0x10` | `SLPIN` | None | Enter minimum-power panel sleep mode (wait 120ms after) |
-| `0x11` | `SLPOUT` | None | Exit panel sleep mode (wait 120ms after) |
+| `0x10` | `SLPIN` | None | Enter minimum-power panel sleep mode (enforce $\ge 120\text{ ms}$ before `SLPOUT`) |
+| `0x11` | `SLPOUT` | None | Exit panel sleep mode (release SPI bus across 120ms delay, then restore cached `MADCTL`/`WRCTRLD`/`INVON`/`WRDISBV`) |
 
 > [!TIP]
 > **Espressif BSP Helper**: When using `waveshare/esp32_s3_touch_amoled_1_75`, simply call `bsp_display_brightness_set(percent)` (0–100) to adjust the CO5300 `0x51` register cleanly.

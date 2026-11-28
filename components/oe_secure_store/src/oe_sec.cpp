@@ -103,6 +103,7 @@ static esp_err_t mount_encrypted_partition_locked(const char *part_label, nvs_se
         return ESP_ERR_NOT_FOUND;
     }
 
+    (void)nvs_flash_deinit_partition(part_label);
     esp_err_t err = nvs_flash_secure_init_partition(part_label, cfg);
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW(TAG, "Partition '%s' unformatted/version mismatch; erasing and re-mounting encrypted", part_label);
@@ -116,6 +117,13 @@ static esp_err_t mount_encrypted_partition_locked(const char *part_label, nvs_se
 #endif // CONFIG_NVS_ENCRYPTION
 
 esp_err_t oe_sec_init(void) {
+    if (!oe_sec_valid_partition_label(CONFIG_OE_SEC_PARTITION_LABEL) ||
+        strcmp(CONFIG_OE_SEC_PARTITION_LABEL, NVS_DEFAULT_PART_NAME) == 0) {
+        ESP_LOGE(TAG, "Refusing dedicated encrypted store on invalid/default partition '%s'",
+                 CONFIG_OE_SEC_PARTITION_LABEL);
+        return ESP_ERR_INVALID_ARG;
+    }
+
     if (!lock_store()) return ESP_ERR_TIMEOUT;
 
     if (s_fsm.state == OE_SEC_ST_READY) {
@@ -177,6 +185,13 @@ esp_err_t oe_sec_init(void) {
 }
 
 esp_err_t oe_sec_provision(uint32_t confirm_magic) {
+    if (!oe_sec_valid_partition_label(CONFIG_OE_SEC_PARTITION_LABEL) ||
+        strcmp(CONFIG_OE_SEC_PARTITION_LABEL, NVS_DEFAULT_PART_NAME) == 0) {
+        ESP_LOGE(TAG, "Refusing provisioning on invalid/default partition '%s'",
+                 CONFIG_OE_SEC_PARTITION_LABEL);
+        return ESP_ERR_INVALID_ARG;
+    }
+
     if (!lock_store()) return ESP_ERR_TIMEOUT;
 
     const bool flash_enc_active  = esp_flash_encryption_enabled();
@@ -193,6 +208,14 @@ esp_err_t oe_sec_provision(uint32_t confirm_magic) {
         return (s_fsm.state == OE_SEC_ST_READY) ? ESP_ERR_INVALID_STATE : ESP_ERR_INVALID_ARG;
     }
 
+    if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS,
+                                 CONFIG_OE_SEC_PARTITION_LABEL) == nullptr) {
+        ESP_LOGE(TAG, "Refusing key provisioning: partition '%s' not found in partition table",
+                 CONFIG_OE_SEC_PARTITION_LABEL);
+        unlock_store();
+        return ESP_ERR_NOT_FOUND;
+    }
+
     esp_err_t err = register_scheme_locked(scheme);
     if (err != ESP_OK) {
         unlock_store();
@@ -200,13 +223,16 @@ esp_err_t oe_sec_provision(uint32_t confirm_magic) {
     }
 
     nvs_sec_cfg_t sec_cfg = {};
-    err = nvs_flash_generate_keys_v2(s_scheme_handle, &sec_cfg);
+    err = nvs_flash_read_security_cfg_v2(s_scheme_handle, &sec_cfg);
     if (err != ESP_OK) {
-        oe_sec_zeroize(&sec_cfg, sizeof(sec_cfg));
-        oe_sec_fsm_on_init(&s_fsm, true, scheme, flash_enc_active, false, false);
-        ESP_LOGE(TAG, "Hardware key provisioning failed: 0x%x (%s)", err, esp_err_to_name(err));
-        unlock_store();
-        return err;
+        err = nvs_flash_generate_keys_v2(s_scheme_handle, &sec_cfg);
+        if (err != ESP_OK) {
+            oe_sec_zeroize(&sec_cfg, sizeof(sec_cfg));
+            oe_sec_fsm_on_init(&s_fsm, true, scheme, flash_enc_active, false, false);
+            ESP_LOGE(TAG, "Hardware key provisioning failed: 0x%x (%s)", err, esp_err_to_name(err));
+            unlock_store();
+            return err;
+        }
     }
 
     err = mount_encrypted_partition_locked(CONFIG_OE_SEC_PARTITION_LABEL, &sec_cfg);
@@ -237,6 +263,10 @@ esp_err_t oe_sec_init_default_nvs(void) {
         s_fsm.denied_ops++;
         unlock_store();
         return ESP_ERR_INVALID_STATE;
+    }
+    if (s_fsm.default_nvs_encrypted) {
+        unlock_store();
+        return ESP_OK;
     }
 
     nvs_sec_cfg_t sec_cfg = {};
@@ -321,10 +351,15 @@ esp_err_t oe_sec_set_blob(const char *ns, const char *key, const void *data, siz
 
 esp_err_t oe_sec_get_blob(const char *ns, const char *key, void *dst, size_t *inout_len) {
     if (!inout_len) return ESP_ERR_INVALID_ARG;
-    if (!lock_store()) return ESP_ERR_TIMEOUT;
+    const size_t cap = *inout_len;
+    if (!lock_store()) {
+        if (dst != nullptr && cap > 0) oe_sec_zeroize(dst, cap);
+        return ESP_ERR_TIMEOUT;
+    }
     if (!oe_sec_fsm_allow_io(&s_fsm, ns, key, true)) {
         esp_err_t ret = (s_fsm.state != OE_SEC_ST_READY) ? ESP_ERR_INVALID_STATE : ESP_ERR_INVALID_ARG;
         unlock_store();
+        if (dst != nullptr && cap > 0) oe_sec_zeroize(dst, cap);
         return ret;
     }
 
@@ -334,7 +369,11 @@ esp_err_t oe_sec_get_blob(const char *ns, const char *key, void *dst, size_t *in
         err = nvs_get_blob(h, key, dst, inout_len);
         nvs_close(h);
     }
-    if (err == ESP_OK) s_fsm.read_ops++;
+    if (err == ESP_OK) {
+        s_fsm.read_ops++;
+    } else if (dst != nullptr && cap > 0) {
+        oe_sec_zeroize(dst, cap);
+    }
     unlock_store();
     return err;
 }
@@ -362,10 +401,15 @@ esp_err_t oe_sec_set_str(const char *ns, const char *key, const char *value) {
 
 esp_err_t oe_sec_get_str(const char *ns, const char *key, char *dst, size_t *inout_len) {
     if (!inout_len) return ESP_ERR_INVALID_ARG;
-    if (!lock_store()) return ESP_ERR_TIMEOUT;
+    const size_t cap = *inout_len;
+    if (!lock_store()) {
+        if (dst != nullptr && cap > 0) oe_sec_zeroize(dst, cap);
+        return ESP_ERR_TIMEOUT;
+    }
     if (!oe_sec_fsm_allow_io(&s_fsm, ns, key, true)) {
         esp_err_t ret = (s_fsm.state != OE_SEC_ST_READY) ? ESP_ERR_INVALID_STATE : ESP_ERR_INVALID_ARG;
         unlock_store();
+        if (dst != nullptr && cap > 0) oe_sec_zeroize(dst, cap);
         return ret;
     }
 
@@ -375,7 +419,11 @@ esp_err_t oe_sec_get_str(const char *ns, const char *key, char *dst, size_t *ino
         err = nvs_get_str(h, key, dst, inout_len);
         nvs_close(h);
     }
-    if (err == ESP_OK) s_fsm.read_ops++;
+    if (err == ESP_OK) {
+        s_fsm.read_ops++;
+    } else if (dst != nullptr && cap > 0) {
+        oe_sec_zeroize(dst, cap);
+    }
     unlock_store();
     return err;
 }

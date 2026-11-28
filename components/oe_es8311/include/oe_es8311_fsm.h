@@ -32,9 +32,15 @@ typedef struct {
 } oe_audio_fsm_t;
 
 static inline void oe_audio_fsm_init(oe_audio_fsm_t *fsm) {
+    if (!fsm) return;
     memset(fsm, 0, sizeof(*fsm));
     fsm->state   = OE_AUD_ST_UNINIT;
     fsm->pa_high = false;
+}
+
+// Generation-counter preemption predicate (wraparound-safe via !=).
+static inline bool oe_audio_gen_preempted(uint32_t current_gen, uint32_t my_gen) {
+    return current_gen != my_gen;
 }
 
 // INV-A4: Idempotent transition UNINIT -> IDLE_MUTED

@@ -36,7 +36,17 @@ static const oe_disp_info_t s_disp_info = {
     .has_aod_idle       = true,
 };
 
-static oe_board_t     s_board       = {};
+static oe_board_t s_board = {
+    .board_id     = OE_BOARD_ID_STR,
+    .variant_id   = NULL,
+    .variant_name = NULL,
+    .disp         = &s_disp_info,
+    .bus_info     = { false, false, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, false },
+    .rf           = {},
+    .imu_mount    = {},
+    .caps         = 0,
+    .state        = OE_BOARD_ST_UNINIT,
+};
 static oe_board_fsm_t s_fsm         = {};
 static uint32_t       s_inited_mask = 0;
 static bool           s_base_inited = false;
@@ -126,6 +136,7 @@ esp_err_t oe_board_init(oe_board_t *out, uint32_t init_mask) {
         bool has_rtc = (oe_pcf85063_init(0x51) == ESP_OK);
         int var_idx  = has_tca ? 1 : 0;
         oe_board_fsm_latch_variant(&s_fsm, var_idx);
+        oe_board_fsm_driver_result(&s_fsm, OE_CAP_RTC, has_rtc, false);
 
         const oe_board_variant_pins_t &vp = k_board_variants[var_idx];
         s_board.variant_id              = vp.id;
@@ -135,6 +146,7 @@ esp_err_t oe_board_init(oe_board_t *out, uint32_t init_mask) {
         s_board.bus_info.lcd_rst_gpio   = (gpio_num_t)vp.lcd_rst_gpio;
         s_board.bus_info.tp_rst_gpio    = (gpio_num_t)vp.tp_rst_gpio;
         s_board.bus_info.i2s_mclk_gpio  = (gpio_num_t)vp.i2s_mclk_gpio;
+        s_board.bus_info.latched        = true;
         oe_board_set_info(&s_board.bus_info);
 
         // Configure physical BOOT + PWR buttons via oe_btn
@@ -156,6 +168,7 @@ esp_err_t oe_board_init(oe_board_t *out, uint32_t init_mask) {
         pops.is_imu_active        = oe_qmi8658_is_active;
         pops.rearm_btn_isr        = oe_btn_rearm_isr;
         pops.prepare_deep_sleep   = []() {
+            oe_es8311_stop();
             if (oe_es7210_get_state() != OE_MIC_ST_UNINIT) {
                 (void)oe_es7210_set_standby(true);
             }
@@ -164,6 +177,9 @@ esp_err_t oe_board_init(oe_board_t *out, uint32_t init_mask) {
         pops.wake_boot_gpio       = 0;
         pops.wake_pwr_gpio        = has_tca ? -1 : 3;
         pops.wake_pwr_active_high = true;
+        pops.enable_imu_wom       = [](uint16_t mg) -> esp_err_t {
+            return oe_qmi8658_enable_wom(mg, 4);
+        };
         oe_power_set_ops(&pops);
         s_base_inited = true;
     }
@@ -176,9 +192,11 @@ esp_err_t oe_board_init(oe_board_t *out, uint32_t init_mask) {
         err = oe_co5300_init(s_board.bus_info.lcd_rst_gpio, OE_DISP_PCLK_MHZ);
         if (!oe_board_fsm_driver_result(&s_fsm, 0, err == ESP_OK, true)) {
             s_board.state = s_fsm.state;
-            return err;
+            return err != ESP_OK ? err : ESP_ERR_INVALID_STATE;
         }
-        oe_co5300_set_brightness(s_disp_info.default_brightness);
+        if ((todo & OE_BOARD_INIT_POWER) == 0) {
+            oe_co5300_set_brightness(s_disp_info.default_brightness);
+        }
         s_inited_mask |= OE_BOARD_INIT_DISPLAY;
     }
 
@@ -188,7 +206,7 @@ esp_err_t oe_board_init(oe_board_t *out, uint32_t init_mask) {
         err = oe_cst9217_init(s_board.bus_info.tp_rst_gpio, &tp_info);
         if (!oe_board_fsm_driver_result(&s_fsm, OE_CAP_TOUCH, err == ESP_OK, true)) {
             s_board.state = s_fsm.state;
-            return err;
+            return err != ESP_OK ? err : ESP_ERR_INVALID_STATE;
         }
         s_inited_mask |= OE_BOARD_INIT_TOUCH;
     }

@@ -36,6 +36,7 @@
 #include "oe_tca9554.h"
 #include "oe_ui.h"
 #include "oe_wifi.h"
+#include "bench_stress.h"
 
 static const char *TAG = "hw_test";
 
@@ -855,13 +856,23 @@ static int  s_cli_len = 0;
 
 static void handle_cli_line(const char *line) {
     if (strcmp(line, "help") == 0) {
-        printf("Commands: help | info | selftest | page <0..%d> | chime | ble\n",
+        printf("Commands: help | info | selftest | bench | stress | page <0..%d> | chime | ble\n",
                (int)HW_TEST_PAGE__COUNT - 1);
     } else if (strcmp(line, "info") == 0) {
         printf("Board: %s (%s) %dx%d\n",
                s_board.board_id, oe_board_variant(), OE_DISP_W, OE_DISP_H);
     } else if (strcmp(line, "selftest") == 0) {
         run_selftest();
+    } else if (strcmp(line, "bench") == 0) {
+        run_driver_benchmarks(&s_ctx, &s_surf_front);
+    } else if (strcmp(line, "stress") == 0) {
+        if (s_mic_running) {
+            oe_es7210_stop_capture();
+            s_mic_running = false;
+            hw_test_set_mic_on(false);
+        }
+        ap_httpd_stop();
+        run_driver_stress_suite(&s_surf_front, &s_ble_inited, &s_wifi_inited, &s_mic_inited);
     } else if (strncmp(line, "page ", 5) == 0) {
         int p = atoi(line + 5);
         if (p >= 0 && p < HW_TEST_PAGE__COUNT) {

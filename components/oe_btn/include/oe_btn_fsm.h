@@ -92,6 +92,8 @@ typedef struct {
     bool     long_fired;
     bool     pending_click;
     bool     suppress_release_click;
+    bool     has_released;
+    bool     last_release_suppressed;
     uint32_t press_us;
     uint32_t release_us;
     uint32_t hold_us;
@@ -101,39 +103,38 @@ typedef struct {
 
 static inline void oe_btn_gesture_init(oe_btn_gesture_t *g, uint32_t long_press_us, uint32_t dbl_click_us) {
     if (!g) return;
-    g->down                   = false;
-    g->long_fired             = false;
-    g->pending_click          = false;
-    g->suppress_release_click = false;
-    g->press_us               = 0;
-    g->release_us             = 0;
-    g->hold_us                = 0;
-    g->long_press_us          = long_press_us ? long_press_us : OE_BTN_DEFAULT_LONG_PRESS_US;
-    g->dbl_click_us           = dbl_click_us  ? dbl_click_us  : OE_BTN_DEFAULT_DBL_CLICK_US;
+    g->down                    = false;
+    g->long_fired              = false;
+    g->pending_click           = false;
+    g->suppress_release_click  = false;
+    g->has_released            = false;
+    g->last_release_suppressed = false;
+    g->press_us                = 0;
+    g->release_us              = 0;
+    g->hold_us                 = 0;
+    g->long_press_us           = long_press_us ? long_press_us : OE_BTN_DEFAULT_LONG_PRESS_US;
+    g->dbl_click_us            = dbl_click_us  ? dbl_click_us  : OE_BTN_DEFAULT_DBL_CLICK_US;
 }
 
 // Advance gesture FSM with current debounced `down` level and monotonic microsecond clock.
 static inline oe_btn_event_t oe_btn_gesture_update(oe_btn_gesture_t *g, bool down, uint32_t now_us) {
     if (!g) return OE_BTN_EV_NONE;
     if (down && !g->down) {
-        // Rising press edge
-        if (g->pending_click) {
-            const uint32_t gap = (uint32_t)(now_us - g->release_us);
-            if (gap < OE_BTN_RELEASE_DEBOUNCE_US) {
-                // Contact bounce (<30 ms after release): resume original press, never double-click
-                g->down          = true;
-                g->pending_click = false;
-                return OE_BTN_EV_NONE;
-            }
-            if (gap <= g->dbl_click_us) {
-                g->down                   = true;
-                g->long_fired             = false;
-                g->press_us               = now_us;
-                g->hold_us                = 0;
-                g->pending_click          = false;
-                g->suppress_release_click = true;
-                return OE_BTN_EV_DOUBLE_CLICK;
-            }
+        // Rising press edge: guard against contact bounce (<30 ms) on ALL prior releases
+        if (g->has_released && (uint32_t)(now_us - g->release_us) < OE_BTN_RELEASE_DEBOUNCE_US) {
+            g->down                   = true;
+            g->pending_click          = false;
+            g->suppress_release_click = g->last_release_suppressed;
+            return OE_BTN_EV_NONE;
+        }
+        if (g->pending_click && (uint32_t)(now_us - g->release_us) <= g->dbl_click_us) {
+            g->down                   = true;
+            g->long_fired             = false;
+            g->press_us               = now_us;
+            g->hold_us                = 0;
+            g->pending_click          = false;
+            g->suppress_release_click = true;
+            return OE_BTN_EV_DOUBLE_CLICK;
         }
         g->down                   = true;
         g->long_fired             = false;
@@ -155,9 +156,11 @@ static inline oe_btn_event_t oe_btn_gesture_update(oe_btn_gesture_t *g, bool dow
     }
     if (!down && g->down) {
         // Falling release edge
-        g->down       = false;
-        g->hold_us    = (uint32_t)(now_us - g->press_us);
-        g->release_us = now_us;
+        g->down                    = false;
+        g->hold_us                 = (uint32_t)(now_us - g->press_us);
+        g->release_us              = now_us;
+        g->has_released            = true;
+        g->last_release_suppressed = g->suppress_release_click;
         if (g->long_fired) {
             g->long_fired             = false;
             g->suppress_release_click = false;

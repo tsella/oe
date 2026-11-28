@@ -6,10 +6,19 @@
 #include "oe_ble.h"
 #include "sdkconfig.h"
 
+#include <limits.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 
 [[maybe_unused]] static const char *TAG = "oe_ble_ext";
+
+#ifdef CONFIG_SPIRAM
+#define OE_BLE_EXT_BSS EXT_RAM_BSS_ATTR
+#else
+#define OE_BLE_EXT_BSS
+#endif
 
 uint32_t oe_ble_get_capabilities(void) {
     uint32_t caps = 0u;
@@ -58,44 +67,83 @@ uint32_t oe_ble_get_capabilities(void) {
 }
 
 // Internal hooks shared with oe_ble.cpp
-extern "C" uint16_t oe_ble_priv_conn_handle(void);
-extern "C" uint8_t  oe_ble_priv_own_addr_type(void);
-extern "C" bool     oe_ble_priv_is_initialized(void);
+struct ble_hs_adv_fields;
+extern "C" uint16_t  oe_ble_priv_conn_handle(void);
+extern "C" bool      oe_ble_priv_conn_encrypted(void);
+extern "C" uint8_t   oe_ble_priv_own_addr_type(void);
+extern "C" bool      oe_ble_priv_is_initialized(void);
+extern "C" bool      oe_ble_priv_lock(uint32_t timeout_ms);
+extern "C" void      oe_ble_priv_unlock(void);
+extern "C" esp_err_t oe_ble_priv_connect(const uint8_t addr[6], uint8_t addr_type);
+extern "C" esp_err_t oe_ble_priv_start_beacon(const struct ble_hs_adv_fields *fields, uint16_t itvl_units);
 
-static oe_ble_ext_cbs_t s_ext_cbs = {};
+static portMUX_TYPE    s_ext_preinit_mux = portMUX_INITIALIZER_UNLOCKED;
+static oe_ble_ext_cbs_t s_ext_cbs        = {};
+
+static oe_ble_ext_cbs_t snapshot_ext_cbs(uint32_t timeout_ms) {
+    oe_ble_ext_cbs_t snap = {};
+    if (oe_ble_priv_lock(timeout_ms)) {
+        portENTER_CRITICAL(&s_ext_preinit_mux);
+        snap = s_ext_cbs;
+        portEXIT_CRITICAL(&s_ext_preinit_mux);
+        oe_ble_priv_unlock();
+    } else {
+        portENTER_CRITICAL(&s_ext_preinit_mux);
+        snap = s_ext_cbs;
+        portEXIT_CRITICAL(&s_ext_preinit_mux);
+    }
+    return snap;
+}
 
 esp_err_t oe_ble_set_ext_callbacks(const oe_ble_ext_cbs_t *cbs) {
+    bool locked = oe_ble_priv_lock(UINT32_MAX);
+    portENTER_CRITICAL(&s_ext_preinit_mux);
     if (!cbs) {
         memset(&s_ext_cbs, 0, sizeof(s_ext_cbs));
-        return ESP_OK;
+    } else {
+        s_ext_cbs = *cbs;
     }
-    s_ext_cbs = *cbs;
+    portEXIT_CRITICAL(&s_ext_preinit_mux);
+    if (locked) {
+        oe_ble_priv_unlock();
+    }
     return ESP_OK;
 }
 
 #if defined(CONFIG_BT_ENABLED) && defined(CONFIG_BT_NIMBLE_ENABLED)
 
+#include "esp_random.h"
 #include "host/ble_hs.h"
 #include "host/ble_gap.h"
 #include "host/ble_gatt.h"
 #include "host/ble_sm.h"
 
+#ifdef CONFIG_OE_BLE_PASSKEY_PAIRING
+#define OE_BLE_EXT_F_RD_SEC  (BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN)
+#define OE_BLE_EXT_F_WR_SEC  (BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN)
+#define OE_BLE_EXT_F_NTF_SEC (BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC | BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN)
+#else
+#define OE_BLE_EXT_F_RD_SEC  (BLE_GATT_CHR_F_READ_ENC)
+#define OE_BLE_EXT_F_WR_SEC  (BLE_GATT_CHR_F_WRITE_ENC)
+#define OE_BLE_EXT_F_NTF_SEC (BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC)
+#endif
+
 // ============================================================================
 // 1. HID over GATT (0x1812 — Keyboard ID 1, Media Remote ID 2, Mouse ID 3)
 // ============================================================================
 #ifdef CONFIG_OE_BLE_HID
-static const ble_uuid16_t k_uuid_hid_svc      = BLE_UUID16_INIT(0x1812u);
-static const ble_uuid16_t k_uuid_hid_info     = BLE_UUID16_INIT(0x2A4Au);
-static const ble_uuid16_t k_uuid_hid_map      = BLE_UUID16_INIT(0x2A4Bu);
-static const ble_uuid16_t k_uuid_hid_ctrl     = BLE_UUID16_INIT(0x2A4Cu);
-static const ble_uuid16_t k_uuid_hid_report   = BLE_UUID16_INIT(0x2A4Du);
-static const ble_uuid16_t k_uuid_hid_proto    = BLE_UUID16_INIT(0x2A4Eu);
-static const ble_uuid16_t k_uuid_hid_rep_ref  = BLE_UUID16_INIT(0x2908u);
+static const ble_uuid16_t k_uuid_hid_svc     = BLE_UUID16_INIT(0x1812u);
+static const ble_uuid16_t k_uuid_hid_info    = BLE_UUID16_INIT(0x2A4Au);
+static const ble_uuid16_t k_uuid_hid_map     = BLE_UUID16_INIT(0x2A4Bu);
+static const ble_uuid16_t k_uuid_hid_ctrl    = BLE_UUID16_INIT(0x2A4Cu);
+static const ble_uuid16_t k_uuid_hid_report  = BLE_UUID16_INIT(0x2A4Du);
+static const ble_uuid16_t k_uuid_hid_proto   = BLE_UUID16_INIT(0x2A4Eu);
+static const ble_uuid16_t k_uuid_hid_rep_ref = BLE_UUID16_INIT(0x2908u);
 
-static uint16_t s_hid_kbd_hdl   = 0;
-static uint16_t s_hid_media_hdl = 0;
-static uint16_t s_hid_mouse_hdl = 0;
-static uint8_t  s_hid_proto_mode = 1; // Report Protocol
+static uint16_t s_hid_kbd_hdl    = 0;
+static uint16_t s_hid_media_hdl  = 0;
+static uint16_t s_hid_mouse_hdl  = 0;
+static uint8_t  s_hid_proto_mode = 1; // Report Protocol (0=Boot, 1=Report)
 
 // Composite USB HID Report Map: ID 1 = Keyboard (8B), ID 2 = Consumer Media (1B), ID 3 = Mouse (4B)
 static const uint8_t k_hid_report_map[] = {
@@ -146,12 +194,32 @@ static int gatt_hid_access(uint16_t conn_hdl, uint16_t attr_hdl,
         return os_mbuf_append(ctxt->om, zero, zlen) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
-        if (tag == 3 && OS_MBUF_PKTLEN(ctxt->om) >= 1) {
-            os_mbuf_copydata(ctxt->om, 0, 1, &s_hid_proto_mode);
+        if (tag == 3) {
+            if (OS_MBUF_PKTLEN(ctxt->om) != 1u) {
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
+            uint8_t mode = 0u;
+            os_mbuf_copydata(ctxt->om, 0, 1, &mode);
+            if (mode > 1u) {
+                return BLE_ATT_ERR_UNLIKELY;
+            }
+            s_hid_proto_mode = mode;
+            return 0;
         }
-        return 0;
+        if (tag == 4) {
+            if (OS_MBUF_PKTLEN(ctxt->om) != 1u) {
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
+            uint8_t ctrl = 0u;
+            os_mbuf_copydata(ctxt->om, 0, 1, &ctrl);
+            if (ctrl > 1u) {
+                return BLE_ATT_ERR_UNLIKELY;
+            }
+            return 0;
+        }
+        return BLE_ATT_ERR_UNLIKELY;
     }
-    return 0;
+    return BLE_ATT_ERR_UNLIKELY;
 }
 
 static int gatt_hid_dsc_access(uint16_t conn_hdl, uint16_t attr_hdl,
@@ -166,13 +234,25 @@ static const struct ble_gatt_dsc_def s_hid_media_dsc[] = { { &k_uuid_hid_rep_ref
 static const struct ble_gatt_dsc_def s_hid_mouse_dsc[] = { { &k_uuid_hid_rep_ref.u, BLE_ATT_F_READ, 0, gatt_hid_dsc_access, (void *)3 }, { nullptr, 0, 0, nullptr, nullptr } };
 
 static const struct ble_gatt_chr_def s_hid_chrs[] = {
-    { &k_uuid_hid_info.u,   gatt_hid_access, (void *)1,  nullptr,         BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
-    { &k_uuid_hid_map.u,    gatt_hid_access, (void *)2,  nullptr,         BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
-    { &k_uuid_hid_proto.u,  gatt_hid_access, (void *)3,  nullptr,         BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP, 0, nullptr, nullptr },
-    { &k_uuid_hid_ctrl.u,   gatt_hid_access, (void *)4,  nullptr,         BLE_GATT_CHR_F_WRITE_NO_RSP, 0, nullptr, nullptr },
-    { &k_uuid_hid_report.u, gatt_hid_access, (void *)11, (struct ble_gatt_dsc_def *)s_hid_kbd_dsc,   BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY, 0, &s_hid_kbd_hdl,   nullptr },
-    { &k_uuid_hid_report.u, gatt_hid_access, (void *)12, (struct ble_gatt_dsc_def *)s_hid_media_dsc, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY, 0, &s_hid_media_hdl, nullptr },
-    { &k_uuid_hid_report.u, gatt_hid_access, (void *)13, (struct ble_gatt_dsc_def *)s_hid_mouse_dsc, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY, 0, &s_hid_mouse_hdl, nullptr },
+    { &k_uuid_hid_info.u,   gatt_hid_access, (void *)1,  nullptr,
+      BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
+    { &k_uuid_hid_map.u,    gatt_hid_access, (void *)2,  nullptr,
+      BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
+    { &k_uuid_hid_proto.u,  gatt_hid_access, (void *)3,  nullptr,
+      BLE_GATT_CHR_F_READ | OE_BLE_EXT_F_RD_SEC | BLE_GATT_CHR_F_WRITE_NO_RSP | OE_BLE_EXT_F_WR_SEC,
+      0, nullptr, nullptr },
+    { &k_uuid_hid_ctrl.u,   gatt_hid_access, (void *)4,  nullptr,
+      BLE_GATT_CHR_F_WRITE_NO_RSP | OE_BLE_EXT_F_RD_SEC | OE_BLE_EXT_F_WR_SEC,
+      0, nullptr, nullptr },
+    { &k_uuid_hid_report.u, gatt_hid_access, (void *)11, (struct ble_gatt_dsc_def *)s_hid_kbd_dsc,
+      BLE_GATT_CHR_F_READ | OE_BLE_EXT_F_RD_SEC | BLE_GATT_CHR_F_NOTIFY | OE_BLE_EXT_F_NTF_SEC,
+      0, &s_hid_kbd_hdl, nullptr },
+    { &k_uuid_hid_report.u, gatt_hid_access, (void *)12, (struct ble_gatt_dsc_def *)s_hid_media_dsc,
+      BLE_GATT_CHR_F_READ | OE_BLE_EXT_F_RD_SEC | BLE_GATT_CHR_F_NOTIFY | OE_BLE_EXT_F_NTF_SEC,
+      0, &s_hid_media_hdl, nullptr },
+    { &k_uuid_hid_report.u, gatt_hid_access, (void *)13, (struct ble_gatt_dsc_def *)s_hid_mouse_dsc,
+      BLE_GATT_CHR_F_READ | OE_BLE_EXT_F_RD_SEC | BLE_GATT_CHR_F_NOTIFY | OE_BLE_EXT_F_NTF_SEC,
+      0, &s_hid_mouse_hdl, nullptr },
     { nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr },
 };
 #endif // CONFIG_OE_BLE_HID
@@ -216,18 +296,35 @@ static int gatt_cts_access(uint16_t conn_hdl, uint16_t attr_hdl,
                            struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)conn_hdl; (void)attr_hdl; (void)arg;
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        return os_mbuf_append(ctxt->om, s_cts_raw, sizeof(s_cts_raw)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+        uint8_t snap[10] = {};
+        if (oe_ble_priv_lock(50)) {
+            memcpy(snap, s_cts_raw, sizeof(snap));
+            oe_ble_priv_unlock();
+        }
+        return os_mbuf_append(ctxt->om, snap, sizeof(snap)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
         uint8_t tmp[10];
         uint16_t copied = 0;
-        if (OS_MBUF_PKTLEN(ctxt->om) < 10u || ble_hs_mbuf_to_flat(ctxt->om, tmp, sizeof(tmp), &copied) != 0) {
+        if (OS_MBUF_PKTLEN(ctxt->om) != 10u ||
+            ble_hs_mbuf_to_flat(ctxt->om, tmp, sizeof(tmp), &copied) != 0 ||
+            copied != 10u) {
             return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
         }
         oe_ble_cts_time_t t = {};
         if (!oe_ble_cts_decode(tmp, sizeof(tmp), &t)) return BLE_ATT_ERR_UNLIKELY;
-        memcpy(s_cts_raw, tmp, sizeof(s_cts_raw));
-        if (s_ext_cbs.cts_cb) s_ext_cbs.cts_cb(&t, s_ext_cbs.user_ctx);
+
+        oe_ble_cts_cb_t cb  = nullptr;
+        void           *ctx = nullptr;
+        if (oe_ble_priv_lock(50)) {
+            memcpy(s_cts_raw, tmp, sizeof(s_cts_raw));
+            portENTER_CRITICAL(&s_ext_preinit_mux);
+            cb  = s_ext_cbs.cts_cb;
+            ctx = s_ext_cbs.user_ctx;
+            portEXIT_CRITICAL(&s_ext_preinit_mux);
+            oe_ble_priv_unlock();
+        }
+        if (cb) cb(&t, ctx);
         return 0;
     }
     return BLE_ATT_ERR_UNLIKELY;
@@ -235,7 +332,11 @@ static int gatt_cts_access(uint16_t conn_hdl, uint16_t attr_hdl,
 
 static const struct ble_gatt_chr_def s_cts_chrs[] = {
     { &k_uuid_cts_chr.u, gatt_cts_access, nullptr, nullptr,
-      BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_NOTIFY,
+#ifdef CONFIG_OE_BLE_PASSKEY_PAIRING
+      BLE_GATT_CHR_F_READ | OE_BLE_EXT_F_RD_SEC | BLE_GATT_CHR_F_WRITE | OE_BLE_EXT_F_WR_SEC | BLE_GATT_CHR_F_NOTIFY | OE_BLE_EXT_F_NTF_SEC,
+#else
+      BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | OE_BLE_EXT_F_WR_SEC | BLE_GATT_CHR_F_NOTIFY,
+#endif
       0, &s_cts_val_hdl, nullptr },
     { nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr },
 };
@@ -255,7 +356,8 @@ static int gatt_ias_access(uint16_t conn_hdl, uint16_t attr_hdl,
         uint8_t lvl = 0;
         os_mbuf_copydata(ctxt->om, 0, 1, &lvl);
         if (lvl > 2u) lvl = 2u;
-        if (s_ext_cbs.alert_cb) s_ext_cbs.alert_cb(lvl, s_ext_cbs.user_ctx);
+        oe_ble_ext_cbs_t cbs = snapshot_ext_cbs(50);
+        if (cbs.alert_cb) cbs.alert_cb(lvl, cbs.user_ctx);
         return 0;
     }
     return BLE_ATT_ERR_UNLIKELY;
@@ -287,18 +389,19 @@ static int gatt_wprov_access(uint16_t conn_hdl, uint16_t attr_hdl,
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     }
     char ssid[33] = {};
-    char pass[64] = {};
+    char pass[65] = {};
     bool ok = oe_ble_wifi_prov_parse(buf, copied, ssid, sizeof(ssid), pass, sizeof(pass));
     memset(buf, 0, sizeof(buf));
     if (!ok) return BLE_ATT_ERR_UNLIKELY;
-    if (s_ext_cbs.wifi_prov_cb) s_ext_cbs.wifi_prov_cb(ssid, pass, s_ext_cbs.user_ctx);
+    oe_ble_ext_cbs_t cbs = snapshot_ext_cbs(50);
+    if (cbs.wifi_prov_cb) cbs.wifi_prov_cb(ssid, pass, cbs.user_ctx);
     memset(pass, 0, sizeof(pass));
     return 0;
 }
 
 static const struct ble_gatt_chr_def s_wprov_chrs[] = {
     { &k_uuid_wprov_chr.u, gatt_wprov_access, nullptr, nullptr,
-      BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC, 0, nullptr, nullptr },
+      BLE_GATT_CHR_F_WRITE | OE_BLE_EXT_F_WR_SEC, 0, nullptr, nullptr },
     { nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr },
 };
 #endif // CONFIG_OE_BLE_WIFI_PROV
@@ -314,45 +417,96 @@ static const ble_uuid128_t k_uuid_ota_ctrl = BLE_UUID128_INIT(
 static const ble_uuid128_t k_uuid_ota_data = BLE_UUID128_INIT(
     0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, 0x93, 0xf3, 0xa3, 0xb5, 0x22, 0x00, 0x40, 0x6e);
 
-static uint32_t s_ota_offset = 0u;
-static bool     s_ota_active = false;
+OE_BLE_EXT_BSS static uint8_t s_ota_buf[OE_BLE_MTU_MAX];
+static uint32_t s_ota_offset       = 0u;
+static uint32_t s_ota_expected_len = 0u;
+static bool     s_ota_active       = false;
 
 static int gatt_ota_access(uint16_t conn_hdl, uint16_t attr_hdl,
                            struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)conn_hdl; (void)attr_hdl;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
-    uint8_t buf[256];
     uint16_t copied = 0;
     uint16_t plen = OS_MBUF_PKTLEN(ctxt->om);
-    if (plen > sizeof(buf) || (plen > 0 && ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &copied) != 0)) {
+    if (plen > sizeof(s_ota_buf) ||
+        (plen > 0u && ble_hs_mbuf_to_flat(ctxt->om, s_ota_buf, sizeof(s_ota_buf), &copied) != 0)) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     }
+
+    oe_ble_ext_cbs_t cbs = snapshot_ext_cbs(50);
     uintptr_t is_data = (uintptr_t)arg;
     if (!is_data) {
         if (copied < 1u) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-        uint8_t op = buf[0];
+        uint8_t op = s_ota_buf[0];
         if (op == 0x01u) { // BEGIN
+            if (s_ota_active) {
+                uint32_t prev_off  = s_ota_offset;
+                s_ota_active       = false;
+                s_ota_offset       = 0u;
+                s_ota_expected_len = 0u;
+                if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_ABORT, prev_off, nullptr, 0u, cbs.user_ctx);
+            }
+            s_ota_expected_len = (copied >= 5u)
+                                     ? ((uint32_t)s_ota_buf[1] |
+                                        ((uint32_t)s_ota_buf[2] << 8) |
+                                        ((uint32_t)s_ota_buf[3] << 16) |
+                                        ((uint32_t)s_ota_buf[4] << 24))
+                                     : 0u;
             s_ota_offset = 0u;
             s_ota_active = true;
-            if (s_ext_cbs.ota_cb) s_ext_cbs.ota_cb(OE_BLE_OTA_EV_BEGIN, 0u, buf + 1, copied - 1u, s_ext_cbs.user_ctx);
-        } else if (op == 0x02u && s_ota_active) { // END
-            s_ota_active = false;
-            if (s_ext_cbs.ota_cb) s_ext_cbs.ota_cb(OE_BLE_OTA_EV_END, s_ota_offset, nullptr, 0u, s_ext_cbs.user_ctx);
-        } else if (op == 0x03u) { // ABORT
-            s_ota_active = false;
-            if (s_ext_cbs.ota_cb) s_ext_cbs.ota_cb(OE_BLE_OTA_EV_ABORT, s_ota_offset, nullptr, 0u, s_ext_cbs.user_ctx);
+            if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_BEGIN, 0u, s_ota_buf + 1, copied - 1u, cbs.user_ctx);
+            return 0;
         }
-        return 0;
+        if (op == 0x02u) { // END
+            if (!s_ota_active) return BLE_ATT_ERR_UNLIKELY;
+            uint32_t final_off = s_ota_offset;
+            uint32_t exp_len   = s_ota_expected_len;
+            s_ota_active       = false;
+            s_ota_offset       = 0u;
+            s_ota_expected_len = 0u;
+            if (exp_len > 0u && final_off != exp_len) {
+                if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_ABORT, final_off, nullptr, 0u, cbs.user_ctx);
+                return BLE_ATT_ERR_UNLIKELY;
+            }
+            if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_END, final_off, nullptr, 0u, cbs.user_ctx);
+            return 0;
+        }
+        if (op == 0x03u) { // ABORT
+            uint32_t abt_off   = s_ota_offset;
+            bool was_active    = s_ota_active;
+            s_ota_active       = false;
+            s_ota_offset       = 0u;
+            s_ota_expected_len = 0u;
+            if (was_active && cbs.ota_cb) {
+                cbs.ota_cb(OE_BLE_OTA_EV_ABORT, abt_off, nullptr, 0u, cbs.user_ctx);
+            }
+            return 0;
+        }
+        return BLE_ATT_ERR_UNLIKELY;
     }
+
     if (!s_ota_active) return BLE_ATT_ERR_UNLIKELY;
-    if (s_ext_cbs.ota_cb) s_ext_cbs.ota_cb(OE_BLE_OTA_EV_CHUNK, s_ota_offset, buf, copied, s_ext_cbs.user_ctx);
+    if (copied == 0u) return 0;
+    if (copied > (UINT32_MAX - s_ota_offset) ||
+        (s_ota_expected_len > 0u && (s_ota_offset + copied) > s_ota_expected_len)) {
+        uint32_t abt_off   = s_ota_offset;
+        s_ota_active       = false;
+        s_ota_offset       = 0u;
+        s_ota_expected_len = 0u;
+        if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_ABORT, abt_off, nullptr, 0u, cbs.user_ctx);
+        return BLE_ATT_ERR_INVALID_OFFSET;
+    }
+    uint32_t chunk_off = s_ota_offset;
     s_ota_offset += copied;
+    if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_CHUNK, chunk_off, s_ota_buf, copied, cbs.user_ctx);
     return 0;
 }
 
 static const struct ble_gatt_chr_def s_ota_chrs[] = {
-    { &k_uuid_ota_ctrl.u, gatt_ota_access, (void *)0, nullptr, BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC, 0, nullptr, nullptr },
-    { &k_uuid_ota_data.u, gatt_ota_access, (void *)1, nullptr, BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_NO_RSP, 0, nullptr, nullptr },
+    { &k_uuid_ota_ctrl.u, gatt_ota_access, (void *)0, nullptr,
+      BLE_GATT_CHR_F_WRITE | OE_BLE_EXT_F_WR_SEC, 0, nullptr, nullptr },
+    { &k_uuid_ota_data.u, gatt_ota_access, (void *)1, nullptr,
+      BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | OE_BLE_EXT_F_WR_SEC, 0, nullptr, nullptr },
     { nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr },
 };
 #endif // CONFIG_OE_BLE_OTA
@@ -380,6 +534,20 @@ static const struct ble_gatt_svc_def s_ext_gatt_svcs[] = {
     { 0, nullptr, nullptr, nullptr },
 };
 
+// Forward declarations for AMS / ANCS handles cleared on disconnect
+#ifdef CONFIG_OE_BLE_APPLE_AMS
+static uint16_t s_ams_cmd_hdl     = 0;
+static uint16_t s_ams_eu_hdl      = 0;
+static uint16_t s_ams_eu_end_hdl  = 0;
+static uint16_t s_ams_svc_end_hdl = 0;
+#endif
+#ifdef CONFIG_OE_BLE_APPLE_ANCS
+static uint16_t s_ancs_cp_hdl      = 0;
+static uint16_t s_ancs_ns_hdl      = 0;
+static uint16_t s_ancs_ns_end_hdl  = 0;
+static uint16_t s_ancs_svc_end_hdl = 0;
+#endif
+
 extern "C" esp_err_t oe_ble_ext_register_svcs(void) {
     if (s_ext_gatt_svcs[0].type == 0) return ESP_OK;
     int rc = ble_gatts_count_cfg(s_ext_gatt_svcs);
@@ -397,10 +565,26 @@ extern "C" void oe_ble_ext_on_connect(uint16_t conn_hdl) {
 }
 
 extern "C" void oe_ble_ext_on_disconnect(void) {
+#ifdef CONFIG_OE_BLE_APPLE_AMS
+    s_ams_cmd_hdl     = 0;
+    s_ams_eu_hdl      = 0;
+    s_ams_eu_end_hdl  = 0;
+    s_ams_svc_end_hdl = 0;
+#endif
+#ifdef CONFIG_OE_BLE_APPLE_ANCS
+    s_ancs_cp_hdl      = 0;
+    s_ancs_ns_hdl      = 0;
+    s_ancs_ns_end_hdl  = 0;
+    s_ancs_svc_end_hdl = 0;
+#endif
 #ifdef CONFIG_OE_BLE_OTA
     if (s_ota_active) {
-        s_ota_active = false;
-        if (s_ext_cbs.ota_cb) s_ext_cbs.ota_cb(OE_BLE_OTA_EV_ABORT, s_ota_offset, nullptr, 0u, s_ext_cbs.user_ctx);
+        uint32_t abt_off   = s_ota_offset;
+        s_ota_active       = false;
+        s_ota_offset       = 0u;
+        s_ota_expected_len = 0u;
+        oe_ble_ext_cbs_t cbs = snapshot_ext_cbs(50);
+        if (cbs.ota_cb) cbs.ota_cb(OE_BLE_OTA_EV_ABORT, abt_off, nullptr, 0u, cbs.user_ctx);
     }
 #endif
 }
@@ -408,36 +592,58 @@ extern "C" void oe_ble_ext_on_disconnect(void) {
 extern "C" void oe_ble_ext_on_passkey(uint16_t conn_hdl, uint8_t action, uint32_t numcmp) {
     (void)conn_hdl; (void)action; (void)numcmp;
 #ifdef CONFIG_OE_BLE_PASSKEY_PAIRING
+    oe_ble_ext_cbs_t cbs = snapshot_ext_cbs(50);
     if (action == BLE_SM_IOACT_NUMCMP) {
+        if (!cbs.passkey_cb) {
+            ESP_LOGW(TAG, "Rejecting numeric comparison (no passkey_cb registered)");
+            struct ble_sm_io pk = {};
+            pk.action        = BLE_SM_IOACT_NUMCMP;
+            pk.numcmp_accept = 0;
+            (void)ble_sm_inject_io(conn_hdl, &pk);
+            return;
+        }
         ESP_LOGI(TAG, "Numeric comparison PIN: %06lu", (unsigned long)numcmp);
-        if (s_ext_cbs.passkey_cb) s_ext_cbs.passkey_cb(numcmp, true, s_ext_cbs.user_ctx);
+        cbs.passkey_cb(numcmp, true, cbs.user_ctx);
     } else if (action == BLE_SM_IOACT_DISP) {
-        uint32_t pin = 123456u; // Caller may override via passkey_cb
+        uint32_t pin = esp_random() % 1000000u;
         struct ble_sm_io pk = {};
         pk.action  = BLE_SM_IOACT_DISP;
         pk.passkey = pin;
         (void)ble_sm_inject_io(conn_hdl, &pk);
-        if (s_ext_cbs.passkey_cb) s_ext_cbs.passkey_cb(pin, false, s_ext_cbs.user_ctx);
+        if (cbs.passkey_cb) cbs.passkey_cb(pin, false, cbs.user_ctx);
     }
 #endif
 }
 
 extern "C" void oe_ble_ext_on_notify_rx(uint16_t attr_hdl, const uint8_t *data, size_t len) {
+#if defined(CONFIG_OE_BLE_APPLE_ANCS) || defined(CONFIG_OE_BLE_APPLE_AMS) || defined(CONFIG_OE_BLE_GATT_CLIENT)
+    oe_ble_ext_cbs_t cbs = snapshot_ext_cbs(50);
+#endif
 #ifdef CONFIG_OE_BLE_APPLE_ANCS
-    if (s_ext_cbs.ancs_cb && len >= 8u) {
+    if (s_ancs_ns_hdl != 0 && attr_hdl == s_ancs_ns_hdl && cbs.ancs_cb && len >= 8u) {
         oe_ble_ancs_event_t ev = {};
         if (oe_ble_ancs_parse_event(data, len, &ev)) {
-            s_ext_cbs.ancs_cb(&ev, s_ext_cbs.user_ctx);
+            cbs.ancs_cb(&ev, cbs.user_ctx);
         }
     }
 #endif
-#ifdef CONFIG_OE_BLE_GATT_CLIENT
-    if (s_ext_cbs.gattc_notify_cb) {
-        s_ext_cbs.gattc_notify_cb(attr_hdl, data, len, s_ext_cbs.user_ctx);
+#ifdef CONFIG_OE_BLE_APPLE_AMS
+    if (s_ams_eu_hdl != 0 && attr_hdl == s_ams_eu_hdl && cbs.ams_cb && len >= 3u) {
+        // AMS Entity Update notification: [entity_id, attr_id, flags, utf8_str...]
+        char val_str[256];
+        size_t slen = len - 3u;
+        if (slen >= sizeof(val_str)) slen = sizeof(val_str) - 1u;
+        if (slen > 0u) memcpy(val_str, data + 3, slen);
+        val_str[slen] = '\0';
+        cbs.ams_cb(data[0], data[1], val_str, cbs.user_ctx);
     }
-#else
-    (void)attr_hdl; (void)data; (void)len;
 #endif
+#ifdef CONFIG_OE_BLE_GATT_CLIENT
+    if (cbs.gattc_notify_cb) {
+        cbs.gattc_notify_cb(attr_hdl, data, len, cbs.user_ctx);
+    }
+#endif
+    (void)attr_hdl; (void)data; (void)len;
 }
 
 // ============================================================================
@@ -447,7 +653,9 @@ extern "C" void oe_ble_ext_on_notify_rx(uint16_t attr_hdl, const uint8_t *data, 
 esp_err_t oe_ble_hid_send_media(uint8_t media_mask) {
 #ifdef CONFIG_OE_BLE_HID
     uint16_t h = oe_ble_priv_conn_handle();
-    if (h == OE_BLE_CONN_HANDLE_NONE || s_hid_media_hdl == 0) return ESP_ERR_INVALID_STATE;
+    if (h == OE_BLE_CONN_HANDLE_NONE || s_hid_media_hdl == 0 || !oe_ble_priv_conn_encrypted()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     struct os_mbuf *om = ble_hs_mbuf_from_flat(&media_mask, 1);
     if (!om) return ESP_ERR_NO_MEM;
     return ble_gatts_notify_custom(h, s_hid_media_hdl, om) == 0 ? ESP_OK : ESP_FAIL;
@@ -460,7 +668,9 @@ esp_err_t oe_ble_hid_send_media(uint8_t media_mask) {
 esp_err_t oe_ble_hid_send_key(uint8_t modifier, uint8_t keycode) {
 #ifdef CONFIG_OE_BLE_HID
     uint16_t h = oe_ble_priv_conn_handle();
-    if (h == OE_BLE_CONN_HANDLE_NONE || s_hid_kbd_hdl == 0) return ESP_ERR_INVALID_STATE;
+    if (h == OE_BLE_CONN_HANDLE_NONE || s_hid_kbd_hdl == 0 || !oe_ble_priv_conn_encrypted()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     uint8_t rep[8] = { modifier, 0, keycode, 0, 0, 0, 0, 0 };
     struct os_mbuf *om = ble_hs_mbuf_from_flat(rep, sizeof(rep));
     if (!om) return ESP_ERR_NO_MEM;
@@ -474,7 +684,9 @@ esp_err_t oe_ble_hid_send_key(uint8_t modifier, uint8_t keycode) {
 esp_err_t oe_ble_hid_send_mouse(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
 #ifdef CONFIG_OE_BLE_HID
     uint16_t h = oe_ble_priv_conn_handle();
-    if (h == OE_BLE_CONN_HANDLE_NONE || s_hid_mouse_hdl == 0) return ESP_ERR_INVALID_STATE;
+    if (h == OE_BLE_CONN_HANDLE_NONE || s_hid_mouse_hdl == 0 || !oe_ble_priv_conn_encrypted()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     uint8_t rep[4] = { buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel };
     struct os_mbuf *om = ble_hs_mbuf_from_flat(rep, sizeof(rep));
     if (!om) return ESP_ERR_NO_MEM;
@@ -502,10 +714,21 @@ esp_err_t oe_ble_confirm_passkey(bool accept) {
 esp_err_t oe_ble_cts_set_time(const oe_ble_cts_time_t *time) {
 #ifdef CONFIG_OE_BLE_CTS
     if (!time) return ESP_ERR_INVALID_ARG;
-    oe_ble_cts_encode(time, s_cts_raw);
+    uint8_t encoded[10] = {};
+    oe_ble_cts_encode(time, encoded);
+    oe_ble_cts_time_t check = {};
+    if (!oe_ble_cts_decode(encoded, sizeof(encoded), &check)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (oe_ble_priv_lock(UINT32_MAX)) {
+        memcpy(s_cts_raw, encoded, sizeof(s_cts_raw));
+        oe_ble_priv_unlock();
+    } else {
+        memcpy(s_cts_raw, encoded, sizeof(s_cts_raw));
+    }
     uint16_t h = oe_ble_priv_conn_handle();
     if (h != OE_BLE_CONN_HANDLE_NONE && s_cts_val_hdl != 0) {
-        struct os_mbuf *om = ble_hs_mbuf_from_flat(s_cts_raw, sizeof(s_cts_raw));
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(encoded, sizeof(encoded));
         if (om) (void)ble_gatts_notify_custom(h, s_cts_val_hdl, om);
     }
     return ESP_OK;
@@ -539,26 +762,82 @@ esp_err_t oe_ble_request_coded_phy(bool s8_long_range) {
 #endif
 }
 
+#if defined(CONFIG_OE_BLE_APPLE_AMS) || defined(CONFIG_OE_BLE_APPLE_ANCS)
+static const ble_uuid16_t k_uuid_cccd_dsc = BLE_UUID16_INIT(BLE_GATT_DSC_CLT_CFG_UUID16);
+#endif
+
 #ifdef CONFIG_OE_BLE_APPLE_AMS
-// Apple Media Service UUID: 89D3502B-0F36-433A-8EF4-C502AD55F8DC (LE)
+// Apple Media Service UUID:   89D3502B-0F36-433A-8EF4-C502AD55F8DC (LE)
+// Remote Command UUID:        9B3C81D8-57B1-4A8A-B8DF-0E56F7CA51C2 (LE)
+// Entity Update UUID:         2F7CABCE-808D-411F-9A0C-BB92BA96C102 (LE)
 static const ble_uuid128_t k_uuid_ams_svc = BLE_UUID128_INIT(
     0xdc, 0xf8, 0x55, 0xad, 0x02, 0xc5, 0xf4, 0x8e, 0x3a, 0x43, 0x36, 0x0f, 0x2b, 0x50, 0xd3, 0x89);
-static uint16_t s_ams_cmd_hdl = 0;
+static const ble_uuid128_t k_uuid_ams_cmd = BLE_UUID128_INIT(
+    0xc2, 0x51, 0xca, 0xf7, 0x56, 0x0e, 0xdf, 0xb8, 0x8a, 0x4a, 0xb1, 0x57, 0xd8, 0x81, 0x3c, 0x9b);
+static const ble_uuid128_t k_uuid_ams_eu = BLE_UUID128_INIT(
+    0x02, 0xc1, 0x96, 0xba, 0x92, 0xbb, 0x0c, 0x9a, 0x1f, 0x41, 0x8d, 0x80, 0xce, 0xab, 0x7c, 0x2f);
+static uint16_t s_ams_eu_cccd_hdl = 0;
 
-static int ams_chr_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
-                           const struct ble_gatt_chr *chr, void *arg) {
-    (void)conn_hdl; (void)arg;
-    if (error->status == 0 && chr && chr->uuid.u.type == BLE_UUID_TYPE_128) {
-        // Remote Command char starts with 9B3C81D8-... (last 2 bytes in LE: 0x3c, 0x9b)
-        const uint8_t *v = chr->uuid.u128.value;
-        if (v[14] == 0x3Cu && v[15] == 0x9Bu) s_ams_cmd_hdl = chr->val_handle;
+static int ams_cccd_write_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
+                             struct ble_gatt_attr *attr, void *arg) {
+    (void)attr; (void)arg;
+    if (error && error->status == 0 && s_ams_eu_hdl != 0) {
+        // Subscribe to EntityIDTrack (0x02): Artist(0), Album(1), Title(2)
+        static const uint8_t k_sub_track[4] = { 0x02u, 0x00u, 0x01u, 0x02u };
+        (void)ble_gattc_write_flat(conn_hdl, s_ams_eu_hdl, k_sub_track, sizeof(k_sub_track), nullptr, nullptr);
     }
     return 0;
 }
+
+static int ams_dsc_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
+                           uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg) {
+    (void)chr_val_handle; (void)arg;
+    if (!error) return 0;
+    if (error->status == 0 && dsc) {
+        if (ble_uuid_cmp(&dsc->uuid.u, &k_uuid_cccd_dsc.u) == 0) {
+            s_ams_eu_cccd_hdl = dsc->handle;
+        }
+    } else if (error->status == BLE_HS_EDONE) {
+        uint16_t cccd = (s_ams_eu_cccd_hdl != 0) ? s_ams_eu_cccd_hdl : (uint16_t)(s_ams_eu_hdl + 1u);
+        static const uint8_t k_notify_en[2] = { 0x01u, 0x00u };
+        (void)ble_gattc_write_flat(conn_hdl, cccd, k_notify_en, sizeof(k_notify_en), ams_cccd_write_cb, nullptr);
+    }
+    return 0;
+}
+
+static int ams_chr_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
+                           const struct ble_gatt_chr *chr, void *arg) {
+    (void)arg;
+    if (!error) return 0;
+    if (error->status == 0 && chr) {
+        if (ble_uuid_cmp(&chr->uuid.u, &k_uuid_ams_cmd.u) == 0) {
+            s_ams_cmd_hdl = chr->val_handle;
+        } else if (ble_uuid_cmp(&chr->uuid.u, &k_uuid_ams_eu.u) == 0) {
+            s_ams_eu_hdl = chr->val_handle;
+        }
+        if (s_ams_eu_hdl != 0 && chr->def_handle > s_ams_eu_hdl &&
+            (uint16_t)(chr->def_handle - 1u) < s_ams_eu_end_hdl) {
+            s_ams_eu_end_hdl = (uint16_t)(chr->def_handle - 1u);
+        }
+    } else if (error->status == BLE_HS_EDONE && s_ams_eu_hdl != 0) {
+        s_ams_eu_cccd_hdl = 0;
+        if (s_ams_eu_end_hdl > s_ams_eu_hdl) {
+            if (ble_gattc_disc_all_dscs(conn_hdl, s_ams_eu_hdl, s_ams_eu_end_hdl, ams_dsc_disc_cb, nullptr) != 0) {
+                static const uint8_t k_notify_en[2] = { 0x01u, 0x00u };
+                (void)ble_gattc_write_flat(conn_hdl, (uint16_t)(s_ams_eu_hdl + 1u),
+                                           k_notify_en, sizeof(k_notify_en), ams_cccd_write_cb, nullptr);
+            }
+        }
+    }
+    return 0;
+}
+
 static int ams_svc_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
                            const struct ble_gatt_svc *svc, void *arg) {
     (void)arg;
-    if (error->status == 0 && svc) {
+    if (error && error->status == 0 && svc) {
+        s_ams_svc_end_hdl = svc->end_handle;
+        s_ams_eu_end_hdl  = svc->end_handle;
         (void)ble_gattc_disc_all_chrs(conn_hdl, svc->start_handle, svc->end_handle, ams_chr_disc_cb, nullptr);
     }
     return 0;
@@ -569,7 +848,10 @@ esp_err_t oe_ble_ams_discover(void) {
 #ifdef CONFIG_OE_BLE_APPLE_AMS
     uint16_t h = oe_ble_priv_conn_handle();
     if (h == OE_BLE_CONN_HANDLE_NONE) return ESP_ERR_INVALID_STATE;
-    s_ams_cmd_hdl = 0;
+    s_ams_cmd_hdl     = 0;
+    s_ams_eu_hdl      = 0;
+    s_ams_eu_end_hdl  = 0;
+    s_ams_svc_end_hdl = 0;
     return ble_gattc_disc_svc_by_uuid(h, &k_uuid_ams_svc.u, ams_svc_disc_cb, nullptr) == 0 ? ESP_OK : ESP_FAIL;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -590,24 +872,65 @@ esp_err_t oe_ble_ams_send_command(oe_ble_ams_cmd_t cmd) {
 
 #ifdef CONFIG_OE_BLE_APPLE_ANCS
 // Apple Notification Center Service UUID: 7905F431-B5CE-4E99-A40F-4B1E122D00D0 (LE)
+// Notification Source UUID:               9FBF120D-6301-42D9-8C58-25E699A21DBD (LE)
+// Control Point UUID:                     69D1D8F3-45E1-49A8-9821-9BBDFDAAD9D9 (LE)
 static const ble_uuid128_t k_uuid_ancs_svc = BLE_UUID128_INIT(
     0xd0, 0x00, 0x2d, 0x12, 0x1e, 0x4b, 0x0f, 0xa4, 0x99, 0x4e, 0xce, 0xb5, 0x31, 0xf4, 0x05, 0x79);
-static uint16_t s_ancs_cp_hdl = 0;
+static const ble_uuid128_t k_uuid_ancs_ns = BLE_UUID128_INIT(
+    0xbd, 0x1d, 0xa2, 0x99, 0xe6, 0x25, 0x58, 0x8c, 0xd9, 0x42, 0x01, 0x63, 0x0d, 0x12, 0xbf, 0x9f);
+static const ble_uuid128_t k_uuid_ancs_cp = BLE_UUID128_INIT(
+    0xd9, 0xd9, 0xaa, 0xfd, 0xbd, 0x9b, 0x21, 0x98, 0xa8, 0x49, 0xe1, 0x45, 0xf3, 0xd8, 0xd1, 0x69);
+static uint16_t s_ancs_ns_cccd_hdl = 0;
 
-static int ancs_chr_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
-                            const struct ble_gatt_chr *chr, void *arg) {
-    (void)conn_hdl; (void)arg;
-    if (error->status == 0 && chr && chr->uuid.u.type == BLE_UUID_TYPE_128) {
-        const uint8_t *v = chr->uuid.u128.value;
-        // Control Point: 69D1D8F3-... (LE top bytes 0xd1, 0x69)
-        if (v[14] == 0xD1u && v[15] == 0x69u) s_ancs_cp_hdl = chr->val_handle;
+static int ancs_dsc_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
+                            uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg) {
+    (void)chr_val_handle; (void)arg;
+    if (!error) return 0;
+    if (error->status == 0 && dsc) {
+        if (ble_uuid_cmp(&dsc->uuid.u, &k_uuid_cccd_dsc.u) == 0) {
+            s_ancs_ns_cccd_hdl = dsc->handle;
+        }
+    } else if (error->status == BLE_HS_EDONE) {
+        uint16_t cccd = (s_ancs_ns_cccd_hdl != 0) ? s_ancs_ns_cccd_hdl : (uint16_t)(s_ancs_ns_hdl + 1u);
+        static const uint8_t k_notify_en[2] = { 0x01u, 0x00u };
+        (void)ble_gattc_write_flat(conn_hdl, cccd, k_notify_en, sizeof(k_notify_en), nullptr, nullptr);
     }
     return 0;
 }
-static int ancs_svc_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
-                            const struct ble_gatt_svc *svc, void *arg) {
+
+static int ancs_chr_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
+                             const struct ble_gatt_chr *chr, void *arg) {
     (void)arg;
-    if (error->status == 0 && svc) {
+    if (!error) return 0;
+    if (error->status == 0 && chr) {
+        if (ble_uuid_cmp(&chr->uuid.u, &k_uuid_ancs_cp.u) == 0) {
+            s_ancs_cp_hdl = chr->val_handle;
+        } else if (ble_uuid_cmp(&chr->uuid.u, &k_uuid_ancs_ns.u) == 0) {
+            s_ancs_ns_hdl = chr->val_handle;
+        }
+        if (s_ancs_ns_hdl != 0 && chr->def_handle > s_ancs_ns_hdl &&
+            (uint16_t)(chr->def_handle - 1u) < s_ancs_ns_end_hdl) {
+            s_ancs_ns_end_hdl = (uint16_t)(chr->def_handle - 1u);
+        }
+    } else if (error->status == BLE_HS_EDONE && s_ancs_ns_hdl != 0) {
+        s_ancs_ns_cccd_hdl = 0;
+        if (s_ancs_ns_end_hdl > s_ancs_ns_hdl) {
+            if (ble_gattc_disc_all_dscs(conn_hdl, s_ancs_ns_hdl, s_ancs_ns_end_hdl, ancs_dsc_disc_cb, nullptr) != 0) {
+                static const uint8_t k_notify_en[2] = { 0x01u, 0x00u };
+                (void)ble_gattc_write_flat(conn_hdl, (uint16_t)(s_ancs_ns_hdl + 1u),
+                                           k_notify_en, sizeof(k_notify_en), nullptr, nullptr);
+            }
+        }
+    }
+    return 0;
+}
+
+static int ancs_svc_disc_cb(uint16_t conn_hdl, const struct ble_gatt_error *error,
+                             const struct ble_gatt_svc *svc, void *arg) {
+    (void)arg;
+    if (error && error->status == 0 && svc) {
+        s_ancs_svc_end_hdl = svc->end_handle;
+        s_ancs_ns_end_hdl  = svc->end_handle;
         (void)ble_gattc_disc_all_chrs(conn_hdl, svc->start_handle, svc->end_handle, ancs_chr_disc_cb, nullptr);
     }
     return 0;
@@ -618,7 +941,10 @@ esp_err_t oe_ble_ancs_discover(void) {
 #ifdef CONFIG_OE_BLE_APPLE_ANCS
     uint16_t h = oe_ble_priv_conn_handle();
     if (h == OE_BLE_CONN_HANDLE_NONE) return ESP_ERR_INVALID_STATE;
-    s_ancs_cp_hdl = 0;
+    s_ancs_cp_hdl      = 0;
+    s_ancs_ns_hdl      = 0;
+    s_ancs_ns_end_hdl  = 0;
+    s_ancs_svc_end_hdl = 0;
     return ble_gattc_disc_svc_by_uuid(h, &k_uuid_ancs_svc.u, ancs_svc_disc_cb, nullptr) == 0 ? ESP_OK : ESP_FAIL;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -644,13 +970,7 @@ esp_err_t oe_ble_ancs_perform_action(uint32_t uid, bool positive) {
 
 esp_err_t oe_ble_connect(const uint8_t addr[6], uint8_t addr_type) {
 #ifdef CONFIG_OE_BLE_GATT_CLIENT
-    if (!addr || !oe_ble_priv_is_initialized()) return ESP_ERR_INVALID_ARG;
-    ble_addr_t peer = {};
-    peer.type = addr_type;
-    memcpy(peer.val, addr, 6);
-    (void)ble_gap_disc_cancel();
-    return ble_gap_connect(oe_ble_priv_own_addr_type(), &peer, 10000, nullptr, nullptr, nullptr) == 0
-               ? ESP_OK : ESP_FAIL;
+    return oe_ble_priv_connect(addr, addr_type);
 #else
     (void)addr; (void)addr_type;
     return ESP_ERR_NOT_SUPPORTED;
@@ -659,8 +979,11 @@ esp_err_t oe_ble_connect(const uint8_t addr[6], uint8_t addr_type) {
 
 esp_err_t oe_ble_gattc_write(uint16_t attr_handle, const uint8_t *data, size_t len, bool with_rsp) {
 #ifdef CONFIG_OE_BLE_GATT_CLIENT
+    if (!data || len == 0u || len > OE_BLE_MTU_MAX || attr_handle == 0u) {
+        return ESP_ERR_INVALID_ARG;
+    }
     uint16_t h = oe_ble_priv_conn_handle();
-    if (h == OE_BLE_CONN_HANDLE_NONE || !data || len == 0u) return ESP_ERR_INVALID_STATE;
+    if (h == OE_BLE_CONN_HANDLE_NONE) return ESP_ERR_INVALID_STATE;
     int rc = with_rsp ? ble_gattc_write_flat(h, attr_handle, data, (uint16_t)len, nullptr, nullptr)
                       : ble_gattc_write_no_rsp_flat(h, attr_handle, data, (uint16_t)len);
     return (rc == 0) ? ESP_OK : ESP_FAIL;
@@ -672,22 +995,15 @@ esp_err_t oe_ble_gattc_write(uint16_t attr_handle, const uint8_t *data, size_t l
 
 esp_err_t oe_ble_beacon_start_ibeacon(const uint8_t uuid16_be[16], uint16_t major, uint16_t minor, int8_t tx_pwr_1m) {
 #ifdef CONFIG_OE_BLE_BEACON
-    if (!uuid16_be || !oe_ble_priv_is_initialized()) return ESP_ERR_INVALID_ARG;
+    if (!uuid16_be) return ESP_ERR_INVALID_ARG;
+    if (!oe_ble_priv_is_initialized()) return ESP_ERR_INVALID_STATE;
     uint8_t mfg[25];
     oe_ble_ibeacon_encode(uuid16_be, major, minor, tx_pwr_1m, mfg);
-    (void)ble_gap_adv_stop();
     struct ble_hs_adv_fields fields = {};
     fields.flags        = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.mfg_data     = mfg;
     fields.mfg_data_len = sizeof(mfg);
-    if (ble_gap_adv_set_fields(&fields) != 0) return ESP_FAIL;
-    struct ble_gap_adv_params adv = {};
-    adv.conn_mode = BLE_GAP_CONN_MODE_NON;
-    adv.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    adv.itvl_min  = 160; // 100 ms
-    adv.itvl_max  = 160;
-    return ble_gap_adv_start(oe_ble_priv_own_addr_type(), nullptr, BLE_HS_FOREVER, &adv, nullptr, nullptr) == 0
-               ? ESP_OK : ESP_FAIL;
+    return oe_ble_priv_start_beacon(&fields, 160u); // 100 ms
 #else
     (void)uuid16_be; (void)major; (void)minor; (void)tx_pwr_1m;
     return ESP_ERR_NOT_SUPPORTED;
@@ -700,19 +1016,11 @@ esp_err_t oe_ble_beacon_start_bthome(uint8_t batt_pct, int16_t temp_c_x100, uint
     uint8_t svc_data[16];
     size_t n = oe_ble_bthome_v2_encode(batt_pct, temp_c_x100, btn_event, svc_data, sizeof(svc_data));
     if (n == 0u) return ESP_FAIL;
-    (void)ble_gap_adv_stop();
     struct ble_hs_adv_fields fields = {};
-    fields.flags            = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    fields.svc_data_uuid16  = svc_data;
+    fields.flags               = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.svc_data_uuid16     = svc_data;
     fields.svc_data_uuid16_len = (uint8_t)n;
-    if (ble_gap_adv_set_fields(&fields) != 0) return ESP_FAIL;
-    struct ble_gap_adv_params adv = {};
-    adv.conn_mode = BLE_GAP_CONN_MODE_NON;
-    adv.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    adv.itvl_min  = 320; // 200 ms
-    adv.itvl_max  = 320;
-    return ble_gap_adv_start(oe_ble_priv_own_addr_type(), nullptr, BLE_HS_FOREVER, &adv, nullptr, nullptr) == 0
-               ? ESP_OK : ESP_FAIL;
+    return oe_ble_priv_start_beacon(&fields, 320u); // 200 ms
 #else
     (void)batt_pct; (void)temp_c_x100; (void)btn_event;
     return ESP_ERR_NOT_SUPPORTED;

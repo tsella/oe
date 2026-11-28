@@ -169,8 +169,24 @@ static inline bool oe_mic_fsm_recover(oe_mic_fsm_t *fsm) {
 // ---- Fixed-Point Integer Audio Analyzer & Adaptive VAD (zero floats) ----
 
 // Exact integer floor(sqrt(x)) for 64-bit unsigned inputs (zero floats).
+// 32-bit fast path executes in ~15 32-bit ops for all real audio block energies.
 static inline uint32_t oe_mic_isqrt64(uint64_t x) {
     if (x == 0u) return 0u;
+    if (x <= 0xFFFFFFFFULL) {
+        uint32_t op  = (uint32_t)x;
+        uint32_t res = 0u;
+        uint32_t one = 1u << (30u - ((uint32_t)__builtin_clz(op) & ~1u));
+        while (one != 0u) {
+            if (op >= res + one) {
+                op -= res + one;
+                res = (res >> 1) + one;
+            } else {
+                res >>= 1;
+            }
+            one >>= 2;
+        }
+        return res;
+    }
     uint64_t op  = x;
     uint64_t res = 0u;
     uint64_t one = (uint64_t)1u << 62;
@@ -220,22 +236,47 @@ static inline void oe_mic_meter_process(oe_mic_meter_t *m,
     uint32_t peak   = 0u;
     uint64_t sum_sq = 0u;
     const size_t step = (size_t)stride;
+    const int16_t *p  = pcm;
 
-    for (size_t i = 0; i < frames; i++) {
-        int32_t s = (int32_t)pcm[i * step];
+    size_t i = 0;
+    for (; i + 3u < frames; i += 4u) {
+        int32_t s0 = (int32_t)p[0];
+        int32_t s1 = (int32_t)p[step];
+        int32_t s2 = (int32_t)p[step * 2u];
+        int32_t s3 = (int32_t)p[step * 3u];
+        p += step * 4u;
+        uint32_t a0 = (s0 < 0) ? (uint32_t)(-s0) : (uint32_t)s0;
+        uint32_t a1 = (s1 < 0) ? (uint32_t)(-s1) : (uint32_t)s1;
+        uint32_t a2 = (s2 < 0) ? (uint32_t)(-s2) : (uint32_t)s2;
+        uint32_t a3 = (s3 < 0) ? (uint32_t)(-s3) : (uint32_t)s3;
+        uint32_t m01 = (a0 > a1) ? a0 : a1;
+        uint32_t m23 = (a2 > a3) ? a2 : a3;
+        uint32_t m03 = (m01 > m23) ? m01 : m23;
+        if (m03 > peak) peak = m03;
+        sum_sq += (uint64_t)(a0 * a0) + (uint64_t)(a1 * a1) +
+                  (uint64_t)(a2 * a2) + (uint64_t)(a3 * a3);
+    }
+    for (; i < frames; i++) {
+        int32_t s = (int32_t)(*p);
+        p += step;
         uint32_t a = (s < 0) ? (uint32_t)(-s) : (uint32_t)s;
         if (a > peak) peak = a;
-        sum_sq += (uint64_t)a * (uint64_t)a;
+        sum_sq += (uint64_t)(a * a);
     }
 
-    uint32_t rms = oe_mic_isqrt64(sum_sq / (uint64_t)frames);
+    uint64_t mean_sq = ((frames & (frames - 1u)) == 0u && frames <= 0xFFFFFFFFu)
+                           ? (sum_sq >> __builtin_ctz((unsigned)frames))
+                           : (sum_sq / (uint64_t)frames);
+    uint32_t rms = oe_mic_isqrt64(mean_sq);
     m->peak_abs  = (peak > 32768u) ? 32768u : (uint16_t)peak;
     m->rms       = (rms  > 32768u) ? 32768u : (uint16_t)rms;
 
     uint32_t rms_q8 = rms << 8;
     if (m->blocks_processed == 0u) {
-        m->ema_energy  = rms_q8;
-        m->noise_floor = rms_q8;
+        m->ema_energy = rms_q8;
+        if (rms_q8 < m->noise_floor) {
+            m->noise_floor = rms_q8;
+        }
     } else {
         // Exponential moving average with alpha = 1/4: ema = (3 * ema + rms_q8) / 4
         m->ema_energy = (m->ema_energy * 3u + rms_q8) >> 2;
@@ -284,12 +325,55 @@ static inline size_t oe_es7210_deinterleave_aec(const int16_t *interleaved,
     if (!interleaved || frames == 0 || (channels != 2 && channels != 4)) {
         return 0;
     }
-    const size_t ch = (size_t)channels;
-    for (size_t i = 0; i < frames; i++) {
-        const size_t base = i * ch;
-        if (out_mic1)    out_mic1[i]    = interleaved[base + 0u];
-        if (out_mic2)    out_mic2[i]    = interleaved[base + 1u];
-        if (out_aec_ref) out_aec_ref[i] = (channels == 4) ? interleaved[base + 2u] : 0;
+    if (channels == 4) {
+        if (out_mic1 && out_mic2 && out_aec_ref) {
+            const int16_t *p = interleaved;
+            for (size_t i = 0; i < frames; i++, p += 4) {
+                out_mic1[i]    = p[0];
+                out_mic2[i]    = p[1];
+                out_aec_ref[i] = p[2];
+            }
+        } else {
+            if (out_mic1) {
+                const int16_t *p = interleaved;
+                for (size_t i = 0; i < frames; i++, p += 4) {
+                    out_mic1[i] = p[0];
+                }
+            }
+            if (out_mic2) {
+                const int16_t *p = interleaved + 1;
+                for (size_t i = 0; i < frames; i++, p += 4) {
+                    out_mic2[i] = p[0];
+                }
+            }
+            if (out_aec_ref) {
+                const int16_t *p = interleaved + 2;
+                for (size_t i = 0; i < frames; i++, p += 4) {
+                    out_aec_ref[i] = p[0];
+                }
+            }
+        }
+    } else {
+        if (out_mic1 && out_mic2) {
+            const int16_t *p = interleaved;
+            for (size_t i = 0; i < frames; i++, p += 2) {
+                out_mic1[i] = p[0];
+                out_mic2[i] = p[1];
+            }
+        } else if (out_mic1) {
+            const int16_t *p = interleaved;
+            for (size_t i = 0; i < frames; i++, p += 2) {
+                out_mic1[i] = p[0];
+            }
+        } else if (out_mic2) {
+            const int16_t *p = interleaved + 1;
+            for (size_t i = 0; i < frames; i++, p += 2) {
+                out_mic2[i] = p[0];
+            }
+        }
+        if (out_aec_ref) {
+            memset(out_aec_ref, 0, frames * sizeof(int16_t));
+        }
     }
     return frames;
 }

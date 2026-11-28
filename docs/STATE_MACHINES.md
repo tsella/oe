@@ -448,5 +448,5 @@ The native suite links no `oe_lvgl_compat` source: it proves the native output n
   * `INV-BD3`: `oe_board_init()` is idempotent once `READY`.
   * `INV-BD4`: Missing optional hardware clears its capability bit in `caps` and degrades cleanly (`DEGRADED` → `READY`).
   * `INV-BD5`: Missing required hardware transitions to `FAILED` with a named error (`OE_BOARD_ERR_DRIVER_REQ`).
-* **Regression Tests**: `T119` (SM-17 lifecycle & `INV-BD1..INV-BD5`), `T120` (generated `oe_board_config.h` cross-check, `oe_gfx_geom.h` identity, `oe_imu_apply_mount`, `oe_touch_map_rotation`).
+* **Regression Tests**: `T119` (SM-17 lifecycle & `INV-BD1..INV-BD5`), `T120` (generated `oe_board_config.h` cross-check, `oe_gfx_geom.h` identity, `oe_imu_apply_mount`, `oe_touch_map_rotation`), `T131`–`T138` (SM-18 partition-label `!= "nvs"` & zeroize invariants, SM-9 `DIMMED` IMU gate & AXP2101 WDT `11b`, QMI8658 `TAP_STATUS (0x59)` & CST9217 slot-1 survivor, ES7210 block-0 VAD & 10k `isqrt64` fuzz, universal button release-bounce fuzz, Wi-Fi `WAKE_BEGIN` preemption & 5k `INV-W2` fuzz, BLE `tx_congested` self-heal & 5k hostile-packet fuzz, and 32-bit paired SWAR crossfade bit-exactness; **138 total host ASan+UBSan tests**).
 
