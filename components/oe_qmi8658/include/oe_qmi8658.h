@@ -60,6 +60,46 @@ esp_err_t oe_qmi8658_fifo_enable(uint8_t watermark);
 esp_err_t oe_qmi8658_fifo_read(oe_imu_raw_sample_t *dst, size_t max_samples, size_t *out_count);
 esp_err_t oe_qmi8658_fifo_disable(void);
 
+// Configurable full-scale ranges, ODR, hardware LPF, and SyncSample mode.
+typedef struct {
+    oe_imu_acc_range_t acc_range;
+    oe_imu_odr_t       acc_odr;
+    oe_imu_gyr_range_t gyr_range;
+    oe_imu_odr_t       gyr_odr;
+    oe_imu_lpf_t       acc_lpf;
+    oe_imu_lpf_t       gyr_lpf;
+    bool               sync_sample;
+} oe_imu_cfg_t;
+
+#define OE_IMU_CFG_DEFAULT() \
+    { OE_IMU_ACC_4G, OE_IMU_ODR_250HZ, OE_IMU_GYR_512DPS, OE_IMU_ODR_250HZ, \
+      OE_IMU_LPF_2_66PCT, OE_IMU_LPF_2_66PCT, false }
+
+esp_err_t oe_qmi8658_configure(const oe_imu_cfg_t *cfg);
+void      oe_qmi8658_get_config(oe_imu_cfg_t *out);
+
+// On-chip hardware Pedometer (24-bit step counter running inside QMI8658).
+esp_err_t oe_qmi8658_pedometer_enable(void);
+esp_err_t oe_qmi8658_pedometer_disable(void);
+esp_err_t oe_qmi8658_pedometer_get_steps(uint32_t *out_steps);
+esp_err_t oe_qmi8658_pedometer_reset(void);
+
+// On-chip hardware Tap & Motion interrupt engine (STATUS1 / TAP_STATUS).
+esp_err_t oe_qmi8658_enable_tap(bool enable);
+esp_err_t oe_qmi8658_enable_motion(bool any_motion, bool no_motion, bool sig_motion);
+esp_err_t oe_qmi8658_poll_motion_events(oe_imu_motion_events_t *out);
+
+// Hardware Self-Test & On-Demand Calibration (COD, CTRL9 0xA2).
+typedef struct {
+    bool  accel_pass;
+    bool  gyro_pass;
+    float accel_delta_mg[3];
+    float gyro_delta_dps[3];
+} oe_imu_selftest_t;
+
+esp_err_t oe_qmi8658_self_test(oe_imu_selftest_t *out);
+esp_err_t oe_qmi8658_calibrate(uint8_t *out_cod_status);
+
 #ifdef __cplusplus
 }
 #endif

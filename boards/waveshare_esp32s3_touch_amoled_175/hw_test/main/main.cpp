@@ -52,7 +52,8 @@ static uint32_t          s_pwr_presses  = 0;
 static bool              s_disp_aod     = false;
 static bool              s_disp_partial = false;
 static oe_touch_sample_t s_last_tp      = {};
-static bool              s_imu_wom_on   = false;
+static bool              s_imu_pedo_on  = false;
+static int               s_imu_rng_idx  = 1; // 0=±2g, 1=±4g, 2=±8g, 3=±16g
 static uint16_t          s_pmic_ichg_ma = 300;
 static bool              s_mic_inited   = false;
 static bool              s_mic_running  = false;
@@ -242,12 +243,39 @@ void on_imu_fifo(const oe_ui_event_t *e) {
     set_lbl(hw_test_ui.imu_stat, buf);
 }
 
-void on_imu_wom(const oe_ui_event_t *e) {
+void on_imu_range(const oe_ui_event_t *e) {
     (void)e;
-    s_imu_wom_on = !s_imu_wom_on;
-    esp_err_t err = s_imu_wom_on ? oe_qmi8658_enable_wom(120, 4) : oe_qmi8658_disable_wom();
+    s_imu_rng_idx = (s_imu_rng_idx + 1) % 4;
+    static const int k_g[4] = { 2, 4, 8, 16 };
+    oe_imu_cfg_t cfg = OE_IMU_CFG_DEFAULT();
+    oe_qmi8658_get_config(&cfg);
+    cfg.acc_range = (oe_imu_acc_range_t)s_imu_rng_idx;
+    esp_err_t err = oe_qmi8658_configure(&cfg);
     char buf[48];
-    snprintf(buf, sizeof(buf), "WoM %s: %s", s_imu_wom_on ? "ON" : "OFF", esp_err_to_name(err));
+    snprintf(buf, sizeof(buf), "Range +/-%dg (%s)", k_g[s_imu_rng_idx], esp_err_to_name(err));
+    set_lbl(hw_test_ui.imu_stat, buf);
+}
+
+void on_imu_pedo(const oe_ui_event_t *e) {
+    (void)e;
+    s_imu_pedo_on = !s_imu_pedo_on;
+    esp_err_t err = s_imu_pedo_on ? oe_qmi8658_pedometer_enable() : oe_qmi8658_pedometer_disable();
+    if (s_imu_pedo_on && err == ESP_OK) oe_qmi8658_pedometer_reset();
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Pedo %s (%s)", s_imu_pedo_on ? "ON" : "OFF", esp_err_to_name(err));
+    set_lbl(hw_test_ui.imu_stat, buf);
+}
+
+void on_imu_selftest(const oe_ui_event_t *e) {
+    (void)e;
+    oe_imu_selftest_t st = {};
+    esp_err_t err = oe_qmi8658_self_test(&st);
+    char buf[48];
+    if (err == ESP_OK) {
+        snprintf(buf, sizeof(buf), "ST A:%s G:%s", st.accel_pass ? "OK" : "FAIL", st.gyro_pass ? "OK" : "FAIL");
+    } else {
+        snprintf(buf, sizeof(buf), "ST err: %s", esp_err_to_name(err));
+    }
     set_lbl(hw_test_ui.imu_stat, buf);
 }
 
@@ -444,7 +472,10 @@ static void poll_active_page(void) {
             hw_test_set_imu_ax((int32_t)(imu.ax * 100.0f));
             hw_test_set_imu_ay((int32_t)(imu.ay * 100.0f));
             hw_test_set_imu_az((int32_t)(imu.az * 100.0f));
-            snprintf(buf, sizeof(buf), "G: %.1f %.1f %.1f", (double)imu.gx, (double)imu.gy, (double)imu.gz);
+            uint32_t steps = 0;
+            if (s_imu_pedo_on) oe_qmi8658_pedometer_get_steps(&steps);
+            static const int k_g[4] = { 2, 4, 8, 16 };
+            snprintf(buf, sizeof(buf), "Steps:%lu | +/-%dg", (unsigned long)steps, k_g[s_imu_rng_idx]);
             set_lbl(hw_test_ui.imu_gyro, buf);
             break;
         }

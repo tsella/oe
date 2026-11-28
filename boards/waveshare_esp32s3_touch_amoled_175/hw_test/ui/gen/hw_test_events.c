@@ -81,3 +81,18 @@ void on_wifi_scan(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_imu_pedo(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_imu_range(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_imu_selftest(const oe_ui_event_t *e)
+{
+    (void)e;
+}

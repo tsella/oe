@@ -16,8 +16,109 @@ extern "C" {
 #endif
 
 // ----------------------------------------------------------------------------
-// 1. QMI8658 Wake-on-Motion (WoM) Threshold Encoder
+// 1. QMI8658 Register Encoders & Decoders (Range, ODR, LPF, WoM, Steps, Tap)
 // ----------------------------------------------------------------------------
+
+typedef enum {
+    OE_IMU_ACC_2G  = 0,
+    OE_IMU_ACC_4G  = 1,
+    OE_IMU_ACC_8G  = 2,
+    OE_IMU_ACC_16G = 3,
+} oe_imu_acc_range_t;
+
+typedef enum {
+    OE_IMU_GYR_16DPS   = 0,
+    OE_IMU_GYR_32DPS   = 1,
+    OE_IMU_GYR_64DPS   = 2,
+    OE_IMU_GYR_128DPS  = 3,
+    OE_IMU_GYR_256DPS  = 4,
+    OE_IMU_GYR_512DPS  = 5,
+    OE_IMU_GYR_1024DPS = 6,
+    OE_IMU_GYR_2048DPS = 7,
+} oe_imu_gyr_range_t;
+
+typedef enum {
+    OE_IMU_ODR_8000HZ = 0x0,
+    OE_IMU_ODR_4000HZ = 0x1,
+    OE_IMU_ODR_2000HZ = 0x2,
+    OE_IMU_ODR_1000HZ = 0x3,
+    OE_IMU_ODR_500HZ  = 0x4,
+    OE_IMU_ODR_250HZ  = 0x5,
+    OE_IMU_ODR_125HZ  = 0x6,
+    OE_IMU_ODR_62_5HZ = 0x7,
+    OE_IMU_ODR_31_25HZ = 0x8,
+} oe_imu_odr_t;
+
+typedef enum {
+    OE_IMU_LPF_OFF     = 0,
+    OE_IMU_LPF_2_66PCT = 1, // mode 00 (2.66% of ODR)
+    OE_IMU_LPF_3_63PCT = 2, // mode 01 (3.63% of ODR)
+    OE_IMU_LPF_5_39PCT = 3, // mode 10 (5.39% of ODR)
+    OE_IMU_LPF_13_37PCT = 4, // mode 11 (13.37% of ODR)
+} oe_imu_lpf_t;
+
+typedef struct {
+    bool    single_tap;
+    bool    double_tap;
+    uint8_t tap_axis;     // 0=X, 1=Y, 2=Z
+    bool    any_motion;
+    bool    no_motion;
+    bool    sig_motion;
+    bool    pedometer_step;
+} oe_imu_motion_events_t;
+
+static inline uint8_t oe_qmi8658_ctrl2_encode(oe_imu_acc_range_t range, oe_imu_odr_t odr) {
+    return (uint8_t)((((uint8_t)range & 0x03u) << 4) | ((uint8_t)odr & 0x0Fu));
+}
+
+static inline uint8_t oe_qmi8658_ctrl3_encode(oe_imu_gyr_range_t range, oe_imu_odr_t odr) {
+    return (uint8_t)((((uint8_t)range & 0x07u) << 4) | ((uint8_t)odr & 0x0Fu));
+}
+
+static inline uint8_t oe_qmi8658_ctrl5_encode(oe_imu_lpf_t acc_lpf, oe_imu_lpf_t gyr_lpf) {
+    uint8_t v = 0u;
+    if (acc_lpf != OE_IMU_LPF_OFF) {
+        v |= (uint8_t)(0x01u | ((((uint8_t)acc_lpf - 1u) & 0x03u) << 1));
+    }
+    if (gyr_lpf != OE_IMU_LPF_OFF) {
+        v |= (uint8_t)(0x10u | ((((uint8_t)gyr_lpf - 1u) & 0x03u) << 5));
+    }
+    return v;
+}
+
+static inline float oe_qmi8658_accel_scale_g(oe_imu_acc_range_t range) {
+    switch (range) {
+        case OE_IMU_ACC_2G:  return 1.0f / 16384.0f;
+        case OE_IMU_ACC_4G:  return 1.0f / 8192.0f;
+        case OE_IMU_ACC_8G:  return 1.0f / 4096.0f;
+        case OE_IMU_ACC_16G: return 1.0f / 2048.0f;
+        default:             return 1.0f / 8192.0f;
+    }
+}
+
+static inline float oe_qmi8658_gyro_scale_rads(oe_imu_gyr_range_t range) {
+    static const float k_lsb_per_dps[8] = {
+        2048.0f, 1024.0f, 512.0f, 256.0f, 128.0f, 64.0f, 32.0f, 16.0f
+    };
+    uint8_t idx = (uint8_t)range & 0x07u;
+    return (3.14159265f / 180.0f) / k_lsb_per_dps[idx];
+}
+
+static inline uint32_t oe_qmi8658_decode_steps_u24(uint8_t lo, uint8_t mid, uint8_t hi) {
+    return (uint32_t)lo | ((uint32_t)mid << 8) | ((uint32_t)hi << 16);
+}
+
+static inline void oe_qmi8658_decode_motion_status(uint8_t status1, uint8_t tap_status,
+                                                   oe_imu_motion_events_t *out) {
+    if (!out) return;
+    out->single_tap     = ((status1 & 0x02u) != 0u) && ((tap_status & 0x40u) != 0u);
+    out->double_tap     = ((status1 & 0x02u) != 0u) && ((tap_status & 0x80u) != 0u);
+    out->tap_axis       = (uint8_t)(tap_status & 0x03u);
+    out->pedometer_step = (status1 & 0x10u) != 0u;
+    out->any_motion     = (status1 & 0x20u) != 0u;
+    out->no_motion      = (status1 & 0x40u) != 0u;
+    out->sig_motion     = (status1 & 0x80u) != 0u;
+}
 
 // 1 LSB = 1 mg in CAL1_L (0x0B), clamped to valid hardware range [1..255].
 static inline uint8_t oe_qmi8658_wom_mg_to_reg(uint16_t mg) {

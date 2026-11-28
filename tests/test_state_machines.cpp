@@ -2052,6 +2052,25 @@ static bool test_T123_ble_capabilities_protocol_codecs() {
     return true;
 }
 
+static bool test_T124_qmi8658_extended_encoders_and_decoders() {
+    ASSERT_TRUE(oe_qmi8658_ctrl2_encode(OE_IMU_ACC_4G, OE_IMU_ODR_250HZ) == 0x15u, "CTRL2 ±4g @ 250Hz");
+    ASSERT_TRUE(oe_qmi8658_ctrl2_encode(OE_IMU_ACC_16G, OE_IMU_ODR_1000HZ) == 0x33u, "CTRL2 ±16g @ 1kHz");
+    ASSERT_TRUE(oe_qmi8658_ctrl3_encode(OE_IMU_GYR_512DPS, OE_IMU_ODR_250HZ) == 0x55u, "CTRL3 ±512dps @ 250Hz");
+    ASSERT_TRUE(oe_qmi8658_ctrl3_encode(OE_IMU_GYR_2048DPS, OE_IMU_ODR_500HZ) == 0x74u, "CTRL3 ±2048dps @ 500Hz");
+    ASSERT_TRUE(oe_qmi8658_ctrl5_encode(OE_IMU_LPF_OFF, OE_IMU_LPF_OFF) == 0x00u, "CTRL5 both LPF off");
+    ASSERT_TRUE(oe_qmi8658_ctrl5_encode(OE_IMU_LPF_2_66PCT, OE_IMU_LPF_2_66PCT) == 0x11u, "CTRL5 both mode 00");
+    ASSERT_TRUE(oe_qmi8658_ctrl5_encode(OE_IMU_LPF_13_37PCT, OE_IMU_LPF_5_39PCT) == 0x57u, "CTRL5 mixed LPF modes");
+    ASSERT_TRUE(fabsf(oe_qmi8658_accel_scale_g(OE_IMU_ACC_2G) - (1.0f / 16384.0f)) < 1e-7f, "2g scale");
+    ASSERT_TRUE(fabsf(oe_qmi8658_accel_scale_g(OE_IMU_ACC_16G) - (1.0f / 2048.0f)) < 1e-7f, "16g scale");
+    ASSERT_TRUE(oe_qmi8658_decode_steps_u24(0x34u, 0x12u, 0x01u) == 0x011234u, "24-bit pedometer step decode");
+
+    oe_imu_motion_events_t ev = {};
+    oe_qmi8658_decode_motion_status(0xB2u, 0x82u, &ev); // sig(0x80)|any(0x20)|pedo(0x10)|tap(0x02), double-tap Z
+    ASSERT_TRUE(ev.double_tap && !ev.single_tap && ev.tap_axis == 2u, "Double tap on Z");
+    ASSERT_TRUE(ev.sig_motion && ev.any_motion && !ev.no_motion && ev.pedometer_step, "Motion/pedo status bits");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2113,6 +2132,7 @@ int main() {
     RUN_TEST("T121 oe_sec   SM-18 encrypted-only secure store FSM (INV-SEC1..INV-SEC5)", test_T121_secure_store_fsm_and_never_plaintext);
     RUN_TEST("T122 oe_sym   75 Phosphor Fill OE_SYMBOL_* + 62 LV_SYMBOL_* in ui_15/20/26", test_T122_symbols_phosphor_fill_and_lv_aliases);
     RUN_TEST("T123 oe_ble   opt-in BLE capabilities codecs (CTS, ANCS, Wi-Fi Prov, iBeacon, BTHome v2)", test_T123_ble_capabilities_protocol_codecs);
+    RUN_TEST("T124 oe_qmi   QMI8658 range/ODR/LPF encoders, 24-bit pedometer & motion status decode", test_T124_qmi8658_extended_encoders_and_decoders);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

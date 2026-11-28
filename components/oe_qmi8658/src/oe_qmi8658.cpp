@@ -20,27 +20,45 @@ static constexpr uint8_t REG_CTRL2       = 0x03;
 static constexpr uint8_t REG_CTRL3       = 0x04;
 static constexpr uint8_t REG_CTRL5       = 0x06;
 static constexpr uint8_t REG_CTRL7       = 0x08;
+static constexpr uint8_t REG_CTRL8       = 0x09;
 static constexpr uint8_t REG_CTRL9       = 0x0A;
 static constexpr uint8_t REG_CAL1_L      = 0x0B;
 static constexpr uint8_t REG_CAL1_H      = 0x0C;
+static constexpr uint8_t REG_CAL2_L      = 0x0D;
+static constexpr uint8_t REG_CAL2_H      = 0x0E;
+static constexpr uint8_t REG_CAL3_L      = 0x0F;
+static constexpr uint8_t REG_CAL3_H      = 0x10;
+static constexpr uint8_t REG_CAL4_L      = 0x11;
+static constexpr uint8_t REG_CAL4_H      = 0x12;
 static constexpr uint8_t REG_FIFO_WTM_TH = 0x13;
 static constexpr uint8_t REG_FIFO_CTRL   = 0x14;
 static constexpr uint8_t REG_FIFO_SMPL   = 0x15;
 static constexpr uint8_t REG_FIFO_STATUS = 0x16;
 static constexpr uint8_t REG_FIFO_DATA   = 0x17;
 static constexpr uint8_t REG_STATUSINT   = 0x2D;
+static constexpr uint8_t REG_STATUS1     = 0x2F;
 static constexpr uint8_t REG_TEMP_L      = 0x33;
 static constexpr uint8_t REG_AX_L        = 0x35;
+static constexpr uint8_t REG_COD_STATUS  = 0x46;
+static constexpr uint8_t REG_TAP_STATUS  = 0x49;
+static constexpr uint8_t REG_DVX_L       = 0x51;
+static constexpr uint8_t REG_STEP_CNT_L  = 0x5A;
 static constexpr uint8_t REG_RESET       = 0x60;
 
-static constexpr uint8_t CTRL9_CMD_NOP      = 0x00;
-static constexpr uint8_t CTRL9_CMD_RST_FIFO = 0x04;
-static constexpr uint8_t CTRL9_CMD_REQ_FIFO = 0x05;
-static constexpr uint8_t CTRL9_CMD_WOM      = 0x08;
+static constexpr uint8_t CTRL9_CMD_NOP          = 0x00;
+static constexpr uint8_t CTRL9_CMD_RST_FIFO     = 0x04;
+static constexpr uint8_t CTRL9_CMD_REQ_FIFO     = 0x05;
+static constexpr uint8_t CTRL9_CMD_WOM          = 0x08;
+static constexpr uint8_t CTRL9_CMD_CFG_TAP      = 0x0C;
+static constexpr uint8_t CTRL9_CMD_CFG_PEDO     = 0x0D;
+static constexpr uint8_t CTRL9_CMD_CFG_MOTION   = 0x0E;
+static constexpr uint8_t CTRL9_CMD_RST_PEDO     = 0x0F;
+static constexpr uint8_t CTRL9_CMD_ON_DEMAND_CAL = 0xA2;
 
-// ±4g => 8192 LSB/g; ±512 dps => 64 LSB/dps => rad/s conversion
-static constexpr float ACCEL_SCALE_G   = 1.0f / 8192.0f;
-static constexpr float GYRO_SCALE_RADS = (3.14159265f / 180.0f) / 64.0f;
+static oe_imu_cfg_t s_cfg             = OE_IMU_CFG_DEFAULT();
+static float        s_accel_scale_g   = 1.0f / 8192.0f;
+static float        s_gyro_scale_rads = (3.14159265f / 180.0f) / 64.0f;
+static uint8_t      s_ctrl8_shadow    = 0x80u; // bit 7: use STATUSINT for CTRL9 handshake
 
 static i2c_master_dev_handle_t s_dev = NULL;
 static oe_imu_mount_t s_mount = { true, false, false, false };
@@ -197,9 +215,9 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     // Board-supplied IMU axis mounting transform (configured via oe_qmi8658_set_mount from board.yaml)
     float ax = 0.0f, ay = 0.0f, az = 0.0f;
     oe_imu_apply_mount(&s_mount,
-                       (float)rax * ACCEL_SCALE_G,
-                       (float)ray * ACCEL_SCALE_G,
-                       (float)raz * ACCEL_SCALE_G,
+                       (float)rax * s_accel_scale_g,
+                       (float)ray * s_accel_scale_g,
+                       (float)raz * s_accel_scale_g,
                        &ax, &ay, &az);
 
     if (!s_has_filt) {
@@ -229,9 +247,9 @@ bool oe_qmi8658_read(oe_imu_sample_t *out) {
     // Apply board-supplied axis mount to gyroscope (preserving full 3D handedness parity)
     float gx = 0.0f, gy = 0.0f, gz = 0.0f;
     oe_imu_apply_mount(&s_mount,
-                       (float)rgx * GYRO_SCALE_RADS,
-                       (float)rgy * GYRO_SCALE_RADS,
-                       (float)rgz * GYRO_SCALE_RADS,
+                       (float)rgx * s_gyro_scale_rads,
+                       (float)rgy * s_gyro_scale_rads,
+                       (float)rgz * s_gyro_scale_rads,
                        &gx, &gy, &gz);
     const bool flip_handed = (s_mount.swap_xy ^ s_mount.invert_x ^ s_mount.invert_y ^ s_mount.invert_z);
     out->gx      = gx;
@@ -383,15 +401,15 @@ esp_err_t oe_qmi8658_fifo_read(oe_imu_raw_sample_t *dst, size_t max_samples, siz
 
             // Apply board-supplied axis mount (matching oe_qmi8658_read())
             oe_imu_apply_mount(&s_mount,
-                               (float)rax * ACCEL_SCALE_G,
-                               (float)ray * ACCEL_SCALE_G,
-                               (float)raz * ACCEL_SCALE_G,
+                               (float)rax * s_accel_scale_g,
+                               (float)ray * s_accel_scale_g,
+                               (float)raz * s_accel_scale_g,
                                &dst[i].ax, &dst[i].ay, &dst[i].az);
             float fgx = 0.0f, fgy = 0.0f, fgz = 0.0f;
             oe_imu_apply_mount(&s_mount,
-                               (float)rgx * GYRO_SCALE_RADS,
-                               (float)rgy * GYRO_SCALE_RADS,
-                               (float)rgz * GYRO_SCALE_RADS,
+                               (float)rgx * s_gyro_scale_rads,
+                               (float)rgy * s_gyro_scale_rads,
+                               (float)rgz * s_gyro_scale_rads,
                                &fgx, &fgy, &fgz);
             const bool flip_handed = (s_mount.swap_xy ^ s_mount.invert_x ^ s_mount.invert_y ^ s_mount.invert_z);
             dst[i].gx = fgx;
@@ -418,4 +436,258 @@ esp_err_t oe_qmi8658_fifo_disable(void) {
     esp_err_t err = write_reg(REG_FIFO_CTRL, 0x00u); // Bypass mode
     oe_i2c_unlock();
     return err;
+}
+
+static esp_err_t apply_active_cfg_locked(const oe_imu_cfg_t *c, bool enable_sensors) {
+    uint8_t c2 = oe_qmi8658_ctrl2_encode(c->acc_range, c->acc_odr);
+    uint8_t c3 = oe_qmi8658_ctrl3_encode(c->gyr_range, c->gyr_odr);
+    uint8_t c5 = oe_qmi8658_ctrl5_encode(c->acc_lpf, c->gyr_lpf);
+    uint8_t c7 = (enable_sensors ? 0x03u : 0x00u) | (c->sync_sample ? 0x80u : 0x00u);
+    esp_err_t err = write_reg(REG_CTRL2, c2);
+    if (err == ESP_OK) err = write_reg(REG_CTRL3, c3);
+    if (err == ESP_OK) err = write_reg(REG_CTRL5, c5);
+    if (err == ESP_OK) err = write_reg(REG_CTRL7, c7);
+    return err;
+}
+
+esp_err_t oe_qmi8658_configure(const oe_imu_cfg_t *cfg) {
+    if (!cfg) return ESP_ERR_INVALID_ARG;
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    esp_err_t err = apply_active_cfg_locked(cfg, s_active);
+    oe_i2c_unlock();
+    if (err == ESP_OK) {
+        s_cfg             = *cfg;
+        s_accel_scale_g   = oe_qmi8658_accel_scale_g(cfg->acc_range);
+        s_gyro_scale_rads = oe_qmi8658_gyro_scale_rads(cfg->gyr_range);
+        s_has_filt        = false;
+    }
+    return err;
+}
+
+void oe_qmi8658_get_config(oe_imu_cfg_t *out) {
+    if (out) *out = s_cfg;
+}
+
+esp_err_t oe_qmi8658_pedometer_enable(void) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+
+    // Step 1: Pedometer parameters (window=50 samples @ 250Hz, peak2peak=200mg, peak=100mg, time_up=200)
+    esp_err_t err = write_reg(REG_CAL1_L, 50u);
+    if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL2_L, 200u);
+    if (err == ESP_OK) err = write_reg(REG_CAL2_H, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL3_L, 100u);
+    if (err == ESP_OK) err = write_reg(REG_CAL3_H, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL4_L, 200u);
+    if (err == ESP_OK) err = write_reg(REG_CAL4_H, 0x01u); // param set 1
+    if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_PEDO);
+
+    // Step 2: Timing & debounce (time_low=20, time_cnt_entry=8, precision=0, sig_count=4)
+    if (err == ESP_OK) err = write_reg(REG_CAL1_L, 20u);
+    if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL2_L, 8u);
+    if (err == ESP_OK) err = write_reg(REG_CAL2_H, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL3_L, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL3_H, 4u);
+    if (err == ESP_OK) err = write_reg(REG_CAL4_L, 0u);
+    if (err == ESP_OK) err = write_reg(REG_CAL4_H, 0x02u); // param set 2
+    if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_PEDO);
+
+    if (err == ESP_OK) {
+        s_ctrl8_shadow |= 0x10u; // bit 4: Pedometer enable
+        err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_pedometer_disable(void) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    s_ctrl8_shadow &= (uint8_t)~0x10u;
+    esp_err_t err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_pedometer_get_steps(uint32_t *out_steps) {
+    if (!out_steps) return ESP_ERR_INVALID_ARG;
+    *out_steps = 0;
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(15)) return ESP_ERR_TIMEOUT;
+    uint8_t buf[3] = {0};
+    esp_err_t err = read_regs(REG_STEP_CNT_L, buf, sizeof(buf));
+    oe_i2c_unlock();
+    if (err == ESP_OK) {
+        *out_steps = oe_qmi8658_decode_steps_u24(buf[0], buf[1], buf[2]);
+    }
+    return err;
+}
+
+esp_err_t oe_qmi8658_pedometer_reset(void) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = ctrl9_exec(CTRL9_CMD_RST_PEDO);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_enable_tap(bool enable) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = ESP_OK;
+    if (enable) {
+        // Default single/double tap parameters (PeakWindow=20, Priority=Z, TapWindow=50, DTapWindow=250)
+        err = write_reg(REG_CAL1_L, 20u);
+        if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0x02u);
+        if (err == ESP_OK) err = write_reg(REG_CAL2_L, 50u);
+        if (err == ESP_OK) err = write_reg(REG_CAL2_H, 0xFAu);
+        if (err == ESP_OK) err = write_reg(REG_CAL3_L, 12u);
+        if (err == ESP_OK) err = write_reg(REG_CAL3_H, 60u);
+        if (err == ESP_OK) err = write_reg(REG_CAL4_L, 30u);
+        if (err == ESP_OK) err = write_reg(REG_CAL4_H, 0x01u);
+        if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_TAP);
+        if (err == ESP_OK) {
+            s_ctrl8_shadow |= 0x01u;
+            err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+        }
+    } else {
+        s_ctrl8_shadow &= (uint8_t)~0x01u;
+        err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_enable_motion(bool any_motion, bool no_motion, bool sig_motion) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = ESP_OK;
+    if (any_motion || no_motion || sig_motion) {
+        // Moderate thresholds (~100 mg any-motion, ~50 mg no-motion, X/Y/Z enabled)
+        err = write_reg(REG_CAL1_L, 3u);
+        if (err == ESP_OK) err = write_reg(REG_CAL1_H, 3u);
+        if (err == ESP_OK) err = write_reg(REG_CAL2_L, 3u);
+        if (err == ESP_OK) err = write_reg(REG_CAL2_H, 2u);
+        if (err == ESP_OK) err = write_reg(REG_CAL3_L, 2u);
+        if (err == ESP_OK) err = write_reg(REG_CAL3_H, 2u);
+        if (err == ESP_OK) err = write_reg(REG_CAL4_L, 0x77u);
+        if (err == ESP_OK) err = write_reg(REG_CAL4_H, 0x01u);
+        if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_MOTION);
+    }
+    if (err == ESP_OK) {
+        s_ctrl8_shadow &= (uint8_t)~0x0Eu;
+        if (any_motion) s_ctrl8_shadow |= 0x02u;
+        if (no_motion)  s_ctrl8_shadow |= 0x04u;
+        if (sig_motion) s_ctrl8_shadow |= 0x08u;
+        err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_poll_motion_events(oe_imu_motion_events_t *out) {
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(15)) return ESP_ERR_TIMEOUT;
+    uint8_t st1 = 0, tap = 0;
+    esp_err_t err = read_regs(REG_STATUS1, &st1, 1);
+    if (err == ESP_OK && (st1 & 0x02u)) {
+        err = read_regs(REG_TAP_STATUS, &tap, 1);
+    }
+    oe_i2c_unlock();
+    if (err == ESP_OK) {
+        oe_qmi8658_decode_motion_status(st1, tap, out);
+    }
+    return err;
+}
+
+esp_err_t oe_qmi8658_self_test(oe_imu_selftest_t *out) {
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+
+    // 1. Accel self-test: CTRL7=0, CTRL2=aST(0x80)|±8g|1000Hz (0xA3)
+    esp_err_t err = write_reg(REG_CTRL7, 0x00u);
+    if (err == ESP_OK) err = write_reg(REG_CTRL2, 0xA3u);
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(25));
+        uint8_t raw[6] = {0};
+        err = read_regs(REG_DVX_L, raw, sizeof(raw));
+        if (err == ESP_OK) {
+            bool ok = true;
+            for (int i = 0; i < 3; i++) {
+                int16_t dv = (int16_t)((uint16_t)raw[i * 2] | ((uint16_t)raw[i * 2 + 1] << 8));
+                float mg = (float)dv * 0.5f; // dV in 0.5 mg/LSB per QMI8658 datasheet
+                out->accel_delta_mg[i] = mg;
+                if (fabsf(mg) < 200.0f) ok = false;
+            }
+            out->accel_pass = ok;
+        }
+        (void)write_reg(REG_CTRL2, 0x00u);
+    }
+
+    // 2. Gyro self-test: CTRL7=0, CTRL3=gST(0x80)|±1024dps|1000Hz (0xE3)
+    if (err == ESP_OK) err = write_reg(REG_CTRL3, 0xE3u);
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(25));
+        uint8_t raw[6] = {0};
+        err = read_regs(REG_DVX_L, raw, sizeof(raw));
+        if (err == ESP_OK) {
+            bool ok = true;
+            for (int i = 0; i < 3; i++) {
+                int16_t dv = (int16_t)((uint16_t)raw[i * 2] | ((uint16_t)raw[i * 2 + 1] << 8));
+                float dps = (float)dv * 0.0625f; // dV in 1/16 dps/LSB per datasheet
+                out->gyro_delta_dps[i] = dps;
+                if (fabsf(dps) < 300.0f) ok = false;
+            }
+            out->gyro_pass = ok;
+        }
+        (void)write_reg(REG_CTRL3, 0x00u);
+    }
+
+    // Restore configured active state
+    (void)apply_active_cfg_locked(&s_cfg, s_active);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_qmi8658_calibrate(uint8_t *out_cod_status) {
+    if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+
+    esp_err_t err = write_reg(REG_CTRL7, 0x00u);
+    if (err == ESP_OK) err = write_reg(REG_CTRL9, CTRL9_CMD_ON_DEMAND_CAL);
+    oe_i2c_unlock();
+    if (err != ESP_OK) return err;
+
+    // On-Demand Calibration takes ~1.5s; poll STATUSINT bit 7 without starving I2C
+    bool done = false;
+    for (int i = 0; i < 40; i++) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        if (!oe_i2c_lock(50)) continue;
+        uint8_t st = 0;
+        err = read_regs(REG_STATUSINT, &st, 1);
+        oe_i2c_unlock();
+        if (err == ESP_OK && (st & 0x80u)) {
+            done = true;
+            break;
+        }
+    }
+
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+    uint8_t cod = 0xFFu;
+    (void)write_reg(REG_CTRL9, CTRL9_CMD_NOP);
+    if (done) err = read_regs(REG_COD_STATUS, &cod, 1);
+    (void)apply_active_cfg_locked(&s_cfg, s_active);
+    oe_i2c_unlock();
+
+    if (out_cod_status) *out_cod_status = cod;
+    if (!done) return ESP_ERR_TIMEOUT;
+    return (err == ESP_OK && cod == 0x00u) ? ESP_OK : ESP_FAIL;
 }
