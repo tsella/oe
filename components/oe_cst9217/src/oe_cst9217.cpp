@@ -128,6 +128,7 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
 
     // 3. Attach CST9217 (0x5A) and query datasheet registers under shared I2C mutex
     if (!oe_i2c_lock(500)) {
+        gpio_isr_handler_remove(s_cfg.int_gpio);
         return ESP_ERR_TIMEOUT;
     }
 
@@ -138,6 +139,7 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
     esp_err_t ret = i2c_master_bus_add_device(bus, &tp_cfg, &s_tp_dev);
     if (ret != ESP_OK) {
         oe_i2c_unlock();
+        gpio_isr_handler_remove(s_cfg.int_gpio);
         ESP_LOGE(TAG, "Failed to add CST9217 device: %s", esp_err_to_name(ret));
         return ret;
     }
@@ -152,7 +154,10 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
         ESP_LOGI(TAG, "CST9217 checkcode: 0x%02X%02X%02X%02X", buf[0], buf[1], buf[2], buf[3]);
     }
     if (probe_cmd != ESP_OK && probe_chk != ESP_OK) {
+        i2c_master_bus_rm_device(s_tp_dev);
+        s_tp_dev = NULL;
         oe_i2c_unlock();
+        gpio_isr_handler_remove(s_cfg.int_gpio);
         ESP_LOGW(TAG, "CST9217 not responding at 0x5A (cmd=%s chk=%s)",
                  esp_err_to_name(probe_cmd), esp_err_to_name(probe_chk));
         return ESP_ERR_NOT_FOUND;
