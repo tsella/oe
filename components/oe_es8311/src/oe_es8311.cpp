@@ -23,7 +23,7 @@ static oe_es8311_cfg_t s_cfg = OE_ES8311_CFG_WAVESHARE_AMOLED_175(); // Active w
 #define PIN_I2S_BCLK ((gpio_num_t)s_cfg.bclk_gpio)
 #define PIN_I2S_WS   ((gpio_num_t)s_cfg.ws_gpio)
 #define PIN_I2S_DOUT ((gpio_num_t)s_cfg.dout_gpio)
-#define PIN_I2S_DIN  GPIO_NUM_10
+#define PIN_I2S_DIN  (s_cfg.din_gpio >= 0 ? (gpio_num_t)s_cfg.din_gpio : I2S_GPIO_UNUSED)
 #define PIN_PA_CTRL  ((gpio_num_t)s_cfg.pa_ctrl_gpio)
 static constexpr uint8_t    ADDR_ES8311  = 0x18;
 

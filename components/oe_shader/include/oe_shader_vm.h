@@ -28,7 +28,7 @@ extern "C" {
 #define OE_SHVM_MAX_REGS     16u
 #define OE_SHVM_MAX_CONSTS   32u
 #define OE_SHVM_MAX_INSNS    128u
-#define OE_SHVM_MAX_ROW_W    234u  // Covers scale=2 (233), scale=3 (156), scale=4 (117)
+#define OE_SHVM_MAX_ROW_W    (((OE_DISP_W + 1u) / 2u) + 1u) // Covers scale=2, 3, 4 for any board width
 #define OE_SHVM_MAX_BLOB     (16u + OE_SHVM_MAX_CONSTS * 2u + OE_SHVM_MAX_INSNS * 4u)
 
 typedef enum {

@@ -15,8 +15,8 @@
 extern "C" {
 #endif
 
-#define OE_SHADER_GRID_W 233 // 233 * 2 = 466 px full round AMOLED
-#define OE_SHADER_GRID_H 233
+#define OE_SHADER_GRID_W ((OE_DISP_W + 1) / 2)
+#define OE_SHADER_GRID_H ((OE_DISP_H + 1) / 2)
 
 // Shadertoy-inspired per-frame uniforms passed to every scanline fragment kernel
 typedef struct {

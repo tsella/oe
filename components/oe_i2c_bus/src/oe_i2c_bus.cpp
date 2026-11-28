@@ -18,8 +18,16 @@
 
 static const char *TAG = "oe_i2c_bus";
 
+#if defined(OE_BOARD_I2C0_SDA) && (OE_BOARD_I2C0_SDA >= 0)
+static constexpr gpio_num_t PIN_I2C_SDA = (gpio_num_t)OE_BOARD_I2C0_SDA;
+#else
 static constexpr gpio_num_t PIN_I2C_SDA = GPIO_NUM_15;
+#endif
+#if defined(OE_BOARD_I2C0_SCL) && (OE_BOARD_I2C0_SCL >= 0)
+static constexpr gpio_num_t PIN_I2C_SCL = (gpio_num_t)OE_BOARD_I2C0_SCL;
+#else
 static constexpr gpio_num_t PIN_I2C_SCL = GPIO_NUM_14;
+#endif
 static constexpr uint8_t    ADDR_TCA    = 0x20;
 static constexpr uint8_t    ADDR_AXP    = 0x34;
 static constexpr uint8_t    ADDR_RTC    = 0x51;

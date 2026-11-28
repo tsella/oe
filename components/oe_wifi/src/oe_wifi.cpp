@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "oe_wifi.h"
-#include "oe_i2c_bus.h"
 #include "sdkconfig.h"
 
 #include <string.h>
@@ -37,7 +36,8 @@ static bool               s_ntp_synced       = false;
 static int                s_rssi             = -100;
 static char               s_ip_str[32]       = "Disconnected";
 
-static oe_wifi_event_cb_t s_on_status        = NULL;
+static oe_wifi_event_cb_t     s_on_status    = NULL;
+static oe_wifi_time_sync_cb_t s_on_time_sync = NULL;
 static oe_wifi_scan_cb_t  s_on_scan_done     = NULL;
 static void              *s_user_ctx         = NULL;
 
@@ -238,8 +238,10 @@ static void sntp_sync_cb(struct timeval *tv) {
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     s_ntp_synced = true;
     bool ext = s_ext_power;
+    oe_wifi_time_sync_cb_t time_cb = s_on_time_sync;
+    void *uctx = s_user_ctx;
     xSemaphoreGive(s_wifi_mutex);
-    oe_rtc_save_utc(tv->tv_sec);
+    if (time_cb) time_cb((int64_t)tv->tv_sec, uctx);
     if (!ext && s_sleep_hold_timer) {
         ESP_LOGI(TAG, "NTP synced on battery -> scheduling Wi-Fi sleep in 8s");
         esp_timer_stop(s_sleep_hold_timer);
@@ -528,6 +530,7 @@ esp_err_t oe_wifi_init(const oe_wifi_init_cfg_t *cfg) {
         if (cfg->ntp_server_1 && cfg->ntp_server_1[0]) ntp1 = cfg->ntp_server_1;
         s_on_status    = cfg->on_status;
         s_on_scan_done = cfg->on_scan_done;
+        s_on_time_sync = cfg->on_time_sync;
         s_user_ctx     = cfg->user_ctx;
     }
 

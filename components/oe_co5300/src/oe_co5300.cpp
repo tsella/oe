@@ -57,7 +57,10 @@ uint32_t oe_co5300_stream_capture_chunks(void) {
 
 struct circle_band_t { int y0, y1, x0, x1; };
 static constexpr int NUM_CIRCLE_BANDS = 16;
-static_assert(OE_DISP_W + OE_DISP_COL_OFFSET <= 480, "Board display exceeds CO5300 480-column GRAM");
+#ifndef OE_DISP_GRAM_W
+#define OE_DISP_GRAM_W 480
+#endif
+static_assert(OE_DISP_W + OE_DISP_COL_OFFSET <= OE_DISP_GRAM_W, "Board display exceeds CO5300 GRAM width");
 static_assert(OE_DISP_W * (((OE_DISP_H + NUM_CIRCLE_BANDS - 1) / NUM_CIRCLE_BANDS) + 2) <= DMA_BUF_PIXELS,
               "Band size exceeds 32KB DMA ping-pong buffer");
 
@@ -308,7 +311,9 @@ void oe_co5300_set_partial_rows(int y0, int y1) {
         if (y1 >= OE_DISP_H) y1 = OE_DISP_H - 1;
         y0 &= ~1; y1 |= 1;
         if (y0 < y1) {
-            uint8_t ptlar[4] = { (uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1 };
+            int gy0 = y0 + OE_DISP_ROW_OFFSET;
+            int gy1 = y1 + OE_DISP_ROW_OFFSET;
+            uint8_t ptlar[4] = { (uint8_t)(gy0 >> 8), (uint8_t)gy0, (uint8_t)(gy1 >> 8), (uint8_t)gy1 };
             spi_device_acquire_bus(s_spi, portMAX_DELAY);
             tx_cmd(0x30, ptlar, 4); // PTLAR
             tx_cmd(0x12, NULL, 0);  // PTLON

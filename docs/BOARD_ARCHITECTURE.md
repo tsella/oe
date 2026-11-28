@@ -26,6 +26,7 @@ boards/
 │   ├── sdkconfig.board                  # Board/module Kconfig (target, flash, PSRAM, console)
 │   ├── partitions.csv                   # Flash partition layout
 │   ├── baseline.json                    # Machine-readable silicon benchmark baseline
+│   ├── BLACKMAGIC.md                    # Board- & panel-specific measured performance tricks
 │   └── README.md                        # Generated hardware spec & quirks table
 ├── ci_probe_rect/                       # Rectangular 410×502 compile/test probe board
 │   ├── board.yaml

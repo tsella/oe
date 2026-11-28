@@ -5,6 +5,7 @@
 * **Memory**: 32 MB Flash (QIO @ 80 MHz), 8 MB PSRAM (OCTAL)
 * **Display**: 466×466 round (`rgb565_be`, col offset 6, align 2 px)
 * **Frame Budget**: 16000 µs
+* **Board Performance Tricks**: [`BLACKMAGIC.md`](BLACKMAGIC.md) (cross-board tricks: [`../../BLACKMAGIC.md`](../../BLACKMAGIC.md))
 
 ## Components
 

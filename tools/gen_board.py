@@ -107,9 +107,9 @@ def emit_config_h(data, rotation_override=None, disable_wifi=False):
     else:
         disp_w, disp_h = panel_w, panel_h
         eff_col_off, eff_row_off = col_off, row_off
-    if disp_w + eff_col_off > gram_w:
+    if panel_w + col_off > gram_w:
         raise SystemExit(
-            f"gen_board.py: rotated display width ({disp_w}) + col_offset ({eff_col_off}) > gram_width ({gram_w})"
+            f"gen_board.py: panel width ({panel_w}) + col_offset ({col_off}) > gram_width ({gram_w})"
         )
 
     shape_round = 1 if disp["shape"] == "round" else 0

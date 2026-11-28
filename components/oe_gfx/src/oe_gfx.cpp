@@ -118,14 +118,14 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
         return px;
     }
 
-    // If total dirty pixel area exceeds ~75% of the visible circle (~140,000 px),
-    // the 16-band circular chord push is faster and skips hidden square corners.
+    // If total dirty pixel area exceeds ~65% of the frame, full-frame banded push is faster.
     uint32_t est_px = 0;
     for (int i = 0; i < s->dirty.count; i++) {
         const oe_gfx_rect_t *r = &s->dirty.rects[i];
         est_px += (uint32_t)(r->x1 - r->x0 + 1) * (uint32_t)(r->y1 - r->y0 + 1);
     }
-    if (est_px > 140000U) {
+    const uint32_t full_thresh = ((uint32_t)OE_DISP_W * (uint32_t)OE_DISP_H * 65U) / 100U;
+    if (est_px > full_thresh) {
         uint32_t px = oe_co5300_push_circle_full(s->px);
         if (px > 0) oe_dirty_clear(&s->dirty);
         if (out_rects) *out_rects = 16;

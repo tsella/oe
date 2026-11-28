@@ -107,10 +107,10 @@ static inline bool oe_board_fsm_latch_variant(oe_board_fsm_t *f, int variant_idx
 }
 
 static inline bool oe_board_fsm_driver_result(oe_board_fsm_t *f, uint32_t cap_bit, bool ok, bool required) {
-    if (f->state == OE_BOARD_ST_READY) return true; // INV-BD3
     if (f->state != OE_BOARD_ST_VARIANT_LATCHED &&
         f->state != OE_BOARD_ST_DRIVERS_UP &&
-        f->state != OE_BOARD_ST_DEGRADED) {
+        f->state != OE_BOARD_ST_DEGRADED &&
+        f->state != OE_BOARD_ST_READY) {
         f->last_err = OE_BOARD_ERR_ORDER;
         return false;
     }
@@ -123,7 +123,7 @@ static inline bool oe_board_fsm_driver_result(oe_board_fsm_t *f, uint32_t cap_bi
         // INV-BD4: optional part missing -> clear cap bit, degrade cleanly
         f->caps &= ~cap_bit;
         f->missing_optional |= cap_bit;
-        f->state = OE_BOARD_ST_DEGRADED;
+        if (f->state != OE_BOARD_ST_READY) f->state = OE_BOARD_ST_DEGRADED;
         return true;
     }
     if (f->state == OE_BOARD_ST_VARIANT_LATCHED) f->state = OE_BOARD_ST_DRIVERS_UP;

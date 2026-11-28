@@ -1,12 +1,16 @@
-# BLACKMAGIC.md — Performance Tricks That Actually Paid Off
+# BLACKMAGIC.md — Cross-Board Performance Tricks That Actually Paid Off
 
-A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with the measurement that justified it. It complements the design-level notes in [`docs/optimizations/`](docs/optimizations/README.md) and the rules in [`docs/DEVELOPING.md`](docs/DEVELOPING.md) §3.
+A living log of **SoC-wide and SDK-wide** performance tricks for **`optimi_embedded`** (ESP32-S3 / Xtensa, `oe_gfx`, `oe_ui`, `oe_shader`, dual-core, and USB-FS), each with the measurement that justified it. It complements [`docs/optimizations/`](docs/optimizations/README.md) and [`docs/DEVELOPING.md`](docs/DEVELOPING.md) §3.
+
+> **Board-Specific Tricks**: Panel, bus, and PCB-specific tricks live inside each board directory:
+> * **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** (`CO5300` 16-band QSPI, zero-ISR polling DMA, circular culling, `CST9217` IRQ gating): [`boards/waveshare_esp32s3_touch_amoled_175/BLACKMAGIC.md`](boards/waveshare_esp32s3_touch_amoled_175/BLACKMAGIC.md)
 
 **Rules for this file** (see [`AGENTS.md`](AGENTS.md) §4):
 
+* Put **multi-board / SoC-wide / SDK-wide** tricks here; put **board/panel-specific** tricks in `boards/<id>/BLACKMAGIC.md`.
 * Add an entry whenever you learn a trick or a pitfall that changed a measured number. Say where it is used and what it bought.
 * Re-evaluate entries when the toolchain, ESP-IDF, clocks or the code around them change: re-measure, then update or delete. A wrong entry is worse than none.
-* Numbers are from the board (ESP32-S3 at 240 MHz, 80 MHz QSPI) unless marked "host".
+* Unless marked "host", reference numbers below were measured on **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`waveshare_esp32s3_touch_amoled_175`, ESP32-S3R8 @ 240 MHz, 80 MHz QSPI).
 
 ---
 
@@ -82,17 +86,13 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Trick**: invalidate the knob strip, the bar's fill end, or the swept arc span plus the centre text, not the whole widget (`oe_ui_invalidate_value()`; spinners repaint only the arc spans their ends moved through).
 * **Bought**: widget scene 7.66 → 2.10 ms; pushed pixels 35.3 → 6.3 kpx per frame.
 
-### 14. Stream demos: synthesise into the DMA bands
-* **Trick**: `oe_co5300_push_circle_stream()` calls back for each band while the previous one transmits, so per-pixel synthesis overlaps the ~10.3 ms QSPI transfer.
-* **Measure the slack before planning on it**: the fluid demo tried running its simulation in the callbacks' idle time, but its 2×2-block renderer already used 9.6 ms of the 11.9 ms stream, so only 1.7 ms of jobs fit. Time the callbacks (`render` vs `stream`) first.
-
-### 15. Coarse-grained work on core 1
+### 14. Coarse-grained work on core 1
 * **Trick**: core 1 only runs the 1 Hz telemetry task, so a self-contained per-frame job (a whole simulation step) can run there while core 0 renders and streams. Double-buffer whatever the renderer reads (colours, particle positions), hand off with one binary semaphore each way per frame, and publish (swap) after both finish.
 * **Why not finer**: splitting the band rendering itself across cores was measured earlier at 0.40–1.08 ms of inter-processor-interrupt overhead per frame and reverted; one hand-off per frame costs microseconds.
-* **Where**: `demo_fluid.cpp` (`fluid_worker`).
+* **Where**: `oe_demos/demos/demo_fluid.cpp` (`fluid_worker`).
 * **Bought**: neon-fluid 17.5 ms → 12.31 ms avg (14.52 max) at the time; core 0 waits 2 µs for the simulation.
 
-### 16. Pixel renderers: 2×2 blocks of packed-lane lerps cost ~40 cycles each
+### 15. Pixel renderers: 2×2 blocks of packed-lane lerps cost ~40 cycles each
 * **Measured**: the fluid band renderer (precomputed per-row vertical lerp, then one horizontal packed-lane lerp, byte swap and two 32-bit stores per 2×2 block) runs 54k blocks in 9.6–10.7 ms (more with a finer source grid), about 40–45 cycles per block. Budget full-screen streamed effects at roughly that per 4 pixels.
 
 ### 17. Keep hot scratch arrays off a big stack frame
@@ -140,33 +140,20 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Where**: `oe_demos/video_rec.h` (`vrec_run_session`).
 * **Bought**: eliminated deterministic mid-capture hangs across 900+ consecutive frames (0 errors).
 
-### 26. Circular PackBits RGB565-BE RLE for AMOLED frame capture
-* **Trick**: encode only visible circular spans (`170.6 kpx` = 341 KB raw vs 434 KB square, −21%) with PackBits RLE (`0..127` run, `128..255` literal) instead of naive 3-byte `[run, hi, lo]` RLE (which expands smooth gradients by +50%).
-* **Where**: `oe_demos/video_rec.h` (`vrec_encode_circle_rle`).
-* **Bought**: 55.2–72.0 KB/frame on `neon-fluid` (4.7–6.2× smaller than raw, < 0.8% worst-case overhead; 900 frames / 15 s @ 60 FPS in 103 s).
-
-### 27. Zero-ISR `spi_device_polling_start/end` + cached `CASET` beats async SPI queueing
-* **Symptom**: `spi_device_queue_trans`/`get_trans_result` fires an SPI ISR + FreeRTOS queue wakeup on every band (16 ISRs/frame). Trying to pipeline `CASET`/`RASET`/`RAMWR` as 3 queued transactions tripped **48 ISRs/frame** and slowed CPU-bound shaders by +0.2–0.5 ms.
-* **Trick**: kick off hardware GDMA with `spi_device_polling_start()`, synthesize the next band in parallel on Core 0, then wait with `spi_device_polling_end()` (register bit check, **0 ISRs, 0 queue wakeups**). Send `0x2A`/`0x2B` with `SPI_TRANS_USE_TXDATA` and skip redundant `0x2A` when `x0..x1` matches the previous band (4 middle bands share `0..465`). Mark all `push_circle_*` band-fill helpers `IRAM_ATTR`.
-* **Where**: `components/oe_co5300/src/oe_co5300.cpp` (`push_bands_generic`).
-* **Bought**: `zero-copy-circle-swipe` **10.43 → 9.98 ms** (first sub-10 ms 466×466 round swipe), `shader-tunnel` **12.67 → 12.01 ms**, `shader-metaballs` **12.89 → 12.22 ms**, `plasma-imu` **11.74 → 11.33 ms**, `dot-cube-zoom` **12.53 → 12.10 ms**.
-
-### 28. `-O3` bloats Flash by +100 KB and hurts ICache; `-O2 -fno-math-errno` is the sweet spot
+### 26. `-O3` bloats Flash by +100 KB and hurts ICache; `-O2 -fno-math-errno` is the sweet spot
 * **Measured**: adding `-O3` to `oe_co5300`/`oe_gfx`/`oe_ui`/`oe_shader` grew `oe_optimi.bin` by **+101 KB** (`0x129b20 → 0x142550`) and slowed `shader-voronoi`/`plasma` via 32 KB ICache pressure. Dropping `-O3` while keeping `-fno-math-errno -fno-trapping-math` reclaimed 100 KB (+1.3 KB net) and ran faster on every demo.
 
-### 29. Kill per-scanline `sqrtf()` and integer divides with incremental steppers, Q16.16 DDA & LUTs
+### 27. Kill per-scanline `sqrtf()` and integer divides with incremental steppers, Q16.16 DDA & LUTs
 * **Symptom**: `spaceballs-sota` zoomed to `1.92×` on beat cuts, triggering ~8,000 `sqrtf()` calls/frame (`band_fill_disc`/`ellipse`) + ~12,000 divides/frame (`band_fill_tri`) and spiking to 17.5 ms.
 * **Trick**: bit-exact integer incremental stepper (`rem -= 2*dy + 1`) for discs, a 258-entry Q15 `sqrt` LUT for ellipses, split upper/lower Q16.16 DDA edges for triangles, and skip 105 KB PSRAM chrome clears when palette index didn't change.
 * **Where**: `oe_demos/demos/demo_spaceballs.cpp`.
 * **Bought**: `spaceballs-sota` **13.05 → 11.42 ms** avg (**14.61 → 13.13 ms** max, **−1.63 ms**).
 
-### 30. Circular-mask culling on Core 1 + precomputed `ix/fx` LUT on Core 0
-* **Trick**: clip `pass_pressure()` to `s.lo[y]..s.hi[y]` and `shade_rows()` to `s.dlo[y]..s.dhi[y]` (skips 22% invisible corner cells on Core 1), precompute `ix[233]`/`fx[233]` (466 B DRAM) for Core 0 `render_band()`, and let `render_band()` inline into `IRAM_ATTR fluid_band()`.
-* **Xtensa linker gotcha**: never put `IRAM_ATTR` on `inline` C++ functions in headers (causes `l32r: literal placed after use`); put `IRAM_ATTR` on the caller in the `.cpp` and let it inline.
-* **Where**: `oe_demos/demos/fluid_sim.h`, `oe_demos/demos/demo_fluid.cpp`.
-* **Bought**: `neon-fluid` **12.63 → 11.38 ms** avg (**14.96 → 13.67 ms** max, **−1.25 ms**).
+### 28. Xtensa linker gotcha: never put `IRAM_ATTR` on `inline` C++ functions in headers
+* **Symptom**: putting `IRAM_ATTR` on an `inline` header helper triggers Xtensa `l32r: literal placed after use` linker failures.
+* **Trick**: put `IRAM_ATTR` on the non-inline caller in the `.cpp` file and let the helper inline into it.
 
-### 31. Byte-swap-free 32-bit SWAR RGB565-BE halving + packed-lane `blend_be` + black-AMOLED glyph LUT
+### 29. Byte-swap-free 32-bit SWAR RGB565-BE halving + packed-lane `blend_be` + black-AMOLED glyph LUT
 * **Trick**:
   * Halve two big-endian RGB565 pixels in place with **zero byte-swaps**: `w = ((w >> 1) & 0x6F7B6F7Bu) | ((w & 0x00010001u) << 15)` (exhaustively verified bit-exact across all 65,536 values).
   * Use 5-bit packed-lane SWAR (`0x07E0F81Fu`) in `oe_gfx::blend_be()` and `oe_ui_image::mix565()`, plus a 16-entry `black_lut[16]` and 2-pixel empty-byte skip in `blit_glyph_4bit()`.
@@ -198,30 +185,24 @@ A living log of performance tricks for the ESP32-S3 + CO5300 stack, each with th
 * **Where**: `oe_demos/demos/dot_burst.h` (`stage_dots`).
 * **Bought**: 233k → 123k sprite pixels per frame on average and 373k → ~200k at the peak; sprites 19.0 → 5.2 ms.
 
-### 36. Bin sprites into the stream's own bands, contiguous and painter-ordered
-* **Trick**: one counting sort, keyed by (strip, depth bucket), scatters 4-byte sprite records into an SRAM pool. Each strip is then a contiguous far-to-near run: no linked lists, and a sprite that straddles two strips is simply stored twice. Make the strips **the CO5300 circle-stream bands** (22, 26, 28, 30, 32 ×8, 30, 28, 26, 20 rows) instead of fixed 32-row strips, so each band walks exactly one strip.
-* **Pitfall**: a band that spans two strips paints the second strip's far sprites over the first strip's near ones where they straddle. The host tool and tests must fill frames in the same bands (`fill_frame()`); `T101` caught this.
-* **Where**: `oe_demos/demos/dot_burst.h` (`k_band_h`, `stage_finish`, `fill_band`).
-* **Bought**: one visit per sprite instead of about two (with #37: sprites 8.4 → 6.2 ms).
-
-### 37. Smooth radial backgrounds at 4-pixel granularity
-* **Trick**: a radial gradient (glow, flash, shockwave rings) is a per-frame LUT indexed by `r² >> 8`, with `r²` stepped incrementally and no `sqrtf`. The ring distance `|r − R|` is computed as `(r² − R²) / 2R` per LUT entry. Look up once per **4-pixel group** and store it as two 32-bit pairs, with two dither phases alternating by group and by row. Anchor the groups to absolute x (`4g..4g+3`), not to the band's `x0`, or the circle bands' different chord widths shift the pattern by 2 px between bands (`T101`).
+### 34. Smooth radial backgrounds at 4-pixel granularity
+* **Trick**: a radial gradient (glow, flash, shockwave rings) is a per-frame LUT indexed by `r² >> 8`, with `r²` stepped incrementally and no `sqrtf`. The ring distance `|r − R|` is computed as `(r² − R²) / 2R` per LUT entry. Look up once per **4-pixel group** and store it as two 32-bit pairs, with two dither phases alternating by group and by row. Anchor the groups to absolute x (`4g..4g+3`), not to the band's `x0`, or bands with different chord widths shift the pattern by 2 px between bands (`T101`).
 * **Where**: `oe_demos/demos/dot_burst.h` (`fill_band`, `build_bg_lut`).
 * **Bought**: background 8.1 ms (per pixel) → 3.5 ms (per pair) → **2.0 ms** (per 4 px) for the full circle. Steps show only at 3× zoom on the steep edges of a shockwave ring.
 
-### 38. Row-vectorized GLSL bytecode VM in `EXT_RAM_BSS_ATTR` (0 B internal DRAM, 60 FPS hot-reload)
+### 35. Row-vectorized GLSL bytecode VM in `EXT_RAM_BSS_ATTR` (0 B internal DRAM, 60 FPS hot-reload)
 * **Symptom**: a per-pixel bytecode interpreter on Xtensa (`-fno-jump-tables`, #1) pays 25–40 cycles/op in dispatch (~60+ ms/frame), while placing a 7.5 KB register file in internal DRAM pushed `oe_wifi_init()` into `ESP_ERR_NO_MEM`.
 * **Trick**: execute each bytecode op across an **entire scanline vector** `s_regs[16][234]` (Q8.8 fixed-point, dispatch once per row instead of per pixel — ~117–156× fewer branches) and place `s_regs` in `EXT_RAM_BSS_ATTR` (0 bytes internal DRAM, stays 100% resident in the 64 KB L1 DCache across scanlines). Pair with `tools/glslc.py` (`--target vm --push` for live USB hot-reload, `--target cpp` for bit-identical native `IRAM_ATTR` C++).
 * **Where**: `components/oe_shader/src/oe_shader_vm.cpp`, `tools/glslc.py`, `examples/shaders/*.glsl`.
 * **Bought**: live USB hot-reload of 108–166 B GLSL shaders in **5.1–11.4 ms** with **0 B internal DRAM**: `neon_vortex.glsl` **13.16 ms** avg / **13.41 ms** max (**0 slow frames**, locked 60 FPS at `scale=4`), `plasma_rings.glsl` **14.24 ms** avg / **14.50 ms** max (**0 slow frames**).
 
-### 38. Pipeline per-object projection on core 1, one frame ahead
-* **Trick**: an extension of #15. Core 1 projects frame *k+1* (positions, depth keys, per-strip counts and that frame's colour LUTs) into PSRAM staging buffers while core 0 streams frame *k*. Core 0 then only copies 3.7 KB of LUTs into SRAM and runs the counting-sort scatter. The worker's stack lives in PSRAM (`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`) because only ~11 KB of internal SRAM is free once all demos are up; the per-pixel tables go into the shared 32 KB demo arena next to the pool (an engine allocated with `MALLOC_CAP_INTERNAL` fell back to PSRAM).
+### 36. Pipeline per-object projection on core 1, one frame ahead
+* **Trick**: an extension of #14. Core 1 projects frame *k+1* (positions, depth keys, per-strip counts and that frame's colour LUTs) into PSRAM staging buffers while core 0 streams frame *k*. Core 0 then only copies 3.7 KB of LUTs into SRAM and runs the counting-sort scatter. The worker's stack lives in PSRAM (`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`) because only ~11 KB of internal SRAM is free once all demos are up; the per-pixel tables go into the shared 32 KB demo arena next to the pool (an engine allocated with `MALLOC_CAP_INTERNAL` fell back to PSRAM).
 * **Pitfall (cold start)**: the first projection after a mode switch takes 6–8 ms on core 0 and made **17–18.7 ms** frames. Neither running it synchronously nor kicking the worker during a real frame (contention, #20: up to 15.7 ms) is safe. Instead, that one frame pushes nothing and returns "drawn": the main loop's frame pacing gives core 1 the time, and the panel holds its image for 16 ms. While a stream capture is armed (swipe snapshot, video), the frame projects synchronously instead.
 * **Where**: `oe_demos/demos/demo_dot_cube.cpp` (`burst_worker`, `burst_prepare`, `FRAME_SKIP`).
 * **Bought**: core-0 prep 5–7 ms → **0.47 ms**, worker wait 0.00 ms (core 1 needs 5.6 ms of its 16 ms); 16 mode toggles in a row with 0 slow frames (max 15.04 ms). The skip frame also redraws the HUD, so the first burst frame doesn't pay for it.
 
-### 39. Don't unroll a tight zero-overhead loop by hand
+### 37. Don't unroll a tight zero-overhead loop by hand
 * **Pitfall**: `for (i < n) d[i] = pal[s[i]]` compiles to a 6-instruction Xtensa `loop` with no branch overhead. Unrolling it by two (to issue both loads before the stores) cost the `loop` form and made sprite filling slower: **4.4 → 5.2–5.9 ms** per frame on the same scenes. Check the disassembly (`xtensa-esp32s3-elf-objdump -d`, look for `loop`) before and after.
 * **Where**: `oe_demos/demos/dot_burst.h` (`span_copy`).
 

@@ -159,8 +159,10 @@ void SHVM_IRAM oe_shader_vm_eval_row(uint32_t *__restrict dst_pairs,
     // Wrap u_time modulo 128s into [0..32767] Q8 so trig/fract stay smooth forever
     int32_t t_q8 = (int32_t)(u->u_time * 256.0f);
     uni[OE_SHVM_UNI_TIME]       = (int16_t)(t_q8 & 0x7FFF);
-    uni[OE_SHVM_UNI_TOUCH_X]    = clamp_i16((((int32_t)u->u_touch_gx - 116) * 256) / 116);
-    uni[OE_SHVM_UNI_TOUCH_Y]    = clamp_i16((((int32_t)u->u_touch_gy - 116) * 256) / 116);
+    const int32_t half_gx = (OE_SHADER_GRID_W > 1) ? (OE_SHADER_GRID_W / 2) : 1;
+    const int32_t half_gy = (OE_SHADER_GRID_H > 1) ? (OE_SHADER_GRID_H / 2) : 1;
+    uni[OE_SHVM_UNI_TOUCH_X]    = clamp_i16((((int32_t)u->u_touch_gx - half_gx) * 256) / half_gx);
+    uni[OE_SHVM_UNI_TOUCH_Y]    = clamp_i16((((int32_t)u->u_touch_gy - half_gy) * 256) / half_gy);
     uni[OE_SHVM_UNI_TOUCH_DOWN] = u->u_touch_down ? 256 : 0;
     uni[OE_SHVM_UNI_IMU_X]      = clamp_i16((int32_t)(u->u_imu_x * 256.0f));
     uni[OE_SHVM_UNI_IMU_Y]      = clamp_i16((int32_t)(u->u_imu_y * 256.0f));

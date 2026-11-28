@@ -277,10 +277,13 @@ extern "C" void app_main(void) {
         ESP_LOGW(TAG, "Button wake ISRs unavailable; falling back to polling");
     }
 
+#if !defined(OE_BOARD_HAS_WIFI) || OE_BOARD_HAS_WIFI
     oe_wifi_init_cfg_t wcfg = {};
     wcfg.on_scan_done = demo_hw_diag_on_wifi_scan;
+    wcfg.on_time_sync = [](int64_t epoch_sec, void *) { oe_rtc_save_utc((time_t)epoch_sec); };
     wcfg.rf           = board.rf;
     ESP_ERROR_CHECK(oe_wifi_init(&wcfg));
+#endif
 
     // 3. Allocate dual PSRAM surfaces + initialize all OE_DEMO_COUNT showcase demos
     if (!oe_gfx_surface_alloc(&s_fb_cur) || !oe_gfx_surface_alloc(&s_fb_next)) {
@@ -309,8 +312,9 @@ extern "C" void app_main(void) {
     int rects = 0;
     oe_gfx_flush(&s_fb_cur, &rects);
 
-    ESP_LOGI(TAG, "ws-optimi Gallery ready: %d demos @ 80 MHz QSPI (IMU=%s, cmds: n/p/0-9/a/c/b)",
-             OE_DEMO_COUNT, sys.imu.present ? "QMI8658" : "none");
+    ESP_LOGI(TAG, "optimi_embedded Gallery ready (%s): %d demos @ %d MHz (IMU=%s, cmds: n/p/0-9/a/c/b)",
+             board.board_id ? board.board_id : "unknown", OE_DEMO_COUNT, OE_DISP_PCLK_MHZ,
+             sys.imu.present ? "QMI8658" : "none");
 
     int64_t prev_us      = esp_timer_get_time();
     int64_t last_imu_us  = prev_us;

@@ -17,10 +17,11 @@ typedef struct {
     int bclk_gpio, ws_gpio, dout_gpio; // I2S_NUM_0 pins
     int pa_ctrl_gpio;                  // Speaker amplifier enable (kept LOW except during playback)
     int mclk_gpio;                     // -1 = take board-detected MCLK from oe_board_get_info()
+    int din_gpio;                      // Shared I2S_NUM_0 RX pin (-1 = unused)
 } oe_es8311_cfg_t;
 
 // Waveshare 1.75 / 1.75C (MCLK auto-detected: GPIO 16 on -1.75C, GPIO 42 on -1.75)
-#define OE_ES8311_CFG_WAVESHARE_AMOLED_175() { 9, 45, 8, 46, -1 }
+#define OE_ES8311_CFG_WAVESHARE_AMOLED_175() { 9, 45, 8, 46, -1, 10 }
 
 // Idempotent direct I2S_NUM_0 + ES8311 (0x18) + NS4150B PA init.
 // Requires oe_i2c_bus_init() first.

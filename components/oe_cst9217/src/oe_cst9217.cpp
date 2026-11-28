@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "oe_cst9217.h"
+#include "oe_disp.h"
 #include "oe_i2c_bus.h"
 
 #include <atomic>
@@ -142,12 +143,19 @@ esp_err_t oe_cst9217_init_cfg(const oe_cst9217_cfg_t *cfg, oe_cst9217_info_t *ou
     }
 
     uint8_t dummy = 0;
-    cst_write_reg(REG_TP_CMD_MODE, NULL, 0);
+    esp_err_t probe_cmd = cst_write_reg(REG_TP_CMD_MODE, NULL, 0);
     vTaskDelay(pdMS_TO_TICKS(10));
 
     uint8_t buf[4] = {0};
-    if (cst_read_reg(REG_TP_CHECKCODE, buf, 4) == ESP_OK) {
+    esp_err_t probe_chk = cst_read_reg(REG_TP_CHECKCODE, buf, 4);
+    if (probe_chk == ESP_OK) {
         ESP_LOGI(TAG, "CST9217 checkcode: 0x%02X%02X%02X%02X", buf[0], buf[1], buf[2], buf[3]);
+    }
+    if (probe_cmd != ESP_OK && probe_chk != ESP_OK) {
+        oe_i2c_unlock();
+        ESP_LOGW(TAG, "CST9217 not responding at 0x5A (cmd=%s chk=%s)",
+                 esp_err_to_name(probe_cmd), esp_err_to_name(probe_chk));
+        return ESP_ERR_NOT_FOUND;
     }
     if (cst_read_reg(REG_TP_RESOLUTION, buf, 4) == ESP_OK) {
         s_info.res_x = (uint16_t)((buf[1] << 8) | buf[0]);
@@ -216,13 +224,15 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
             if (points > 0 && status == 0x06) {
                 int16_t raw_x = (int16_t)(((uint16_t)data[1] << 4) | (data[3] >> 4));
                 int16_t raw_y = (int16_t)(((uint16_t)data[2] << 4) | (data[3] & 0x0F));
-                // Orientation from config (Waveshare 1.75": glass rotated 180 deg vs CO5300)
-                nx = s_cfg.rotate_180 ? (int16_t)(s_cfg.max_x - raw_x) : raw_x;
-                ny = s_cfg.rotate_180 ? (int16_t)(s_cfg.max_y - raw_y) : raw_y;
-                if (nx < 0) nx = 0;
-                if (nx > s_cfg.max_x) nx = s_cfg.max_x;
-                if (ny < 0) ny = 0;
-                if (ny > s_cfg.max_y) ny = s_cfg.max_y;
+                // Orientation from config + board display rotation (oe_hal/oe_disp.h)
+                int mx = raw_x, my = raw_y;
+#ifndef OE_DISP_ROTATION
+#define OE_DISP_ROTATION 0
+#endif
+                oe_touch_map_rotation(raw_x, raw_y, s_cfg.max_x + 1, s_cfg.max_y + 1,
+                                      OE_DISP_ROTATION, s_cfg.rotate_180, &mx, &my);
+                nx = (int16_t)mx;
+                ny = (int16_t)my;
                 read_res = OE_TP_READ_PRESSED;
             } else {
                 read_res = OE_TP_READ_RELEASED;

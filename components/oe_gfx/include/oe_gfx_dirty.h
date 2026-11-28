@@ -83,11 +83,17 @@ static inline void oe_dirty_mark(oe_dirty_tracker_t *t, int x0, int y0, int x1, 
     if (y1 >= t->height) y1 = t->height - 1;
     if (x0 > x1 || y0 > y1) return;
 
-    // INV-G3: Align to CO5300 2px even-start / odd-end boundaries
-    x0 &= ~1;
-    y0 &= ~1;
-    x1 |= 1;
-    y1 |= 1;
+    // INV-G3: Align to board display pixel alignment (default 2px even-start / odd-end for CO5300)
+#ifndef OE_DISP_ALIGN_PX
+#define OE_DISP_ALIGN_PX 2
+#endif
+#if OE_DISP_ALIGN_PX > 1
+    const int align_mask = OE_DISP_ALIGN_PX - 1;
+    x0 &= ~align_mask;
+    y0 &= ~align_mask;
+    x1 |= align_mask;
+    y1 |= align_mask;
+#endif
     if (x1 >= t->width)  x1 = t->width - 1;
     if (y1 >= t->height) y1 = t->height - 1;
     if (x0 > x1 || y0 > y1) return;

@@ -32,16 +32,18 @@ typedef struct {
 
 typedef void (*oe_wifi_scan_cb_t)(const char *newline_ssids, int unique_count, void *user_ctx);
 typedef void (*oe_wifi_event_cb_t)(const oe_wifi_status_t *status, void *user_ctx);
+typedef void (*oe_wifi_time_sync_cb_t)(int64_t epoch_sec, void *user_ctx);
 
 typedef struct {
-    const char        *initial_ssid;   // Optional initial SSID (may be NULL/empty)
-    const char        *initial_pass;   // Optional initial WPA2-PSK password
-    const char        *ntp_server_0;   // Defaults to "pool.ntp.org"
-    const char        *ntp_server_1;   // Defaults to "time.google.com"
-    oe_wifi_event_cb_t on_status;      // Optional callback on status transitions
-    oe_wifi_scan_cb_t  on_scan_done;   // Optional callback when manual scan completes
-    void              *user_ctx;
-    oe_radio_rf_cfg_t  rf;             // Board RF limits (0 -> default 52 qdBm / HT20)
+    const char            *initial_ssid;   // Optional initial SSID (may be NULL/empty)
+    const char            *initial_pass;   // Optional initial WPA2-PSK password
+    const char            *ntp_server_0;   // Defaults to "pool.ntp.org"
+    const char            *ntp_server_1;   // Defaults to "time.google.com"
+    oe_wifi_event_cb_t     on_status;      // Optional callback on status transitions
+    oe_wifi_scan_cb_t      on_scan_done;   // Optional callback when manual scan completes
+    oe_wifi_time_sync_cb_t on_time_sync;   // Optional callback on SNTP sync (e.g. save to RTC)
+    void                  *user_ctx;
+    oe_radio_rf_cfg_t      rf;             // Board RF limits (0 -> default 52 qdBm / HT20)
 } oe_wifi_init_cfg_t;
 
 // Idempotent Wi-Fi STA + SNTP + 6h battery sleep + auto-roam init.

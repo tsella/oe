@@ -3,7 +3,6 @@
 // Compile-only CI probe board (410x502 rectangular AMOLED, no IMU/audio/PMIC)
 
 #include "oe_board.h"
-#include "variants.inc"
 
 static const oe_disp_info_t s_disp_info = {
     .board_id           = OE_BOARD_ID_STR,

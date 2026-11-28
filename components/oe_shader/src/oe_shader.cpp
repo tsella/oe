@@ -46,9 +46,9 @@ static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int
         // arbitrary w.r.t. the 3-px cell grid, so the first cell may be partial on both axes.
         // (One `/ 3` per cell row only -> never inside the pixel loop.)
         const int gx0     = x0 / 3;
-        const int cells   = (x0 + w - 1) / 3 - gx0 + 1;  // <= 157 per 466 px row
+        const int cells   = (x0 + w - 1) / 3 - gx0 + 1;
         const int x_first = 3 - (x0 - gx0 * 3);          // Width of leading partial cell (1..3)
-        uint32_t cell_buf[160];
+        uint32_t cell_buf[(OE_DISP_W / 3) + 2];
         int r = 0;
         while (r < h) {
             int py     = y0 + r;
@@ -123,7 +123,7 @@ static void IRAM_ATTR shader_fill_band(uint16_t *dst, int x0, int y0, int w, int
         const int gx0   = x0 >> 2;
         const int cells = ((x0 + w - 1) >> 2) - gx0 + 1;
         const int x_rem = x0 & 3; // 0 or 2 (band x0 is always even!)
-        uint32_t cell_buf[120];   // Max 117 cells per 466 px row (L1 stack!)
+        uint32_t cell_buf[(OE_DISP_W / 4) + 2]; // Sized for board width (L1 stack!)
 
         int r = 0;
         while (r < h) {
