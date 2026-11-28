@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_idf_version.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -264,7 +265,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 #else
         esp_wifi_set_ps(WIFI_PS_NONE);
 #endif
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+        esp_wifi_set_bandwidth(WIFI_IF_STA, s_rf_cfg.ht20 ? WIFI_BW20 : WIFI_BW40);
+#else
         esp_wifi_set_bandwidth(WIFI_IF_STA, s_rf_cfg.ht20 ? WIFI_BW_HT20 : WIFI_BW_HT40);
+#endif
         esp_wifi_set_max_tx_power(s_rf_cfg.max_tx_power_qdbm);
 
         xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);

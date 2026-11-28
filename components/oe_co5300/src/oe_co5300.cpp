@@ -193,6 +193,10 @@ esp_err_t oe_co5300_init_cfg(const oe_co5300_cfg_t *cfg) {
     bus_cfg.data1_io_num    = s_cfg.d1;
     bus_cfg.data2_io_num    = s_cfg.d2;
     bus_cfg.data3_io_num    = s_cfg.d3;
+    bus_cfg.data4_io_num    = -1;
+    bus_cfg.data5_io_num    = -1;
+    bus_cfg.data6_io_num    = -1;
+    bus_cfg.data7_io_num    = -1;
     bus_cfg.max_transfer_sz = (int)DMA_BUF_BYTES + 16;
     bus_cfg.flags           = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_QUAD | SPICOMMON_BUSFLAG_GPIO_PINS;
 
