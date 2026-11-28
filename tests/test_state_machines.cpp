@@ -2123,6 +2123,15 @@ static bool test_T127_co5300_dcs_encoders() {
     return true;
 }
 
+static bool test_T128_es8311_volume_encoder() {
+    ASSERT_TRUE(oe_es8311_vol_pct_to_reg(0) == 0x00u, "0% mute");
+    ASSERT_TRUE(oe_es8311_vol_pct_to_reg(-5) == 0x00u, "negative clamps to 0");
+    ASSERT_TRUE(oe_es8311_vol_pct_to_reg(50) == (uint8_t)(0x55 + 69), "50% mid scale");
+    ASSERT_TRUE(oe_es8311_vol_pct_to_reg(100) == 0xDFu, "100% max safe");
+    ASSERT_TRUE(oe_es8311_vol_pct_to_reg(150) == 0xDFu, "clamps >100%");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2188,6 +2197,7 @@ int main() {
     RUN_TEST("T125 oe_cst   CST9217 2-finger multi-touch, pinch distance & palm-cover decoder", test_T125_cst9217_multitouch_and_palm_decoder);
     RUN_TEST("T126 oe_pmic  AXP2101 IINLIM, low-batt SOC, LDO voltage & WDT encoders", test_T126_axp2101_extended_encoders);
     RUN_TEST("T127 oe_disp  CO5300 MADCTL mirror & WRCTRLD smooth dimming encoders", test_T127_co5300_dcs_encoders);
+    RUN_TEST("T128 oe_aud   ES8311 volume percent-to-register encoder", test_T128_es8311_volume_encoder);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

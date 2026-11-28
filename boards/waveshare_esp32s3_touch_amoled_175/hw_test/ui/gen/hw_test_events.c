@@ -126,3 +126,18 @@ void on_disp_smooth(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_aud_drc(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_aud_loop(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_aud_tone(const oe_ui_event_t *e)
+{
+    (void)e;
+}

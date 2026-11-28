@@ -50,6 +50,12 @@ esp_err_t oe_es7210_set_gain_db(uint8_t ch_mask, float db);
 // Soft-mute / unmute ADC channels (hardware digital mute + zeroed PCM output).
 esp_err_t oe_es7210_set_mute(bool mute);
 
+// Enable or bypass the 4-channel hardware DC-blocking High-Pass Filter (regs 0x20..0x23).
+esp_err_t oe_es7210_set_hpf(bool enable);
+
+// Enable or disable hardware Auto-Level Control (ALC) on selected channels (reg 0x18/0x19).
+esp_err_t oe_es7210_set_alc(uint8_t ch_mask, bool enable);
+
 // Enter or exit ultra-low-power standby (gates ES7210 clocks, analog rails, and I2S RX).
 esp_err_t oe_es7210_set_standby(bool standby);
 

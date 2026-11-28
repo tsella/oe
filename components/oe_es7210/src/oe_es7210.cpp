@@ -358,6 +358,44 @@ esp_err_t oe_es7210_set_mute(bool mute) {
     return ret;
 }
 
+esp_err_t oe_es7210_set_hpf(bool enable) {
+    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (!oe_i2c_lock(200)) {
+        xSemaphoreGive(s_mic_mutex);
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t ret = es7210_write_reg(REG_ADC_HPF1, enable ? 0x2A : 0x00);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF2, enable ? 0x0A : 0x00);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF3, enable ? 0x2A : 0x00);
+    if (ret == ESP_OK) ret = es7210_write_reg(REG_ADC_HPF4, enable ? 0x0A : 0x00);
+    oe_i2c_unlock();
+    if (ret != ESP_OK) s_fsm.i2c_error_count++;
+    xSemaphoreGive(s_mic_mutex);
+    return ret;
+}
+
+esp_err_t oe_es7210_set_alc(uint8_t ch_mask, bool enable) {
+    if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
+    ch_mask &= OE_MIC_CH_ALL;
+    if (ch_mask == 0) return ESP_ERR_INVALID_ARG;
+    if (xSemaphoreTake(s_mic_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (!oe_i2c_lock(200)) {
+        xSemaphoreGive(s_mic_mutex);
+        return ESP_ERR_TIMEOUT;
+    }
+    uint8_t cur = 0;
+    esp_err_t ret = es7210_read_reg(0x18, &cur); // ALC_EN
+    if (ret == ESP_OK) {
+        uint8_t next = enable ? (uint8_t)(cur | ch_mask) : (uint8_t)(cur & ~ch_mask);
+        ret = es7210_write_reg(0x18, next);
+    }
+    oe_i2c_unlock();
+    if (ret != ESP_OK) s_fsm.i2c_error_count++;
+    xSemaphoreGive(s_mic_mutex);
+    return ret;
+}
+
 esp_err_t oe_es7210_set_standby(bool standby) {
     if (s_fsm.state == OE_MIC_ST_UNINIT || !s_mic_mutex) return ESP_ERR_INVALID_STATE;
     if (standby && s_cap_task) {

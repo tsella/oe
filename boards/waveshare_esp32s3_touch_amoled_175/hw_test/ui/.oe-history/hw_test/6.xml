@@ -1,0 +1,278 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
+<oe-project name="hw_test" version="6" studio-version="0.7.0" target="native" start="sys">
+  <panel board="waveshare_esp32s3_touch_amoled_175"/>
+  <theme>
+    <value name="bg_scr" type="color" v="#060A10"/>
+    <value name="bg_card" type="color" v="#0D1320"/>
+    <value name="bg_btn" type="color" v="#1E293B"/>
+    <value name="bg_pri" type="color" v="#0F766E"/>
+    <value name="bg_ble" type="color" v="#4C1D95"/>
+    <value name="bdr" type="color" v="#334155"/>
+    <value name="cyan" type="color" v="#36D1DC"/>
+    <value name="green" type="color" v="#4ADE80"/>
+    <value name="amber" type="color" v="#F59E0B"/>
+    <value name="violet" type="color" v="#A78BFA"/>
+    <value name="ink" type="color" v="#F8FAFC"/>
+    <value name="muted" type="color" v="#94A3B8"/>
+    <look name="nav_btn" radius="18" bg="#161E2E" text-color="$ink" border="1" border-color="$bdr" bg.pressed="#26334D"/>
+    <look name="act_btn" radius="18" bg="$bg_btn" text-color="$ink" border="1" border-color="$bdr" bg.pressed="#334155"/>
+    <look name="pri_btn" radius="18" bg="$bg_pri" text-color="$ink" border="1" border-color="#14B8A6" bg.pressed="#115E59"/>
+    <look name="ble_btn" radius="18" bg="$bg_ble" text-color="$ink" border="1" border-color="#7C3AED" bg.pressed="#5B21B6"/>
+    <look name="panel" radius="34" bg="$bg_card" border="1" border-color="#1E293B"/>
+    <state-var name="imu_ax" type="int" v="0" min="-200" max="200"/>
+    <state-var name="imu_ay" type="int" v="0" min="-200" max="200"/>
+    <state-var name="imu_az" type="int" v="100" min="-200" max="200"/>
+    <state-var name="mic_rms" type="int" v="0" min="0" max="100"/>
+    <state-var name="disp_bri" type="int" v="220" min="16" max="255"/>
+    <state-var name="mic_gain_db" type="int" v="24" min="0" max="38"/>
+    <state-var name="mic_on" type="bool" v="false"/>
+  </theme>
+  <!-- ==================== Page 0: SYS ==================== -->
+  <page name="sys" bg="$bg_scr" keep="true">
+    <button id="sys_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:io move-right 180"/>
+    </button>
+    <label id="sys_hdr" x="156" y="50" w="154" text="1/8 SYS" text-color="$cyan" text-align="center"/>
+    <button id="sys_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:disp move-left 180"/>
+    </button>
+    <box id="sys_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="sys_board" x="22" y="18" w="276" text="WS-1.75 (...)" text-color="$cyan" text-align="center"/>
+      <label id="sys_mem" x="22" y="50" w="276" text="DRAM / PSRAM ..." text-color="$ink" text-align="center"/>
+      <label id="sys_wake" x="22" y="82" w="276" text="Wake: COLD" text-color="$green" text-align="center"/>
+      <label id="sys_btns" x="22" y="114" w="276" text="BOOT:0 PWR:0" text-color="$muted" text-align="center"/>
+      <button id="sys_run" x="40" y="156" w="240" h="42" look="pri_btn" text="RUN SELFTEST">
+        <on tap="call:on_run_selftest"/>
+      </button>
+      <label id="sys_stat" x="22" y="216" w="276" text="Tap TEST or BOOT" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="sys_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="sys_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 1: DISP ==================== -->
+  <page name="disp" bg="$bg_scr" keep="true">
+    <button id="disp_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:sys move-right 180"/>
+    </button>
+    <label id="disp_hdr" x="156" y="50" w="154" text="2/8 DISP" text-color="$cyan" text-align="center"/>
+    <button id="disp_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:touch move-left 180"/>
+    </button>
+    <box id="disp_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="disp_info" x="20" y="12" w="280" text="CO5300 466x466" text-color="$cyan" text-align="center"/>
+      <label id="disp_bri_lbl" x="20" y="40" w="280" text="{fmt('Brightness: %d/255', disp_bri)}" text-color="$ink" text-align="center"/>
+      <button id="disp_bri_btn" x="20" y="78" w="88" h="38" look="act_btn" text="BRI">
+        <on tap="call:on_disp_bri"/>
+      </button>
+      <button id="disp_aod_btn" x="116" y="78" w="88" h="38" look="act_btn" text="AOD">
+        <on tap="call:on_disp_aod"/>
+      </button>
+      <button id="disp_ptl_btn" x="212" y="78" w="88" h="38" look="act_btn" text="PARTIAL">
+        <on tap="call:on_disp_partial"/>
+      </button>
+      <button id="disp_inv_btn" x="20" y="126" w="88" h="38" look="pri_btn" text="INVERT">
+        <on tap="call:on_disp_invert"/>
+      </button>
+      <button id="disp_mir_btn" x="116" y="126" w="88" h="38" look="act_btn" text="MIRROR">
+        <on tap="call:on_disp_mirror"/>
+      </button>
+      <button id="disp_dim_btn" x="212" y="126" w="88" h="38" look="act_btn" text="SMOOTH">
+        <on tap="call:on_disp_smooth"/>
+      </button>
+      <label id="disp_stat" x="20" y="194" w="280" text="Normal full mode" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="disp_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="disp_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 2: TOUCH ==================== -->
+  <page name="touch" bg="$bg_scr" keep="true">
+    <button id="tp_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:disp move-right 180"/>
+    </button>
+    <label id="tp_hdr" x="156" y="50" w="154" text="3/8 TOUCH" text-color="$cyan" text-align="center"/>
+    <button id="tp_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:imu move-left 180"/>
+    </button>
+    <box id="tp_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="tp_xy" x="20" y="16" w="280" text="P0: (---, ---)" text-color="$cyan" text-align="center"/>
+      <label id="tp_p1" x="20" y="48" w="280" text="P1: --- | Pinch 0" text-color="$violet" text-align="center"/>
+      <label id="tp_vel" x="20" y="80" w="280" text="Vel: 0, 0 px/s" text-color="$green" text-align="center"/>
+      <label id="tp_rec" x="20" y="112" w="280" text="Rec: 0 | Palm: NO" text-color="$muted" text-align="center"/>
+      <button id="tp_lp" x="50" y="154" w="220" h="40" look="act_btn" text="LP GESTURE">
+        <on tap="call:on_tp_lp"/>
+      </button>
+      <label id="tp_stat" x="20" y="214" w="280" text="1 or 2 fingers to test" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="tp_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="tp_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 3: IMU ==================== -->
+  <page name="imu" bg="$bg_scr" keep="true">
+    <button id="imu_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:touch move-right 180"/>
+    </button>
+    <label id="imu_hdr" x="156" y="50" w="154" text="4/8 IMU" text-color="$cyan" text-align="center"/>
+    <button id="imu_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:pmic move-left 180"/>
+    </button>
+    <box id="imu_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="imu_info" x="20" y="12" w="280" text="QMI8658: ..." text-color="$cyan" text-align="center"/>
+      <label id="imu_lx" x="20" y="40" w="28" text="AX" text-color="$muted" text-align="left"/>
+      <bar id="imu_bx" x="54" y="42" w="244" h="12" min="-200" max="200" value="{imu_ax}" indicator.bg="$cyan"/>
+      <label id="imu_ly" x="20" y="62" w="28" text="AY" text-color="$muted" text-align="left"/>
+      <bar id="imu_by" x="54" y="64" w="244" h="12" min="-200" max="200" value="{imu_ay}" indicator.bg="$green"/>
+      <label id="imu_lz" x="20" y="84" w="28" text="AZ" text-color="$muted" text-align="left"/>
+      <bar id="imu_bz" x="54" y="86" w="244" h="12" min="-200" max="200" value="{imu_az}" indicator.bg="$amber"/>
+      <label id="imu_gyro" x="20" y="110" w="280" text="Steps: 0 | ±4g 250Hz" text-color="$ink" text-align="center"/>
+      <button id="imu_rng" x="20" y="142" w="136" h="36" look="act_btn" text="RANGE">
+        <on tap="call:on_imu_range"/>
+      </button>
+      <button id="imu_pedo" x="164" y="142" w="136" h="36" look="pri_btn" text="PEDO">
+        <on tap="call:on_imu_pedo"/>
+      </button>
+      <button id="imu_fifo" x="20" y="186" w="136" h="36" look="act_btn" text="FIFO">
+        <on tap="call:on_imu_fifo"/>
+      </button>
+      <button id="imu_st" x="164" y="186" w="136" h="36" look="act_btn" text="ST/CAL">
+        <on tap="call:on_imu_selftest"/>
+      </button>
+      <label id="imu_stat" x="20" y="234" w="280" text="Ready" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="imu_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="imu_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 4: PMIC ==================== -->
+  <page name="pmic" bg="$bg_scr" keep="true">
+    <button id="pmic_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:imu move-right 180"/>
+    </button>
+    <label id="pmic_hdr" x="156" y="50" w="154" text="5/8 PMIC" text-color="$cyan" text-align="center"/>
+    <button id="pmic_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:audio move-left 180"/>
+    </button>
+    <box id="pmic_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="pmic_batt" x="20" y="12" w="280" text="Batt: ..." text-color="$green" text-align="center"/>
+      <label id="pmic_rails" x="20" y="40" w="280" text="VBUS / VSYS / TS" text-color="$ink" text-align="center"/>
+      <label id="pmic_temp" x="20" y="68" w="280" text="Die / ALDO1..2" text-color="$muted" text-align="center"/>
+      <button id="pmic_ichg" x="20" y="108" w="136" h="36" look="act_btn" text="ICHG">
+        <on tap="call:on_pmic_ichg"/>
+      </button>
+      <button id="pmic_iinlim" x="164" y="108" w="136" h="36" look="act_btn" text="IINLIM">
+        <on tap="call:on_pmic_iinlim"/>
+      </button>
+      <button id="pmic_led" x="20" y="152" w="136" h="36" look="pri_btn" text="CHGLED">
+        <on tap="call:on_pmic_led"/>
+      </button>
+      <button id="pmic_irq" x="164" y="152" w="136" h="36" look="act_btn" text="IRQ/WDT">
+        <on tap="call:on_pmic_irq"/>
+      </button>
+      <label id="pmic_stat" x="20" y="212" w="280" text="Ready" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="pmic_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="pmic_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 5: AUDIO ==================== -->
+  <page name="audio" bg="$bg_scr" keep="true">
+    <button id="aud_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:pmic move-right 180"/>
+    </button>
+    <label id="aud_hdr" x="156" y="50" w="154" text="6/8 AUDIO" text-color="$cyan" text-align="center"/>
+    <button id="aud_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:radio move-left 180"/>
+    </button>
+    <box id="aud_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="aud_info" x="20" y="12" w="280" text="ES8311 + ES7210" text-color="$cyan" text-align="center"/>
+      <bar id="aud_bar" x="22" y="42" w="276" h="16" min="0" max="100" value="{mic_rms}" indicator.bg="$green"/>
+      <label id="aud_vad" x="20" y="68" w="280" text="VAD: quiet" text-color="$ink" text-align="center"/>
+      <button id="aud_mic" x="20" y="102" w="88" h="38" look="pri_btn" text="{mic_on ? 'MIC OFF' : 'MIC ON'}">
+        <on tap="call:on_aud_mic"/>
+      </button>
+      <button id="aud_gain" x="116" y="102" w="88" h="38" look="act_btn" text="{fmt('%d dB', mic_gain_db)}">
+        <on tap="call:on_aud_gain"/>
+      </button>
+      <button id="aud_chime" x="212" y="102" w="88" h="38" look="ble_btn" text="CHIME">
+        <on tap="call:on_aud_chime"/>
+      </button>
+      <button id="aud_tone" x="20" y="150" w="88" h="38" look="act_btn" text="1kHz">
+        <on tap="call:on_aud_tone"/>
+      </button>
+      <button id="aud_drc" x="116" y="150" w="88" h="38" look="act_btn" text="DRC">
+        <on tap="call:on_aud_drc"/>
+      </button>
+      <button id="aud_loop" x="212" y="150" w="88" h="38" look="pri_btn" text="LOOP">
+        <on tap="call:on_aud_loop"/>
+      </button>
+      <label id="aud_stat" x="20" y="214" w="280" text="Ready" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="aud_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="aud_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 6: RADIO ==================== -->
+  <page name="radio" bg="$bg_scr" keep="true">
+    <button id="rad_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:audio move-right 180"/>
+    </button>
+    <label id="rad_hdr" x="156" y="50" w="154" text="7/8 RADIO" text-color="$cyan" text-align="center"/>
+    <button id="rad_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:io move-left 180"/>
+    </button>
+    <box id="rad_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="rad_ble" x="22" y="18" w="276" text="BLE: IDLE" text-color="$violet" text-align="center"/>
+      <label id="rad_wifi" x="22" y="52" w="276" text="WiFi: IDLE" text-color="$cyan" text-align="center"/>
+      <button id="rad_adv" x="24" y="102" w="130" h="40" look="ble_btn" text="BLE ADV">
+        <on tap="call:on_ble_toggle"/>
+      </button>
+      <button id="rad_rename" x="166" y="102" w="130" h="40" look="act_btn" text="RENAME">
+        <on tap="call:on_ble_rename"/>
+      </button>
+      <button id="rad_scan" x="40" y="154" w="240" h="40" look="pri_btn" text="WIFI SCAN">
+        <on tap="call:on_wifi_scan"/>
+      </button>
+      <label id="rad_stat" x="22" y="214" w="276" text="Ready" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="rad_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="rad_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+  <!-- ==================== Page 7: IO ==================== -->
+  <page name="io" bg="$bg_scr" keep="true">
+    <button id="io_prev" x="108" y="42" w="44" h="36" look="nav_btn" text="&lt;">
+      <on tap="go:radio move-right 180"/>
+    </button>
+    <label id="io_hdr" x="156" y="50" w="154" text="8/8 IO" text-color="$cyan" text-align="center"/>
+    <button id="io_next" x="314" y="42" w="44" h="36" look="nav_btn" text=">">
+      <on tap="go:sys move-left 180"/>
+    </button>
+    <box id="io_card" x="73" y="92" w="320" h="278" look="panel">
+      <label id="io_sd" x="22" y="16" w="276" text="SD: ..." text-color="$green" text-align="center"/>
+      <label id="io_rtc" x="22" y="46" w="276" text="RTC: ..." text-color="$cyan" text-align="center"/>
+      <label id="io_tca" x="22" y="76" w="276" text="TCA: ..." text-color="$muted" text-align="center"/>
+      <label id="io_ext" x="22" y="106" w="276" text="EXT: ..." text-color="$ink" text-align="center"/>
+      <button id="io_sdb" x="24" y="150" w="130" h="42" look="pri_btn" text="SD TEST">
+        <on tap="call:on_io_sd"/>
+      </button>
+      <button id="io_pwmb" x="166" y="150" w="130" h="42" look="act_btn" text="PWM 17">
+        <on tap="call:on_io_pwm"/>
+      </button>
+      <label id="io_stat" x="22" y="212" w="276" text="Ready" text-color="$amber" text-align="center"/>
+    </box>
+    <button id="io_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
+      <on tap="call:on_run_selftest"/>
+    </button>
+    <label id="io_foot" x="133" y="428" w="200" text="BOOT: next" text-color="$muted" text-align="center"/>
+  </page>
+</oe-project>

@@ -63,6 +63,13 @@ void oe_es8311_stop(void);
 // True while a request is queued or playing.
 bool oe_es8311_is_busy(void);
 
+// Live runtime volume (0..100%), soft-mute, hardware DRC limiter, and pure sine test tone.
+esp_err_t oe_es8311_set_volume(int vol_pct);
+int       oe_es8311_get_volume(void);
+esp_err_t oe_es8311_set_mute(bool mute);
+esp_err_t oe_es8311_set_drc(bool enable);
+esp_err_t oe_es8311_play_tone_hz(uint16_t freq_hz, uint16_t duration_ms, int volume_pct);
+
 #ifdef __cplusplus
 }
 #endif

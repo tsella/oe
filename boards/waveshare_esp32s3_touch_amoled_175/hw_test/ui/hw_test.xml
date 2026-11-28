@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="5" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="6" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -192,19 +192,28 @@
       <on tap="go:radio move-left 180"/>
     </button>
     <box id="aud_card" x="73" y="92" w="320" h="278" look="panel">
-      <label id="aud_info" x="22" y="16" w="276" text="ES8311 + ES7210" text-color="$cyan" text-align="center"/>
-      <bar id="aud_bar" x="22" y="54" w="276" h="20" min="0" max="100" value="{mic_rms}" indicator.bg="$green"/>
-      <label id="aud_vad" x="22" y="90" w="276" text="VAD: quiet" text-color="$ink" text-align="center"/>
-      <button id="aud_mic" x="22" y="140" w="86" h="42" look="pri_btn" text="{mic_on ? 'MIC OFF' : 'MIC ON'}">
+      <label id="aud_info" x="20" y="12" w="280" text="ES8311 + ES7210" text-color="$cyan" text-align="center"/>
+      <bar id="aud_bar" x="22" y="42" w="276" h="16" min="0" max="100" value="{mic_rms}" indicator.bg="$green"/>
+      <label id="aud_vad" x="20" y="68" w="280" text="VAD: quiet" text-color="$ink" text-align="center"/>
+      <button id="aud_mic" x="20" y="102" w="88" h="38" look="pri_btn" text="{mic_on ? 'MIC OFF' : 'MIC ON'}">
         <on tap="call:on_aud_mic"/>
       </button>
-      <button id="aud_gain" x="117" y="140" w="86" h="42" look="act_btn" text="{fmt('%d dB', mic_gain_db)}">
+      <button id="aud_gain" x="116" y="102" w="88" h="38" look="act_btn" text="{fmt('%d dB', mic_gain_db)}">
         <on tap="call:on_aud_gain"/>
       </button>
-      <button id="aud_chime" x="212" y="140" w="86" h="42" look="ble_btn" text="CHIME">
+      <button id="aud_chime" x="212" y="102" w="88" h="38" look="ble_btn" text="CHIME">
         <on tap="call:on_aud_chime"/>
       </button>
-      <label id="aud_stat" x="22" y="208" w="276" text="Ready" text-color="$amber" text-align="center"/>
+      <button id="aud_tone" x="20" y="150" w="88" h="38" look="act_btn" text="1kHz">
+        <on tap="call:on_aud_tone"/>
+      </button>
+      <button id="aud_drc" x="116" y="150" w="88" h="38" look="act_btn" text="DRC">
+        <on tap="call:on_aud_drc"/>
+      </button>
+      <button id="aud_loop" x="212" y="150" w="88" h="38" look="pri_btn" text="LOOP">
+        <on tap="call:on_aud_loop"/>
+      </button>
+      <label id="aud_stat" x="20" y="214" w="280" text="Ready" text-color="$amber" text-align="center"/>
     </box>
     <button id="aud_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
       <on tap="call:on_run_selftest"/>

@@ -106,6 +106,9 @@ typedef struct {
     oe_ui_obj_t *aud_mic;
     oe_ui_obj_t *aud_gain;
     oe_ui_obj_t *aud_chime;
+    oe_ui_obj_t *aud_tone;
+    oe_ui_obj_t *aud_drc;
+    oe_ui_obj_t *aud_loop;
     oe_ui_obj_t *aud_stat;
     oe_ui_obj_t *aud_test;
     oe_ui_obj_t *aud_foot;
@@ -180,8 +183,11 @@ void hw_test_set_mic_on_async(bool v);
 
 /* Event callbacks named by call: actions. Define them in your code (oe-studio writes stubs once). */
 void on_aud_chime(const oe_ui_event_t *e);
+void on_aud_drc(const oe_ui_event_t *e);
 void on_aud_gain(const oe_ui_event_t *e);
+void on_aud_loop(const oe_ui_event_t *e);
 void on_aud_mic(const oe_ui_event_t *e);
+void on_aud_tone(const oe_ui_event_t *e);
 void on_ble_rename(const oe_ui_event_t *e);
 void on_ble_toggle(const oe_ui_event_t *e);
 void on_disp_aod(const oe_ui_event_t *e);

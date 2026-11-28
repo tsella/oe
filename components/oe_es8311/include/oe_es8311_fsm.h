@@ -96,6 +96,13 @@ static inline void oe_audio_fsm_end_play(oe_audio_fsm_t *fsm,
     fsm->state   = OE_AUD_ST_IDLE_MUTED;
 }
 
+// Pure ES8311 DAC volume percentage (0..100%) -> register 0x32 encoder (host-testable).
+static inline uint8_t oe_es8311_vol_pct_to_reg(int vol_pct) {
+    if (vol_pct <= 0)   return 0x00u;
+    if (vol_pct > 100)  vol_pct = 100;
+    return (uint8_t)(0x55 + (vol_pct * 138) / 100);
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -64,11 +64,10 @@ static esp_err_t es_read_reg(uint8_t reg, uint8_t *out) {
     return i2c_master_transmit_receive(s_es8311_dev, &reg, 1, out, 1, 40);
 }
 
+static int s_live_vol_pct = 75;
+
 static uint8_t es8311_vol_from_percent(int vol_pct) {
-    if (vol_pct <= 0) return 0x00;
-    if (vol_pct > 100) vol_pct = 100;
-    // Maps 20..100% -> 0x70..0xDF (0xBF = 0 dB, 0xD0 = +8.5 dB)
-    return (uint8_t)(0x55 + (vol_pct * 138) / 100);
+    return oe_es8311_vol_pct_to_reg(vol_pct);
 }
 
 static bool voice_pack_validate(const uint8_t *bytes, uint32_t size) {
@@ -316,6 +315,64 @@ oe_audio_state_t oe_es8311_get_state(void) {
 void *oe_es8311_get_i2s_rx(void) {
     if (s_fsm.state == OE_AUD_ST_UNINIT) return NULL;
     return (void *)s_i2s_rx;
+}
+
+esp_err_t oe_es8311_set_volume(int vol_pct) {
+    if (s_fsm.state == OE_AUD_ST_UNINIT || !s_es8311_dev) return ESP_ERR_INVALID_STATE;
+    if (vol_pct < 0) vol_pct = 0;
+    if (vol_pct > 100) vol_pct = 100;
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = es_write_reg(0x32, es8311_vol_from_percent(vol_pct));
+    oe_i2c_unlock();
+    if (err == ESP_OK) s_live_vol_pct = vol_pct;
+    return err;
+}
+
+int oe_es8311_get_volume(void) {
+    return s_live_vol_pct;
+}
+
+esp_err_t oe_es8311_set_mute(bool mute) {
+    if (s_fsm.state == OE_AUD_ST_UNINIT || !s_es8311_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = es_write_reg(0x31, mute ? 0x60 : 0x00);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_es8311_set_drc(bool enable) {
+    if (s_fsm.state == OE_AUD_ST_UNINIT || !s_es8311_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = ESP_OK;
+    if (enable) {
+        // ES8311 DAC DRC limiter: target ~-3dBFS, soft knee, fast attack
+        err = es_write_reg(0x33, 0x00);
+        if (err == ESP_OK) err = es_write_reg(0x35, 0x12);
+        if (err == ESP_OK) err = es_write_reg(0x34, 0x82); // DRC_EN=1
+    } else {
+        err = es_write_reg(0x34, 0x00); // DRC_EN=0
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_es8311_play_tone_hz(uint16_t freq_hz, uint16_t duration_ms, int volume_pct) {
+    if (freq_hz < 50u || freq_hz > 7500u || duration_ms == 0u) return ESP_ERR_INVALID_ARG;
+    if (duration_ms > 2000u) duration_ms = 2000u;
+    const size_t total = (size_t)duration_ms * 16u; // 16 kHz
+    const size_t fade  = total < 160u ? (total / 2u) : 80u; // 5 ms fade-in/out
+    int16_t *buf = (int16_t *)heap_caps_malloc(total * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) return ESP_ERR_NO_MEM;
+    const float w = 2.0f * 3.14159265f * (float)freq_hz / 16000.0f;
+    for (size_t i = 0; i < total; i++) {
+        float env = 1.0f;
+        if (i < fade) env = (float)i / (float)fade;
+        else if (i >= total - fade) env = (float)(total - 1u - i) / (float)fade;
+        buf[i] = (int16_t)(sinf(w * (float)i) * 16000.0f * env);
+    }
+    esp_err_t err = oe_es8311_play_pcm_mono(buf, total, volume_pct);
+    free(buf);
+    return err;
 }
 
 // Caller must hold s_audio_mutex (uses shared s_scratch_stereo).

@@ -58,9 +58,10 @@ static int               s_imu_rng_idx  = 1; // 0=±2g, 1=±4g, 2=±8g, 3=±16g
 static uint16_t          s_pmic_ichg_ma   = 300;
 static int               s_pmic_iin_idx   = 1;
 static int               s_pmic_led_idx   = 4;
-static bool              s_mic_inited   = false;
-static bool              s_mic_running  = false;
-static int               s_gain_idx     = 2;
+static bool              s_mic_inited     = false;
+static bool              s_mic_running    = false;
+static bool              s_aud_drc_on     = false;
+static int               s_gain_idx       = 2;
 static const float       k_gains_db[4]  = { 12.0f, 18.0f, 24.0f, 33.0f };
 static bool              s_ble_inited   = false;
 static bool              s_wifi_inited  = false;
@@ -394,6 +395,63 @@ void on_aud_gain(const oe_ui_event_t *e) {
     float db = k_gains_db[s_gain_idx];
     if (s_mic_inited) oe_es7210_set_gain_db(OE_MIC_CH1_MASK | OE_MIC_CH2_MASK, db);
     hw_test_set_mic_gain_db((int32_t)db);
+}
+
+void on_aud_tone(const oe_ui_event_t *e) {
+    (void)e;
+    esp_err_t err = oe_es8311_play_tone_hz(1000, 250, 75);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "1kHz tone: %s", esp_err_to_name(err));
+    set_lbl(hw_test_ui.aud_stat, buf);
+}
+
+void on_aud_drc(const oe_ui_event_t *e) {
+    (void)e;
+    s_aud_drc_on = !s_aud_drc_on;
+    esp_err_t err = oe_es8311_set_drc(s_aud_drc_on);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "DRC %s (%s)", s_aud_drc_on ? "ON" : "OFF", esp_err_to_name(err));
+    set_lbl(hw_test_ui.aud_stat, buf);
+}
+
+void on_aud_loop(const oe_ui_event_t *e) {
+    (void)e;
+    if (!s_mic_inited) {
+        if (oe_es7210_init() != ESP_OK) {
+            set_lbl(hw_test_ui.aud_stat, "ES7210 init failed");
+            return;
+        }
+        s_mic_inited = true;
+    }
+    bool was_running = s_mic_running;
+    if (was_running) {
+        oe_es7210_stop_capture();
+        s_mic_running = false;
+        hw_test_set_mic_on(false);
+    }
+    // Record 1.0s stereo (16000 frames) into PSRAM, downmix L+R -> mono, play back
+    const size_t n_frames = 16000;
+    int16_t *st = (int16_t *)heap_caps_malloc(n_frames * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    int16_t *mo = (int16_t *)heap_caps_malloc(n_frames * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (st && mo) {
+        size_t got = 0;
+        esp_err_t err = oe_es7210_read_pcm(st, n_frames, &got, 1500);
+        if (err == ESP_OK && got > 0) {
+            for (size_t i = 0; i < got; i++) {
+                mo[i] = (int16_t)(((int32_t)st[i * 2] + (int32_t)st[i * 2 + 1]) / 2);
+            }
+            oe_es8311_play_pcm_mono(mo, got, 80);
+            char buf[48];
+            snprintf(buf, sizeof(buf), "Loopback %u smp OK", (unsigned)got);
+            set_lbl(hw_test_ui.aud_stat, buf);
+        } else {
+            set_lbl(hw_test_ui.aud_stat, "Loopback read err");
+        }
+    } else {
+        set_lbl(hw_test_ui.aud_stat, "Loopback OOM");
+    }
+    free(st);
+    free(mo);
 }
 
 void on_ble_toggle(const oe_ui_event_t *e) {

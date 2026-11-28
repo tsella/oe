@@ -33,5 +33,12 @@
   "message": "Add CO5300 invert, mirror & smooth dimming controls to DISP page",
   "bytes": 16271,
   "studioVersion": "0.7.0"
+ },
+ {
+  "n": 6,
+  "time": "2026-11-28T05:24:13.068Z",
+  "message": "Add ES8311 1kHz tone, DRC limiter & mic-to-speaker LOOP buttons to AUDIO page",
+  "bytes": 16684,
+  "studioVersion": "0.7.0"
  }
 ]
