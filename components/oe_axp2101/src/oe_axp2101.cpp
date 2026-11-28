@@ -254,7 +254,11 @@ esp_err_t oe_pmic_set_chgled(oe_pmic_led_mode_t mode) {
         default: return ESP_ERR_INVALID_ARG;
     }
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
-    esp_err_t err = oe_i2c_write_reg(s_axp_dev, 0x69, val);
+    uint8_t cur = 0;
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x69, &cur, 1);
+    if (err == ESP_OK) {
+        err = oe_i2c_write_reg(s_axp_dev, 0x69, (uint8_t)((cur & 0xC0u) | (val & 0x3Fu)));
+    }
     oe_i2c_unlock();
     return err;
 }
@@ -276,13 +280,15 @@ esp_err_t oe_pmic_set_pwr_key_timing(uint8_t irq_long_ds, uint8_t off_hold_s) {
 
 esp_err_t oe_pmic_wdt_enable(uint16_t timeout_sec, oe_pmic_wdt_action_t action) {
     if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if ((uint8_t)action > (uint8_t)OE_PMIC_WDT_IRQ_AND_POWER_CYCLE) return ESP_ERR_INVALID_ARG;
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
-    uint8_t wdt_cfg = (uint8_t)((((uint8_t)action & 0x03u) << 4) | (oe_axp2101_wdt_sec_to_reg(timeout_sec) & 0x07u));
+    // Reg 0x19: bits 5:4 = action, bit 3 (0x08) = WDT_CLR, bits 2:0 = timeout
+    uint8_t wdt_cfg = (uint8_t)((((uint8_t)action & 0x03u) << 4) | 0x08u | (oe_axp2101_wdt_sec_to_reg(timeout_sec) & 0x07u));
     esp_err_t err = oe_i2c_write_reg(s_axp_dev, 0x19, wdt_cfg);
     if (err == ESP_OK) {
         uint8_t en = 0;
         err = oe_i2c_read_regs(s_axp_dev, 0x18, &en, 1);
-        if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x18, (uint8_t)(en | 0x09u)); // enable + clear
+        if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x18, (uint8_t)(en | 0x01u)); // bit 0 = WDT_EN
     }
     oe_i2c_unlock();
     return err;
@@ -291,9 +297,9 @@ esp_err_t oe_pmic_wdt_enable(uint16_t timeout_sec, oe_pmic_wdt_action_t action) 
 esp_err_t oe_pmic_wdt_feed(void) {
     if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
-    uint8_t en = 0;
-    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x18, &en, 1);
-    if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x18, (uint8_t)(en | 0x08u));
+    uint8_t cfg = 0;
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x19, &cfg, 1);
+    if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x19, (uint8_t)(cfg | 0x08u)); // bit 3 of 0x19 = WDT_CLR
     oe_i2c_unlock();
     return err;
 }
