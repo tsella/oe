@@ -214,7 +214,7 @@ idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build 
 * 🤖 **[AGENTS.md — Building Firmware with `optimi_embedded`](AGENTS.md)** — Integration rules for you or your coding agent.
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering `oe_board_init()`, 0-frame idle UI, RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 📘 **[Boards & Per-Board Hardware Cookbooks (`boards/README.md`)](boards/README.md)** — Requirement-driven guides starting with [Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C (`COOKBOOK.md`)](boards/waveshare_esp32s3_touch_amoled_175/COOKBOOK.md).
-* 📊 **[Four-Way UI Stack Benchmark](bench/README.md)**, **[Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** & **[Optimization Roadmap](docs/OPTIMIZATION_ROADMAP.md)** — All silicon numbers attributed by board.
+* 📊 **[Four-Way UI Stack Benchmark](bench/README.md)** & **[Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** — All silicon numbers attributed by board.
 * 🧙 **[BLACKMAGIC.md — Measured Performance Tricks & Pitfalls](BLACKMAGIC.md)** — Living log of ESP32-S3 optimizations and honest negative results.
 * 🛡️ **[Formal State Machines (`SM-1`–`SM-17`)](docs/STATE_MACHINES.md)** & **[Developing `optimi_embedded`](docs/DEVELOPING.md)** — Invariants, regression matrix (`T01`–`T120`), and maintainer workflow.
 

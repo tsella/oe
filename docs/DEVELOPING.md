@@ -18,7 +18,7 @@ Read the relevant guide before touching hardware-facing code:
 | :--- | :--- |
 | **State Machines & Invariants** | [`STATE_MACHINES.md`](STATE_MACHINES.md). **Mandatory read.** It covers the formal state machines (`SM-1`–`SM-17`), invariants, transition tables, audited bugs, and the regression matrix (`T01`–`T86`). |
 | **Code Review** | [`CODE_REVIEW.md`](CODE_REVIEW.md) (prioritized holistic audit and its fix status) |
-| **Benchmarks & Roadmap** | [`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md), [`OPTIMIZATION_ROADMAP.md`](OPTIMIZATION_ROADMAP.md) |
+| **Benchmarks** | [`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md) |
 | **Plans in Progress** | [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md), [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md), [`LVGL_PRO_PHASE2.md`](LVGL_PRO_PHASE2.md), [`LVGL_PRO_PHASE3.md`](LVGL_PRO_PHASE3.md), [`LVGL_PRO_PHASE4.md`](LVGL_PRO_PHASE4.md) |
 | **Performance Tricks Log** | [`BLACKMAGIC.md`](../BLACKMAGIC.md) (measured ESP32-S3 + CO5300 optimization tricks and pitfalls) |
 | **Per-Board Hardware Cookbooks** | [`boards/README.md`](../boards/README.md), [`boards/waveshare_esp32s3_touch_amoled_175/COOKBOOK.md`](../boards/waveshare_esp32s3_touch_amoled_175/COOKBOOK.md), [`boards/TEMPLATE.md`](../boards/TEMPLATE.md). **Refer to the target board's cookbook** before changing memory, power, radio, audio, storage, or pinout code, and keep it up to date as new constraints are learned. |
