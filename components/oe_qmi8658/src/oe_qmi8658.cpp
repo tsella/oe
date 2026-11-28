@@ -165,6 +165,7 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
         return ESP_ERR_TIMEOUT;
     }
     err = write_reg(REG_CTRL1, 0x60);                  // ADDR_AI=1, little-endian
+    if (err == ESP_OK) err = write_reg(REG_CTRL8, s_ctrl8_shadow); // Bit 7: STATUSINT CTRL9 handshake
     if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x15); // Accel ±4g, 250 Hz
     if (err == ESP_OK) err = write_reg(REG_CTRL3, 0x55); // Gyro ±512 dps, 250 Hz
     if (err == ESP_OK) err = write_reg(REG_CTRL5, 0x11); // Accel + Gyro hardware LPF enabled
@@ -176,6 +177,7 @@ esp_err_t oe_qmi8658_init(bool *out_present) {
         if (out_present) *out_present = false;
         return err;
     }
+    vTaskDelay(pdMS_TO_TICKS(6)); // Allow first accel/gyro/temp conversion before returning
     s_probed      = true;
     s_active      = true;
     s_wom_enabled = false;
@@ -265,28 +267,30 @@ bool oe_qmi8658_is_active(void) {
     return s_present && s_active;
 }
 
+static esp_err_t apply_active_cfg_locked(const oe_imu_cfg_t *c, bool enable_sensors);
+
 void oe_qmi8658_set_active(bool active) {
     if (!s_present || !s_dev) return;
     if (s_active == active && !s_wom_enabled) return;
     if (!oe_i2c_lock(50)) return;  // State unchanged -> oe_power_tick() retries next tick
     esp_err_t err = ESP_OK;
     if (s_wom_enabled) {
-        // Clear WoM state and restore ±4g @ 250 Hz before entering ACTIVE or full STANDBY
+        // Clear WoM state and restore configured range/ODR/LPF before entering ACTIVE or STANDBY
         err = write_reg(REG_CTRL7, 0x00u);
         if (err == ESP_OK) err = write_reg(REG_CAL1_L, 0x00u);
         if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0x00u);
         if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_WOM);
-        if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x15u);
-        if (err == ESP_OK && active) err = write_reg(REG_CTRL7, 0x03u);
+        if (err == ESP_OK) err = apply_active_cfg_locked(&s_cfg, active);
     } else {
-        err = write_reg(REG_CTRL7, active ? 0x03 : 0x00);
+        uint8_t c7 = (active ? 0x03u : 0x00u) | (s_cfg.sync_sample ? 0x80u : 0x00u);
+        err = write_reg(REG_CTRL7, c7);
     }
     oe_i2c_unlock();
     if (err != ESP_OK) return;     // Code Review P1-9: only commit state once the chip accepted it
     s_wom_enabled = false;
     s_active = active;
     if (active) s_has_filt = false;
-    ESP_LOGI(TAG, "QMI8658 IMU -> %s", active ? "ACTIVE (250Hz)" : "STANDBY (<15uA)");
+    ESP_LOGI(TAG, "QMI8658 IMU -> %s", active ? "ACTIVE" : "STANDBY (<15uA)");
 }
 
 esp_err_t oe_qmi8658_read_temp_c(float *out_c) {
@@ -335,8 +339,7 @@ esp_err_t oe_qmi8658_disable_wom(void) {
     if (err == ESP_OK) err = write_reg(REG_CAL1_L, 0x00u);
     if (err == ESP_OK) err = write_reg(REG_CAL1_H, 0x00u);
     if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_WOM);
-    if (err == ESP_OK) err = write_reg(REG_CTRL2, 0x15u);     // Restore ±4g @ 250 Hz
-    if (err == ESP_OK) err = write_reg(REG_CTRL7, 0x03u);     // Restore Accel + Gyro
+    if (err == ESP_OK) err = apply_active_cfg_locked(&s_cfg, true);
     oe_i2c_unlock();
 
     if (err == ESP_OK) {
@@ -497,8 +500,9 @@ esp_err_t oe_qmi8658_pedometer_enable(void) {
     if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_PEDO);
 
     if (err == ESP_OK) {
-        s_ctrl8_shadow |= 0x10u; // bit 4: Pedometer enable
-        err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+        uint8_t next = (uint8_t)(s_ctrl8_shadow | 0x10u); // bit 4: Pedometer enable
+        err = write_reg(REG_CTRL8, next);
+        if (err == ESP_OK) s_ctrl8_shadow = next;
     }
     oe_i2c_unlock();
     return err;
@@ -507,8 +511,9 @@ esp_err_t oe_qmi8658_pedometer_enable(void) {
 esp_err_t oe_qmi8658_pedometer_disable(void) {
     if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
     if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
-    s_ctrl8_shadow &= (uint8_t)~0x10u;
-    esp_err_t err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+    uint8_t next = (uint8_t)(s_ctrl8_shadow & ~0x10u);
+    esp_err_t err = write_reg(REG_CTRL8, next);
+    if (err == ESP_OK) s_ctrl8_shadow = next;
     oe_i2c_unlock();
     return err;
 }
@@ -551,12 +556,14 @@ esp_err_t oe_qmi8658_enable_tap(bool enable) {
         if (err == ESP_OK) err = write_reg(REG_CAL4_H, 0x01u);
         if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_TAP);
         if (err == ESP_OK) {
-            s_ctrl8_shadow |= 0x01u;
-            err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+            uint8_t next = (uint8_t)(s_ctrl8_shadow | 0x01u);
+            err = write_reg(REG_CTRL8, next);
+            if (err == ESP_OK) s_ctrl8_shadow = next;
         }
     } else {
-        s_ctrl8_shadow &= (uint8_t)~0x01u;
-        err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+        uint8_t next = (uint8_t)(s_ctrl8_shadow & ~0x01u);
+        err = write_reg(REG_CTRL8, next);
+        if (err == ESP_OK) s_ctrl8_shadow = next;
     }
     oe_i2c_unlock();
     return err;
@@ -579,11 +586,12 @@ esp_err_t oe_qmi8658_enable_motion(bool any_motion, bool no_motion, bool sig_mot
         if (err == ESP_OK) err = ctrl9_exec(CTRL9_CMD_CFG_MOTION);
     }
     if (err == ESP_OK) {
-        s_ctrl8_shadow &= (uint8_t)~0x0Eu;
-        if (any_motion) s_ctrl8_shadow |= 0x02u;
-        if (no_motion)  s_ctrl8_shadow |= 0x04u;
-        if (sig_motion) s_ctrl8_shadow |= 0x08u;
-        err = write_reg(REG_CTRL8, s_ctrl8_shadow);
+        uint8_t next = (uint8_t)(s_ctrl8_shadow & ~0x0Eu);
+        if (any_motion) next |= 0x02u;
+        if (no_motion)  next |= 0x04u;
+        if (sig_motion) next |= 0x08u;
+        err = write_reg(REG_CTRL8, next);
+        if (err == ESP_OK) s_ctrl8_shadow = next;
     }
     oe_i2c_unlock();
     return err;
@@ -610,13 +618,16 @@ esp_err_t oe_qmi8658_self_test(oe_imu_selftest_t *out) {
     if (!out) return ESP_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     if (!s_present || !s_dev) return ESP_ERR_INVALID_STATE;
-    if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
 
     // 1. Accel self-test: CTRL7=0, CTRL2=aST(0x80)|±8g|1000Hz (0xA3)
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
     esp_err_t err = write_reg(REG_CTRL7, 0x00u);
     if (err == ESP_OK) err = write_reg(REG_CTRL2, 0xA3u);
+    oe_i2c_unlock();
+
     if (err == ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(25));
+        vTaskDelay(pdMS_TO_TICKS(25)); // Release shared I2C bus during self-test settle
+        if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
         uint8_t raw[6] = {0};
         err = read_regs(REG_DVX_L, raw, sizeof(raw));
         if (err == ESP_OK) {
@@ -630,12 +641,14 @@ esp_err_t oe_qmi8658_self_test(oe_imu_selftest_t *out) {
             out->accel_pass = ok;
         }
         (void)write_reg(REG_CTRL2, 0x00u);
+        if (err == ESP_OK) err = write_reg(REG_CTRL3, 0xE3u); // Gyro self-test: gST|±1024dps|1000Hz
+        oe_i2c_unlock();
     }
 
-    // 2. Gyro self-test: CTRL7=0, CTRL3=gST(0x80)|±1024dps|1000Hz (0xE3)
-    if (err == ESP_OK) err = write_reg(REG_CTRL3, 0xE3u);
+    // 2. Gyro self-test readback
     if (err == ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(25));
+        vTaskDelay(pdMS_TO_TICKS(25)); // Release shared I2C bus during self-test settle
+        if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
         uint8_t raw[6] = {0};
         err = read_regs(REG_DVX_L, raw, sizeof(raw));
         if (err == ESP_OK) {
@@ -649,11 +662,12 @@ esp_err_t oe_qmi8658_self_test(oe_imu_selftest_t *out) {
             out->gyro_pass = ok;
         }
         (void)write_reg(REG_CTRL3, 0x00u);
+        (void)apply_active_cfg_locked(&s_cfg, s_active);
+        oe_i2c_unlock();
+    } else if (oe_i2c_lock(50)) {
+        (void)apply_active_cfg_locked(&s_cfg, s_active);
+        oe_i2c_unlock();
     }
-
-    // Restore configured active state
-    (void)apply_active_cfg_locked(&s_cfg, s_active);
-    oe_i2c_unlock();
     return err;
 }
 
