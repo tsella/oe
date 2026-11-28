@@ -277,7 +277,7 @@ static int gatt_dis_access(uint16_t conn_hdl, uint16_t attr_hdl,
 static const struct ble_gatt_chr_def s_dis_chrs[] = {
     { &k_uuid_dis_mfg.u,   gatt_dis_access, (void *)"Optimi Embedded", nullptr, BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
     { &k_uuid_dis_model.u, gatt_dis_access, (void *)"ESP32-S3",        nullptr, BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
-    { &k_uuid_dis_fw.u,    gatt_dis_access, (void *)"0.7.0",           nullptr, BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
+    { &k_uuid_dis_fw.u,    gatt_dis_access, (void *)"0.8.0",           nullptr, BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
     { &k_uuid_dis_hw.u,    gatt_dis_access, (void *)"1.75C",           nullptr, BLE_GATT_CHR_F_READ, 0, nullptr, nullptr },
     { nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr },
 };

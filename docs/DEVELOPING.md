@@ -24,7 +24,7 @@ Read the relevant guide before touching hardware-facing code:
 | **Hardware Lessons Log** | [`hardware/lessons.md`](hardware/lessons.md) |
 | **Demo Showcase** | [`DEMOS.md`](DEMOS.md) |
 
-## 2. Repository Layout (`v0.7.0`)
+## 2. Repository Layout (`v0.8.0`)
 
 ```text
 oe/ (optimi-embedded)

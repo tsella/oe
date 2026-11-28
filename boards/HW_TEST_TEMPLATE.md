@@ -48,7 +48,7 @@ idf.py build flash monitor
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.7.0")
+set(PROJECT_VER "0.8.0")
 set(OE_BOARD "<id>")
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../../components")
 set(SDKCONFIG_DEFAULTS

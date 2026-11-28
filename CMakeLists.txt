@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.7.0")
+set(PROJECT_VER "0.8.0")
 set(OE_DEFAULTS_BOARD "waveshare_esp32s3_touch_amoled_175")
 if(DEFINED OE_BOARD AND NOT "${OE_BOARD}" STREQUAL "")
     set(OE_DEFAULTS_BOARD "${OE_BOARD}")

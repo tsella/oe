@@ -5,13 +5,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [0.8.0] — Multi-Board HAL, Full Hardware Driver Suite, OE-Studio 3.9× Speedup & MCP Guides (2026-11-28)
+
 ### Added
 * **Multi-Board Architecture & HAL (`boards/`, `components/oe_board`, `components/oe_hal`, `tools/gen_board.py`)**:
   * JSON Schema (`boards/board.schema.json`), reference board metadata (`boards/waveshare_esp32s3_touch_amoled_175/board.yaml`, `baseline.json`, `sdkconfig.board`, `partitions.csv`), CI rectangular probe board (`boards/ci_probe_rect/`), and `boards/host_sim/`.
-  * Build-time generator (`tools/gen_board.py`) emitting `oe_board_config.h`, `variants.inc`, and per-board Markdown docs (`boards/waveshare_esp32s3_touch_amoled_175/README.md`).
-  * `oe_board` component with Kconfig board selection (`-DOE_BOARD=<id>` + out-of-tree `OE_BOARD_CUSTOM` / `OE_BOARD_DIR`), `CONFIG_OE_DISP_ROTATION`, and SM-17 bring-up FSM (`INV-BD1..INV-BD5`, `T119`).
-  * `oe_hal` header-only role interfaces (`oe_disp.h`, `oe_hal.h`), `oe_gfx_geom.h` compile-time geometry helpers (`dg::CX`, `dg::SAFE_*`, `dg::px()`), board-supplied IMU mount (`oe_qmi8658_set_mount`), board-supplied Wi-Fi RF limits (`oe_radio_rf_cfg_t`), shape-aware `oe_disp_push_frame_*` aliases, and touch rotation mapping (`T120`).
-* **Documentation & Board-Attributed Benchmarks**: Updated `README.md`, `AGENTS.md`, `docs/DEVELOPING.md`, `docs/USAGE_GUIDE.md`, `docs/STATE_MACHINES.md`, `docs/benchmarks/BENCHMARK_REPORT.md`, `bench/README.md`, and `docs/BOARD_ARCHITECTURE.md` to reflect the multi-board architecture and explicitly identify the measured board on all quoted benchmarks.
+  * Build-time generator (`tools/gen_board.py`) emitting `oe_board_config.h`, `variants.inc`, driver-selected `OE_BOARD_REQUIRES`, and per-board Markdown docs.
+  * `oe_board` component with Kconfig board selection (`-DOE_BOARD=<id>` + out-of-tree `OE_BOARD_CUSTOM` / `OE_BOARD_DIR`), `CONFIG_OE_DISP_ROTATION`, and SM-17 bring-up FSM (`INV-BD1..INV-BD5`, `T119`–`T120`).
+  * `oe_hal` header-only role interfaces (`oe_disp.h`, `oe_hal.h`, `oe_power_ops_t`, `oe_mem.h`), `oe_gfx_geom.h` compile-time geometry helpers, board-supplied IMU mount, Wi-Fi RF limits, shape-aware `oe_disp_push_frame_*` aliases, and touch rotation mapping.
+  * ESP-IDF v6.1 dual compatibility alongside ESP-IDF v5.5+.
+* **Hardware Driver Capabilities & Interactive `hw_test` Suite (`boards/waveshare_esp32s3_touch_amoled_175/hw_test/`)**:
+  * **`oe_secure_store`** (SM-18 encrypted-only hardware-backed NVS store, `T121`, `T131`).
+  * **`oe_ble`**: 13 opt-in BLE 5.0 capabilities (HID media/kbd/mouse, Passkey pairing, DIS, CTS, Find Me, 2M PHY/DLE, Coded PHY, Apple AMS/ANCS, Central GATT client, Wi-Fi provisioning, BLE OTA, iBeacon & BTHome v2; `docs/BLE_CAPABILITIES.md`, `T123`).
+  * **`oe_wifi`**: SoftAP with connected-client count & HTTP status responder, ESP-NOW, power-save mode, and sleep/disconnect (`T130`, `T136`).
+  * **`oe_qmi8658` / `oe_cst9217` / `oe_axp2101` / `oe_co5300` / `oe_es8311` / `oe_es7210` / `oe_btn` / `oe_pcf85063` / `oe_ext_io`**: hardware pedometer, tap/motion & self-test, 2-finger multi-touch/pinch/palm, NTC TS ADC/WDT/CHGLED, invert/MADCTL mirror/smooth dimming/TE scanline, live DRC/HPF/ALC/mic loopback, button gesture FSM, RTC offset/CLKOUT, and ADC2 reads (`T124`–`T138`).
+  * Standalone OE-Studio-driven `hw_test` firmware with `selftest` and silicon driver micro-benchmarks (`bench`).
+* **75 Phosphor Fill Symbols & `<symbol>` Widget**: Embedded 75 MIT Phosphor Fill `OE_SYMBOL_*` icons (+ 62 `LV_SYMBOL_*` aliases) in `oe_font_ui_15/20/26`, plus OE-Studio `<symbol>` widget and icon picker (`S109`, `T122`).
+* **Onboarding & MCP Documentation**: Added root [`GETTING_STARTED.md`](GETTING_STARTED.md) (hardware sourcing, 5-minute setup, Studio with or without AI MCP, one-click USB flashing) and [`docs/OE_STUDIO_MCP.md`](docs/OE_STUDIO_MCP.md) (copy-paste configs for Claude Code, Cursor, VS Code, Windsurf, Antigravity, Claude Desktop, and Codex CLI), and updated `CONTRIBUTING.md` for multi-board development.
+
+### Changed & Optimized
+* **OE-Studio 3.9× Faster Preview & Test Pipeline**: Split host preview archives into size-independent `liboe_common.a` (21 TUs) + size-dependent `liboe_size.a` (10 TUs) with cross-process locking, inlined preview stubs, `(mtimeMs, size)` hash memoization, LRU cache pruning, bit-identical `Uint32Array(65536)` RGB565→RGBA32 LUT (12.9× faster), zlib level-1 PNG encoding, and `--rects-only` interact fast path (`npm test` `12.83 s` → `3.31 s` across 121 tests).
+* **Direct USB Hardware Flashing (`Workspace.flash`)**: Rewrote `stageFlashRunner()` to stage real `OE_BOARD` + `partitions.csv` + `sdkconfig.defaults`/`sdkconfig.board` + `oe_board_init()` in-memory without dirtying workspace `gen/` directories, with ESP-IDF Python venv stamp auto-clean (`.idf-env.stamp`) and process-group abort (`~21 s` warm incremental flash on ESP32-S3).
+* **Hardened XML, Expressions, Codegen, Server, MCP, Web IDE & `oe_xml_rt`**: Strict XML 1.0 `Char`/`CharRef` validation, bounded expression depth (`MAX_EXPR_DEPTH=64`), LP64/ILP32 `%x`/`%u` parity, GCC 14 `-Werror=bidi-chars` octal escapes, event-depth modal close guard (`*_in_ev`), multi-hop screen transition leak fix (`T119`), `oe_xml_rt` picker/align/meta-skip/64-op VM fixes (`T120`), SHA-256 token compare, `Sec-Fetch-Site` guard, MCP notification silence, and 12 new regression/security/fuzz suites (`S110`–`S121`).
+* **Verification**: **261 / 261** automated tests passing (**121** OE-Studio tests + **140** ASan+UBSan C++ host tests), verified end-to-end on physical Waveshare ESP32-S3-Touch-AMOLED-1.75C silicon.
 
 ---
 

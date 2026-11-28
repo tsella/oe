@@ -6,7 +6,7 @@
 
 *Design once in **OE-Studio**, target any board via **`boards/<id>/board.yaml`**, and ship **sub-8 ms, zero-tear, 100 KB Flash, 3 KB DRAM** embedded UIs — with **zero LVGL**, **zero Arduino_GFX**, and **zero vendor BSPs**.*
 
-[![Version](https://img.shields.io/badge/Release-v0.7.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v0.8.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 [![Architecture](https://img.shields.io/badge/Architecture-Multi--Board%20HAL-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](docs/BOARD_ARCHITECTURE.md)
 [![OE-Studio](https://img.shields.io/badge/OE--Studio-Visual%20UI%20IDE%20%2B%20MCP-8B5CF6?style=for-the-badge)](oe_studio/README.md)

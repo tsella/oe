@@ -29,7 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PKG_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../package.json');
-export const STUDIO_VERSION = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version || '0.7.0';
+export const STUDIO_VERSION = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version || '0.8.0';
 export const VERSION = 1;
 
 export const FONTS = { 12: 'lv_font_montserrat_12', 14: 'lv_font_montserrat_14', 16: 'lv_font_montserrat_16',
