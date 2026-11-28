@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity M5 — gradient backgrounds: vertical, horizontal, linear (any angle), radial and
+// gradient backgrounds: vertical, horizontal, linear (any angle), radial and
 // conical, with PAD / REPEAT / REFLECT extend and an optional 4x4 Bayer ordered dither.
 //
 // Cost model (per call, per row, per pixel):

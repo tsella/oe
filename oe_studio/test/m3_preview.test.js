@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// Phase 3 M3: host preview (S32–S37). Needs clang / clang++ (skipped otherwise).
+// host preview (S32–S37). Needs clang / clang++ (skipped otherwise).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

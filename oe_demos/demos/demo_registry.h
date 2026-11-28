@@ -35,21 +35,21 @@ extern const oe_demo_t g_demo_hw_diag;
 
 // Hands-free test hook: scroll oe-ui-kit to its Easing Lab card and play it (serial 'l')
 void demo_ui_kit_play_easing_lab(void);
-void demo_ui_kit_play_timeline(void);  // Phase 1 M3 timeline card (serial 't')
-void demo_ui_kit_next_language(void);  // Phase 1 M4 language card (serial 'r')
-void demo_ui_kit_cycle_backdrop(void); // Phase 1 M5 gradient bench + screen backdrop (serial 'k')
-void demo_ui_kit_next_screen_anim(void); // Phase 1 M6 animated screen loads (serial 'w')
-void demo_ui_kit_widgets_load(void);    // Phase 2 M1 spinner / LED / line card (serial 'v')
-void demo_ui_kit_images_spin(void);     // Phase 2 M2 image card (serial 'x')
-void demo_ui_kit_images_bench(void);    // Phase 2 M2 image painter timings (serial 'q')
-void demo_ui_kit_scale_sweep(void);     // Phase 2 M3 scale card (serial 'y')
-void demo_ui_kit_roller_fling(void);    // Phase 2 M4 roller card (serial 'o')
-void demo_ui_kit_composites_step(void); // Phase 2 M5 list / menu / msgbox card (serial 'u')
-void demo_ui_kit_tiles_step(void);      // Phase 2 M6 tabview / tileview card + TILES screen (serial 'z')
-void demo_ui_kit_grid_step(void);       // Phase 2 M7 button matrix / spinbox / table card (serial ';')
+void demo_ui_kit_play_timeline(void);  // timeline card (serial 't')
+void demo_ui_kit_next_language(void);  // language card (serial 'r')
+void demo_ui_kit_cycle_backdrop(void); // gradient bench + screen backdrop (serial 'k')
+void demo_ui_kit_next_screen_anim(void); // animated screen loads (serial 'w')
+void demo_ui_kit_widgets_load(void);    // spinner / LED / line card (serial 'v')
+void demo_ui_kit_images_spin(void);     // image card (serial 'x')
+void demo_ui_kit_images_bench(void);    // image painter timings (serial 'q')
+void demo_ui_kit_scale_sweep(void);     // scale card (serial 'y')
+void demo_ui_kit_roller_fling(void);    // roller card (serial 'o')
+void demo_ui_kit_composites_step(void); // list / menu / msgbox card (serial 'u')
+void demo_ui_kit_tiles_step(void);      // tabview / tileview card + TILES screen (serial 'z')
+void demo_ui_kit_grid_step(void);       // button matrix / spinbox / table card (serial ';')
 void demo_ui_kit_xml_step(void);        // Phase 3 oe XML watch app (serial '['): open, settings, back, exit
 void demo_dot_cube_print_stats(void);    // Serial '@': dot-cube per-mode project / stream timings
-// Thread-safe (any task): feeds the UI kit's `battery` subject (Phase 1 M2 data binding).
+// Thread-safe (any task): feeds the UI kit's `battery` subject .
 void demo_ui_kit_set_battery_async(int percent);
 // Wi-Fi scan callback for Demo 21 (HW DIAG) interactive Wi-Fi setup.
 void demo_hw_diag_on_wifi_scan(const char *newline_ssids, int unique_count, void *user_ctx);

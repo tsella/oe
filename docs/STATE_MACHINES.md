@@ -231,7 +231,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-X2`: At most one running anim per (object, prop); every slot is released by completion, stop, delete or rebind, so no orphan `oe_ui` anim is left and the context settles to `OE_DIRTY_CLEAN` (extends `INV-U4`).
   * `INV-X3`: An unlisted prop, a transition with `time == 0`, or a full slot pool snaps to the cascaded value, exactly as without transitions.
 
-## SM-14: `oe_ui` — Animated Screen Loads (`oe_ui_screen.cpp`, LVGL Pro parity M6)
+## SM-14: `oe_ui` — Animated Screen Loads (`oe_ui_screen.cpp`)
 * **States** (`ctx->scr_trans`): `IDLE` → (`oe_ui_screen_load_anim` / `lv_screen_load_anim`, `time` or `delay` > 0: `SCREEN_UNLOAD_START` to the old screen) → `DELAY` (old screen live, normal frames) → (delay over: `SCREEN_LOAD_START` to the new screen; front painted complete; `oe_ui_screen_load(new)`) → `PREP` (the new screen renders into the back surface, one budgeted band per frame, nothing pushed) → `RUN` (one `oe_co5300` composite per frame from the front and back surfaces, linear progress; fades interlace half the bands per frame) → (progress 1: the last composite is the whole new screen) → `IDLE` (`SCREEN_LOADED`, `SCREEN_UNLOADED`, `auto_del`, then a pending request starts; the step returns `DONE` and the driver swaps front/back or repaints the front).
 * **Instant paths**: `time == 0 && delay == 0`, `ANIM_NONE`, or no back surface → all four events in LVGL order and an immediate `oe_ui_screen_load`.
 * **Deletes**: deleting the incoming screen during `PREP`/`RUN` reloads the old one and returns to `IDLE`; deleting the old one just drops it (composites read surfaces); a deleted pending screen is forgotten.
@@ -249,7 +249,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-B3`: A press is never swallowed by a stale "down" state: `PRESSED` always ends once the pin has been up for 30 ms, and `oe_btn_settling()` makes the idle loop poll every 10 ms until it does.
 * **Bug fixed (`R3`, found by hand on the board)**: the Round 2 ISR (`R2-P1-7`) read the pin level at the first edge after a 30 ms quiet window, and every bounce reset that window. A read mid-bounce either missed the press (level still up) or left the FSM "down" after a release (level still low), swallowing the next press, so BOOT felt unresponsive. Regression test `T87`.
 
-## SM-16: `oe_ui` — Roller Motion (`oe_ui_picker.cpp`, LVGL Pro parity Phase 2 M4)
+## SM-16: `oe_ui` — Roller Motion (`oe_ui_picker.cpp`)
 * **States** (`data.pk_state`; position `data.anim_val` in rows, speed `data.anim_vel` in rows/s, selection `data.value`): `IDLE` → (press: speed 0, catch a moving list) → held (`PRESSED`, then `DRAGGING` after a 10 px vertical move: the rows follow the finger, rubber band 0.35 past the ends unless infinite) → (release with speed: `FLING`, capped at 40 rows/s; tap without a drag: `SNAP` to the tapped row; release without speed: `SNAP` to the nearest row) → `FLING` (`exp(-3.2 t)` decay, damped further past the ends) → (speed < 2.5 rows/s) → `SNAP` (critically damped spring) → (within 0.004 rows and 0.05 rows/s: settle exactly on the row) → `IDLE`.
 * **Programmatic** `oe_ui_picker_set_selected` / `lv_roller_set_selected`: sets `value` at once; animated sets `SNAP` (infinite: to the nearest copy of the row), others jump.
 * **Invariants**:
@@ -257,7 +257,7 @@ The original driver tracked state across **6 independent unprotected `volatile` 
   * `INV-R2`: One `VALUE_CHANGED` per user gesture that changes the selection, sent when the list settles; programmatic sets and gestures ending on the same row send none.
   * `INV-R3`: While held, `tick` never moves the list (a pressed list stays caught); a vertical drag over a roller inside a scroll container is owned by the roller, not the scroll.
 
-## SM-17: `oe_ui` — Tileview Motion & Swipe Composite (`oe_ui_tile.cpp`, LVGL Pro parity Phase 2 M6)
+## SM-17: `oe_ui` — Tileview Motion & Swipe Composite (`oe_ui_tile.cpp`)
 * **Motion** (`data.tv_state`; offset `data.anim_val` px along `tv_axis`, + toward the next column / row): `IDLE` → (pointer hand-off: a drag past 10 px along an axis the active tile can be left in; a scroll page inside keeps vertical drags) → `DRAG` (offset follows the finger; 0.35 rubber band where no tile is) → release → `SETTLE` (commit past half or on a > 350 px/s flick toward an existing tile; critically damped spring, k = 320) → (within 0.5 px and 30 px/s) → `IDLE` on the incoming or the same tile. A press inside a moving tileview catches it (`DRAG` from where it is, no click). Programmatic animated sets run `SETTLE` toward a neighbour tile; others jump.
 * **Swipe composite** (`ctx->swipe.phase`, only with a back surface and the tileview on the active screen): `NONE` → (drag hand-off or animated set) → `SYNC` (normal frames until the front has no pending bands or dirt) → `PREP` (the incoming tile is laid out at rest and painted into the back surface over the visible rect, one band per frame; a direction change restarts it for the other neighbour) → `RUN` (one composite stream per frame from front and back at the current offset) → (motion ends) → `DONE` (last composite at the final offset; the front is invalidated over the rect if the tile changed, plus any deferred dirt) → `NONE`. A screen load, a deleted tileview or a changed back surface cancels it (snap to the current tile, repaint the rect).
 * **Invariants**:
@@ -327,7 +327,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 | `T51` | `oe_gfx` | Flush rejected by the panel keeps the dirty state for retry (`INV-G1`, P1-6) |
 | `T52` | `oe_ui` | Type-specific setters are no-ops on other widget types (union safety, P2-1) |
 | `T54` | `oe_ui` render | Banded full repaint: exactly N frames, ≤ 1 band of rows per frame, pixel-identical to one-shot render; `render_complete` finishes immediately (`INV-U9`) |
-| `T53` | `oe_ui` + `lvgl` | Phase 1 M1: Q15 easing paths, delay/repeat/playback exec anims, replace + delete safety, `on_frame` once per frame, `lv_timer_handler` busy vs `LV_NO_TIMER_READY` idle with 0 panel pushes (`INV-U4`) |
+| `T53` | `oe_ui` + `lvgl` | Animation engine: Q15 easing paths, delay/repeat/playback exec anims, replace + delete safety, `on_frame` once per frame, `lv_timer_handler` busy vs `LV_NO_TIMER_READY` idle with 0 panel pushes (`INV-U4`) |
 | `T55` | `lvgl` subjects | Set/get/previous for int, float, pointer, color and string (truncation); type-mismatched setters ignored; same value dirties and notifies nothing (`INV-S1`) |
 | `T56` | `lvgl` subjects | 50 sets in a frame → 1 delivery with the final value; set-and-restore → 0; `lv_subject_notify` immediate; slider drag reaches subject, arc, bar and label in the same frame with no echo (`INV-S4`); self-feeding observer capped per frame |
 | `T57` | `lvgl` subjects | Deleting a bound label frees its observers and the recycled slot inherits none (`INV-S2`); 5,000 async sets from a second thread land on the last accepted value with observers only on the UI thread (`INV-S3`; clean under ASan/UBSan and TSan) |
@@ -400,28 +400,29 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 === Summary: 49 PASSED, 0 FAILED ===
 === oe Host Render Suite (T48..T86, T88..T100, T102) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
-[PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
+[PASS] T53 (anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
-[PASS] T55..T58 (Phase 1 M2 subjects, coalescing, two-way binding, async sets, binders)
-[PASS] T59..T62 (Phase 1 M3 lv_anim paths, bezier LUT, timelines, delete safety)
-[PASS] T63..T65 (Phase 1 M5 style transitions, gradient geometry + extend + banding, Bayer dither)
-[PASS] T66..T68 (Phase 1 M4 translation lookup, language switch + RTL, tagged-label delete)
-[PASS] T69..T70 (Phase 1 M6 screen-load FSM through lv_timer_handler, composites for every direction)
+[PASS] T55..T58 (subjects, coalescing, two-way binding, async sets, binders)
+[PASS] T59..T62 (lv_anim paths, bezier LUT, timelines, delete safety)
+[PASS] T63..T65 (style transitions, gradient geometry + extend + banding, Bayer dither)
+[PASS] T66..T68 (translation lookup, language switch + RTL, tagged-label delete)
+[PASS] T69..T70 (screen-load FSM through lv_timer_handler, composites for every direction)
 [PASS] T71 (large partial updates banded, no band starvation)
 [PASS] T72 (value-only slider / arc / bar redraws)
-[PASS] T73..T75 (Phase 2 M1 spinner, LED, line)
+[PASS] T73..T75 (spinner, LED, line)
 [PASS] T76 (small updates during a banded repaint)
-[PASS] T77 (M1 LVGL fidelity: caps, glow, off-view spinner)
-[PASS] T78..T80 (Phase 2 M2 image formats, lv_image / lv_img, lv_imagebutton)
+[PASS] T77 (line/arc caps, LED glow, off-view spinner idle)
+[PASS] T78..T80 (image formats, lv_image / lv_img, lv_imagebutton)
 [PASS] T81 (cost-aware bands)
-[PASS] T82..T86 (Round 2 review regressions)
-[PASS] T88..T90 (Phase 2 M3 lv_scale, needles, lv_meter)
-[PASS] T91..T93 (Phase 2 M4 lv_roller, SM-16 motion, binding)
-[PASS] T94..T95 (Phase 2 M5 lv_list, lv_msgbox, lv_menu)
-[PASS] T96..T97 (Phase 2 M6 tileview SM-17 + swipe composite, lv_tabview)
-[PASS] T98..T100 (Phase 2 M7 lv_buttonmatrix, lv_spinbox, lv_table)
-[PASS] T102 (Phase 3 M2 oe-studio generated C: bindings, motion, navigation, page lifetime)
-=== Summary: 53 PASSED, 0 FAILED ===
+[PASS] T82..T86 (anim/subject/image/screen/fluid regressions)
+[PASS] T88..T90 (lv_scale, needles, lv_meter)
+[PASS] T91..T93 (lv_roller, SM-16 motion, binding)
+[PASS] T94..T95 (lv_list, lv_msgbox, lv_menu)
+[PASS] T96..T97 (tileview SM-17 + swipe composite, lv_tabview)
+[PASS] T98..T100 (lv_buttonmatrix, lv_spinbox, lv_table)
+[PASS] T102 (oe-studio generated C: bindings, motion, navigation, page lifetime)
+[PASS] T111..T120 (multi-series chart, calendar, QR, spangroup, GIF, oe_xml_rt, screen multi-hop)
+=== Summary: 63 PASSED, 0 FAILED ===
 === oe Host Native App Suite (T103..T105) ===
 [PASS] T103 (oe-studio native target: direct bindings, async sets, look cascades, navigation, translations, 0-frame idle)
 [PASS] T104 (native fitness app: menu, message box, translated cells, colour looks, part slot, chart)
@@ -432,7 +433,7 @@ The native suite links no `oe_lvgl_compat` source: it proves the native output n
 `T57` also runs clean under ThreadSanitizer (`-fsanitize=thread`, built by hand; not part of `run_tests.sh`).
 
 ### 2. ESP-IDF `esp32s3` Firmware Build (`idf.py build`, `v0.1.0` baseline snapshot — Waveshare ESP32-S3-Touch-AMOLED-1.75C)
-*For `v0.3.x+` build footprints (including multi-language Unicode fonts, Phase 1/2 widgets, and the 20-demo showcase), see [`CHANGELOG.md`](../CHANGELOG.md), [`docs/LVGL_PORTING.md`](LVGL_PORTING.md), and [`bench/README.md`](../bench/README.md).*
+*For `v0.3.x+` build footprints (including multi-language Unicode fonts, optional widgets, and the 21-demo showcase), see [`CHANGELOG.md`](../CHANGELOG.md), [`docs/LVGL_PORTING.md`](LVGL_PORTING.md), and [`bench/README.md`](../bench/README.md).*
 * **Measured Board**: **Waveshare ESP32-S3-Touch-AMOLED-1.75C** (`waveshare_esp32s3_touch_amoled_175`, ESP32-S3R8 @ 240 MHz, 466×466 round CO5300 @ 80 MHz QSPI; baseline in [`boards/waveshare_esp32s3_touch_amoled_175/baseline.json`](../boards/waveshare_esp32s3_touch_amoled_175/baseline.json)).
 * **Toolchain**: ESP-IDF `v5.5.6`, `xtensa-esp32s3-elf-g++ 14.2.0`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` (`-O2`), `CONFIG_PM_ENABLE=y` (`240↔80 MHz` DFS)
 * **Result**: `oe_optimi.bin` = `0xfeee0` bytes (`1,044,192` bytes; `74%` free in `0x3e0000` app partition; total 10-lib `oe_*` SDK = `100.14 KB` Flash and `3.08 KB` static DRAM with `0 B` internal DRAM for `oe_ui` & `oe_gfx`). Live 17-demo silicon sweep: **`1,743 / 1,743` frames `< 16.00 ms` (`0` slow)**.

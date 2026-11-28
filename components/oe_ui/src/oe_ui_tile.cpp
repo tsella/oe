@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity Phase 2, M6: tileview (lv_tileview, and lv_tabview's content pager). SM-17.
+// tileview (lv_tileview, and lv_tabview's content pager). SM-17.
 //
 // Tiles are the tileview's size on a col x row grid. The active tile sits at the origin; motion
 // is an offset `d` (data.anim_val, px) along one axis, + toward the next column / row.

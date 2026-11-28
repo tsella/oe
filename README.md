@@ -11,7 +11,7 @@
 [![Architecture](https://img.shields.io/badge/Architecture-Multi--Board%20HAL-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](docs/BOARD_ARCHITECTURE.md)
 [![OE-Studio](https://img.shields.io/badge/OE--Studio-Visual%20UI%20IDE%20%2B%20MCP-8B5CF6?style=for-the-badge)](oe_studio/README.md)
 [![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-2%2C078%2F2%2C078%20PASS%20(Waveshare%201.75C)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
-[![Host Tests](https://img.shields.io/badge/Host%20%2B%20Studio%20Tests-228%2F228%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
+[![Host Tests](https://img.shields.io/badge/Host%20%2B%20Studio%20Tests-261%2F261%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
 </div>
@@ -28,7 +28,7 @@ Most embedded UI stacks force an ugly trade-off: either accept **40 MHz vendor B
 * 🎨 **OE-Studio — Visual Embedded UI IDE & Native C Compiler** — Design, prototype, localize, reflow across screen shapes, and flash directly to hardware from a **zero-dependency** browser studio. Exports **native `oe_ui` C** by default (**-77% Flash, -100% PSRAM** vs. LVGL shim) or clean **LVGL 9 C** in one click. 👉 **[Explore OE-Studio in depth →](oe_studio/README.md)**
 * 🚀 **2×–12× Faster Than Stock BSP + LVGL** — Measured on our reference board (**Waveshare ESP32-S3-Touch-AMOLED-1.75C**, `466×466` round CO5300 @ `80 MHz` QSPI): `10.43 ms` full-circle push/swipe, `4.47 ms` 3D engine, `6.13 ms` Bayer globe, `0.67 ms` label update, and **`0.00 ms` / `0` SPI bytes** when idle.
 * 🧩 **Drop-In LVGL v8/v9 Compatibility Shim** — Already have LVGL screens? Keep your existing `lv_btn_create` / `lv_subject_*` / `lv_anim_timeline_*` / `lv_translation_*` code untouched while shrinking the UI stack **~8×** (`0 B` internal DRAM).
-* 🔋 **Wearable-Grade Power & Formal Reliability** — Automatic `240 ↔ 80 MHz` DFS, `-92%` idle wakeups via hardware touch IRQ (`< 15 µs` wake), CO5300 `0x39 IDMON` 8-color AOD, on-demand IMU standby, and **17 formally specified state machines (`SM-1`–`SM-17`)** backed by **120 C++ host tests (ASan + UBSan)** and **108 OE-Studio tests**.
+* 🔋 **Wearable-Grade Power & Formal Reliability** — Automatic `240 ↔ 80 MHz` DFS, `-92%` idle wakeups via hardware touch IRQ (`< 15 µs` wake), CO5300 `0x39 IDMON` 8-color AOD, on-demand IMU standby, and **18 formally specified state machines (`SM-1`–`SM-18`)** backed by **140 C++ host tests (ASan + UBSan)** and **121 OE-Studio tests**.
 
 ---
 
@@ -191,18 +191,18 @@ See exact per-extension ELF byte costs in [docs/LVGL_PORTING.md](docs/LVGL_PORTI
 # 1. Launch OE-Studio in your browser (zero npm install!)
 node oe_studio/bin/oe-studio.js serve examples/oe_xml
 
-# 2. Run all 228 automated host & studio tests (< 6 s)
-./tests/run_tests.sh                      # 120 C++ host tests (use OE_SANITIZE=1 for ASan/UBSan)
-(cd oe_studio && npm test)                # 108 OE-Studio compiler/API/MCP/golden tests
+# 2. Run all 261 automated host & studio tests (< 5 s)
+./tests/run_tests.sh                      # 140 C++ host tests (use OE_SANITIZE=1 for ASan/UBSan)
+(cd oe_studio && npm test)                # 121 OE-Studio compiler/API/MCP/golden tests
 
-# 3. Build & flash the 20-demo showcase to the reference board (Waveshare AMOLED 1.75 / 1.75C)
+# 3. Build & flash the 21-demo showcase to the reference board (Waveshare AMOLED 1.75 / 1.75C)
 source ~/esp/esp-idf/export.sh
 idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build flash monitor
 ```
 
 **Live USB-Serial Commands (while `monitor` is open)**:
 * `b` — Run the automated 60 FPS hardware benchmark sweep right on your board
-* `n` / `p` / `0`–`9` / `a` / `c`–`h` / `j` / `\` — Navigate all 20 demos (incl. **Spaceballs *State of the Art***, **Dot-Cube 3D**, **Neon Fluid**, **RGB Cube**, **Native XML Fitness**, and **HW Diagnostics**)
+* `n` / `p` / `0`–`9` / `a` / `c`–`h` / `j` / `\` — Navigate all 21 demos (incl. **Spaceballs *State of the Art***, **Dot-Cube 3D**, **Neon Fluid**, **RGB Cube**, **Native XML Fitness**, and **HW Diagnostics**)
 * `s` — Cycle Battery Saver profile | `m` — Power telemetry | `i` — Live IMU axes
 
 ---

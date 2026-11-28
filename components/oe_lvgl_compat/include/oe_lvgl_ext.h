@@ -164,7 +164,7 @@ void lv_style_set_arc_color(lv_style_t *s, lv_color_t c);
 void lv_style_set_arc_width(lv_style_t *s, int32_t w);
 void lv_style_set_arc_rounded(lv_style_t *s, bool en);
 void lv_style_set_length(lv_style_t *s, int32_t len);
-// Scale sections (Phase 2 M3): LV_PART_MAIN = main line / arc (line_* or arc_*), LV_PART_INDICATOR
+// Scale sections : LV_PART_MAIN = main line / arc (line_* or arc_*), LV_PART_INDICATOR
 // = major ticks (line_*) + labels (text_color), LV_PART_ITEMS = minor ticks (line_*)
 void lv_scale_section_set_style(lv_scale_section_t *section, lv_part_t part, const lv_style_t *style);
 void lv_scale_set_section_style_main(lv_obj_t *scale, lv_scale_section_t *section, const lv_style_t *style);
@@ -232,7 +232,7 @@ bool oe_lvgl_multicb_send_from(lv_obj_t *obj, lv_obj_t *target, lv_event_code_t 
 // ============================================================================
 #if defined(OE_LVGL_EXT_MEDIA) && OE_LVGL_EXT_MEDIA
 
-// lv_img_dsc_t / lv_image_dsc_t are the LVGL-shaped descriptors from oe_lvgl_compat.h (Phase 2 M2)
+// lv_img_dsc_t / lv_image_dsc_t are the LVGL-shaped descriptors from oe_lvgl_compat.h
 
 // Lightweight RGB565-BE offscreen canvas handle
 typedef struct {
@@ -525,7 +525,7 @@ void oe_lvgl_anim_on_delete(const lv_obj_t *obj);
 #endif // OE_LVGL_EXT_ANIM
 
 // ============================================================================
-// Extension 6b: Style transitions (OE_LVGL_EXT_STYLES + OE_LVGL_EXT_ANIM, LVGL Pro parity M5)
+// Extension 6b: Style transitions (OE_LVGL_EXT_STYLES + OE_LVGL_EXT_ANIM)
 // ============================================================================
 // When a PRESSED/CHECKED/FOCUSED/DISABLED change re-cascades styles, the props listed in the
 // transition of the new state's styles animate from their current rendered value instead of

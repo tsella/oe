@@ -37,7 +37,7 @@ int oe_co5300_get_actual_clock_hz(void);
 void oe_co5300_set_brightness(uint8_t level);
 void oe_co5300_set_sleep(bool sleep);
 
-// Roadmap 2.4: CO5300 Always-On Display 8-color idle mode (0x39 IDMON / 0x38 IDMOFF)
+// CO5300 Always-On Display 8-color idle mode (0x39 IDMON / 0x38 IDMOFF)
 // and partial active row window (0x30 PTLAR + 0x12 PTLON / 0x13 NORON) for ~60-70% panel power drop.
 void oe_co5300_set_idle_mode(bool enabled);
 void oe_co5300_set_partial_rows(int y0, int y1);
@@ -66,7 +66,7 @@ uint32_t oe_co5300_push_circle_full(const uint16_t *fb_be);
 typedef void (*oe_co5300_stream_cb_t)(uint16_t *dst_be, int x0, int y0, int w, int h, void *user_ctx);
 uint32_t oe_co5300_push_circle_stream(oe_co5300_stream_cb_t cb, void *user_ctx);
 
-// Roadmap 1.1: Zero-PSRAM ping-pong DMA streaming over ANY dirty rectangle (x0..x1, y0..y1).
+// Zero-PSRAM ping-pong DMA streaming over ANY dirty rectangle (x0..x1, y0..y1).
 // Eliminates PSRAM clear & pixel writes for viewport demos (e.g. 320x320 Globe/Web -> ~5.6 ms!).
 uint32_t oe_co5300_push_rect_stream(int x0, int y0, int x1, int y1,
                                     oe_co5300_stream_cb_t cb, void *user_ctx);
@@ -91,7 +91,7 @@ uint32_t oe_co5300_push_circle_vslide(const uint16_t *top_be,
                                       const uint16_t *bot_be,
                                       int slide_y);
 
-// LVGL Pro parity M6 (animated screen loads). Two-layer composite: `top` at (tdx, tdy) over `bot`
+// (animated screen loads). Two-layer composite: `top` at (tdx, tdy) over `bot`
 // at (bdx, bdy), black where neither covers (see oe_co5300_compose.h). Every MOVE / OVER / OUT
 // direction is one call per frame; each visible source pixel is read once (~swipe cost).
 uint32_t oe_co5300_push_circle_compose(const oe_co5300_layers_t *layers);

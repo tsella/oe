@@ -60,7 +60,7 @@ if (oe_ui_step_and_render(ui, &fb, &touch, now_us, dt_s)) {
 | **Style transitions** (`STYLES` + `ANIM`) | `lv_style_transition_dsc_t`, `lv_style_transition_dsc_init`, `lv_style_set_transition`, `lv_obj_set_style_transition` (all states), `lv_style_prop_t` ids `LV_STYLE_RADIUS`, `BG_COLOR`, `BG_OPA`, `BORDER_WIDTH`, `BORDER_COLOR`, `TEXT_COLOR` (other ids are ignored), built-in `lv_anim_path_*` (custom paths run linear). `lv_obj_add_state` / `clear_state` re-cascade state styles, as in LVGL |
 | **OE Extensions** | `lv_oe_set_dither(mode)`, `lv_oe_set_default_font(font)`, `oe_lvgl_grad_set_dither`, `oe_lvgl_transition_count` |
 
-> **LVGL Pro parity, Phase 1 M1** (`oe_ui`, always on): integer `exec` animations via `oe_ui_anim_start_ex()` with delay, repeat (incl. infinite), playback, `done_cb`, LVGL replace semantics and Q15 easing paths (`linear`, `ease_in/out/in_out`, `overshoot`, `bounce`, `step`). `lv_anim_*` / `lv_anim_timeline_*` shims build on this in M3. Cost: **+446 B Flash** in `liboe_ui.a`, **0 B DRAM**; `oe_ui_ctx_t` grows 28,160 → 30,216 B on ESP32-S3 (88 B × `CONFIG_OE_UI_MAX_ANIMS` = 32 slots, PSRAM-resident). See [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md).
+> **Core Animation Engine** (`oe_ui`, always on): integer `exec` animations via `oe_ui_anim_start_ex()` with delay, repeat (incl. infinite), playback, `done_cb`, LVGL replace semantics and Q15 easing paths (`linear`, `ease_in/out/in_out`, `overshoot`, `bounce`, `step`). `lv_anim_*` / `lv_anim_timeline_*` shims build directly on this engine. Cost: **+446 B Flash** in `liboe_ui.a`, **0 B DRAM** (`88 B × CONFIG_OE_UI_MAX_ANIMS` = 32 slots, PSRAM-resident in `oe_ui_ctx_t`).
 
 ---
 
@@ -87,15 +87,15 @@ Measured directly via `xtensa-esp32s3-elf-size -t build/esp-idf/oe_lvgl_compat/l
 | **8. Style transitions** | `STYLES` + `ANIM` (`CONFIG_OE_LVGL_TRANSITION_MAX`, 16) | inside `oe_lvgl_ext_styles.cpp.obj` | **≈ `1.5 KB`** linked | **`0 B`** + `256 B` PSRAM | `+1.5 KB` / `+0 B` | `lv_style_transition_dsc_*`, `lv_style_set_transition`, `lv_obj_set_style_transition`: on a state change the listed props animate from the rendered value (RGB888 colour mixing, retarget mid-flight). See SM-13 |
 | **9. Gradients** | `CONFIG_OE_UI_GRADIENTS` (an `oe_ui` option) | `oe_ui_grad.cpp.obj` + `oe_lvgl_ext_grad.cpp.obj` | **`12,873 B`** + `447 B` linked (`13.0 KB`) | **`3,081 B`** + `9.5 KB` PSRAM | `+13.0 KB` / `+3,081 B` | Vertical / horizontal / linear / radial / conical gradients with PAD / REPEAT / REFLECT and Bayer dither for cards, buttons, modals and screens. Full-screen dithered: vertical 9.4 ms, linear 9.8 ms, radial 15.9 ms, conical 27.3 ms; banded full repaints add bands behind radial / conical screen backdrops. The DRAM is two row buffers read once per pixel |
 | **10. Animated screen loads** | *(always on)* | `oe_ui_screen.cpp.obj` + `oe_co5300` compositors | **`1,505 B`** + `≈ 1.1 KB` linked | **`0 B`** (+48 B in `oe_ui_ctx_t`) | `+2.6 KB` / `+0 B` | `lv_screen_load_anim` / `lv_scr_load_anim`, every `LV_SCREEN_LOAD_ANIM_*` direction, delay, `auto_del`, `LV_EVENT_SCREEN_*`. Needs a second full-height PSRAM surface (`434 KB`) bound with `oe_lvgl_bind_display(front, back)`. Slides `10.43 ms`, fades `14.31 ms` per frame. See SM-14 |
-| **Total (`liboe_lvgl_compat.a`, all ON, showcase link)** | All `=y` | All `.obj` files | **`20,391 B` (`19.9 KB`)** | **`499 B`** + `51.0 KB` PSRAM `.bss` | — | Full LVGL v8/v9 compat + every extension + the Phase 2 composites (v0.6 figure; the composites have since moved into `oe_ui` as `oe_ui_compose`, 7.1 KB, and the shim keeps 0.4 KB of wrappers). Most widget shims are inline and land in the calling file. With all of `liboe_ui.a` (`115.6 KB`, every widget and gradients) the UI stack links to **`136.0 KB`**; an app that uses no Phase 2 widget, image or gradient links `47.4 KB` of `oe_ui` |
+| **Total (`liboe_lvgl_compat.a`, all ON, showcase link)** | All `=y` | All `.obj` files | **`20,391 B` (`19.9 KB`)** | **`499 B`** + `51.0 KB` PSRAM `.bss` | — | Full LVGL v8/v9 compat + every extension + composite wrappers (`oe_ui_compose` lives in `oe_ui` at 7.1 KB; the shim keeps 0.4 KB of wrappers). Most widget shims are inline and land in the calling file. With all of `liboe_ui.a` (`115.6 KB`, every widget and gradients) the UI stack links to **`136.0 KB`**; an app that uses only core widgets links `47.4 KB` of `oe_ui` |
 
-### Phase 2 Widgets: Linked Only When Used (v0.4.0 showcase link map)
+### Optional Widgets: Linked Only When Used
 
-Each Phase 2 widget family lives in its own file, reached through an ops pointer that its `create` function sets, so an app that never creates one links none of its code or pools.
+Each optional widget family lives in its own translation unit, reached through an ops pointer that its `create` function sets, so an app that never creates one links none of its code or pools.
 
 | Widget family | Object file | Flash linked | PSRAM `.bss` | DRAM |
 | :--- | :--- | :---: | :---: | :---: |
-| `oe_ui` core (always): objects, input, layout, render, the 20 v0.3 widgets, spinner / LED / line, screen loads | `oe_ui_core` + `oe_ui_render` + `oe_ui_widgets` + `oe_ui_screen` | **`47,365 B`** | `0 B` (`oe_ui_ctx_t` is the app's PSRAM allocation) | `20 B` |
+| `oe_ui` core (always): objects, input, layout, render, core widgets, spinner / LED / line, screen loads | `oe_ui_core` + `oe_ui_render` + `oe_ui_widgets` + `oe_ui_screen` | **`47,365 B`** | `0 B` (`oe_ui_ctx_t` is the app's PSRAM allocation) | `20 B` |
 | Image, image button (both converters' formats, rotation / zoom / recolor) | `oe_ui_image.cpp.obj` | `33,894 B` | `0 B` | `0 B` |
 | Button matrix, spinbox, table | `oe_ui_grid.cpp.obj` | `8,229 B` | `9,064 B` | `0 B` |
 | Scale (`lv_scale`, `lv_meter`) | `oe_ui_scale.cpp.obj` + `oe_ui_scale_pool.cpp.obj` | `4,946 B` | `2,336 B` | `4 B` |
@@ -103,11 +103,11 @@ Each Phase 2 widget family lives in its own file, reached through an ops pointer
 | Roller | `oe_ui_picker.cpp.obj` | `3,658 B` | `6,208 B` | `0 B` |
 | `lv_msgbox`, `lv_menu`, `lv_tabview`, `lv_list`: `oe_ui_compose` (shared with oe-studio's native output) plus the shim's thin wrappers | `oe_ui_{msgbox,menu,tabview,list}.cpp.obj` + `oe_lvgl_{msgbox,menu,tabview,list}.cpp.obj` | `7,071 B` + `427 B` | `476 B` | `0 B` |
 
-Measured with `python -m esp_idf_size --files build/oe_optimi.map`. The `oe_ui` core grew from `37.2 KB` (v0.3.0) to `47.4 KB` with the Phase 2 input, banding and widget hooks.
+Measured with `python -m esp_idf_size --files build/oe_optimi.map`.
 
 \* *Enabling `CONFIG_OE_LVGL_EXT_MULTI_CB` compiles out the baseline single-slot `s_lv_cbs[64]` (`270 B` Flash, `768 B` DRAM) inside `oe_lvgl_compat.cpp.obj` (`1,244 B → 974 B` Flash; `772 B → 4 B` DRAM), so the true net cost is only `+462 B` Flash and `+2,560 B` DRAM.*
 
-*Since Phase 1 M2 the per-object side tables (`s_lv_cbs`, styles, grid, multi-CB) are tagged `EXT_RAM_BSS_ATTR`. With `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` (set in `sdkconfig.defaults`) they live in PSRAM: the showcase links all 5 extensions for **403 B** of internal DRAM instead of 9.3 KB. Without that option they stay in DRAM as in the table.*
+*The per-object side tables (`s_lv_cbs`, styles, grid, multi-CB) are tagged `EXT_RAM_BSS_ATTR`. With `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` (set in `sdkconfig.defaults`) they live in PSRAM: the showcase links all 5 extensions for **403 B** of internal DRAM instead of 9.3 KB. Without that option they stay in DRAM as in the table.*
 
 > **Note on Heavy External Media Codecs (PNG / JPEG / Lottie)**:
 > `oe_lvgl_ext_media.cpp` intentionally keeps media decoding lightweight (`2.65 KB` Flash, `49 B` DRAM) by covering Canvas, raw RGB565-BE images, uncompressed 24/32-bit BMP, and compact SVG path rendering directly. If your app also requires compressed PNG, JPEG, or full After Effects Lottie playback, pair the `oe_lv_canvas_bind()` / `oe_lv_img_blit_buf()` output target with a standard standalone C/ESP-IDF codec — note their much larger footprint:
@@ -168,4 +168,4 @@ oe_lv_canvas_fill_bg(&cv, lv_color_hex(0x0A0F18));
 oe_svg_draw_path_buf(rgb565_be_buf, 128, 128, "M16 64 L64 16 L112 64 L64 112 Z", 0, 0, 1.0f, lv_color_hex(0x38BDF8), 2);
 ```
 
-Verified by host regression tests **`T25`–`T26`** (core shim), **`T31`–`T34`** (styles, grid, multi-CB, media), **`T45`–`T46`** (slot reuse & BMP safety), and **`T53`–`T86`**, **`T88`–`T100`**, **`T102`** (Phase 1, Phase 2 M1–M7, Phase 3 generated C, and Round 2 review regressions) across [tests/test_state_machines.cpp](../tests/test_state_machines.cpp) and [tests/test_render.cpp](../tests/test_render.cpp) (`./tests/run_tests.sh`).
+Verified by host regression tests **`T25`–`T26`** (core shim), **`T31`–`T34`** (styles, grid, multi-CB, media), **`T45`–`T46`** (slot reuse & BMP safety), and **`T53`–`T86`**, **`T88`–`T100`**, **`T102`**, **`T111`–`T120`** across [tests/test_state_machines.cpp](../tests/test_state_machines.cpp) and [tests/test_render.cpp](../tests/test_render.cpp) (`./tests/run_tests.sh`).

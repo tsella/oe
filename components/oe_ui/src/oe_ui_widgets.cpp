@@ -658,7 +658,7 @@ void oe_ui_keyboard_close(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb) {
 }
 
 // ---------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M1: spinner, LED, line
+// spinner, LED, line
 // ---------------------------------------------------------------------------
 oe_ui_obj_t *oe_ui_spinner_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size) {
     oe_ui_obj_t *sp = oe_ui_obj_alloc(ctx, OE_UI_TYPE_SPINNER, parent);

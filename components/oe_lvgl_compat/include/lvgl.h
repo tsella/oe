@@ -10,7 +10,7 @@ extern "C" {
 #endif
 
 // ============================================================================
-// LVGL 9 Pro Phase 2b: Multi-Series Chart + Priority-3 Widgets
+// Multi-Series Chart + Priority-3 Widgets
 // (Calendar, QR Code, Spangroup, Animated GIF — implemented in oe_lvgl_p3.cpp)
 // ============================================================================
 

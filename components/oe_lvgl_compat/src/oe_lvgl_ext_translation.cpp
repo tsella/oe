@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity Phase 1 M4 — translations (LVGL 9.4 lv_translation_* API, clean-room).
+// translations (LVGL 9.4 lv_translation_* API, clean-room).
 //
 // Packs are the app's static arrays; this file only keeps pointers, a sorted tag index and a
 // per-pool-slot "tagged label" bitset. Nothing runs per frame: all work happens inside

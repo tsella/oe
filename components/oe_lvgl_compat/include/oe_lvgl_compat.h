@@ -49,11 +49,11 @@ oe_ui_ctx_t *oe_lvgl_get_ctx(void);
 void         lv_init(void);
 
 // ----------------------------------------------------------------------------
-// 1b. Tick & Frame Driver (LVGL Pro parity M1; implemented in oe_lvgl_display.cpp)
+// 1b. Tick & Frame Driver (implemented in oe_lvgl_display.cpp)
 // ----------------------------------------------------------------------------
 // LVGL-style main loop:  lv_tick_set_cb(my_ms_clock);  for (;;) { ms = lv_timer_handler(); sleep(ms); }
 // `front` is the PSRAM surface flushed to the panel each frame; `back` (optional) is the
-// offscreen surface used by animated screen loads (Phase 1E). Touch samples come from
+// offscreen surface used by animated screen loads . Touch samples come from
 // oe_lvgl_feed_touch() (e.g. oe_cst9217_poll output) and are consumed by the next frame.
 typedef uint32_t (*lv_tick_get_cb_t)(void);
 #define LV_NO_TIMER_READY 0xFFFFFFFFu
@@ -272,7 +272,7 @@ static inline lv_obj_t *lv_scr_act(void) {
 }
 static inline lv_obj_t *lv_screen_active(void) { return lv_scr_act(); }
 
-// Animated screen loads (LVGL Pro parity M6). The frame driver (lv_timer_handler) needs a back
+// Animated screen loads . The frame driver (lv_timer_handler) needs a back
 // surface (oe_lvgl_bind_display(front, back)); without one, loads are instant. Both screens are
 // snapshots while the transition runs and input is ignored.
 typedef enum {
@@ -385,7 +385,7 @@ static inline void lv_obj_set_style_pad_column(lv_obj_t *o, lv_coord_t g, lv_sty
 }
 #if defined(OE_UI_GRADIENTS) && OE_UI_GRADIENTS
 // ----------------------------------------------------------------------------
-// 5b. Gradients (CONFIG_OE_UI_GRADIENTS; LVGL 9.4 lv_grad_dsc_t API, LVGL Pro parity M5)
+// 5b. Gradients (CONFIG_OE_UI_GRADIENTS; LVGL 9.4 lv_grad_dsc_t API)
 // ----------------------------------------------------------------------------
 // lv_grad_dsc_t is oe_ui_grad_t: fill it with the lv_grad_* init functions (its geometry lives
 // in flat fields, not LVGL's `params` union). Stop opacity is accepted and ignored (gradients
@@ -634,7 +634,7 @@ static inline void lv_chart_set_next_value(lv_obj_t *o, lv_chart_series_t *ser, 
 }
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M1: spinner, LED, line (+ arc / line style setters)
+// spinner, LED, line (+ arc / line style setters)
 // ----------------------------------------------------------------------------
 // Spinner: LVGL 9 lv_spinner_create(parent) and LVGL 8 lv_spinner_create(parent, time, arc_len)
 static inline lv_obj_t *oe_lv_spinner_create1(lv_obj_t *parent) {
@@ -713,7 +713,7 @@ static inline void lv_obj_set_style_arc_color(lv_obj_t *o, lv_color_t c, lv_styl
 static inline void lv_obj_set_style_arc_rounded(lv_obj_t *o, bool en, lv_style_selector_t sel) { oe_ui_prop_arc_rounded(oe_lvgl_get_ctx(), o, sel, en); }
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M2: images & image buttons (LVGL 8 lv_img_* and LVGL 9 lv_image_*)
+// images & image buttons (LVGL 8 lv_img_* and LVGL 9 lv_image_*)
 // ----------------------------------------------------------------------------
 // One descriptor type serves both image converters' C arrays (designated initializers), so
 // LV_IMG_DECLARE / LV_IMAGE_DECLARE'd assets compile unchanged. LVGL 8 TRUE_COLOR data is read
@@ -848,7 +848,7 @@ static inline void lv_image_set_inner_align(lv_obj_t *o, lv_image_align_t align)
     if (ctx && o) oe_ui_image_set_align(ctx, o, align);
 }
 // Blend modes: accepted so LVGL code compiles; only NORMAL renders (ADDITIVE / SUBTRACTIVE /
-// MULTIPLY draw as NORMAL; listed in docs/LVGL_PRO_PHASE2.md §4)
+// MULTIPLY draw as NORMAL)
 typedef enum { LV_BLEND_MODE_NORMAL = 0, LV_BLEND_MODE_ADDITIVE, LV_BLEND_MODE_SUBTRACTIVE,
                LV_BLEND_MODE_MULTIPLY, LV_BLEND_MODE_DIFFERENCE } lv_blend_mode_t;
 static inline void lv_image_set_blend_mode(lv_obj_t *o, lv_blend_mode_t m) { (void)o; (void)m; }
@@ -959,7 +959,7 @@ static inline const void *lv_imgbtn_get_src_middle(lv_obj_t *o, lv_imgbtn_state_
 static inline const void *lv_imgbtn_get_src_right(lv_obj_t *o, lv_imgbtn_state_t st)  { return lv_imagebutton_get_src_right(o, st); }
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M3: lv_scale (LVGL 9) and lv_meter (LVGL 8)
+// lv_scale (LVGL 9) and lv_meter (LVGL 8)
 // ----------------------------------------------------------------------------
 typedef oe_ui_scale_mode_t    lv_scale_mode_t;
 typedef oe_ui_scale_section_t lv_scale_section_t;
@@ -1169,7 +1169,7 @@ static inline void lv_meter_set_indicator_end_value(lv_obj_t *o, lv_meter_indica
 }
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M5: list, msgbox, menu (built from scroll, buttons, labels, modal;
+// list, msgbox, menu (built from scroll, buttons, labels, modal;
 // oe_lvgl_list.cpp / oe_lvgl_msgbox.cpp / oe_lvgl_menu.cpp, each linked only when used)
 // ----------------------------------------------------------------------------
 lv_obj_t   *lv_list_create(lv_obj_t *parent);
@@ -1245,7 +1245,7 @@ bool      lv_menu_back_button_is_root(lv_obj_t *menu, lv_obj_t *obj);
 static inline bool lv_menu_back_btn_is_root(lv_obj_t *menu, lv_obj_t *obj) { return lv_menu_back_button_is_root(menu, obj); }
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M4: lv_roller (option picker; LVGL 8 and 9)
+// lv_roller (option picker; LVGL 8 and 9)
 // ----------------------------------------------------------------------------
 typedef enum { LV_ROLLER_MODE_NORMAL = 0, LV_ROLLER_MODE_INFINITE } lv_roller_mode_t;
 static inline lv_obj_t *lv_roller_create(lv_obj_t *parent) {
@@ -1284,7 +1284,7 @@ static inline uint16_t lv_roller_get_option_cnt(const lv_obj_t *o) { return (uin
 static inline void lv_obj_set_style_text_line_space(lv_obj_t *o, int32_t space, lv_style_selector_t sel) { (void)sel; oe_ui_prop_text_line_space(oe_lvgl_get_ctx(), o, space); }
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M6: tileview and tabview (SM-17). With a back surface
+// tileview and tabview (SM-17). With a back surface
 // (oe_lvgl_bind_display(front, back)) swipes composite the two surfaces straight to the panel.
 // ----------------------------------------------------------------------------
 typedef uint8_t lv_dir_t;
@@ -1343,7 +1343,7 @@ static inline uint16_t  lv_tabview_get_tab_act(lv_obj_t *tv) { return (uint16_t)
 static inline lv_obj_t *lv_tabview_get_tab_btns(lv_obj_t *tv) { return lv_tabview_get_tab_bar(tv); }                   // LVGL 8
 
 // ----------------------------------------------------------------------------
-// LVGL Pro parity Phase 2, M7: button matrix, spinbox, table (one object each; oe_ui_grid.cpp)
+// button matrix, spinbox, table (one object each; oe_ui_grid.cpp)
 // ----------------------------------------------------------------------------
 typedef uint32_t lv_buttonmatrix_ctrl_t; // LVGL 9 values (bits 0-3 = width units)
 #define LV_BUTTONMATRIX_CTRL_HIDDEN     OE_UI_BM_CTRL_HIDDEN

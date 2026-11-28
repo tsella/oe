@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 // ============================================================================
-// oe_xml_bc — Compact Header-Only Bytecode Expression Evaluator (Phase 5)
+// oe_xml_bc — Compact Header-Only Bytecode Expression Evaluator
 //
 // Zero heap allocation, zero undefined behavior (64-bit intermediate math for
 // add/sub/mul, safe div/mod by 0 and INT32_MIN / -1), fixed 16-slot stack,

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL 9 Pro Phase 2b shims: multi-series chart + Calendar, QR Code, Spangroup, Animated GIF.
+// shims: multi-series chart + Calendar, QR Code, Spangroup, Animated GIF.
 #include "lvgl.h"
 
 // ---- Multi-series Chart ----

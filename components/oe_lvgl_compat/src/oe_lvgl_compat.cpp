@@ -85,7 +85,7 @@ static void lv_on_obj_state_change(oe_ui_obj_t *obj, void *hook_ctx) {
 }
 #endif
 
-// LVGL Pro parity M1: one per-frame entry point that fans out to every enabled runtime
+// one per-frame entry point that fans out to every enabled runtime
 // extension (subjects, timelines, transitions, translations as they land). Each extension
 // returns immediately when it has nothing queued, so an idle UI costs ~0 cycles here.
 static bool lv_on_frame(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx) {

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// Phase 3 M6: MCP server over stdio (S49–S54).
+// MCP server over stdio (S49–S54).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,19 +1,17 @@
-# `oe-studio` Native Target — Plan
+# `oe-studio` Native `oe_ui` Target
 
-> Owner decision (2026-11-26): `oe-studio generate` supports two targets, **native `oe_ui`** and **LVGL 9 (`oe_lvgl_compat`)**, and **native is the default**. Baseline: `v0.6.0`.
+> `oe-studio generate` supports two targets, **native `oe_ui`** (default) and **LVGL 9 (`oe_lvgl_compat`)**.
 
-## 0. Why
+## 0. Why Native Is Default
 
-The generator emits LVGL 9 calls today (Phase 3 §1.3). That made the output portable to real LVGL and reused the shim's subjects, translations, timelines, screen loads and composites. It also costs:
+`oe-studio` can emit plain LVGL 9 calls (`--target lvgl`) for projects that build against LVGL or mix generated screens with existing LVGL code, or direct `oe_ui` C (`--target native`, default):
 
-| Cost of the LVGL target | Native target |
+| LVGL Target (`oe_lvgl_compat`) | Native Target (`oe_ui`, default) |
 | :--- | :--- |
 | `oe_lvgl_compat` linked (≈ 20 KB with the extensions the output needs) | Only `oe_ui` (and the widget files it uses) |
 | A 48-slot observer pool, coalesced per frame | Bindings compiled to direct update calls: no pool, no per-frame queue |
-| One bound `oe_ui` context per firmware, so a generated app must share the context of any hand-written LVGL screens (the showcase's XML APP lives inside the ui-kit) | Each generated app owns its `oe_ui_ctx_t`, so it can be a demo of its own |
+| One bound `oe_ui` context per firmware, so a generated app shares the context of hand-written LVGL screens | Each generated app owns its `oe_ui_ctx_t`, so it runs independently |
 | LVGL event / style indirection per call | Direct `oe_ui_*` calls and style fields |
-
-The LVGL target stays for projects that build against real LVGL or mix generated screens with LVGL code.
 
 ## 1. Selecting the Target
 
@@ -34,19 +32,9 @@ The LVGL target stays for projects that build against real LVGL or mix generated
 | Lists, message boxes, menus, tabviews | Built from `oe_ui` primitives in a small shared component (`oe_ui_compose`: list rows on a scroll, modal box, tileview pages with a tab bar, menu pages with a header and back button), so the native output needs no LVGL shim. |
 | Images | `oe_ui_img_dsc_t` descriptors (the same C arrays). |
 
-## 3. Milestones
+Goldens are shared between targets: the same XML renders the same pixels on both `native` and `lvgl` targets (a native-vs-LVGL pixel diff over every example page is part of the `oe-studio` test suite: `S78`, `S79`, `S113`).
 
-| # | Milestone | Done when | Status |
-| :-: | :--- | :--- | :--- |
-| N1 | Target switch, shared API shape, runner hooks for both targets | LVGL output unchanged (goldens identical); `target` validated | Done: LVGL output byte-identical; `oe_ui_props` shared by the shim and native output |
-| N2 | Native core: widgets, geometry, looks incl. state looks, events, navigation, motions | Watch example native: checks pass with the same goldens | Done: watch checks 0.000% off the shared goldens (S78); native = LVGL pixels on every page and language (S79) |
-| N3 | Native state store and bindings (incl. cross-task sets), translations | Host test like T102 for the native build; 0-frame idle | Done: `T103` (no shim linked); idle frames push nothing |
-| N4 | `oe_ui_compose`: list, message box, menu, tabview natively | Fitness example native: checks pass | Done: the shim's four composites moved into `oe_ui` (`oe_ui_compose.h`) and the shim wraps them; fitness checks 0.000% off the goldens natively; `T104`, `T105` |
-| N5 | Board: the XML app as its own carousel demo on its own context; frame-time parity; footprint comparison of both targets | `b` sweep 0 slow; docs; release | Done: Demo 20 (`xml-fitness`, serial `\`) runs `fitness_gen.c` on its own PSRAM `oe_ui_ctx_t` with zero `oe_lvgl_compat` dependency; native saves 23.98 KB flash (-77.1%) / 51.6 KB PSRAM vs LVGL shim on `watch.xml` (14.71 KB / -47.3% incl. all 4 `oe_ui_compose` widgets); ESP32-S3 build verified |
-
-Goldens are shared between targets: the same XML must render the same pixels either way (a native-vs-LVGL pixel diff over every example page is part of the S-suite).
-
-## 4. Native Output As Built (N2–N4)
+## 3. Native Output Architecture
 
 `oe_studio/lib/gen_native.js`; the expression compiler, helpers and preview hooks are shared with the LVGL target (`lib/gen_common.js`), so an expression compiles to the same C on both. Statements are emitted in the LVGL target's order, so both build the same object tree.
 
@@ -62,7 +50,7 @@ Goldens are shared between targets: the same XML must render the same pixels eit
 | Navigation | `oe_ui_screen_load_anim` with the app's back surface; the frame function swaps front and back when a transition completes, as `lv_timer_handler` does. |
 | Composites | `oe_ui_list_*`, `oe_ui_msgbox_*`, `oe_ui_menu_*`, `oe_ui_tabview_*` (`oe_ui_compose.h`): one implementation for both targets. Their internal parts carry the composite's handlers and they report to the app on the owner's `on_event` (the part as event target). `ctx->compose_ops` lets the shim route both through its LVGL event tables instead (internal callbacks beside app callbacks, `lv_event_get_target()` = the part). Their state pools are released by a core delete listener (`oe_ui_add_delete_listener`). A menu item with both `page=` and its own `<on>` opens the page from its handler (`oe_ui_menu_load_page`). A message box handle is cleared when the box is deleted, and a page change closes it. |
 
-## 5. Footprint & Architecture Comparison (N5)
+## 4. Footprint & Architecture Comparison
 
 Measured on ESP32-S3 (`xtensa-esp32s3-elf-gcc -O2`, `xtensa-esp32s3-elf-size -A`, ESP-IDF v5.5.6) comparing the LVGL 9 target (`watch/gen/watch_gen.c` + `oe_lvgl_compat`) against the native `oe_ui` target (`watch/gen_native/watch_gen.c`, `fitness/gen_native/fitness_gen.c`, and `oe_ui_compose`). Both targets share `oe_ui` core + `oe_ui_props` (`3,025 B` flash, `0 B` RAM).
 

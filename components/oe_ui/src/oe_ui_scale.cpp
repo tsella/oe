@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity Phase 2, M3: scale (LVGL 9 lv_scale) with LVGL 8 lv_meter indicators.
+// scale (LVGL 9 lv_scale) with LVGL 8 lv_meter indicators.
 //
 // One widget draws round (inner / outer) and linear (top / bottom / left / right) scales: a main
 // line or arc, minor and major ticks, labels, value sections with their own look, and meter

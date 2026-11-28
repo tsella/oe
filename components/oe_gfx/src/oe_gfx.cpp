@@ -289,7 +289,7 @@ void IRAM_ATTR oe_gfx_draw_ring_aa(oe_gfx_surface_t *s, float cx, float cy, floa
     float ri_aa   = (r_inner > 0.6f) ? (r_inner - 0.6f) : 0.0f;
     float ro_aa2  = ro_aa * ro_aa;
     float ri_aa2  = ri_aa * ri_aa;
-    // Roadmap 3.5: Zero-sqrtf solid-interior band & first-order annular SDF
+    // Zero-sqrtf solid-interior band & first-order annular SDF
     float ro_sol  = (r_outer > 0.5f) ? (r_outer - 0.5f) : 0.0f;
     float ri_sol  = r_inner + 0.5f;
     float ro_sol2 = ro_sol * ro_sol;
@@ -443,7 +443,7 @@ void IRAM_ATTR oe_gfx_draw_arc_aa_clipped(oe_gfx_surface_t *s, float cx, float c
                     row_ptr[x] = blend_be(row_ptr[x], col.r, col.g, col.b, a);
                 }
             } else {
-                // Zero-sqrtf solid interior + first-order annular SDF (Roadmap 3.5)
+                // Zero-sqrtf solid interior + first-order annular SDF
                 if (r2 >= ri_sol2 && r2 <= ro_sol2) {
                     row_ptr[x] = solid_be;
                 } else {

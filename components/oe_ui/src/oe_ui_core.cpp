@@ -1042,7 +1042,7 @@ static void handle_keyboard_tap(oe_ui_ctx_t *ctx, oe_ui_obj_t *kb, int16_t tx, i
 
 static void dispatch_ev(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_event_code_t code, int32_t val, int16_t x, int16_t y) {
     if (!obj) return;
-    // LVGL Pro parity M2: user-driven value changes reach the ctx-level hook (two-way subject
+    // user-driven value changes reach the ctx-level hook (two-way subject
     // binders) without claiming the widget's single on_event slot.
     if (code == OE_UI_EV_VALUE_CHANGED && ctx && ctx->on_value_change) {
         ctx->on_value_change(obj, val, ctx->on_value_change_ctx);
@@ -1465,7 +1465,7 @@ bool oe_ui_anim_start(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float *field_ptr,
 }
 
 // ============================================================================
-// Integer exec animations + Q15 easing paths (LVGL Pro parity M1)
+// Integer exec animations + Q15 easing paths
 // ============================================================================
 static inline int32_t q15_mul(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 15); }
 

@@ -21,7 +21,7 @@ EXT_RAM_BSS_ATTR static obj_style_list_t s_obj_styles[OE_UI_MAX_OBJECTS];
 
 #if defined(OE_LVGL_EXT_ANIM) && OE_LVGL_EXT_ANIM
 // ----------------------------------------------------------------------------
-// Style transitions (LVGL Pro parity M5)
+// Style transitions
 // ----------------------------------------------------------------------------
 enum { TP_RADIUS, TP_BG_COLOR, TP_BG_OPA, TP_BORDER_WIDTH, TP_BORDER_COLOR, TP_TEXT_COLOR, TP_COUNT };
 static const lv_style_prop_t k_tp_id[TP_COUNT] = {

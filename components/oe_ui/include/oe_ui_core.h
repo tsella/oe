@@ -109,7 +109,7 @@ oe_ui_obj_t *oe_ui_dropdown_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_
 oe_ui_obj_t *oe_ui_text_input_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t w, int16_t h, const char *placeholder);
 oe_ui_obj_t *oe_ui_keyboard_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 
-// LVGL Pro parity Phase 2, M1. A spinner animates while it is visible on the active screen
+// . A spinner animates while it is visible on the active screen
 // (it keeps the frame loop awake then); hidden, it costs 0 frames.
 oe_ui_obj_t *oe_ui_spinner_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent, int16_t size);
 void oe_ui_spinner_set_anim_params(oe_ui_ctx_t *ctx, oe_ui_obj_t *sp, uint32_t period_ms, uint32_t arc_deg);
@@ -146,7 +146,7 @@ static inline int oe_ui_obj_ext(const oe_ui_obj_t *o) {
     return 0;
 }
 
-// LVGL Pro parity Phase 2, M2: images (oe_ui_image.cpp). Descriptors are LVGL 8 / 9 image
+// images (oe_ui_image.cpp). Descriptors are LVGL 8 / 9 image
 // converter output; supported formats: RGB565 (LE, swapped/BE, v8 TRUE_COLOR), v8 TRUE_COLOR_ALPHA
 // and CHROMA_KEYED, RGB565A8, ARGB8565, RGB888, ARGB8888, XRGB8888, L8, AL88, A1/A2/A4/A8,
 // I1/I2/I4/I8. Others (compressed, RAW, files) draw nothing.
@@ -174,7 +174,7 @@ bool oe_ui_img_dsc_valid(const oe_ui_img_dsc_t *d);
 // Draw `d` untransformed with its top-left at (x, y) into an RGB565-BE buffer (canvas helper)
 void oe_ui_img_blit_buf(uint16_t *dst_be, int dst_w, int dst_h, int x, int y, const oe_ui_img_dsc_t *d);
 
-// LVGL Pro parity Phase 2, M3: scale (lv_scale, lv_meter). Values map onto the arc (round) or the
+// scale (lv_scale, lv_meter). Values map onto the arc (round) or the
 // main line (linear); angles are degrees clockwise from 3 o'clock, as in LVGL.
 oe_ui_obj_t *oe_ui_scale_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 void oe_ui_scale_set_mode(oe_ui_ctx_t *ctx, oe_ui_obj_t *sc, oe_ui_scale_mode_t mode);
@@ -202,7 +202,7 @@ oe_ui_obj_t *oe_ui_scale_owner_of(const void *section_or_indicator);
 oe_ui_scale_ext_t *oe_ui_scale_ext(const oe_ui_obj_t *sc, bool create);
 extern void (*oe_ui_scale_paint_hook)(void *surface, const oe_ui_obj_t *sc, const oe_gfx_rect_t *clip);
 
-// LVGL Pro parity Phase 2, M4: option picker (lv_roller). Options are '\n'-separated and copied
+// option picker (lv_roller). Options are '\n'-separated and copied
 // (LVGL semantics) into a pool (8 pickers, 512 B / 64 options each).
 oe_ui_obj_t *oe_ui_picker_create(oe_ui_ctx_t *ctx, oe_ui_obj_t *parent);
 bool        oe_ui_picker_set_options(oe_ui_ctx_t *ctx, oe_ui_obj_t *pk, const char *options, bool infinite);
@@ -230,7 +230,7 @@ extern int (*oe_ui_text_width_fn)(const oe_bm_font_t *font, const char *str);
 // Send a user-driven OE_UI_EV_VALUE_CHANGED (fires ctx->on_value_change first, like the built-ins)
 void oe_ui_emit_value_changed(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int32_t value);
 
-// LVGL Pro parity Phase 2, M6: tileview (lv_tileview; lv_tabview's content). Tiles are the
+// tileview (lv_tileview; lv_tabview's content). Tiles are the
 // tileview's size, placed on a col x row grid; `dirs` (OE_UI_DIR_*) are the directions a tile can
 // be left in. Swipes follow the finger and snap; with a back surface (oe_ui_set_back_surface)
 // and the drivers' composite pushes, a frame costs one composite push however busy the tiles are.
@@ -257,7 +257,7 @@ extern const oe_ui_tile_ops_t *oe_ui_tile_ops; // Set by oe_ui_tileview_create()
 // Paint `r` of the active screen into `s` (no dirty bookkeeping; marks `s` dirty over r)
 void oe_ui_paint_rect(oe_ui_ctx_t *ctx, oe_gfx_surface_t *s, const oe_gfx_rect_t *r);
 
-// LVGL Pro parity Phase 2, M7: grid widgets (oe_ui_grid.cpp, linked only when one is created).
+// grid widgets (oe_ui_grid.cpp, linked only when one is created).
 // Button matrix: `map` is a "" or NULL terminated array of labels, "\n" starts a new row; it is
 // not copied (LVGL semantics). VALUE_CHANGED (value = button index) on press, or on release for
 // OE_UI_BM_CTRL_CLICK_TRIG buttons.
@@ -327,7 +327,7 @@ void oe_ui_chart_push_series(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, int series_idx,
 void oe_ui_chart_set_type(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, oe_ui_chart_type_t type);
 void oe_ui_chart_set_warn(oe_ui_ctx_t *ctx, oe_ui_obj_t *obj, float warn_val);
 
-// LVGL Pro parity Phase 2b: P3 widgets (oe_ui_p3.cpp, dead-code strippable via oe_ui_p3_ops)
+// P3 widgets (oe_ui_p3.cpp, dead-code strippable via oe_ui_p3_ops)
 typedef struct {
     void (*paint)(void *surface, const oe_ui_obj_t *o, const oe_gfx_rect_t *clip);
     void (*tap)(oe_ui_ctx_t *ctx, oe_ui_obj_t *o, int16_t x, int16_t y);

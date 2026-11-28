@@ -260,7 +260,7 @@ static bool test_T52_union_setters_check_type() {
 }
 
 // ---------------------------------------------------------------------------
-// T53 (LVGL Pro parity M1): integer exec animations (delay / repeat / playback / Q15 paths /
+// T53: integer exec animations (delay / repeat / playback / Q15 paths /
 // done_cb / replace / delete-safety), per-frame hook, idle-aware step_and_render and the
 // LVGL-style lv_tick + lv_timer_handler driver.
 // ---------------------------------------------------------------------------
@@ -439,7 +439,7 @@ static bool test_T54_banded_full_repaint_matches_full_render() {
 }
 
 // ---------------------------------------------------------------------------
-// LVGL Pro parity M2: subjects, observers & data binding (SM-10, INV-S1..INV-S4)
+// Subjects, observers & data binding (SM-10, INV-S1..INV-S4)
 // ---------------------------------------------------------------------------
 static int g_obs_calls = 0;
 static int32_t g_obs_last = 0;
@@ -741,7 +741,7 @@ static bool test_T58_flag_and_state_binders() {
 }
 
 // ---------------------------------------------------------------------------
-// LVGL Pro parity M3: lv_anim_t, bezier paths & timelines
+// lv_anim_t, bezier paths & timelines
 // ---------------------------------------------------------------------------
 static int32_t g_var_val = 0;
 static void set_var_val(void *var, int32_t v) { *(int32_t *)var = v; }
@@ -972,7 +972,7 @@ static bool test_T62_delete_target_mid_animation() {
 }
 
 // ---------------------------------------------------------------------------
-// LVGL Pro parity M4: translations
+// Translations
 // ---------------------------------------------------------------------------
 static oe_ui_ctx_t *tr_ctx(oe_ui_obj_t **scr_out) {
     static oe_ui_ctx_t ui;
@@ -1179,7 +1179,7 @@ static bool test_T68_delete_tagged_label_clears_bit() {
 }
 
 // ---------------------------------------------------------------------------
-// LVGL Pro parity M5: style transitions & gradients
+// Style transitions & gradients
 // ---------------------------------------------------------------------------
 static inline uint32_t rgb_of(oe_ui_color_t c) { return ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b; }
 
@@ -1502,7 +1502,7 @@ static bool test_T65_dithered_gradient_has_no_wide_bands() {
 }
 
 // ---------------------------------------------------------------------------
-// LVGL Pro parity M6: animated screen loads (SM-14)
+// Animated screen loads (SM-14)
 // ---------------------------------------------------------------------------
 struct ScrEv { lv_obj_t *obj; lv_event_code_t code; };
 static std::vector<ScrEv> g_scr_ev;

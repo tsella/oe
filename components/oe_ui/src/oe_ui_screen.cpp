@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity Phase 1 M6 — animated screen loads (SM-14).
+// animated screen loads (SM-14).
 //
 // IDLE -> DELAY (old screen live) -> PREP (new screen rendered into the back surface, one
 // budgeted band per frame, nothing pushed) -> RUN (one oe_co5300 composite per frame from the

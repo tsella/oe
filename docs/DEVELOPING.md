@@ -16,10 +16,8 @@ Read the relevant guide before touching hardware-facing code:
 
 | Area | Files |
 | :--- | :--- |
-| **State Machines & Invariants** | [`STATE_MACHINES.md`](STATE_MACHINES.md). **Mandatory read.** It covers the formal state machines (`SM-1`–`SM-17`), invariants, transition tables, audited bugs, and the regression matrix (`T01`–`T86`). |
-| **Code Review** | [`CODE_REVIEW.md`](CODE_REVIEW.md) (prioritized holistic audit and its fix status) |
+| **State Machines & Invariants** | [`STATE_MACHINES.md`](STATE_MACHINES.md). **Mandatory read.** It covers the formal state machines (`SM-1`–`SM-18`), invariants, transition tables, and the regression matrix (`T01`–`T140`). |
 | **Benchmarks** | [`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md) |
-| **Plans in Progress** | [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md), [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md), [`LVGL_PRO_PHASE2.md`](LVGL_PRO_PHASE2.md), [`LVGL_PRO_PHASE3.md`](LVGL_PRO_PHASE3.md), [`LVGL_PRO_PHASE4.md`](LVGL_PRO_PHASE4.md) |
 | **Performance Tricks Log** | [`BLACKMAGIC.md`](../BLACKMAGIC.md) (measured ESP32-S3 + CO5300 optimization tricks and pitfalls) |
 | **Per-Board Hardware Cookbooks** | [`boards/README.md`](../boards/README.md), [`boards/waveshare_esp32s3_touch_amoled_175/COOKBOOK.md`](../boards/waveshare_esp32s3_touch_amoled_175/COOKBOOK.md), [`boards/TEMPLATE.md`](../boards/TEMPLATE.md). **Refer to the target board's cookbook** before changing memory, power, radio, audio, storage, or pinout code, and keep it up to date as new constraints are learned. |
 | **60 FPS Optimization Notes** | [`optimizations/README.md`](optimizations/README.md), [`display_co5300.md`](optimizations/display_co5300.md), [`touch_cst9217.md`](optimizations/touch_cst9217.md), [`graphics_and_ui.md`](optimizations/graphics_and_ui.md), [`audio_es8311.md`](optimizations/audio_es8311.md) |
@@ -32,12 +30,12 @@ Read the relevant guide before touching hardware-facing code:
 oe/ (optimi-embedded)
 ├── boards/             # Multi-board metadata (board.schema.json, boards/<id>/board.yaml, board.cpp, baseline.json, sdkconfig.board, partitions.csv)
 ├── components/         # Standalone oe_* libraries incl. oe_hal, oe_board (SM-17), oe_gfx (oe_gfx_geom.h), oe_ui, oe_lvgl_compat, oe_xml_rt
-├── oe_demos/           # 20-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')
+├── oe_demos/           # 21-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')
 ├── oe_studio/          # Local web UI studio, oe XML compiler (native oe_ui default + LVGL 9), golden checks & MCP server
-├── tests/              # C++20 host suites: FSM T01..T47 + T87 + T101 + T106..T110 + T119..T120, render T48..T102 + T111..T118, native T103..T105
+├── tests/              # C++20 host suites (140 tests): FSM (74), render (63), native XML app (3)
 ├── tools/              # gen_board.py (board.yaml -> oe_board_config.h), font generator (4-bit AA), benchmark charts, serial capture
 ├── examples/oe_xml/    # oe XML example projects and committed generated C
-├── docs/               # Usage guide, benchmark report, roadmap, state machines, cookbooks (per-board READMEs live in boards/<id>/)
+├── docs/               # Usage guide, benchmark report, UI/XML/Studio references, state machines, cookbooks (per-board READMEs live in boards/<id>/)
 └── .github/            # CI (host tests, sanitizers, firmware build) and PR policy checks
 ```
 

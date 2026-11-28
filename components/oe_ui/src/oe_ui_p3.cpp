@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity Phase 2b: Priority-3 Widgets (Calendar, QR Code, Spangroup, Animated GIF).
+// Priority-3 Widgets (Calendar, QR Code, Spangroup, Animated GIF).
 //
 // Architectural invariants:
 // - 0 B extra internal DRAM: every widget pool & LZW scratch buffer uses EXT_RAM_BSS_ATTR.

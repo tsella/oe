@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// LVGL Pro parity Phase 2, M2: images and image buttons.
+// images and image buttons.
 //
 // Descriptors are the C arrays LVGL 8 and LVGL 9 image converters emit (one superset struct,
 // oe_ui_img_dsc_t). Pixels are fetched straight from the descriptor (flash), so nothing is

@@ -181,7 +181,7 @@ esp_err_t oe_power_init(void) {
     if (already) return ESP_OK;
 
 #ifdef CONFIG_PM_ENABLE
-    // Roadmap 2.1: Auto DFS 240 MHz <-> 80 MHz on idle (APB stays 80 MHz -> QSPI & USB-JTAG rock-solid)
+    // Auto DFS 240 MHz <-> 80 MHz on idle (APB stays 80 MHz -> QSPI & USB-JTAG rock-solid)
     esp_pm_config_t pm_cfg = {};
     pm_cfg.max_freq_mhz       = 240;
     pm_cfg.min_freq_mhz       = 80;

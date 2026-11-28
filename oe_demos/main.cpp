@@ -387,34 +387,34 @@ extern "C" void app_main(void) {
                      (int)oe_power_is_imu_enabled(),
                      sys.pmic.batt_percent, sys.pmic.batt_mv, (int)sys.pmic.usb_plugged);
         } else if ((cmd == 'l' || cmd == 'L') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_play_easing_lab(); // Phase 1 M1 animation engine showcase
+            demo_ui_kit_play_easing_lab(); // animation engine showcase
         } else if ((cmd == 't' || cmd == 'T') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_play_timeline();   // Phase 1 M3 lv_anim_timeline_t showcase
+            demo_ui_kit_play_timeline();   // lv_anim_timeline_t showcase
         } else if ((cmd == 'r' || cmd == 'R') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_next_language();   // Phase 1 M4 lv_translation_* showcase
+            demo_ui_kit_next_language();   // lv_translation_* showcase
         } else if ((cmd == 'k' || cmd == 'K') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_cycle_backdrop();  // Phase 1 M5 gradient bench + backdrop cycle
+            demo_ui_kit_cycle_backdrop();  // gradient bench + backdrop cycle
             continue;                      // The bench is not a UI frame: don't time this iteration
         } else if ((cmd == 'w' || cmd == 'W') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_next_screen_anim(); // Phase 1 M6 lv_screen_load_anim showcase
+            demo_ui_kit_next_screen_anim(); // lv_screen_load_anim showcase
         } else if ((cmd == 'v' || cmd == 'V') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_widgets_load();     // Phase 2 M1 spinner / LED / line card
+            demo_ui_kit_widgets_load();     // spinner / LED / line card
         } else if ((cmd == 'x' || cmd == 'X') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_images_spin();      // Phase 2 M2 image card
+            demo_ui_kit_images_spin();      // image card
         } else if ((cmd == 'y' || cmd == 'Y') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_scale_sweep();      // Phase 2 M3 scale card
+            demo_ui_kit_scale_sweep();      // scale card
         } else if ((cmd == 'o' || cmd == 'O') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_roller_fling();     // Phase 2 M4 roller card
+            demo_ui_kit_roller_fling();     // roller card
         } else if (cmd == 'u' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_composites_step();  // Phase 2 M5 list / menu / msgbox card
+            demo_ui_kit_composites_step();  // list / menu / msgbox card
         } else if (cmd == 'z' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_tiles_step();       // Phase 2 M6 tabview / tileview + swipe composite
+            demo_ui_kit_tiles_step();       // tabview / tileview + swipe composite
         } else if (cmd == ';' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_grid_step();        // Phase 2 M7 button matrix / spinbox / table
+            demo_ui_kit_grid_step();        // button matrix / spinbox / table
         } else if (cmd == '[' && g_demos[s_cur_idx] == &g_demo_ui_kit) {
             demo_ui_kit_xml_step();         // Phase 3 screens generated from oe XML
         } else if ((cmd == 'q' || cmd == 'Q') && g_demos[s_cur_idx] == &g_demo_ui_kit) {
-            demo_ui_kit_images_bench();     // Phase 2 M2 image painter timings
+            demo_ui_kit_images_bench();     // image painter timings
             continue;                       // Not a UI frame: don't time this iteration
         } else if (cmd == '!' && !s_sliding) {
             if (g_demos[s_cur_idx]->on_boot_btn) g_demos[s_cur_idx]->on_boot_btn(); // BOOT emulation

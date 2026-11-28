@@ -4,7 +4,7 @@ menu "Optimi Embedded On-Device Runtime XML Loader (oe_xml_rt)"
         bool "Enable on-device streaming XML loader & bytecode evaluator (oe_xml_rt)"
         default n
         help
-            Optional LVGL Pro Phase 5 clean-room runtime XML loader (zero malloc,
+            Optional on-device streaming runtime XML loader (zero malloc,
             zero DOM, streaming SAX tokenizer) and compact stack-based bytecode
             expression evaluator for over-the-air UI updates without reflashing.
             Disabled by default (0 B Flash / 0 B RAM).

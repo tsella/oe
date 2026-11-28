@@ -32,7 +32,7 @@ extern "C" {
 #endif
 #endif
 #define OE_UI_MAX_CHILDREN     16
-// Concurrent property animations (LVGL Pro parity M1: timelines/transitions need more slots)
+// Concurrent property animations (timelines/transitions need more slots)
 // Frame-budgeted full repaints: a full-screen invalidation is painted as N horizontal bands on N
 // consecutive frames (clearing + painting all 466 rows in PSRAM costs ~18 ms on its own).
 #ifndef OE_UI_FULL_REPAINT_BANDS
@@ -57,7 +57,7 @@ extern "C" {
 #define OE_UI_DROPDOWN_OPT_LEN 20
 #define OE_UI_KB_MAX_COLS      11
 
-// Gradient backgrounds (LVGL Pro parity M5): opt-in, the renderer ignores style.grad without it
+// Gradient backgrounds : opt-in, the renderer ignores style.grad without it
 #if defined(CONFIG_OE_UI_GRADIENTS) && !defined(OE_UI_GRADIENTS)
 #define OE_UI_GRADIENTS 1
 #endif
@@ -444,7 +444,7 @@ typedef enum {
     OE_UI_TRANS_SLIDE_DOWN,
 } oe_ui_trans_t;
 
-// Animated screen loads (LVGL Pro parity M6; values match LVGL 9 lv_screen_load_anim_t)
+// Animated screen loads (values match LVGL 9 lv_screen_load_anim_t)
 typedef enum {
     OE_UI_SCR_ANIM_NONE = 0,
     OE_UI_SCR_ANIM_OVER_LEFT,   // New screen slides in over the old one, moving left
@@ -861,7 +861,7 @@ typedef struct {
 
 typedef struct oe_ui_ctx_s oe_ui_ctx_t;
 
-// Per-frame hook (LVGL Pro parity M1): run once per oe_ui_step_and_render() after input and
+// Per-frame hook : run once per oe_ui_step_and_render after input and
 // anims, right before render, so anything they changed (subject sets) lands in this frame.
 // Returns true while the hook still has pending work (keeps the frame loop awake).
 typedef bool (*oe_ui_frame_hook_t)(oe_ui_ctx_t *ctx, int64_t now_us, void *hook_ctx);
@@ -872,7 +872,7 @@ typedef void (*oe_ui_delete_hook_t)(oe_ui_obj_t *obj, uint16_t pool_idx, void *h
 // Optional state-change hook (PRESSED/CHECKED/FOCUSED/DISABLED) used to re-cascade
 // state-scoped styles (Code Review P1-9). Must not mutate widget state itself.
 typedef void (*oe_ui_state_hook_t)(oe_ui_obj_t *obj, void *hook_ctx);
-// Optional value-change hook (LVGL Pro parity M2): fired for every user-driven
+// Optional value-change hook : fired for every user-driven
 // OE_UI_EV_VALUE_CHANGED (slider/arc drag, switch/checkbox toggle, dropdown pick, text input)
 // before the widget's own on_event. Programmatic setters do not fire it.
 typedef void (*oe_ui_value_hook_t)(oe_ui_obj_t *obj, int32_t value, void *hook_ctx);

@@ -8,7 +8,7 @@
 
 | Capability | LVGL v8/v9 | `oe_ui` (`optimi_embedded`) |
 | :--- | :--- | :--- |
-| **Flash footprint** | `~380 KB – 700 KB` | **`47.4 KB`** core (v0.4.0 link map); every widget plus `CONFIG_OE_UI_GRADIENTS`: `115.6 KB`. Per-family sizes in [`LVGL_PORTING.md`](LVGL_PORTING.md#phase-2-widgets-linked-only-when-used-v040-showcase-link-map) |
+| **Flash footprint** | `~380 KB – 700 KB` | **`47.4 KB`** core; every widget plus `CONFIG_OE_UI_GRADIENTS`: `115.6 KB`. Per-family sizes in [`LVGL_PORTING.md`](LVGL_PORTING.md#optional-widgets-linked-only-when-used) |
 | **Memory allocation** | Dynamic `lv_malloc` / `lv_free` heap | **Fixed zero-fragmentation pool** (`oe_ui_ctx_t` in PSRAM, `0 B` internal DMA SRAM!) |
 | **Idle CPU & SPI traffic** | Periodic `lv_timer_handler` ticks | **True 0-frame idle** (`0` CPU paint, `0` SPI bytes, `80 MHz` DFS + `TP_INT` IRQ wake) |
 | **Dirty-region rendering** | Partial invalidation areas | **Iterative transitive fixed-point dirty rects** (`oe_gfx_dirty.h`) + strict widget culling |
@@ -16,7 +16,7 @@
 | **Live Font Switching** | Per-style rebuild | **1-call `oe_ui_set_default_font()`** across 8 bundled 4-bit AA fonts (`SF Rounded`, `Mono`, `Serif`, `Pixel 1-bit`, `Large 20/26`, tabular numerals) |
 | **Layout engine** | Flex & Grid | **Flex Row & Column** built-in (`START`, `CENTER`, `END`, `SPACE_BETWEEN`, `pad`, `gap`) + opt-in **`LV_LAYOUT_GRID`** via [`oe_lvgl_compat`](LVGL_PORTING.md) (`1.28 KB`) |
 | **Input & Gesture FSM** | `lv_indev` | **Explicit Pointer Capture FSM (`SM-7`)**: press, click, double-click, long-press, drag-to-scroll handoff, modal/dropdown/keyboard traps (`INV-U1..U7`) |
-| **Host unit testing** | Requires SDL/simulator setup | **Zero-dependency C++20 host tests** compiling real `oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_ui_render.cpp` and the Phase 2 widget files in `< 2 s` (`T15`–`T24`, `T37`–`T86`, `T88`–`T100`) |
+| **Host unit testing** | Requires SDL/simulator setup | **Zero-dependency C++20 host tests** compiling real `oe_ui_core.cpp`, `oe_ui_widgets.cpp`, `oe_ui_render.cpp`, and optional widget modules in `< 2 s` (`T15`–`T24`, `T37`–`T86`, `T88`–`T120`) |
 
 ---
 

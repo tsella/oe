@@ -1,6 +1,6 @@
 # `oe` XML Dialect v1 — Reference
 
-`oe` XML describes `oe` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into C — direct `oe_ui` C by default (`target="native"`), or plain LVGL 9 C (`target="lvgl"` / `--target lvgl`). The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
+`oe` XML describes `oe` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into C — direct `oe_ui` C by default (`target="native"`), or plain LVGL 9 C (`target="lvgl"` / `--target lvgl`). The device needs no XML parser and pays no RAM for it (an optional streaming runtime loader `oe_xml_rt` is available behind `CONFIG_OE_XML_RUNTIME`). The format is `optimi_embedded`'s own XML dialect and does not read or write third-party XML formats.
 
 ```bash
 node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml

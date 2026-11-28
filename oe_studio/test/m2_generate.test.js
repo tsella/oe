@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
-// Phase 3 M2: the XML → C generator (S22–S31).
+// the XML → C generator (S22–S31).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

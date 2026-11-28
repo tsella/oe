@@ -966,7 +966,7 @@ void build_v8(lv_obj_t *scr) {
 }
 ```
 
-A button matrix, spinbox or table is **one** pool object however many keys or cells it has; the key map is not copied (keep it `static`), table text is. `VALUE_CHANGED` on a button matrix carries the button id as the event param and fires on press, or on release for `CLICK_TRIG` buttons. `lv_spinbox_increment` / `decrement` send `VALUE_CHANGED`, `lv_spinbox_set_value` does not. A msgbox created on `NULL` is modal: it dims the screen and traps taps until closed (`lv_msgbox_close` or `close_async`). What is accepted but not drawn (button repeat, RECOLOR, table cell wrapping) is listed in [`LVGL_PRO_PHASE2.md` §4](LVGL_PRO_PHASE2.md#4-deferred-items).
+A button matrix, spinbox or table is **one** pool object however many keys or cells it has; the key map is not copied (keep it `static`), table text is. `VALUE_CHANGED` on a button matrix carries the button id as the event param and fires on press, or on release for `CLICK_TRIG` buttons. `lv_spinbox_increment` / `decrement` send `VALUE_CHANGED`, `lv_spinbox_set_value` does not. A msgbox created on `NULL` is modal: it dims the screen and traps taps until closed (`lv_msgbox_close` or `close_async`). Button repeat, `RECOLOR`, and table cell wrapping are accepted as no-ops.
 
 ---
 

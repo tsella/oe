@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 // ============================================================================
-// oe_xml_rt — On-Device Streaming Runtime XML Loader (Phase 5)
+// oe_xml_rt — On-Device Streaming Runtime XML Loader
 //
 // Zero malloc, zero DOM: SAX-style streaming tokenizer that reads directly
 // from a caller-provided buffer (Flash / LittleFS / RAM) and constructs oe_ui
