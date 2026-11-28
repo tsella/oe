@@ -1,0 +1,20 @@
+menu "Optimi Embedded Secure Store (oe_secure_store)"
+
+    config OE_SEC_PARTITION_LABEL
+        string "Encrypted NVS partition label"
+        default "oe_sec"
+        help
+            Dedicated NVS partition used exclusively by oe_secure_store.
+            Never mounted in plaintext; requires CONFIG_NVS_ENCRYPTION=y.
+
+    config OE_SEC_HMAC_KEY_ID
+        int "eFuse HMAC key block ID (0..5) for HMAC scheme"
+        range 0 5
+        default 0
+        help
+            ESP32-S3 eFuse key block (BLOCK_KEY0..BLOCK_KEY5) used by the
+            hardware HMAC peripheral when CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y.
+            oe_sec_init() NEVER auto-burns this eFuse; call oe_sec_provision()
+            explicitly or burn via espefuse.py with purpose HMAC_UP.
+
+endmenu

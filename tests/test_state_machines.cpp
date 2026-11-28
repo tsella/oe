@@ -27,6 +27,7 @@
 #include "oe_sd_fsm.h"
 #include "oe_pmic_fsm.h"
 #include "oe_qmi8658_fsm.h"
+#include "oe_sec_fsm.h"
 #include "dot_burst.h"
 
 static int g_pass = 0;
@@ -1863,6 +1864,79 @@ static bool test_T120_board_geom_mount_and_rotation(void) {
     return true;
 }
 
+static bool test_T121_secure_store_fsm_and_never_plaintext() {
+    oe_sec_fsm_t f;
+    oe_sec_fsm_reset(&f);
+    ASSERT_TRUE(f.state == OE_SEC_ST_UNINIT, "starts UNINIT");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", "tok", true), "INV-SEC5: uninit denies IO");
+    ASSERT_TRUE(f.denied_ops == 1, "denied_ops incremented");
+
+    // INV-SEC1: Never plaintext — disabled encryption stays UNAVAILABLE even if mount_ok=true
+    ASSERT_TRUE(!oe_sec_fsm_on_init(&f, false, OE_SEC_SCHEME_HMAC_EFUSE, true, true, true),
+                "INV-SEC1: refuses init without hw_enc_compiled");
+    ASSERT_TRUE(f.state == OE_SEC_ST_UNAVAILABLE, "state UNAVAILABLE");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", "tok", true), "UNAVAILABLE denies IO");
+    ASSERT_TRUE(!oe_sec_fsm_can_provision(&f, OE_SEC_PROVISION_CONFIRM_MAGIC, false,
+                                          OE_SEC_SCHEME_HMAC_EFUSE, true),
+                "INV-SEC3: refuses provision without hw_enc_compiled");
+
+    // Flash-Encryption scheme MUST have flash encryption active (never plaintext nvs_keys)
+    oe_sec_fsm_reset(&f);
+    ASSERT_TRUE(!oe_sec_fsm_on_init(&f, true, OE_SEC_SCHEME_FLASH_ENC, false, true, true),
+                "INV-SEC1: Flash-Enc scheme refuses inactive flash encryption");
+    ASSERT_TRUE(f.state == OE_SEC_ST_UNAVAILABLE, "state UNAVAILABLE when flash enc off");
+    ASSERT_TRUE(!oe_sec_fsm_can_provision(&f, OE_SEC_PROVISION_CONFIRM_MAGIC, true,
+                                          OE_SEC_SCHEME_FLASH_ENC, false),
+                "INV-SEC3: Flash-Enc provision blocked when flash enc off");
+
+    // INV-SEC2: Missing hardware key enters UNPROVISIONED (no surprise eFuse burn)
+    oe_sec_fsm_reset(&f);
+    ASSERT_TRUE(!oe_sec_fsm_on_init(&f, true, OE_SEC_SCHEME_HMAC_EFUSE, false, false, false),
+                "INV-SEC2: missing HMAC key fails closed");
+    ASSERT_TRUE(f.state == OE_SEC_ST_UNPROVISIONED, "state UNPROVISIONED");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", "tok", true), "UNPROVISIONED denies IO");
+
+    // INV-SEC3: Explicit confirmation magic required for provisioning
+    ASSERT_TRUE(!oe_sec_fsm_can_provision(&f, 0xDEADBEEFu, true, OE_SEC_SCHEME_HMAC_EFUSE, false),
+                "INV-SEC3: wrong magic rejected");
+    ASSERT_TRUE(oe_sec_fsm_can_provision(&f, OE_SEC_PROVISION_CONFIRM_MAGIC, true,
+                                         OE_SEC_SCHEME_HMAC_EFUSE, false),
+                "INV-SEC3: valid magic allowed for HMAC without flash enc");
+
+    // Mount failure enters FAULT and denies IO
+    ASSERT_TRUE(!oe_sec_fsm_on_init(&f, true, OE_SEC_SCHEME_HMAC_EFUSE, false, true, false),
+                "mount failure fails closed");
+    ASSERT_TRUE(f.state == OE_SEC_ST_FAULT, "state FAULT");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", "tok", true), "FAULT denies IO");
+
+    // Successful encrypted init transitions to READY
+    ASSERT_TRUE(oe_sec_fsm_on_init(&f, true, OE_SEC_SCHEME_HMAC_EFUSE, false, true, true),
+                "encrypted HMAC init succeeds");
+    ASSERT_TRUE(f.state == OE_SEC_ST_READY, "state READY");
+    ASSERT_TRUE(!oe_sec_fsm_can_provision(&f, OE_SEC_PROVISION_CONFIRM_MAGIC, true,
+                                          OE_SEC_SCHEME_HMAC_EFUSE, false),
+                "INV-SEC3: refuses re-provision when already READY");
+
+    // INV-SEC4: Namespace & key validation
+    ASSERT_TRUE(oe_sec_fsm_allow_io(&f, "auth", "api_key_1234567", true), "15-char key allowed");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", "api_key_12345678", true), "16-char key rejected");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, nullptr, "k", true), "NULL ns rejected");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", nullptr, true), "NULL key rejected when required");
+    ASSERT_TRUE(oe_sec_fsm_allow_io(&f, "auth", nullptr, false), "NULL key allowed for erase_ns");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "", "k", true), "empty ns rejected");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "a b", "k", true), "space in ns rejected");
+    ASSERT_TRUE(!oe_sec_fsm_allow_io(&f, "auth", "k\n", true), "control char in key rejected");
+
+    // Secret buffer zeroization
+    uint8_t secret[32];
+    std::memset(secret, 0xA5, sizeof(secret));
+    oe_sec_zeroize(secret, sizeof(secret));
+    for (size_t i = 0; i < sizeof(secret); ++i) {
+        ASSERT_TRUE(secret[i] == 0, "oe_sec_zeroize clears all bytes");
+    }
+    return true;
+}
+
 int main() {
     std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -1921,6 +1995,7 @@ int main() {
     RUN_TEST("T110 oe_qmi   QMI8658 WoM clamp & raise-to-wake gesture FSM", test_T110_qmi8658_fsm_wom_and_gestures);
     RUN_TEST("T119 oe_board SM-17 bring-up FSM (INV-BD1..INV-BD5)", test_T119_board_fsm_lifecycle_and_invariants);
     RUN_TEST("T120 oe_hal   board config cross-check, oe_gfx_geom identity, IMU mount & rotation", test_T120_board_geom_mount_and_rotation);
+    RUN_TEST("T121 oe_sec   SM-18 encrypted-only secure store FSM (INV-SEC1..INV-SEC5)", test_T121_secure_store_fsm_and_never_plaintext);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
