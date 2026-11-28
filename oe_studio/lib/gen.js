@@ -13,7 +13,7 @@
 
 import fs from 'node:fs';
 import { decodePng } from './png.js';
-import { FONTS, PARTS, STATES, LOOK_PROPS, EVENTS, SCREEN_ANIMS, EASES, WIDGETS } from './schema.js';
+import { FONTS, PARTS, STATES, LOOK_PROPS, EVENTS, SCREEN_ANIMS, EASES, WIDGETS, SYMBOLS } from './schema.js';
 import { cstr, hex6, STR_BUF, REVERSE_ANIM, makeExpr, helpersC, studioBlock, eventsStubs } from './gen_common.js';
 import { generateNative } from './gen_native.js';
 
@@ -381,6 +381,11 @@ function generateLvgl(model) {
     let textChild = null;
     switch (w.kind) {
       case 'label': setText(o, a.text, 'lv_label_set_text'); break;
+      case 'symbol': {
+        const sym = SYMBOLS[a.name];
+        if (sym) lines.push(`lv_label_set_text(${o}, ${sym.lv || sym.oe});`);
+        break;
+      }
       case 'button':
         if (a.text !== undefined) {
           // The label is created after the button's looks (below): the shim copies the button's

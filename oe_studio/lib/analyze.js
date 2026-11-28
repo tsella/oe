@@ -914,6 +914,9 @@ function lintGlyphs(model, warn) {
       for (const s of texts(w.attrs.text)) for (const ch of s) if (!FONT_GLYPHS[f].includes(ch)) bad.add(ch);
       if (bad.size) warn(w, 'font-glyphs', `the ${f} px font only draws ${FONT_GLYPHS[f]}; ${[...bad].map((c) => (c === ' ' ? 'space' : `'${c}'`)).join(', ')} will not show (use a font up to 28 px for text)`);
     }
+    if (w.kind === 'symbol' && f && (f === 12 || Object.hasOwn(FONT_GLYPHS, f))) {
+      warn(w, 'font-glyphs', `the ${f} px font has no symbol glyphs; use font 14–28 for <symbol>`);
+    }
     w.children.forEach(visit);
     w.subs.forEach((s) => s.children.forEach(visit));
   };

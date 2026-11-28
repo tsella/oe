@@ -297,6 +297,14 @@ LVGL: `lv_label_create`
 | :--- | :--- | :--- | :--- |
 | `text` | `text` |  | Text, @string or {expr} |
 
+#### `<symbol>`: Phosphor Fill icon (75 OE / 62 LV)
+
+LVGL: `lv_label_create`
+
+| Attribute | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `name` * | `home` \| `bars` \| `list` \| `ok` \| `close` \| `plus` \| `minus` \| `up` \| `down` \| `left` \| `right` \| `refresh` \| `eye-open` \| `eye-close` \| `bullet` \| `audio` \| `video` \| `play` \| `pause` \| `stop` \| `prev` \| `next` \| `eject` \| `shuffle` \| `loop` \| `mute` \| `volume-mid` \| `volume-max` \| `power` \| `charge` \| `batt-full` \| `batt-3` \| `batt-2` \| `batt-1` \| `batt-empty` \| `wifi` \| `bluetooth` \| `usb` \| `gps` \| `bell` \| `file` \| `directory` \| `image` \| `drive` \| `sd-card` \| `save` \| `download` \| `upload` \| `edit` \| `cut` \| `copy` \| `paste` \| `trash` \| `backspace` \| `new-line` \| `keyboard` \| `settings` \| `warning` \| `tint` \| `dummy` \| `mic` \| `lock` \| `thermo` \| `sun` \| `moon` \| `call` \| `envelope` \| `heart` \| `comment` \| `share` \| `user` \| `sparkles` \| `robot` \| `terminal` \| `clock` | `wifi` | Symbol name (see docs/Symbol_Contact_Sheet.png) |
+
 #### `<button>`: Button (text makes a centred label)
 
 LVGL: `lv_button_create` · takes widget children

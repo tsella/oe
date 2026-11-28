@@ -1528,7 +1528,7 @@ ov.addEventListener('drop', (ev) => {
 
 // ---------- palette (with live search) ----------
 const STARTERS = {
-  label: ' text="Label"', button: ' text="Button"', checkbox: ' text="Option"', dropdown: ' options="One|Two|Three"', roller: ' options="One|Two|Three" rows="3"',
+  label: ' text="Label"', symbol: ' name="wifi" font="26"', button: ' text="Button"', checkbox: ' text="Option"', dropdown: ' options="One|Two|Three"', roller: ' options="One|Two|Three" rows="3"',
   textarea: ' placeholder="Type here"', line: ' points="0,0 80,20 160,0"',
 };
 const STARTER_KIDS = {
@@ -2105,6 +2105,53 @@ function makeAlignBar(nodes) {
   );
 }
 
+function makeSymbolPicker(n) {
+  const syms = S.schema?.symbols;
+  if (!syms) return null;
+  const cur = n.attrs.name || '';
+  const filter = el('input', { type: 'search', class: 'sym-filter', placeholder: 'Filter 75 symbols (wifi, sparkles, heart…)', 'aria-label': 'Filter symbols' });
+  const list = el('div', { class: 'sym-list' });
+  const render = () => {
+    const q = filter.value.trim().toLowerCase();
+    const groups = new Map();
+    for (const [k, info] of Object.entries(syms)) {
+      if (q && !k.includes(q) && !info.group.toLowerCase().includes(q) && !info.oe.toLowerCase().includes(q)) continue;
+      if (!groups.has(info.group)) groups.set(info.group, []);
+      groups.get(info.group).push([k, info]);
+    }
+    if (!groups.size) {
+      list.replaceChildren(el('div', { class: 'layers-empty' }, `No symbols matching "${q}".`));
+      return;
+    }
+    const sections = [];
+    for (const [g, entries] of groups) {
+      sections.push(el('div', { class: 'sym-group' },
+        el('div', { class: 'sym-group-hdr' }, g, el('span', {}, String(entries.length))),
+        el('div', { class: 'sym-grid' }, ...entries.map(([k, info]) => el('button', {
+          type: 'button',
+          class: `sym-btn${k === cur ? ' active' : ''}`,
+          title: `${info.oe}${info.lv ? ` / ${info.lv}` : ' (OE native only)'} · U+${info.cp.toString(16).toUpperCase().padStart(4, '0')}`,
+          onclick: () => edit([{ op: 'set', node: n.path, attr: 'name', value: k }]),
+        },
+          el('span', { class: 'sym-name' }, k),
+          el('span', { class: 'sym-badges' },
+            el('span', { class: 'sym-badge oe' }, 'OE'),
+            info.lv ? el('span', { class: 'sym-badge lv' }, 'LV') : null,
+          ),
+        ))),
+      ));
+    }
+    list.replaceChildren(...sections);
+  };
+  filter.addEventListener('input', render);
+  render();
+  return el('div', { class: 'sym-picker' },
+    el('div', { class: 'sym-picker-hdr' }, 'Phosphor Fill Symbols (75 OE · 62 LV)'),
+    filter,
+    list,
+  );
+}
+
 function renderInspector() {
   const box = $('#inspector');
   if (S.selMulti.size > 1) {
@@ -2183,6 +2230,7 @@ function renderInspector() {
     ),
     alignBar,
     el('div', { class: 'attrs' }, rows.flat()),
+    n.name === 'symbol' ? makeSymbolPicker(n) : null,
     el('div', { class: 'add-attr' }, add, el('button', { type: 'button', class: 'ghost', onclick: addGo }, 'Add')),
     el('datalist', { id: listId }, attrNames(n).filter((a) => !(a in n.attrs)).map((a) => el('option', { value: `${a}=` }))),
     diags.length ? el('ul', { class: 'node-diags' }, diags.map((d) => el('li', {}, `${d.level}: ${d.msg}`))) : null,

@@ -14,7 +14,7 @@
 
 import fs from 'node:fs';
 import { decodePng } from './png.js';
-import { LOOK_PROPS } from './schema.js';
+import { LOOK_PROPS, SYMBOLS } from './schema.js';
 import { cstr, hex6, STR_BUF, REVERSE_ANIM, makeExpr, helpersC, studioBlock, imageBytes } from './gen_common.js';
 
 const TEXT_PROPS = new Set(['text-color', 'font', 'text-align', 'line-space']);
@@ -474,6 +474,7 @@ export function generateNative(model) {
   const CREATE = {
     box: (p) => `oe_ui_card_create(ctx, ${p}, 120, 60)`,
     label: (p) => `oe_ui_prop_label_create(ctx, ${p})`,
+    symbol: (p) => `oe_ui_prop_label_create(ctx, ${p})`,
     button: (p) => `oe_ui_button_create(ctx, ${p}, "", 120, 44)`,
     switch: (p) => `oe_ui_switch_create(ctx, ${p}, false)`,
     checkbox: (p) => `oe_ui_checkbox_create(ctx, ${p}, "", false)`,
@@ -542,6 +543,11 @@ export function generateNative(model) {
     let textChild = null;
     switch (w.kind) {
       case 'label': setText(o, a.text); break;
+      case 'symbol': {
+        const sym = SYMBOLS[a.name];
+        if (sym) lines.push(`oe_ui_label_set_text(ctx, ${o}, ${sym.oe});`);
+        break;
+      }
       case 'button':
         if (a.text !== undefined) { textChild = `${o}_l`; stats.objects++; }
         break;
