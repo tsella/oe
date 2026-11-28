@@ -40,4 +40,96 @@ menu "Optimi Embedded (oe_ble) Bluetooth 5.0 LE Driver"
             When enabled, disconnecting transitions the BLE FSM back to ADVERTISING
             unless the driver is entering sleep or deinitializing.
 
+    menu "Optional BLE Capabilities (all disabled by default — 0 B overhead when off)"
+
+        config OE_BLE_HID
+            bool "BLE HID over GATT (0x1812 — Media Remote, Keyboard, Mouse)"
+            default n
+            help
+                Exposes a composite HID service (Report ID 1: Keyboard, ID 2: Consumer
+                Media Controls, ID 3: Mouse). Makes the device visible natively in
+                macOS / iOS / Windows / Android System Bluetooth Settings.
+
+        config OE_BLE_PASSKEY_PAIRING
+            bool "MITM-protected Passkey / Numeric Comparison pairing"
+            default n
+            help
+                Switches NimBLE SM from Just Works to Display+Yes/No Numeric Comparison
+                (MITM=1) and invokes oe_ble_ext_cbs_t.passkey_cb with the 6-digit PIN.
+
+        config OE_BLE_DIS
+            bool "Device Information Service (0x180A)"
+            default n
+            help
+                Publishes Manufacturer, Model, Firmware Revision, and Hardware Revision.
+
+        config OE_BLE_CTS
+            bool "Current Time Service (0x1805)"
+            default n
+            help
+                Standard 10-byte Current Time characteristic for syncing clock over BLE
+                without Wi-Fi or NTP.
+
+        config OE_BLE_FIND_ME
+            bool "Immediate Alert / Find Me Service (0x1802)"
+            default n
+            help
+                Exposes Alert Level (0x2A06: None/Mild/High) and invokes alert_cb.
+
+        config OE_BLE_PHY_2M_DLE
+            bool "BLE 5.0 2M PHY & Data Length Extension (251 B LL packets)"
+            default n
+            help
+                Automatically negotiates 2M PHY and 251-byte Link Layer packets on
+                connect for 2-3x higher GATT notification / OTA throughput.
+
+        config OE_BLE_PHY_CODED
+            bool "BLE 5.0 Coded PHY (Long Range S=2 / S=8)"
+            default n
+            help
+                Enables oe_ble_request_coded_phy() for extended outdoor range.
+
+        config OE_BLE_APPLE_AMS
+            bool "Apple Media Service (AMS) GATT Client (iOS Now Playing & Control)"
+            default n
+            help
+                Discovers iOS AMS on connected Apple peers to read Now Playing metadata
+                and send Play/Pause/Next/Prev/Vol commands over BLE.
+
+        config OE_BLE_APPLE_ANCS
+            bool "Apple Notification Center Service (ANCS) GATT Client (iOS Notifications)"
+            default n
+            help
+                Discovers iOS ANCS on connected Apple peers to receive live notification
+                events and perform Accept/Dismiss actions.
+
+        config OE_BLE_GATT_CLIENT
+            bool "BLE Central GATT Client (connect to external peripherals)"
+            default n
+            help
+                Enables oe_ble_connect() and raw GATT client read/write/subscribe helpers
+                for connecting to heart-rate straps, sensors, or peer oe boards.
+
+        config OE_BLE_WIFI_PROV
+            bool "Encrypted BLE Wi-Fi Provisioning Service"
+            default n
+            help
+                Exposes an encrypted-write GATT characteristic (6e400010-...) that parses
+                SSID/password frames and invokes wifi_prov_cb.
+
+        config OE_BLE_OTA
+            bool "Encrypted BLE OTA / Live UI Push Service"
+            default n
+            help
+                Exposes an encrypted-write chunked transfer service (6e400020-...) for
+                firmware OTA or live oe_xml_rt UI blob push over BLE.
+
+        config OE_BLE_BEACON
+            bool "Beacons & Presence (iBeacon + BTHome v2 for Home Assistant)"
+            default n
+            help
+                Enables non-connectable iBeacon and BTHome v2 sensor broadcasts.
+
+    endmenu
+
 endmenu

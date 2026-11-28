@@ -23,6 +23,7 @@
 #include "oe_power_fsm.h"
 #include "oe_btn_fsm.h"
 #include "oe_ble_fsm.h"
+#include "oe_ble_caps.h"
 #include "oe_es7210_fsm.h"
 #include "oe_sd_fsm.h"
 #include "oe_pmic_fsm.h"
@@ -1998,6 +1999,59 @@ static bool test_T122_symbols_phosphor_fill_and_lv_aliases() {
     return true;
 }
 
+static bool test_T123_ble_capabilities_protocol_codecs() {
+    // CTS 10-byte encode / decode round-trip & bounds validation
+    oe_ble_cts_time_t t_in = { 2026, 11, 27, 23, 15, 42, 5, 128, 1 };
+    uint8_t cts_buf[10] = {};
+    oe_ble_cts_encode(&t_in, cts_buf);
+    oe_ble_cts_time_t t_out = {};
+    ASSERT_TRUE(oe_ble_cts_decode(cts_buf, sizeof(cts_buf), &t_out), "CTS valid decode");
+    ASSERT_TRUE(t_out.year == 2026 && t_out.month == 11 && t_out.day == 27 &&
+                t_out.hour == 23 && t_out.minute == 15 && t_out.second == 42, "CTS fields match");
+    cts_buf[4] = 25; // invalid hour
+    ASSERT_TRUE(!oe_ble_cts_decode(cts_buf, sizeof(cts_buf), &t_out), "CTS rejects hour > 23");
+    ASSERT_TRUE(!oe_ble_cts_decode(cts_buf, 9, &t_out), "CTS rejects short buffer");
+
+    // ANCS 8-byte notification parser
+    const uint8_t ancs_raw[8] = { 0, 0x18, 4, 3, 0x78, 0x56, 0x34, 0x12 };
+    oe_ble_ancs_event_t ev = {};
+    ASSERT_TRUE(oe_ble_ancs_parse_event(ancs_raw, sizeof(ancs_raw), &ev), "ANCS valid parse");
+    ASSERT_TRUE(ev.event_id == 0 && ev.category_id == 4 && ev.uid == 0x12345678u, "ANCS UID LE");
+    const uint8_t ancs_bad[8] = { 5, 0, 0, 0, 0, 0, 0, 0 };
+    ASSERT_TRUE(!oe_ble_ancs_parse_event(ancs_bad, sizeof(ancs_bad), &ev), "ANCS rejects bad event_id");
+
+    // Wi-Fi provisioning frame parser
+    char ssid[33] = {}, pass[64] = {};
+    const char *wp = "MyNet\nSuperSecret123";
+    ASSERT_TRUE(oe_ble_wifi_prov_parse((const uint8_t *)wp, std::strlen(wp), ssid, sizeof(ssid), pass, sizeof(pass)),
+                "Wi-Fi prov valid");
+    ASSERT_TRUE(std::strcmp(ssid, "MyNet") == 0 && std::strcmp(pass, "SuperSecret123") == 0, "Wi-Fi prov values");
+    const char *wp_open = "OpenCafe";
+    ASSERT_TRUE(oe_ble_wifi_prov_parse((const uint8_t *)wp_open, std::strlen(wp_open), ssid, sizeof(ssid), pass, sizeof(pass)),
+                "Wi-Fi prov open network");
+    ASSERT_TRUE(std::strcmp(ssid, "OpenCafe") == 0 && pass[0] == '\0', "Wi-Fi prov empty pass");
+    const char *wp_bad = "\nonlypass";
+    ASSERT_TRUE(!oe_ble_wifi_prov_parse((const uint8_t *)wp_bad, std::strlen(wp_bad), ssid, sizeof(ssid), pass, sizeof(pass)),
+                "Wi-Fi prov rejects empty SSID");
+
+    // iBeacon 25-byte Apple manufacturer frame
+    uint8_t uuid[16] = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16 };
+    uint8_t ib[25] = {};
+    oe_ble_ibeacon_encode(uuid, 0x0102u, 0x0304u, -59, ib);
+    ASSERT_TRUE(ib[0] == 0x4Cu && ib[1] == 0x00u && ib[2] == 0x02u && ib[3] == 0x15u, "iBeacon header");
+    ASSERT_TRUE(ib[20] == 0x01u && ib[21] == 0x02u && ib[22] == 0x03u && ib[23] == 0x04u, "iBeacon major/minor BE");
+    ASSERT_TRUE((int8_t)ib[24] == -59, "iBeacon tx power");
+
+    // BTHome v2 service data (UUID 0xFCD2, ascending object IDs 0x01, 0x02, 0x3A)
+    uint8_t bth[16] = {};
+    size_t bn = oe_ble_bthome_v2_encode(87, 2450, 1, bth, sizeof(bth));
+    ASSERT_TRUE(bn == 10u, "BTHome v2 length with button");
+    ASSERT_TRUE(bth[0] == 0xD2u && bth[1] == 0xFCu && bth[2] == 0x40u, "BTHome v2 header");
+    ASSERT_TRUE(bth[3] == 0x01u && bth[4] == 87u && bth[5] == 0x02u, "BTHome v2 batt+temp");
+    ASSERT_TRUE(bth[8] == 0x3Au && bth[9] == 1u, "BTHome v2 button event");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2058,6 +2112,7 @@ int main() {
     RUN_TEST("T120 oe_hal   board config cross-check, oe_gfx_geom identity, IMU mount & rotation", test_T120_board_geom_mount_and_rotation);
     RUN_TEST("T121 oe_sec   SM-18 encrypted-only secure store FSM (INV-SEC1..INV-SEC5)", test_T121_secure_store_fsm_and_never_plaintext);
     RUN_TEST("T122 oe_sym   75 Phosphor Fill OE_SYMBOL_* + 62 LV_SYMBOL_* in ui_15/20/26", test_T122_symbols_phosphor_fill_and_lv_aliases);
+    RUN_TEST("T123 oe_ble   opt-in BLE capabilities codecs (CTS, ANCS, Wi-Fi Prov, iBeacon, BTHome v2)", test_T123_ble_capabilities_protocol_codecs);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

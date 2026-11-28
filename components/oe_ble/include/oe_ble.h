@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "oe_ble_fsm.h"
+#include "oe_ble_caps.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -122,6 +123,68 @@ esp_err_t      oe_ble_get_rssi(int8_t *out_rssi);
 
 // Enter (enter=true) or exit (enter=false) radio sleep (stops adv/scan/conn and idles radio).
 esp_err_t oe_ble_sleep(bool enter);
+
+// ============================================================================
+// Optional Capabilities API (all disabled by default via Kconfig; see docs/BLE_CAPABILITIES.md)
+// Every API below compiles unconditionally and returns ESP_ERR_NOT_SUPPORTED
+// when its Kconfig flag is disabled.
+// ============================================================================
+
+// Returns bitmask of OE_BLE_CAP_* flags enabled at compile time.
+uint32_t oe_ble_get_capabilities(void);
+
+typedef void (*oe_ble_passkey_cb_t)(uint32_t passkey, bool confirm_needed, void *user_ctx);
+typedef void (*oe_ble_alert_cb_t)(uint8_t alert_level, void *user_ctx);
+typedef void (*oe_ble_cts_cb_t)(const oe_ble_cts_time_t *time, void *user_ctx);
+typedef void (*oe_ble_wifi_prov_cb_t)(const char *ssid, const char *password, void *user_ctx);
+typedef void (*oe_ble_ota_cb_t)(oe_ble_ota_ev_t ev, uint32_t offset, const uint8_t *data, size_t len, void *user_ctx);
+typedef void (*oe_ble_ancs_cb_t)(const oe_ble_ancs_event_t *ev, void *user_ctx);
+typedef void (*oe_ble_ams_cb_t)(uint8_t entity_id, uint8_t attr_id, const char *value, void *user_ctx);
+typedef void (*oe_ble_gattc_notify_cb_t)(uint16_t attr_handle, const uint8_t *data, size_t len, void *user_ctx);
+
+typedef struct {
+    oe_ble_passkey_cb_t      passkey_cb;      // CONFIG_OE_BLE_PASSKEY_PAIRING
+    oe_ble_alert_cb_t        alert_cb;        // CONFIG_OE_BLE_FIND_ME
+    oe_ble_cts_cb_t          cts_cb;          // CONFIG_OE_BLE_CTS
+    oe_ble_wifi_prov_cb_t    wifi_prov_cb;    // CONFIG_OE_BLE_WIFI_PROV
+    oe_ble_ota_cb_t          ota_cb;          // CONFIG_OE_BLE_OTA
+    oe_ble_ancs_cb_t         ancs_cb;         // CONFIG_OE_BLE_APPLE_ANCS
+    oe_ble_ams_cb_t          ams_cb;          // CONFIG_OE_BLE_APPLE_AMS
+    oe_ble_gattc_notify_cb_t gattc_notify_cb; // CONFIG_OE_BLE_GATT_CLIENT
+    void                    *user_ctx;
+} oe_ble_ext_cbs_t;
+
+// Register callbacks for enabled optional capabilities.
+esp_err_t oe_ble_set_ext_callbacks(const oe_ble_ext_cbs_t *cbs);
+
+// CONFIG_OE_BLE_HID: Send HID reports (Report ID 1: keyboard, ID 2: media, ID 3: mouse).
+esp_err_t oe_ble_hid_send_media(uint8_t media_mask);
+esp_err_t oe_ble_hid_send_key(uint8_t modifier, uint8_t keycode);
+esp_err_t oe_ble_hid_send_mouse(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel);
+
+// CONFIG_OE_BLE_PASSKEY_PAIRING: Confirm or reject Numeric Comparison passkey prompt.
+esp_err_t oe_ble_confirm_passkey(bool accept);
+
+// CONFIG_OE_BLE_CTS: Set/notify Current Time (0x1805 / 0x2A2B).
+esp_err_t oe_ble_cts_set_time(const oe_ble_cts_time_t *time);
+
+// CONFIG_OE_BLE_PHY_2M_DLE / CONFIG_OE_BLE_PHY_CODED: Request BLE 5.0 PHY & DLE updates.
+esp_err_t oe_ble_request_2m_dle(void);
+esp_err_t oe_ble_request_coded_phy(bool s8_long_range);
+
+// CONFIG_OE_BLE_APPLE_AMS / CONFIG_OE_BLE_APPLE_ANCS: Discover & control iOS services.
+esp_err_t oe_ble_ams_discover(void);
+esp_err_t oe_ble_ams_send_command(oe_ble_ams_cmd_t cmd);
+esp_err_t oe_ble_ancs_discover(void);
+esp_err_t oe_ble_ancs_perform_action(uint32_t uid, bool positive);
+
+// CONFIG_OE_BLE_GATT_CLIENT: Central connect & raw GATT client operations.
+esp_err_t oe_ble_connect(const uint8_t addr[6], uint8_t addr_type);
+esp_err_t oe_ble_gattc_write(uint16_t attr_handle, const uint8_t *data, size_t len, bool with_rsp);
+
+// CONFIG_OE_BLE_BEACON: Non-connectable iBeacon and BTHome v2 (Home Assistant) broadcasts.
+esp_err_t oe_ble_beacon_start_ibeacon(const uint8_t uuid16_be[16], uint16_t major, uint16_t minor, int8_t tx_pwr_1m);
+esp_err_t oe_ble_beacon_start_bthome(uint8_t batt_pct, int16_t temp_c_x100, uint8_t btn_event);
 
 #ifdef __cplusplus
 }

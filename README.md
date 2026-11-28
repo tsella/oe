@@ -217,6 +217,7 @@ idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build 
 * 📊 **[Four-Way UI Stack Benchmark](bench/README.md)** & **[Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** — All silicon numbers attributed by board.
 * 🧙 **[BLACKMAGIC.md — Measured Performance Tricks & Pitfalls](BLACKMAGIC.md)** — Living log of ESP32-S3 optimizations and honest negative results.
 * 🔣 **[Symbol Contact Sheet (`docs/Symbol_Contact_Sheet.png`)](docs/Symbol_Contact_Sheet.png)** — 75 Phosphor Fill (MIT) symbols (`OE_SYMBOL_*` native + 62 `LV_SYMBOL_*` compat aliases) embedded in `oe_font_ui_15/20/26`.
+* 📡 **[BLE 5.0 Capabilities Guide (`docs/BLE_CAPABILITIES.md`)](docs/BLE_CAPABILITIES.md)** — 13 opt-in Kconfig BLE features (HID media/kbd/mouse, Passkey pairing, DIS, CTS, Find Me, 2M PHY/DLE, Coded PHY, Apple AMS/ANCS, Central GATT client, Wi-Fi provisioning, BLE OTA, iBeacon & BTHome v2).
 * 🛡️ **[Formal State Machines (`SM-1`–`SM-17`)](docs/STATE_MACHINES.md)** & **[Developing `optimi_embedded`](docs/DEVELOPING.md)** — Invariants, regression matrix (`T01`–`T120`), and maintainer workflow.
 
 ---

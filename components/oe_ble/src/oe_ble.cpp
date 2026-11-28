@@ -26,6 +26,11 @@
 #include "services/gatt/ble_svc_gatt.h"
 
 extern "C" void ble_store_config_init(void);
+extern "C" esp_err_t oe_ble_ext_register_svcs(void);
+extern "C" void      oe_ble_ext_on_connect(uint16_t conn_hdl);
+extern "C" void      oe_ble_ext_on_disconnect(void);
+extern "C" void      oe_ble_ext_on_passkey(uint16_t conn_hdl, uint8_t action, uint32_t numcmp);
+extern "C" void      oe_ble_ext_on_notify_rx(uint16_t attr_hdl, const uint8_t *data, size_t len);
 
 static const char *TAG = "oe_ble";
 
@@ -125,20 +130,28 @@ static esp_err_t hw_start_adv(const oe_ble_link_params_t &lp, const char *name, 
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.tx_pwr_lvl_is_present = 1;
     fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
-    // 31-byte ADV PDU budget: flags(3) + tx_pwr(3) + uuid16(4) + [appearance(4)] + name_hdr(2)
-    size_t max_name = 19u;
+    static const ble_uuid16_t k_adv_uuids16[] = {
+        BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_SVC),
+#ifdef CONFIG_OE_BLE_HID
+        BLE_UUID16_INIT(0x1812u),
+#endif
+    };
+    const size_t n_uuids16 = sizeof(k_adv_uuids16) / sizeof(k_adv_uuids16[0]);
+    // 31-byte ADV PDU budget: flags(3) + tx_pwr(3) + uuid16(2 + 2*N) + [appearance(4)] + name_hdr(2)
+    size_t overhead = 3u + 3u + (2u + 2u * n_uuids16) + 2u;
     if (s_ble.appearance != OE_BLE_APPEARANCE_UNKNOWN) {
         fields.appearance = s_ble.appearance;
         fields.appearance_is_present = 1;
-        max_name = 15u;
+        overhead += 4u;
     }
+    const size_t max_name = (overhead < 31u) ? (31u - overhead) : 0u;
     const size_t raw_name_len = strlen(name);
     const bool   name_trunc   = (raw_name_len > max_name);
     fields.name = reinterpret_cast<const uint8_t *>(name);
     fields.name_len = static_cast<uint8_t>(name_trunc ? max_name : raw_name_len);
     fields.name_is_complete = name_trunc ? 0 : 1;
-    fields.uuids16 = const_cast<ble_uuid16_t *>(&k_uuid_bas_svc);
-    fields.num_uuids16 = 1;
+    fields.uuids16 = const_cast<ble_uuid16_t *>(k_adv_uuids16);
+    fields.num_uuids16 = static_cast<uint8_t>(n_uuids16);
     fields.uuids16_is_complete = 0;
 
     int rc = ble_gap_adv_set_fields(&fields);
@@ -378,6 +391,7 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                     if (cb) {
                         cb(true, event->connect.conn_handle, mtu, ctx);
                     }
+                    oe_ble_ext_on_connect(event->connect.conn_handle);
                 } else {
                     ESP_LOGW(TAG, "Rejecting unexpected BLE connection hdl=%u",
                              static_cast<unsigned>(event->connect.conn_handle));
@@ -428,6 +442,7 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                 memcpy(name, s_ble.device_name, sizeof(name));
                 xSemaphoreGive(s_ble.lock);
             }
+            oe_ble_ext_on_disconnect();
             if (cb) {
                 cb(false, event->disconnect.conn.conn_handle, OE_BLE_MTU_MIN, ctx);
             }
@@ -483,6 +498,24 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
         case BLE_GAP_EVENT_ENC_CHANGE: {
             ESP_LOGI(TAG, "Encryption change: status=%d hdl=%u",
                      event->enc_change.status, event->enc_change.conn_handle);
+            return 0;
+        }
+
+        case BLE_GAP_EVENT_PASSKEY_ACTION: {
+            oe_ble_ext_on_passkey(event->passkey.conn_handle,
+                                  event->passkey.params.action,
+                                  event->passkey.params.numcmp);
+            return 0;
+        }
+
+        case BLE_GAP_EVENT_NOTIFY_RX: {
+            uint16_t plen = OS_MBUF_PKTLEN(event->notify_rx.om);
+            if (plen > 0u && plen <= sizeof(s_ble_rx_scratch)) {
+                uint16_t copied = 0;
+                if (ble_hs_mbuf_to_flat(event->notify_rx.om, s_ble_rx_scratch, sizeof(s_ble_rx_scratch), &copied) == 0) {
+                    oe_ble_ext_on_notify_rx(event->notify_rx.attr_handle, s_ble_rx_scratch, copied);
+                }
+            }
             return 0;
         }
 
@@ -673,9 +706,14 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
 
     ble_hs_cfg.reset_cb          = oe_ble_on_reset;
     ble_hs_cfg.sync_cb           = oe_ble_on_sync;
+#ifdef CONFIG_OE_BLE_PASSKEY_PAIRING
+    ble_hs_cfg.sm_io_cap         = BLE_SM_IO_CAP_DISP_YES_NO;
+    ble_hs_cfg.sm_mitm           = 1;
+#else
     ble_hs_cfg.sm_io_cap         = BLE_SM_IO_CAP_NO_IO;
-    ble_hs_cfg.sm_bonding        = 1;
     ble_hs_cfg.sm_mitm           = 0;
+#endif
+    ble_hs_cfg.sm_bonding        = 1;
     ble_hs_cfg.sm_sc             = 1;
     ble_hs_cfg.sm_our_key_dist   = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
@@ -693,6 +731,11 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     rc = ble_gatts_add_svcs(s_gatt_svcs);
     if (rc != 0) {
         ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
+        (void)nimble_port_deinit();
+        return ESP_FAIL;
+    }
+    if (oe_ble_ext_register_svcs() != ESP_OK) {
+        ESP_LOGE(TAG, "oe_ble_ext_register_svcs failed");
         (void)nimble_port_deinit();
         return ESP_FAIL;
     }
@@ -939,6 +982,19 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
     }
     return (rc == 0) ? ESP_OK : ESP_FAIL;
 }
+
+extern "C" uint16_t oe_ble_priv_conn_handle(void) {
+    if (!s_ble.initialized || !s_ble.lock) return OE_BLE_CONN_HANDLE_NONE;
+    uint16_t h = OE_BLE_CONN_HANDLE_NONE;
+    if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+        h = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) ? s_ble.fsm.conn_handle : OE_BLE_CONN_HANDLE_NONE;
+        xSemaphoreGive(s_ble.lock);
+    }
+    return h;
+}
+
+extern "C" uint8_t oe_ble_priv_own_addr_type(void) { return s_ble.own_addr_type; }
+extern "C" bool    oe_ble_priv_is_initialized(void) { return s_ble.initialized; }
 
 esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) {
     if (!out || out_len < 6u) return ESP_ERR_INVALID_ARG;
