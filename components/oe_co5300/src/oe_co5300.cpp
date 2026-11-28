@@ -393,6 +393,7 @@ void oe_co5300_set_te_scanline(bool enable, uint16_t scanline) {
     if (s_state == OE_DISP_ST_ACTIVE) {
         spi_device_acquire_bus(s_spi, portMAX_DELAY);
         if (enable) {
+            if (scanline >= (uint16_t)OE_DISP_H) scanline = (uint16_t)(OE_DISP_H - 1);
             uint8_t sl[2] = { (uint8_t)(scanline >> 8), (uint8_t)(scanline & 0xFFu) };
             uint8_t mode = 0x00u; // V-blanking only
             tx_cmd(0x44, sl, 2);   // STESL

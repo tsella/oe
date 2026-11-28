@@ -245,6 +245,7 @@ void on_disp_mirror(const oe_ui_event_t *e) {
     s_disp_mirror_x = !s_disp_mirror_x;
     oe_co5300_set_mirror(s_disp_mirror_x, false);
     set_lbl(hw_test_ui.disp_stat, s_disp_mirror_x ? "Mirror X: ON" : "Mirror X: OFF");
+    oe_ui_invalidate_all(&s_ctx); // Repaint full GRAM under new MADCTL scan direction
 }
 
 void on_disp_smooth(const oe_ui_event_t *e) {
