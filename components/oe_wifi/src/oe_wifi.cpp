@@ -807,12 +807,15 @@ esp_err_t oe_wifi_softap_start(const char *ssid, const char *pass, uint8_t chann
     }
     wifi_config_t ap = {};
     strlcpy((char *)ap.ap.ssid, ssid, sizeof(ap.ap.ssid));
-    ap.ap.ssid_len       = (uint8_t)strlen(ssid);
-    ap.ap.channel        = channel;
-    ap.ap.max_connection = 4;
+    ap.ap.ssid_len        = (uint8_t)strlen(ssid);
+    ap.ap.channel         = channel;
+    ap.ap.max_connection  = 4;
+    ap.ap.beacon_interval = 100;
+    ap.ap.pmf_cfg.capable  = false;
+    ap.ap.pmf_cfg.required = false;
     if (pass && pass[0] != '\0') {
         strlcpy((char *)ap.ap.password, pass, sizeof(ap.ap.password));
-        ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+        ap.ap.authmode = WIFI_AUTH_WPA_WPA2_PSK;
     } else {
         ap.ap.authmode = WIFI_AUTH_OPEN;
     }
@@ -820,8 +823,15 @@ esp_err_t oe_wifi_softap_start(const char *ssid, const char *pass, uint8_t chann
     if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &ap);
     memset(&ap, 0, sizeof(ap));
     if (err == ESP_OK) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+        (void)esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
+#else
+        (void)esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+#endif
         s_ap_active = true;
         ESP_LOGI(TAG, "SoftAP active: '%s' ch=%u", ssid, (unsigned)channel);
+    } else {
+        ESP_LOGW(TAG, "SoftAP start failed: %s", esp_err_to_name(err));
     }
     return err;
 }

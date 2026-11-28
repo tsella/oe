@@ -535,25 +535,44 @@ void on_ble_rename(const oe_ui_event_t *e) {
     set_lbl(hw_test_ui.rad_stat, buf);
 }
 
-void on_wifi_scan(const oe_ui_event_t *e) {
-    (void)e;
-    if (!s_wifi_inited) {
-        oe_wifi_init_cfg_t wcfg = {};
-        wcfg.rf = s_board.rf;
-        if (oe_wifi_init(&wcfg) == ESP_OK) s_wifi_inited = true;
+static char              s_wifi_scan_msg[64] = "";
+static volatile bool     s_wifi_scan_dirty   = false;
+
+static void on_wifi_scan_done_cb(const char *newline_ssids, int unique_count, void *user_ctx) {
+    (void)user_ctx;
+    char first[24] = "";
+    if (newline_ssids && newline_ssids[0]) {
+        const char *nl = strchr(newline_ssids, '\n');
+        size_t n = nl ? (size_t)(nl - newline_ssids) : strlen(newline_ssids);
+        if (n >= sizeof(first)) n = sizeof(first) - 1;
+        memcpy(first, newline_ssids, n);
+        first[n] = '\0';
     }
-    if (s_wifi_inited && oe_wifi_start_manual_scan()) {
-        set_lbl(hw_test_ui.rad_stat, "Wi-Fi scan started");
+    if (unique_count > 0) {
+        snprintf(s_wifi_scan_msg, sizeof(s_wifi_scan_msg), "Scan: %d APs (%s)", unique_count, first);
     } else {
-        set_lbl(hw_test_ui.rad_stat, "Wi-Fi scan busy");
+        snprintf(s_wifi_scan_msg, sizeof(s_wifi_scan_msg), "Scan: 0 APs found");
     }
+    s_wifi_scan_dirty = true;
+    printf("[WIFI] Scan done (%d APs):\n%s\n", unique_count, newline_ssids ? newline_ssids : "");
 }
 
 static void ensure_wifi_inited(void) {
     if (s_wifi_inited) return;
     oe_wifi_init_cfg_t wcfg = {};
-    wcfg.rf = s_board.rf;
+    wcfg.rf           = s_board.rf;
+    wcfg.on_scan_done = on_wifi_scan_done_cb;
     if (oe_wifi_init(&wcfg) == ESP_OK) s_wifi_inited = true;
+}
+
+void on_wifi_scan(const oe_ui_event_t *e) {
+    (void)e;
+    ensure_wifi_inited();
+    if (s_wifi_inited && oe_wifi_start_manual_scan()) {
+        set_lbl(hw_test_ui.rad_stat, "Scanning 2.4GHz...");
+    } else {
+        set_lbl(hw_test_ui.rad_stat, "Wi-Fi scan busy");
+    }
 }
 
 void on_wifi_ap(const oe_ui_event_t *e) {
@@ -727,9 +746,17 @@ static void poll_active_page(void) {
             set_lbl(hw_test_ui.rad_ble, buf);
             oe_wifi_status_t ws = {};
             if (s_wifi_inited) oe_wifi_get_status(&ws);
-            snprintf(buf, sizeof(buf), "WiFi: %s %s",
-                     ws.connected ? "UP" : "IDLE", ws.connected ? ws.ip_str : "");
+            if (oe_wifi_softap_is_active()) {
+                snprintf(buf, sizeof(buf), "WiFi: AP OE-HW-TEST");
+            } else {
+                snprintf(buf, sizeof(buf), "WiFi: %s %s",
+                         ws.connected ? "UP" : "IDLE", ws.connected ? ws.ip_str : "");
+            }
             set_lbl(hw_test_ui.rad_wifi, buf);
+            if (s_wifi_scan_dirty) {
+                s_wifi_scan_dirty = false;
+                set_lbl(hw_test_ui.rad_stat, s_wifi_scan_msg);
+            }
             break;
         }
         case HW_TEST_PAGE_IO: {
@@ -796,6 +823,11 @@ static void handle_cli_line(const char *line) {
                rz, (long)rpk, got ? (unsigned long)oe_mic_isqrt64((uint64_t)(rsq / (int64_t)got)) : 0UL);
     } else if (strcmp(line, "ble") == 0) {
         on_ble_toggle(NULL);
+    } else if (strcmp(line, "wifidiag") == 0) {
+        on_wifi_scan(NULL);
+        vTaskDelay(pdMS_TO_TICKS(3500));
+        on_wifi_ap(NULL);
+        printf("[WIFI] SoftAP active=%d\n", (int)oe_wifi_softap_is_active());
     } else if (line[0] != '\0') {
         printf("Unknown cmd: '%s' (type 'help')\n", line);
     }
