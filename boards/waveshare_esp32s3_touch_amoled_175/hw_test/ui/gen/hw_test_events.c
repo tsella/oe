@@ -96,3 +96,8 @@ void on_imu_selftest(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_tp_lp(const oe_ui_event_t *e)
+{
+    (void)e;
+}

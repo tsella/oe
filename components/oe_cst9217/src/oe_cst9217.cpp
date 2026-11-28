@@ -19,6 +19,8 @@ static oe_cst9217_cfg_t s_cfg = OE_CST9217_CFG_WAVESHARE_AMOLED_175(GPIO_NUM_NC)
 static constexpr uint8_t    ADDR_CST9217      = 0x5A;
 static constexpr uint16_t   REG_TP_DATA       = 0xD000;
 static constexpr uint16_t   REG_TP_CMD_MODE   = 0xD101;
+static constexpr uint16_t   REG_TP_SLEEP      = 0xD105;
+static constexpr uint16_t   REG_TP_LP_GESTURE = 0xD106;
 static constexpr uint16_t   REG_TP_NORMAL     = 0xD109;
 static constexpr uint16_t   REG_TP_RESOLUTION = 0xD1F8;
 static constexpr uint16_t   REG_TP_CHECKCODE  = 0xD1FC;
@@ -26,10 +28,13 @@ static constexpr uint16_t   REG_TP_PROJECT_ID = 0xD204;
 static constexpr uint8_t    CST9217_ACK       = 0xAB;
 
 static bool                    s_initialized   = false;
+static bool                    s_sleeping      = false;
 static i2c_master_dev_handle_t s_tp_dev        = NULL;
 static gpio_num_t              s_tp_rst        = GPIO_NUM_2;
 static oe_cst9217_info_t       s_info          = {};
 static oe_touch_fsm_t          s_fsm           = {};
+static oe_touch_mt_t           s_mt            = {};
+static uint16_t                s_prev_pinch_px = 0;
 static int64_t                 s_last_poll_us  = 0;
 
 // INV-T4: Atomic ISR flags prevent edge loss across dual-core Xtensa LX7.
@@ -189,7 +194,7 @@ bool oe_cst9217_has_pending_irq(void) {
 
 void oe_cst9217_poll(oe_touch_sample_t *out) {
     if (!out) return;
-    if (!s_initialized) {
+    if (!s_initialized || s_sleeping) {
         memset(out, 0, sizeof(*out));
         return;
     }
@@ -212,7 +217,7 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
     s_tp_irq_flag.exchange(false, std::memory_order_acq_rel);
     s_last_poll_us = now_us;
 
-    uint8_t data[10] = {0};
+    uint8_t data[12] = {0};
     int64_t t0 = esp_timer_get_time();
     oe_touch_read_res_t read_res = OE_TP_READ_BUS_BUSY;
     int16_t nx = s_fsm.cur_x;
@@ -224,20 +229,31 @@ void oe_cst9217_poll(oe_touch_sample_t *out) {
             uint8_t ack_byte = CST9217_ACK;
             cst_write_reg(REG_TP_DATA, &ack_byte, 1);
 
-            uint8_t points = data[5] & 0x7F;
-            uint8_t status = data[0] & 0x0F;
-            if (points > 0 && status == 0x06) {
-                int16_t raw_x = (int16_t)(((uint16_t)data[1] << 4) | (data[3] >> 4));
-                int16_t raw_y = (int16_t)(((uint16_t)data[2] << 4) | (data[3] & 0x0F));
-                // Orientation from config + board display rotation (oe_hal/oe_disp.h)
-                int mx = raw_x, my = raw_y;
+            oe_touch_mt_t mt = {};
+            oe_cst9217_decode_raw_frame(data, &mt);
 #ifndef OE_DISP_ROTATION
 #define OE_DISP_ROTATION 0
 #endif
-                oe_touch_map_rotation(raw_x, raw_y, s_cfg.max_x + 1, s_cfg.max_y + 1,
+            for (uint8_t i = 0; i < mt.count; i++) {
+                int mx = mt.pts[i].x, my = mt.pts[i].y;
+                oe_touch_map_rotation(mt.pts[i].x, mt.pts[i].y, s_cfg.max_x + 1, s_cfg.max_y + 1,
                                       OE_DISP_ROTATION, s_cfg.rotate_180, &mx, &my);
-                nx = (int16_t)mx;
-                ny = (int16_t)my;
+                mt.pts[i].x = (int16_t)mx;
+                mt.pts[i].y = (int16_t)my;
+            }
+            if (mt.count == 2u) {
+                mt.pinch_delta_px = (s_prev_pinch_px > 0)
+                                        ? (int16_t)((int32_t)mt.pinch_dist_px - (int32_t)s_prev_pinch_px)
+                                        : 0;
+                s_prev_pinch_px = mt.pinch_dist_px;
+            } else {
+                s_prev_pinch_px = 0;
+            }
+            s_mt = mt;
+
+            if (mt.count > 0u) {
+                nx = mt.pts[0].x;
+                ny = mt.pts[0].y;
                 read_res = OE_TP_READ_PRESSED;
             } else {
                 read_res = OE_TP_READ_RELEASED;
@@ -281,4 +297,47 @@ oe_touch_state_enum_t oe_cst9217_get_state(void) {
 
 uint32_t oe_cst9217_get_recovery_count(void) {
     return s_fsm.recovery_count;
+}
+
+void oe_cst9217_get_multitouch(oe_touch_mt_t *out) {
+    if (out) *out = s_mt;
+}
+
+esp_err_t oe_cst9217_set_sleep(bool sleep) {
+    if (!s_initialized || !s_tp_dev) return ESP_ERR_INVALID_STATE;
+    if (sleep == s_sleeping) return ESP_OK;
+
+    if (sleep) {
+        if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+        esp_err_t err = cst_write_reg(REG_TP_SLEEP, NULL, 0);
+        oe_i2c_unlock();
+        if (err == ESP_OK) {
+            s_sleeping = true;
+            memset(&s_mt, 0, sizeof(s_mt));
+            s_prev_pinch_px = 0;
+        }
+        return err;
+    } else {
+        cst_hw_reset();
+        if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
+        esp_err_t err = cst_write_reg(REG_TP_NORMAL, NULL, 0);
+        oe_i2c_unlock();
+        if (err == ESP_OK) {
+            s_sleeping = false;
+            s_tp_irq_flag.store(false, std::memory_order_release);
+        }
+        return err;
+    }
+}
+
+bool oe_cst9217_is_sleeping(void) {
+    return s_sleeping;
+}
+
+esp_err_t oe_cst9217_set_lp_gesture_mode(bool enable) {
+    if (!s_initialized || !s_tp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = cst_write_reg(enable ? REG_TP_LP_GESTURE : REG_TP_NORMAL, NULL, 0);
+    oe_i2c_unlock();
+    return err;
 }

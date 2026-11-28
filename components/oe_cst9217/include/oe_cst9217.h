@@ -49,6 +49,14 @@ void oe_cst9217_poll(oe_touch_sample_t *out);
 oe_touch_state_enum_t oe_cst9217_get_state(void);
 uint32_t oe_cst9217_get_recovery_count(void);
 
+// Latest 2-finger multi-touch, pinch distance/delta, and palm-cover snapshot (updated by poll()).
+void oe_cst9217_get_multitouch(oe_touch_mt_t *out);
+
+// Deep sleep (0xD105) / wake (TP_RST + 0xD109) and low-power gesture/double-tap wake (0xD106).
+esp_err_t oe_cst9217_set_sleep(bool sleep);
+bool      oe_cst9217_is_sleeping(void);
+esp_err_t oe_cst9217_set_lp_gesture_mode(bool enable);
+
 #ifdef __cplusplus
 }
 #endif

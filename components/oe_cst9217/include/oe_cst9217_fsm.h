@@ -300,6 +300,76 @@ static inline void oe_touch_fsm_step(oe_touch_fsm_t *fsm,
     out->start_y = fsm->start_y;
 }
 
+typedef struct {
+    bool     pressed;
+    uint8_t  id;
+    int16_t  x;
+    int16_t  y;
+    uint8_t  pressure;
+} oe_touch_point_t;
+
+typedef struct {
+    uint8_t          count;          // 0, 1, or 2 simultaneous fingers
+    bool             palm_covered;   // True when palm/cover flag is reported
+    oe_touch_point_t pts[2];
+    uint16_t         pinch_dist_px;  // Distance between pts[0] and pts[1] when count == 2
+    int16_t          pinch_delta_px; // Change in pinch_dist_px vs previous 2-finger frame
+} oe_touch_mt_t;
+
+static inline uint16_t oe_cst9217_isqrt32(uint32_t v) {
+    uint32_t res = 0u;
+    uint32_t bit = 1u << 30;
+    while (bit > v) bit >>= 2;
+    while (bit != 0u) {
+        if (v >= res + bit) {
+            v -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint16_t)res;
+}
+
+// Pure CST9217 12-byte multi-touch frame decoder (host-testable, zero ESP-IDF deps).
+// Caller supplies raw[12] read from 0xD000; returns true if ACK byte (raw[6] == 0xAB) is valid.
+// Coordinates in out->pts[] are raw sensor coordinates; driver maps rotation afterwards.
+static inline bool oe_cst9217_decode_raw_frame(const uint8_t raw[12], oe_touch_mt_t *out) {
+    if (!raw || !out) return false;
+    memset(out, 0, sizeof(*out));
+    if (raw[6] != 0xABu) return false;
+
+    out->palm_covered = ((raw[5] & 0x80u) != 0u);
+    uint8_t n = (uint8_t)(raw[5] & 0x7Fu);
+    if (n > 2u) n = 2u;
+
+    uint8_t valid = 0u;
+    if (n >= 1u && (raw[0] & 0x0Fu) == 0x06u) {
+        out->pts[valid].pressed  = true;
+        out->pts[valid].id       = (uint8_t)(raw[0] >> 4);
+        out->pts[valid].x        = (int16_t)(((uint16_t)raw[1] << 4) | (raw[3] >> 4));
+        out->pts[valid].y        = (int16_t)(((uint16_t)raw[2] << 4) | (raw[3] & 0x0Fu));
+        out->pts[valid].pressure = raw[4];
+        valid++;
+    }
+    if (n >= 2u && (raw[7] & 0x0Fu) == 0x06u) {
+        out->pts[valid].pressed  = true;
+        out->pts[valid].id       = (uint8_t)(raw[7] >> 4);
+        out->pts[valid].x        = (int16_t)(((uint16_t)raw[8] << 4) | (raw[10] >> 4));
+        out->pts[valid].y        = (int16_t)(((uint16_t)raw[9] << 4) | (raw[10] & 0x0Fu));
+        out->pts[valid].pressure = raw[11];
+        valid++;
+    }
+    out->count = valid;
+    if (valid == 2u) {
+        int32_t dx = (int32_t)out->pts[1].x - (int32_t)out->pts[0].x;
+        int32_t dy = (int32_t)out->pts[1].y - (int32_t)out->pts[0].y;
+        out->pinch_dist_px = oe_cst9217_isqrt32((uint32_t)(dx * dx + dy * dy));
+    }
+    return true;
+}
+
 #ifdef __cplusplus
 }
 #endif

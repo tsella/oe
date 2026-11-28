@@ -50,6 +50,7 @@ static uint32_t          s_pwr_presses  = 0;
 static bool              s_disp_aod     = false;
 static bool              s_disp_partial = false;
 static oe_touch_sample_t s_last_tp      = {};
+static bool              s_tp_lp_on     = false;
 static bool              s_imu_pedo_on  = false;
 static int               s_imu_rng_idx  = 1; // 0=±2g, 1=±4g, 2=±8g, 3=±16g
 static uint16_t          s_pmic_ichg_ma = 300;
@@ -226,6 +227,15 @@ void on_disp_partial(const oe_ui_event_t *e) {
         oe_co5300_set_normal_mode();
         set_lbl(hw_test_ui.disp_stat, "Normal full mode");
     }
+}
+
+void on_tp_lp(const oe_ui_event_t *e) {
+    (void)e;
+    s_tp_lp_on = !s_tp_lp_on;
+    esp_err_t err = oe_cst9217_set_lp_gesture_mode(s_tp_lp_on);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "LP Gesture %s (%s)", s_tp_lp_on ? "ON" : "OFF", esp_err_to_name(err));
+    set_lbl(hw_test_ui.tp_stat, buf);
 }
 
 void on_imu_fifo(const oe_ui_event_t *e) {
@@ -448,13 +458,23 @@ static void poll_active_page(void) {
             break;
         }
         case HW_TEST_PAGE_TOUCH: {
-            snprintf(buf, sizeof(buf), "XY:(%d,%d) %s",
-                     s_last_tp.x, s_last_tp.y, s_last_tp.pressed ? "DOWN" : "UP");
+            oe_touch_mt_t mt = {};
+            oe_cst9217_get_multitouch(&mt);
+            snprintf(buf, sizeof(buf), "P0:(%d,%d) %u-pt",
+                     s_last_tp.x, s_last_tp.y, (unsigned)mt.count);
             set_lbl(hw_test_ui.tp_xy, buf);
+            if (mt.count >= 2) {
+                snprintf(buf, sizeof(buf), "P1:(%d,%d) D:%u(%+d)",
+                         mt.pts[1].x, mt.pts[1].y, (unsigned)mt.pinch_dist_px, (int)mt.pinch_delta_px);
+            } else {
+                snprintf(buf, sizeof(buf), "P1: --- | Pinch: 0");
+            }
+            set_lbl(hw_test_ui.tp_p1, buf);
             snprintf(buf, sizeof(buf), "V:(%.0f, %.0f) px/s",
                      (double)s_last_tp.vx, (double)s_last_tp.vy);
             set_lbl(hw_test_ui.tp_vel, buf);
-            snprintf(buf, sizeof(buf), "I2C rec: %lu", (unsigned long)oe_cst9217_get_recovery_count());
+            snprintf(buf, sizeof(buf), "Rec:%lu | Palm:%s",
+                     (unsigned long)oe_cst9217_get_recovery_count(), mt.palm_covered ? "YES" : "NO");
             set_lbl(hw_test_ui.tp_rec, buf);
             break;
         }

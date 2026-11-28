@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="2" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="3" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -90,10 +90,14 @@
       <on tap="go:imu move-left 180"/>
     </button>
     <box id="tp_card" x="73" y="92" w="320" h="278" look="panel">
-      <label id="tp_xy" x="22" y="30" w="276" text="XY: (---, ---)" text-color="$cyan" text-align="center"/>
-      <label id="tp_vel" x="22" y="74" w="276" text="Vel: 0, 0 px/s" text-color="$green" text-align="center"/>
-      <label id="tp_rec" x="22" y="118" w="276" text="Recoveries: 0" text-color="$muted" text-align="center"/>
-      <label id="tp_stat" x="22" y="182" w="276" text="Drag to inspect" text-color="$amber" text-align="center"/>
+      <label id="tp_xy" x="20" y="16" w="280" text="P0: (---, ---)" text-color="$cyan" text-align="center"/>
+      <label id="tp_p1" x="20" y="48" w="280" text="P1: --- | Pinch 0" text-color="$violet" text-align="center"/>
+      <label id="tp_vel" x="20" y="80" w="280" text="Vel: 0, 0 px/s" text-color="$green" text-align="center"/>
+      <label id="tp_rec" x="20" y="112" w="280" text="Rec: 0 | Palm: NO" text-color="$muted" text-align="center"/>
+      <button id="tp_lp" x="50" y="154" w="220" h="40" look="act_btn" text="LP GESTURE">
+        <on tap="call:on_tp_lp"/>
+      </button>
+      <label id="tp_stat" x="20" y="214" w="280" text="1 or 2 fingers to test" text-color="$amber" text-align="center"/>
     </box>
     <button id="tp_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
       <on tap="call:on_run_selftest"/>

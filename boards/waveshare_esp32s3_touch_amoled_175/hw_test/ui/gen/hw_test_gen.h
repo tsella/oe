@@ -53,8 +53,10 @@ typedef struct {
     oe_ui_obj_t *tp_next;
     oe_ui_obj_t *tp_card;
     oe_ui_obj_t *tp_xy;
+    oe_ui_obj_t *tp_p1;
     oe_ui_obj_t *tp_vel;
     oe_ui_obj_t *tp_rec;
+    oe_ui_obj_t *tp_lp;
     oe_ui_obj_t *tp_stat;
     oe_ui_obj_t *tp_test;
     oe_ui_obj_t *tp_foot;
@@ -189,6 +191,7 @@ void on_io_sd(const oe_ui_event_t *e);
 void on_pmic_ichg(const oe_ui_event_t *e);
 void on_pmic_irq(const oe_ui_event_t *e);
 void on_run_selftest(const oe_ui_event_t *e);
+void on_tp_lp(const oe_ui_event_t *e);
 void on_wifi_scan(const oe_ui_event_t *e);
 
 #ifdef __cplusplus

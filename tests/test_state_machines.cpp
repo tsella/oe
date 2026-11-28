@@ -2071,6 +2071,35 @@ static bool test_T124_qmi8658_extended_encoders_and_decoders() {
     return true;
 }
 
+static bool test_T125_cst9217_multitouch_and_palm_decoder() {
+    // Invalid ACK byte -> rejected
+    uint8_t bad[12] = {};
+    oe_touch_mt_t mt = {};
+    ASSERT_TRUE(!oe_cst9217_decode_raw_frame(bad, &mt), "Rejects non-0xAB ACK");
+
+    // 2-finger frame: pt0=(100, 100), pt1=(130, 140) -> dist = sqrt(30^2 + 40^2) = 50 px
+    uint8_t raw[12] = {};
+    raw[0]  = 0x06u; // id=0, pressed
+    raw[1]  = (uint8_t)(100 >> 4);
+    raw[2]  = (uint8_t)(100 >> 4);
+    raw[3]  = (uint8_t)(((100 & 0x0F) << 4) | (100 & 0x0F));
+    raw[4]  = 42u;
+    raw[5]  = 0x82u; // 2 points + palm bit set
+    raw[6]  = 0xABu;
+    raw[7]  = 0x16u; // id=1, pressed
+    raw[8]  = (uint8_t)(130 >> 4);
+    raw[9]  = (uint8_t)(140 >> 4);
+    raw[10] = (uint8_t)(((130 & 0x0F) << 4) | (140 & 0x0F));
+    raw[11] = 38u;
+
+    ASSERT_TRUE(oe_cst9217_decode_raw_frame(raw, &mt), "Decodes valid 2-finger frame");
+    ASSERT_TRUE(mt.count == 2u && mt.palm_covered, "2 fingers + palm detected");
+    ASSERT_TRUE(mt.pts[0].x == 100 && mt.pts[0].y == 100 && mt.pts[0].id == 0u, "Point 0 coords");
+    ASSERT_TRUE(mt.pts[1].x == 130 && mt.pts[1].y == 140 && mt.pts[1].id == 1u, "Point 1 coords");
+    ASSERT_TRUE(mt.pinch_dist_px == 50u, "Exact 3-4-5 pinch distance");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2133,6 +2162,7 @@ int main() {
     RUN_TEST("T122 oe_sym   75 Phosphor Fill OE_SYMBOL_* + 62 LV_SYMBOL_* in ui_15/20/26", test_T122_symbols_phosphor_fill_and_lv_aliases);
     RUN_TEST("T123 oe_ble   opt-in BLE capabilities codecs (CTS, ANCS, Wi-Fi Prov, iBeacon, BTHome v2)", test_T123_ble_capabilities_protocol_codecs);
     RUN_TEST("T124 oe_qmi   QMI8658 range/ODR/LPF encoders, 24-bit pedometer & motion status decode", test_T124_qmi8658_extended_encoders_and_decoders);
+    RUN_TEST("T125 oe_cst   CST9217 2-finger multi-touch, pinch distance & palm-cover decoder", test_T125_cst9217_multitouch_and_palm_decoder);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }
