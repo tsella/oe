@@ -2129,6 +2129,13 @@ static bool test_T128_es8311_volume_encoder() {
     ASSERT_TRUE(oe_es8311_vol_pct_to_reg(50) == (uint8_t)(0x55 + 69), "50% mid scale");
     ASSERT_TRUE(oe_es8311_vol_pct_to_reg(100) == 0xDFu, "100% max safe");
     ASSERT_TRUE(oe_es8311_vol_pct_to_reg(150) == 0xDFu, "clamps >100%");
+    // ES7210 REG 0x16 ALC_SEL bit mapping (CH1=bit1, CH2=bit0, CH3=bit3, CH4=bit2)
+    ASSERT_TRUE(oe_es7210_alc_sel_mask(OE_MIC_CH1_MASK) == 0x02u, "ALC CH1 -> bit 1");
+    ASSERT_TRUE(oe_es7210_alc_sel_mask(OE_MIC_CH2_MASK) == 0x01u, "ALC CH2 -> bit 0");
+    ASSERT_TRUE(oe_es7210_alc_sel_mask(OE_MIC_CH1_MASK | OE_MIC_CH2_MASK) == 0x03u, "ALC stereo 1+2");
+    ASSERT_TRUE(oe_es7210_alc_sel_mask(OE_MIC_CH3_MASK) == 0x08u, "ALC CH3 -> bit 3");
+    ASSERT_TRUE(oe_es7210_alc_sel_mask(OE_MIC_CH4_MASK) == 0x04u, "ALC CH4 -> bit 2");
+    ASSERT_TRUE(oe_es7210_alc_sel_mask(OE_MIC_CH_ALL) == 0x0Fu, "ALC all 4ch");
     return true;
 }
 

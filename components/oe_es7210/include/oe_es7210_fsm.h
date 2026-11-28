@@ -73,6 +73,18 @@ static inline float oe_es7210_reg_to_gain_db(uint8_t reg) {
     return k_gain_table[code];
 }
 
+// ES7210 Register 0x16 (ALC_SEL) bitmask encoder:
+//   ALC12_SEL[1:0]: bit 1 = CH1 (Left), bit 0 = CH2 (Right)
+//   ALC34_SEL[3:2]: bit 3 = CH3 (Left), bit 2 = CH4 (Right)
+static inline uint8_t oe_es7210_alc_sel_mask(uint8_t ch_mask) {
+    uint8_t bits = 0;
+    if (ch_mask & OE_MIC_CH1_MASK) bits |= 0x02u;
+    if (ch_mask & OE_MIC_CH2_MASK) bits |= 0x01u;
+    if (ch_mask & OE_MIC_CH3_MASK) bits |= 0x08u;
+    if (ch_mask & OE_MIC_CH4_MASK) bits |= 0x04u;
+    return bits;
+}
+
 // ---- ES7210 State Machine ----
 typedef struct {
     oe_mic_state_t state;

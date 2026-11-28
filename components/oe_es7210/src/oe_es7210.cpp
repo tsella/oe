@@ -393,10 +393,11 @@ esp_err_t oe_es7210_set_alc(uint8_t ch_mask, bool enable) {
         return ESP_ERR_TIMEOUT;
     }
     uint8_t cur = 0;
-    esp_err_t ret = es7210_read_reg(0x18, &cur); // ALC_EN
+    esp_err_t ret = es7210_read_reg(0x16, &cur); // ALC_SEL (bits 1:0=CH1/CH2, bits 3:2=CH3/CH4)
     if (ret == ESP_OK) {
-        uint8_t next = enable ? (uint8_t)(cur | ch_mask) : (uint8_t)(cur & ~ch_mask);
-        ret = es7210_write_reg(0x18, next);
+        const uint8_t bits = oe_es7210_alc_sel_mask(ch_mask);
+        uint8_t next = enable ? (uint8_t)(cur | bits) : (uint8_t)(cur & ~bits);
+        ret = es7210_write_reg(0x16, next);
     }
     oe_i2c_unlock();
     if (ret != ESP_OK) s_fsm.i2c_error_count++;

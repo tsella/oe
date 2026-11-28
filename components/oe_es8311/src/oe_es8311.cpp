@@ -339,6 +339,8 @@ int oe_es8311_get_volume(void) {
 
 esp_err_t oe_es8311_set_mute(bool mute) {
     if (s_fsm.state == OE_AUD_ST_UNINIT || !s_es8311_dev) return ESP_ERR_INVALID_STATE;
+    // INV-A1: Never unmute DAC while IDLE_MUTED (only unmute during active playback).
+    if (!mute && s_fsm.state != OE_AUD_ST_PLAYING) return ESP_OK;
     if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
     esp_err_t err = es_write_reg(0x31, mute ? 0x60 : 0x00);
     oe_i2c_unlock();
@@ -350,10 +352,11 @@ esp_err_t oe_es8311_set_drc(bool enable) {
     if (!oe_i2c_lock(100)) return ESP_ERR_TIMEOUT;
     esp_err_t err = ESP_OK;
     if (enable) {
-        // ES8311 DAC DRC limiter: target ~-3dBFS, soft knee, fast attack
-        err = es_write_reg(0x33, 0x00);
-        if (err == ESP_OK) err = es_write_reg(0x35, 0x12);
-        if (err == ESP_OK) err = es_write_reg(0x34, 0x82); // DRC_EN=1
+        // ES8311 DAC DRC limiter (regs 0x34..0x35):
+        //   0x35: DRC_MAXLEVEL=15 (-6.0 dB), DRC_MINLEVEL=2 (-20.6 dB)
+        //   0x34: DRC_EN=1 (bit 7), DRC_WINSIZE=4 (0.25 dB / 32 LRCK = 2 ms @ 16 kHz)
+        err = es_write_reg(0x35, 0xF2);
+        if (err == ESP_OK) err = es_write_reg(0x34, 0x84);
     } else {
         err = es_write_reg(0x34, 0x00); // DRC_EN=0
     }
