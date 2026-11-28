@@ -16,10 +16,17 @@ extern "C" {
 #define OE_BLE_UUID16_BATTERY_SVC   0x180Fu
 #define OE_BLE_UUID16_BATTERY_LVL   0x2A19u
 
-// Custom Optimi Telemetry / Control 128-bit UUIDs (little-endian byte order for NimBLE):
-// Service: 6e400001-b5a3-f393-e0a9-e50e24dcca9e
-// TX Char: 6e400003-b5a3-f393-e0a9-e50e24dcca9e (Read + Notify, device -> host)
-// RX Char: 6e400002-b5a3-f393-e0a9-e50e24dcca9e (Write + WriteNoRsp, host -> device)
+// Standard Bluetooth SIG GAP Appearance values (Assigned Numbers)
+#define OE_BLE_APPEARANCE_UNKNOWN        0x0000u
+#define OE_BLE_APPEARANCE_GENERIC_AUDIO  0x0840u
+#define OE_BLE_APPEARANCE_MICROPHONE     0x0841u
+#define OE_BLE_APPEARANCE_HEADSET        0x0842u
+
+// Custom Optimi Telemetry / Control / Audio Stream 128-bit UUIDs (little-endian for NimBLE):
+// Service:    6e400001-b5a3-f393-e0a9-e50e24dcca9e
+// RX Char:    6e400002-b5a3-f393-e0a9-e50e24dcca9e (Write + WriteNoRsp, host -> device)
+// TX Char:    6e400003-b5a3-f393-e0a9-e50e24dcca9e (Read + Notify, device -> host)
+// Audio Char: 6e400004-b5a3-f393-e0a9-e50e24dcca9e (Read + Notify, encrypted pairing, mic PCM stream)
 #define OE_BLE_UUID128_OPTIMI_SVC_BYTES \
     0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, \
     0x93, 0xf3, 0xa3, 0xb5, 0x01, 0x00, 0x40, 0x6e
@@ -31,6 +38,10 @@ extern "C" {
 #define OE_BLE_UUID128_OPTIMI_TX_BYTES \
     0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, \
     0x93, 0xf3, 0xa3, 0xb5, 0x03, 0x00, 0x40, 0x6e
+
+#define OE_BLE_UUID128_OPTIMI_AUDIO_BYTES \
+    0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, \
+    0x93, 0xf3, 0xa3, 0xb5, 0x04, 0x00, 0x40, 0x6e
 
 typedef struct {
     uint8_t addr[6];
@@ -51,6 +62,7 @@ typedef struct {
     oe_ble_conn_cb_t     conn_cb;       // Optional callback on connect/disconnect
     oe_ble_scan_cb_t     scan_cb;       // Optional callback on GAP scan discovery
     void                *user_ctx;      // Opaque pointer forwarded to all callbacks
+    uint16_t             appearance;    // GAP Appearance (0 = omit, e.g. OE_BLE_APPEARANCE_HEADSET)
 } oe_ble_cfg_t;
 
 #define OE_BLE_CFG_DEFAULT() { \
@@ -60,8 +72,12 @@ typedef struct {
     NULL,                      \
     NULL,                      \
     NULL,                      \
-    NULL                       \
+    NULL,                      \
+    OE_BLE_APPEARANCE_HEADSET  \
 }
+
+// Format "<prefix><LAST4_BT_MAC_HEX>" (e.g. "BT_OE_DDB8") into out.
+esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len);
 
 // Idempotent NimBLE host + GATT services init (pinned to Core 0).
 // Returns ESP_ERR_NOT_SUPPORTED when CONFIG_BT_ENABLED/CONFIG_BT_NIMBLE_ENABLED are disabled.
@@ -81,6 +97,13 @@ esp_err_t oe_ble_stop_scan(void);
 // Zero-heap-alloc GATT notification on the custom Optimi telemetry TX characteristic.
 // Enforces MTU limit and FSM rate-limiting / backpressure.
 esp_err_t oe_ble_notify(const uint8_t *data, size_t len);
+
+// True iff a paired/connected peer is currently subscribed to the Audio/Mic stream characteristic.
+bool oe_ble_is_audio_subscribed(void);
+
+// Zero-heap-alloc GATT notification on the Audio/Mic stream characteristic (6e400004-...).
+// Safe to call from Core 0 audio capture worker (no NVS/flash access).
+esp_err_t oe_ble_notify_audio(const uint8_t *data, size_t len);
 
 // Update standard Battery Service (0x180F / 0x2A19) level (clamped 0..100) and notify if subscribed.
 esp_err_t oe_ble_update_battery(uint8_t percent);

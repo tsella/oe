@@ -263,6 +263,42 @@ static void cb_imu_reset(const oe_ui_event_t *ev) {
     set_lbl(s_imu_status, s_imu_msg);
 }
 
+static char s_ble_name[20] = "BT_OE_0000";
+static uint16_t s_ble_aud_seq = 0;
+
+// Lightweight Core 0 capture callback: when a paired BLE peer subscribes to the
+// Audio/Mic GATT stream (6e400004-...), decimate 16 kHz mic PCM 2:1 -> 8 kHz mono
+// and push [uint16_t seq, uint16_t rate_hz, int16_t pcm...] over BLE notifications.
+static void cb_mic_ble_stream(const int16_t *pcm, size_t frames, int channels,
+                              const oe_mic_meter_t *meter, void *user_ctx) {
+    (void)meter;
+    (void)user_ctx;
+    if (!pcm || frames < 2 || channels < 1 || !oe_ble_is_audio_subscribed()) return;
+
+    uint16_t mtu = oe_ble_get_mtu();
+    size_t max_bytes = (mtu > 7u) ? (size_t)(mtu - 3u) : 20u;
+    if (max_bytes > 244u) max_bytes = 244u;
+    size_t max_samples = (max_bytes - 4u) / sizeof(int16_t);
+    size_t out_samples = frames / 2u;
+    if (out_samples > max_samples) out_samples = max_samples;
+    if (out_samples == 0u) return;
+
+    uint8_t pkt[244];
+    uint16_t seq = s_ble_aud_seq++;
+    uint16_t rate_hz = 8000u;
+    pkt[0] = (uint8_t)(seq & 0xFFu);
+    pkt[1] = (uint8_t)(seq >> 8);
+    pkt[2] = (uint8_t)(rate_hz & 0xFFu);
+    pkt[3] = (uint8_t)(rate_hz >> 8);
+    int16_t *dst = (int16_t *)(pkt + 4);
+    for (size_t i = 0; i < out_samples; ++i) {
+        int32_t s0 = pcm[(i * 2u) * (size_t)channels];
+        int32_t s1 = pcm[(i * 2u + 1u) * (size_t)channels];
+        dst[i] = (int16_t)((s0 + s1) >> 1);
+    }
+    (void)oe_ble_notify_audio(pkt, 4u + out_samples * sizeof(int16_t));
+}
+
 static void cb_mic_toggle(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     if (!s_mic_inited) {
@@ -276,7 +312,7 @@ static void cb_mic_toggle(const oe_ui_event_t *ev) {
         s_mic_inited = true;
     }
     if (!s_mic_capturing) {
-        esp_err_t err = oe_es7210_start_capture(NULL, NULL);
+        esp_err_t err = oe_es7210_start_capture(cb_mic_ble_stream, NULL);
         if (err == ESP_OK) {
             s_mic_capturing = true;
             set_lbl(s_aud_mic_btn, "STOP");
@@ -362,7 +398,13 @@ static void cb_wifi_join(const oe_ui_event_t *ev) {
 static void cb_ble_toggle(const oe_ui_event_t *ev) {
     if (!ev || ev->code != OE_UI_EV_CLICKED) return;
     if (!s_ble_inited) {
+        if (oe_ble_format_mac_name("BT_OE_", s_ble_name, sizeof(s_ble_name)) != ESP_OK) {
+            snprintf(s_ble_name, sizeof(s_ble_name), "BT_OE_0000");
+        }
         oe_ble_cfg_t cfg = OE_BLE_CFG_DEFAULT();
+        cfg.device_name   = s_ble_name;
+        cfg.power_profile = OE_BLE_PWR_PERF;
+        cfg.appearance    = OE_BLE_APPEARANCE_HEADSET;
         esp_err_t err = oe_ble_init(&cfg);
         if (err != ESP_OK) {
             snprintf(s_io_msg, sizeof(s_io_msg), "BLE: %s", esp_err_to_name(err));
@@ -384,7 +426,11 @@ static void cb_ble_toggle(const oe_ui_event_t *ev) {
         }
     } else {
         esp_err_t err = oe_ble_start_advertising();
-        snprintf(s_io_msg, sizeof(s_io_msg), "BLE ADV: %s", esp_err_to_name(err));
+        if (err == ESP_OK) {
+            snprintf(s_io_msg, sizeof(s_io_msg), "ADV: %s (Mic)", s_ble_name);
+        } else {
+            snprintf(s_io_msg, sizeof(s_io_msg), "BLE ADV: %s", esp_err_to_name(err));
+        }
     }
     set_lbl(s_io_status, s_io_msg);
 }

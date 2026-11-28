@@ -6,11 +6,13 @@
 #if defined(CONFIG_BT_ENABLED) && defined(CONFIG_BT_NIMBLE_ENABLED)
 
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_bt.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
@@ -48,25 +50,29 @@ static constexpr bool k_default_auto_readv = false;
 // Standard C++20-safe UUID constants (no C99 compound literals)
 static const ble_uuid16_t  k_uuid_bas_svc    = BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_SVC);
 static const ble_uuid16_t  k_uuid_bas_lvl    = BLE_UUID16_INIT(OE_BLE_UUID16_BATTERY_LVL);
-static const ble_uuid128_t k_uuid_optimi_svc = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_SVC_BYTES);
-static const ble_uuid128_t k_uuid_optimi_rx  = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_RX_BYTES);
-static const ble_uuid128_t k_uuid_optimi_tx  = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_TX_BYTES);
+static const ble_uuid128_t k_uuid_optimi_svc   = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_SVC_BYTES);
+static const ble_uuid128_t k_uuid_optimi_rx    = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_RX_BYTES);
+static const ble_uuid128_t k_uuid_optimi_tx    = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_TX_BYTES);
+static const ble_uuid128_t k_uuid_optimi_audio = BLE_UUID128_INIT(OE_BLE_UUID128_OPTIMI_AUDIO_BYTES);
 
 namespace {
 
 struct BleDriverState {
-    SemaphoreHandle_t lock            = nullptr;
-    SemaphoreHandle_t sync_sem        = nullptr;
-    SemaphoreHandle_t host_done_sem   = nullptr;
-    TaskHandle_t      host_task       = nullptr;
-    bool              initialized     = false;
-    bool              synced          = false;
-    uint8_t           own_addr_type   = BLE_OWN_ADDR_PUBLIC;
-    uint8_t           battery_pct     = 100u;
-    bool              bas_subscribed  = false;
-    uint16_t          bas_val_handle  = 0u;
-    uint16_t          tx_val_handle   = 0u;
-    uint16_t          rx_val_handle   = 0u;
+    SemaphoreHandle_t lock             = nullptr;
+    SemaphoreHandle_t sync_sem         = nullptr;
+    SemaphoreHandle_t host_done_sem    = nullptr;
+    TaskHandle_t      host_task        = nullptr;
+    bool              initialized      = false;
+    bool              synced           = false;
+    uint8_t           own_addr_type    = BLE_OWN_ADDR_PUBLIC;
+    uint8_t           battery_pct      = 100u;
+    bool              bas_subscribed   = false;
+    bool              audio_subscribed = false;
+    uint16_t          appearance       = OE_BLE_APPEARANCE_HEADSET;
+    uint16_t          bas_val_handle   = 0u;
+    uint16_t          tx_val_handle    = 0u;
+    uint16_t          rx_val_handle    = 0u;
+    uint16_t          audio_val_handle = 0u;
     char              device_name[32] = {};
     int8_t            tx_power_dbm    = 0;
     oe_ble_rx_cb_t    rx_cb           = nullptr;
@@ -119,11 +125,17 @@ static esp_err_t hw_start_adv(const oe_ble_link_params_t &lp, const char *name, 
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.tx_pwr_lvl_is_present = 1;
     fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
-    // 31-byte ADV PDU budget: flags(3) + tx_pwr(3) + uuid16(4) + name_hdr(2) = 12B overhead -> max 19B name
+    // 31-byte ADV PDU budget: flags(3) + tx_pwr(3) + uuid16(4) + [appearance(4)] + name_hdr(2)
+    size_t max_name = 19u;
+    if (s_ble.appearance != OE_BLE_APPEARANCE_UNKNOWN) {
+        fields.appearance = s_ble.appearance;
+        fields.appearance_is_present = 1;
+        max_name = 15u;
+    }
     const size_t raw_name_len = strlen(name);
-    const bool   name_trunc   = (raw_name_len > 19u);
+    const bool   name_trunc   = (raw_name_len > max_name);
     fields.name = reinterpret_cast<const uint8_t *>(name);
-    fields.name_len = static_cast<uint8_t>(name_trunc ? 19u : raw_name_len);
+    fields.name_len = static_cast<uint8_t>(name_trunc ? max_name : raw_name_len);
     fields.name_is_complete = name_trunc ? 0 : 1;
     fields.uuids16 = const_cast<ble_uuid16_t *>(&k_uuid_bas_svc);
     fields.num_uuids16 = 1;
@@ -255,6 +267,20 @@ static int gatt_optimi_rx_access(uint16_t conn_handle, uint16_t attr_handle,
     return BLE_ATT_ERR_UNLIKELY;
 }
 
+static int gatt_optimi_audio_access(uint16_t conn_handle, uint16_t attr_handle,
+                                    struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        // 4-byte PCM stream format descriptor: 8000 Hz (LE u16), 16-bit signed, 1 ch
+        static const uint8_t k_fmt[4] = { 0x40u, 0x1Fu, 16u, 1u };
+        int rc = os_mbuf_append(ctxt->om, k_fmt, sizeof(k_fmt));
+        return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return BLE_ATT_ERR_UNLIKELY;
+}
+
 static const struct ble_gatt_chr_def s_bas_chrs[] = {
     {
         &k_uuid_bas_lvl.u,
@@ -288,6 +314,16 @@ static const struct ble_gatt_chr_def s_optimi_chrs[] = {
         BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_NO_RSP,
         0,
         &s_ble.rx_val_handle,
+        nullptr,
+    },
+    {
+        &k_uuid_optimi_audio.u,
+        gatt_optimi_audio_access,
+        nullptr,
+        nullptr,
+        BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY,
+        0,
+        &s_ble.audio_val_handle,
         nullptr,
     },
     { nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr }
@@ -380,7 +416,8 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                     xSemaphoreGive(s_ble.lock);
                     return 0;
                 }
-                s_ble.bas_subscribed = false;
+                s_ble.bas_subscribed   = false;
+                s_ble.audio_subscribed = false;
                 memset(s_ble.last_tx_buf, 0, sizeof(s_ble.last_tx_buf));
                 s_ble.last_tx_len = 0u;
                 res       = oe_ble_fsm_handle(&s_ble.fsm, OE_BLE_EV_DISCONNECTED, nullptr);
@@ -434,6 +471,9 @@ static int oe_ble_gap_event(struct ble_gap_event *event, void *arg) {
                     oe_ble_fsm_set_notify_subscribed(&s_ble.fsm, event->subscribe.cur_notify != 0);
                 } else if (event->subscribe.attr_handle == s_ble.bas_val_handle) {
                     s_ble.bas_subscribed = (event->subscribe.cur_notify != 0);
+                } else if (event->subscribe.attr_handle == s_ble.audio_val_handle) {
+                    s_ble.audio_subscribed = (event->subscribe.cur_notify != 0);
+                    ESP_LOGI(TAG, "Audio/Mic GATT stream %s", s_ble.audio_subscribed ? "SUBSCRIBED" : "UNSUBSCRIBED");
                 }
                 xSemaphoreGive(s_ble.lock);
             }
@@ -614,9 +654,11 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
     s_ble.conn_cb        = c.conn_cb;
     s_ble.scan_cb        = c.scan_cb;
     s_ble.user_ctx       = c.user_ctx;
-    s_ble.synced         = false;
-    s_ble.bas_subscribed = false;
-    s_ble.last_tx_len    = 0u;
+    s_ble.synced           = false;
+    s_ble.bas_subscribed   = false;
+    s_ble.audio_subscribed = false;
+    s_ble.appearance       = c.appearance;
+    s_ble.last_tx_len      = 0u;
     oe_ble_fsm_init(&s_ble.fsm, c.power_profile, k_default_auto_readv);
 
     ESP_LOGI(TAG, "nimble_port_init: free internal=%uB (largest=%uB) dma=%uB",
@@ -655,6 +697,9 @@ esp_err_t oe_ble_init(const oe_ble_cfg_t *cfg) {
         return ESP_FAIL;
     }
     (void)ble_svc_gap_device_name_set(s_ble.device_name);
+    if (s_ble.appearance != OE_BLE_APPEARANCE_UNKNOWN) {
+        (void)ble_svc_gap_device_appearance_set(s_ble.appearance);
+    }
 
     // Drain any stale tokens from a prior init/deinit cycle before spawning oe_ble_host (P0-7)
     while (xSemaphoreTake(s_ble.sync_sem, 0) == pdTRUE) {}
@@ -895,6 +940,51 @@ esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
     return (rc == 0) ? ESP_OK : ESP_FAIL;
 }
 
+esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) {
+    if (!out || out_len < 6u) return ESP_ERR_INVALID_ARG;
+    uint8_t mac[6] = {};
+    esp_err_t err = esp_read_mac(mac, ESP_MAC_BT);
+    if (err != ESP_OK) return err;
+    const char *pfx = prefix ? prefix : "BT_OE_";
+    snprintf(out, out_len, "%s%02X%02X", pfx, (unsigned)mac[4], (unsigned)mac[5]);
+    return ESP_OK;
+}
+
+bool oe_ble_is_audio_subscribed(void) {
+    if (!s_ble.initialized || !s_ble.lock) return false;
+    bool sub = false;
+    if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+        sub = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) && s_ble.audio_subscribed;
+        xSemaphoreGive(s_ble.lock);
+    }
+    return sub;
+}
+
+esp_err_t oe_ble_notify_audio(const uint8_t *data, size_t len) {
+    if (!data || len == 0u) return ESP_ERR_INVALID_ARG;
+    if (!s_ble.initialized || !s_ble.lock) return ESP_ERR_INVALID_STATE;
+
+    uint16_t conn_hdl = OE_BLE_CONN_HANDLE_NONE;
+    uint16_t val_hdl  = 0u;
+    uint16_t max_pay  = 0u;
+    bool     ready    = false;
+
+    if (xSemaphoreTake(s_ble.lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+        ready    = (s_ble.fsm.state == OE_BLE_ST_CONNECTED) && s_ble.audio_subscribed;
+        conn_hdl = s_ble.fsm.conn_handle;
+        val_hdl  = s_ble.audio_val_handle;
+        max_pay  = oe_ble_fsm_max_payload(&s_ble.fsm);
+        xSemaphoreGive(s_ble.lock);
+    }
+    if (!ready || conn_hdl == OE_BLE_CONN_HANDLE_NONE) return ESP_ERR_INVALID_STATE;
+    if (len > max_pay) len = max_pay;
+
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(data, static_cast<uint16_t>(len));
+    if (!om) return ESP_ERR_NO_MEM;
+    int rc = ble_gatts_notify_custom(conn_hdl, val_hdl, om);
+    return (rc == 0) ? ESP_OK : ESP_FAIL;
+}
+
 esp_err_t oe_ble_update_battery(uint8_t percent) {
     if (percent > 100u) percent = 100u;
     if (!s_ble.initialized) return ESP_ERR_INVALID_STATE;
@@ -1088,6 +1178,23 @@ esp_err_t oe_ble_stop_scan(void) {
 }
 
 esp_err_t oe_ble_notify(const uint8_t *data, size_t len) {
+    (void)data;
+    (void)len;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t oe_ble_format_mac_name(const char *prefix, char *out, size_t out_len) {
+    (void)prefix;
+    (void)out;
+    (void)out_len;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+bool oe_ble_is_audio_subscribed(void) {
+    return false;
+}
+
+esp_err_t oe_ble_notify_audio(const uint8_t *data, size_t len) {
     (void)data;
     (void)len;
     return ESP_ERR_NOT_SUPPORTED;
