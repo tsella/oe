@@ -1,0 +1,9 @@
+# Resolve board partition table relative to boards/waveshare_esp32s3_touch_amoled_175/hw_test/
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../partitions.csv"
+
+# Keep Wi-Fi + BLE available for radio testing
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_OE_BLE_DEVICE_NAME="BT_OE_TEST_"
+CONFIG_OE_BLE_APPEND_MAC4=y
