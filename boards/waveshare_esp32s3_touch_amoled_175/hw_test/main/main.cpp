@@ -53,7 +53,9 @@ static oe_touch_sample_t s_last_tp      = {};
 static bool              s_tp_lp_on     = false;
 static bool              s_imu_pedo_on  = false;
 static int               s_imu_rng_idx  = 1; // 0=±2g, 1=±4g, 2=±8g, 3=±16g
-static uint16_t          s_pmic_ichg_ma = 300;
+static uint16_t          s_pmic_ichg_ma   = 300;
+static int               s_pmic_iin_idx   = 1;
+static int               s_pmic_led_idx   = 4;
 static bool              s_mic_inited   = false;
 static bool              s_mic_running  = false;
 static int               s_gain_idx     = 2;
@@ -296,6 +298,26 @@ void on_pmic_ichg(const oe_ui_event_t *e) {
     set_lbl(hw_test_ui.pmic_stat, buf);
 }
 
+void on_pmic_iinlim(const oe_ui_event_t *e) {
+    (void)e;
+    static const uint16_t k_ma[4] = { 500, 900, 1000, 1500 };
+    s_pmic_iin_idx = (s_pmic_iin_idx + 1) % 4;
+    esp_err_t err = oe_pmic_set_vbus_current_limit_ma(k_ma[s_pmic_iin_idx]);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "IINLIM=%umA (%s)", k_ma[s_pmic_iin_idx], esp_err_to_name(err));
+    set_lbl(hw_test_ui.pmic_stat, buf);
+}
+
+void on_pmic_led(const oe_ui_event_t *e) {
+    (void)e;
+    static const char *k_nm[5] = { "OFF", "1Hz", "4Hz", "ON", "AUTO" };
+    s_pmic_led_idx = (s_pmic_led_idx + 1) % 5;
+    esp_err_t err = oe_pmic_set_chgled((oe_pmic_led_mode_t)s_pmic_led_idx);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "CHGLED=%s (%s)", k_nm[s_pmic_led_idx], esp_err_to_name(err));
+    set_lbl(hw_test_ui.pmic_stat, buf);
+}
+
 void on_pmic_irq(const oe_ui_event_t *e) {
     (void)e;
     oe_pmic_irq_events_t evs = {};
@@ -498,13 +520,15 @@ static void poll_active_page(void) {
         case HW_TEST_PAGE_PMIC: {
             oe_pmic_telemetry_t pt = {};
             oe_pmic_read_telemetry(&pt);
-            snprintf(buf, sizeof(buf), "Batt: %d%% %dmV %s",
+            oe_pmic_rails_t rails = {};
+            oe_pmic_read_rails(&rails);
+            snprintf(buf, sizeof(buf), "Batt:%d%% %dmV %s",
                      pt.batt_percent, pt.batt_mv, pt.charging ? "CHG" : "DIS");
             set_lbl(hw_test_ui.pmic_batt, buf);
-            snprintf(buf, sizeof(buf), "VBUS %dmV | VSYS %dmV", pt.vbus_mv, pt.vsys_mv);
+            snprintf(buf, sizeof(buf), "VBUS:%d VSYS:%d TS:%d", pt.vbus_mv, pt.vsys_mv, pt.ts_mv);
             set_lbl(hw_test_ui.pmic_rails, buf);
-            snprintf(buf, sizeof(buf), "Die: %.1fC | USB:%s",
-                     (double)pt.die_temp_c, pt.usb_plugged ? "IN" : "OUT");
+            snprintf(buf, sizeof(buf), "Die:%.1fC LDO:%u/%umV",
+                     (double)pt.die_temp_c, rails.aldo_mv[0], rails.aldo_mv[1]);
             set_lbl(hw_test_ui.pmic_temp, buf);
             break;
         }

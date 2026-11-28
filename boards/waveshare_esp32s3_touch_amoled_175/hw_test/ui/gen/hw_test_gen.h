@@ -87,6 +87,8 @@ typedef struct {
     oe_ui_obj_t *pmic_rails;
     oe_ui_obj_t *pmic_temp;
     oe_ui_obj_t *pmic_ichg;
+    oe_ui_obj_t *pmic_iinlim;
+    oe_ui_obj_t *pmic_led;
     oe_ui_obj_t *pmic_irq;
     oe_ui_obj_t *pmic_stat;
     oe_ui_obj_t *pmic_test;
@@ -189,7 +191,9 @@ void on_imu_selftest(const oe_ui_event_t *e);
 void on_io_pwm(const oe_ui_event_t *e);
 void on_io_sd(const oe_ui_event_t *e);
 void on_pmic_ichg(const oe_ui_event_t *e);
+void on_pmic_iinlim(const oe_ui_event_t *e);
 void on_pmic_irq(const oe_ui_event_t *e);
+void on_pmic_led(const oe_ui_event_t *e);
 void on_run_selftest(const oe_ui_event_t *e);
 void on_tp_lp(const oe_ui_event_t *e);
 void on_wifi_scan(const oe_ui_event_t *e);

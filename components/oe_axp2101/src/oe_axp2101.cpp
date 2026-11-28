@@ -13,7 +13,7 @@ static const char *TAG = "oe_axp2101";
 static i2c_master_dev_handle_t s_axp_dev        = NULL;
 static bool                    s_present        = false;
 static oe_pmic_status_t        s_last_pmic      = { 0, 0, false, false, false };
-static oe_pmic_telemetry_t     s_last_telemetry = { 0, 0, 0, 0.0f, 0, false, false, false };
+static oe_pmic_telemetry_t     s_last_telemetry = { 0, 0, 0, 0, 0.0f, 0, false, false, false };
 
 esp_err_t oe_axp2101_init(uint8_t i2c_addr) {
     if (s_present) return ESP_OK;
@@ -113,6 +113,7 @@ void oe_pmic_read_telemetry(oe_pmic_telemetry_t *out) {
         cur.usb_plugged = ((st0 & 0x20) != 0) || ((st0 & 0x01) != 0);
         cur.charging    = (((st1 >> 5) & 0x03) == 1);
         cur.batt_mv     = ((adc[0] & 0x3F) << 8) | adc[1];
+        cur.ts_mv       = (((adc[2] & 0x3F) << 8) | adc[3]) / 2; // 0.5 mV/LSB
         cur.vbus_mv     = ((adc[4] & 0x3F) << 8) | adc[5];
         cur.vsys_mv     = ((adc[6] & 0x3F) << 8) | adc[7];
         uint16_t tdie   = (uint16_t)(((adc[8] & 0x3F) << 8) | adc[9]);
@@ -193,6 +194,116 @@ esp_err_t oe_pmic_power_off(void) {
     if (err == ESP_OK) {
         err = oe_i2c_write_reg(s_axp_dev, 0x10, (uint8_t)(cfg | 0x01u));
     }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_read_rails(oe_pmic_rails_t *out) {
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+
+    uint8_t dcdc = 0, ldo[2] = {0}, aldo[4] = {0};
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x80, &dcdc, 1);
+    if (err == ESP_OK) err = oe_i2c_read_regs(s_axp_dev, 0x90, ldo, sizeof(ldo));
+    if (err == ESP_OK) err = oe_i2c_read_regs(s_axp_dev, 0x92, aldo, sizeof(aldo));
+    oe_i2c_unlock();
+
+    if (err == ESP_OK) {
+        out->dcdc_en_mask = dcdc;
+        out->ldo_en0_mask = ldo[0];
+        out->ldo_en1_mask = ldo[1];
+        for (int i = 0; i < 4; i++) {
+            out->aldo_mv[i] = oe_axp2101_ldo_reg_to_mv(aldo[i]);
+        }
+    }
+    return err;
+}
+
+esp_err_t oe_pmic_set_vbus_current_limit_ma(uint16_t ma) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t cur = 0;
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x16, &cur, 1);
+    if (err == ESP_OK) {
+        uint8_t val = (uint8_t)((cur & 0xF8u) | (oe_axp2101_iinlim_ma_to_reg(ma) & 0x07u));
+        err = oe_i2c_write_reg(s_axp_dev, 0x16, val);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_set_low_batt_thresholds(uint8_t level1_pct, uint8_t level2_pct) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = oe_i2c_write_reg(s_axp_dev, 0x1A, oe_axp2101_low_batt_encode(level1_pct, level2_pct));
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_set_chgled(oe_pmic_led_mode_t mode) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    uint8_t val = 0x01u; // AUTO_CHG
+    switch (mode) {
+        case OE_PMIC_LED_OFF:       val = 0x05u; break;
+        case OE_PMIC_LED_BLINK_1HZ: val = 0x15u; break;
+        case OE_PMIC_LED_BLINK_4HZ: val = 0x25u; break;
+        case OE_PMIC_LED_ON:        val = 0x35u; break;
+        case OE_PMIC_LED_AUTO_CHG:  val = 0x01u; break;
+        default: return ESP_ERR_INVALID_ARG;
+    }
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = oe_i2c_write_reg(s_axp_dev, 0x69, val);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_set_pwr_key_timing(uint8_t irq_long_ds, uint8_t off_hold_s) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    uint8_t long_bits = (irq_long_ds <= 10u) ? 0u : (irq_long_ds <= 15u ? 1u : (irq_long_ds <= 20u ? 2u : 3u));
+    uint8_t off_bits  = (off_hold_s  <= 4u)  ? 0u : (off_hold_s  <= 6u  ? 1u : (off_hold_s  <= 8u  ? 2u : 3u));
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t cur = 0;
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x27, &cur, 1);
+    if (err == ESP_OK) {
+        uint8_t val = (uint8_t)((cur & 0xC3u) | (long_bits << 4) | (off_bits << 2));
+        err = oe_i2c_write_reg(s_axp_dev, 0x27, val);
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_wdt_enable(uint16_t timeout_sec, oe_pmic_wdt_action_t action) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t wdt_cfg = (uint8_t)((((uint8_t)action & 0x03u) << 4) | (oe_axp2101_wdt_sec_to_reg(timeout_sec) & 0x07u));
+    esp_err_t err = oe_i2c_write_reg(s_axp_dev, 0x19, wdt_cfg);
+    if (err == ESP_OK) {
+        uint8_t en = 0;
+        err = oe_i2c_read_regs(s_axp_dev, 0x18, &en, 1);
+        if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x18, (uint8_t)(en | 0x09u)); // enable + clear
+    }
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_wdt_feed(void) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t en = 0;
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x18, &en, 1);
+    if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x18, (uint8_t)(en | 0x08u));
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_pmic_wdt_disable(void) {
+    if (!s_axp_dev) return ESP_ERR_INVALID_STATE;
+    if (!oe_i2c_lock(30)) return ESP_ERR_TIMEOUT;
+    uint8_t en = 0;
+    esp_err_t err = oe_i2c_read_regs(s_axp_dev, 0x18, &en, 1);
+    if (err == ESP_OK) err = oe_i2c_write_reg(s_axp_dev, 0x18, (uint8_t)(en & ~0x01u));
     oe_i2c_unlock();
     return err;
 }

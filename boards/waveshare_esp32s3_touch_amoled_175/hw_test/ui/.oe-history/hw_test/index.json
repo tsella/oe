@@ -19,5 +19,12 @@
   "message": "Add CST9217 2-finger multi-touch, pinch, palm & LP gesture controls to TOUCH page",
   "bytes": 15525,
   "studioVersion": "0.7.0"
+ },
+ {
+  "n": 4,
+  "time": "2026-11-28T05:08:06.818Z",
+  "message": "Add AXP2101 IINLIM, CHGLED, TS NTC & rail readback controls to PMIC page",
+  "bytes": 15831,
+  "studioVersion": "0.7.0"
  }
 ]

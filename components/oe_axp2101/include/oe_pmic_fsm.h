@@ -39,6 +39,55 @@ static inline uint8_t oe_axp2101_vchg_mv_to_reg(uint16_t mv) {
     return 0x01u;
 }
 
+// VBUS Input Current Limit (reg 0x16[2:0]): 100/500/900/1000/1500/2000 mA (rounds down safely).
+static inline uint8_t oe_axp2101_iinlim_ma_to_reg(uint16_t ma) {
+    if (ma >= 2000u) return 0x05u;
+    if (ma >= 1500u) return 0x04u;
+    if (ma >= 1000u) return 0x03u;
+    if (ma >= 900u)  return 0x02u;
+    if (ma >= 500u)  return 0x01u;
+    return 0x00u;
+}
+
+// Low-battery SOC warning thresholds (reg 0x1A): level1 in [5..20]% (bits 7:4), level2 in [0..15]% (bits 3:0).
+static inline uint8_t oe_axp2101_low_batt_encode(uint8_t level1_pct, uint8_t level2_pct) {
+    if (level1_pct < 5u)  level1_pct = 5u;
+    if (level1_pct > 20u) level1_pct = 20u;
+    if (level2_pct > 15u) level2_pct = 15u;
+    return (uint8_t)(((level1_pct - 5u) << 4) | (level2_pct & 0x0Fu));
+}
+
+// ALDO1..4 / BLDO1..2 / DLDO1 voltage decoder (regs 0x92..0x99): 500 mV + (reg & 0x1F) * 100 mV.
+static inline uint16_t oe_axp2101_ldo_reg_to_mv(uint8_t reg) {
+    return (uint16_t)(500u + (uint16_t)(reg & 0x1Fu) * 100u);
+}
+
+// Watchdog timeout encoder (reg 0x19[2:0]): 1/2/4/8/16/32/64/128 s.
+static inline uint8_t oe_axp2101_wdt_sec_to_reg(uint16_t sec) {
+    if (sec <= 1u)  return 0x00u;
+    if (sec <= 2u)  return 0x01u;
+    if (sec <= 4u)  return 0x02u;
+    if (sec <= 8u)  return 0x03u;
+    if (sec <= 16u) return 0x04u;
+    if (sec <= 32u) return 0x05u;
+    if (sec <= 64u) return 0x06u;
+    return 0x07u;
+}
+
+typedef enum {
+    OE_PMIC_LED_OFF = 0,
+    OE_PMIC_LED_BLINK_1HZ,
+    OE_PMIC_LED_BLINK_4HZ,
+    OE_PMIC_LED_ON,
+    OE_PMIC_LED_AUTO_CHG,
+} oe_pmic_led_mode_t;
+
+typedef enum {
+    OE_PMIC_WDT_IRQ_ONLY = 0,
+    OE_PMIC_WDT_IRQ_AND_RESET = 1,
+    OE_PMIC_WDT_IRQ_AND_POWER_CYCLE = 2,
+} oe_pmic_wdt_action_t;
+
 // ----------------------------------------------------------------------------
 // 2. AXP2101 IRQ Status Decoder (regs 0x48, 0x49, 0x4A)
 // ----------------------------------------------------------------------------

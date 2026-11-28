@@ -2100,6 +2100,19 @@ static bool test_T125_cst9217_multitouch_and_palm_decoder() {
     return true;
 }
 
+static bool test_T126_axp2101_extended_encoders() {
+    ASSERT_TRUE(oe_axp2101_iinlim_ma_to_reg(100) == 0x00u, "IINLIM 100mA");
+    ASSERT_TRUE(oe_axp2101_iinlim_ma_to_reg(500) == 0x01u, "IINLIM 500mA");
+    ASSERT_TRUE(oe_axp2101_iinlim_ma_to_reg(1000) == 0x03u, "IINLIM 1000mA");
+    ASSERT_TRUE(oe_axp2101_iinlim_ma_to_reg(2500) == 0x05u, "IINLIM clamp 2000mA");
+    ASSERT_TRUE(oe_axp2101_low_batt_encode(15, 5) == 0xA5u, "Low batt L1=15% L2=5%");
+    ASSERT_TRUE(oe_axp2101_low_batt_encode(2, 20) == 0x0Fu, "Low batt clamp L1=5% L2=15%");
+    ASSERT_TRUE(oe_axp2101_ldo_reg_to_mv(0x1Cu) == 3300u, "ALDO 0x1C == 3300mV");
+    ASSERT_TRUE(oe_axp2101_ldo_reg_to_mv(0x0Du) == 1800u, "ALDO 0x0D == 1800mV");
+    ASSERT_TRUE(oe_axp2101_wdt_sec_to_reg(1) == 0x00u && oe_axp2101_wdt_sec_to_reg(32) == 0x05u && oe_axp2101_wdt_sec_to_reg(200) == 0x07u, "WDT timeout steps");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2163,6 +2176,7 @@ int main() {
     RUN_TEST("T123 oe_ble   opt-in BLE capabilities codecs (CTS, ANCS, Wi-Fi Prov, iBeacon, BTHome v2)", test_T123_ble_capabilities_protocol_codecs);
     RUN_TEST("T124 oe_qmi   QMI8658 range/ODR/LPF encoders, 24-bit pedometer & motion status decode", test_T124_qmi8658_extended_encoders_and_decoders);
     RUN_TEST("T125 oe_cst   CST9217 2-finger multi-touch, pinch distance & palm-cover decoder", test_T125_cst9217_multitouch_and_palm_decoder);
+    RUN_TEST("T126 oe_pmic  AXP2101 IINLIM, low-batt SOC, LDO voltage & WDT encoders", test_T126_axp2101_extended_encoders);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="3" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="4" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -151,16 +151,22 @@
       <on tap="go:audio move-left 180"/>
     </button>
     <box id="pmic_card" x="73" y="92" w="320" h="278" look="panel">
-      <label id="pmic_batt" x="22" y="20" w="276" text="Batt: ..." text-color="$green" text-align="center"/>
-      <label id="pmic_rails" x="22" y="54" w="276" text="VBUS: ..." text-color="$ink" text-align="center"/>
-      <label id="pmic_temp" x="22" y="88" w="276" text="Die: ..." text-color="$muted" text-align="center"/>
-      <button id="pmic_ichg" x="24" y="144" w="130" h="42" look="act_btn" text="ICHG">
+      <label id="pmic_batt" x="20" y="12" w="280" text="Batt: ..." text-color="$green" text-align="center"/>
+      <label id="pmic_rails" x="20" y="40" w="280" text="VBUS / VSYS / TS" text-color="$ink" text-align="center"/>
+      <label id="pmic_temp" x="20" y="68" w="280" text="Die / ALDO1..2" text-color="$muted" text-align="center"/>
+      <button id="pmic_ichg" x="20" y="108" w="136" h="36" look="act_btn" text="ICHG">
         <on tap="call:on_pmic_ichg"/>
       </button>
-      <button id="pmic_irq" x="166" y="144" w="130" h="42" look="act_btn" text="IRQ">
+      <button id="pmic_iinlim" x="164" y="108" w="136" h="36" look="act_btn" text="IINLIM">
+        <on tap="call:on_pmic_iinlim"/>
+      </button>
+      <button id="pmic_led" x="20" y="152" w="136" h="36" look="pri_btn" text="CHGLED">
+        <on tap="call:on_pmic_led"/>
+      </button>
+      <button id="pmic_irq" x="164" y="152" w="136" h="36" look="act_btn" text="IRQ/WDT">
         <on tap="call:on_pmic_irq"/>
       </button>
-      <label id="pmic_stat" x="22" y="210" w="276" text="Ready" text-color="$amber" text-align="center"/>
+      <label id="pmic_stat" x="20" y="212" w="280" text="Ready" text-color="$amber" text-align="center"/>
     </box>
     <button id="pmic_test" x="158" y="384" w="150" h="38" look="pri_btn" text="SELFTEST">
       <on tap="call:on_run_selftest"/>

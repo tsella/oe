@@ -101,3 +101,13 @@ void on_tp_lp(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_pmic_iinlim(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_pmic_led(const oe_ui_event_t *e)
+{
+    (void)e;
+}
