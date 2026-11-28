@@ -231,7 +231,7 @@ quirks:
   - { id: Q-USB-64B, applies_to: usb, severity: glitch, summary: "macOS USB-Serial/JTAG bulk-IN stalls on exact 64-byte multiples; firmware appends 1-byte trailer", handled_by: oe_demos/video_rec.h, doc: BLACKMAGIC.md }
 
 docs:
-  board_guide: docs/boards/waveshare_esp32s3_touch_amoled_175/README.md
+  board_guide: boards/waveshare_esp32s3_touch_amoled_175/README.md
   display: docs/hardware/display.md
   controls: docs/hardware/controls.md
   audio: docs/hardware/audio.md

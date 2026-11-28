@@ -21,7 +21,7 @@ Read the relevant guide before touching hardware-facing code:
 | **Benchmarks & Roadmap** | [`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md), [`OPTIMIZATION_ROADMAP.md`](OPTIMIZATION_ROADMAP.md) |
 | **Plans in Progress** | [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md), [`LVGL_PRO_PHASE1.md`](LVGL_PRO_PHASE1.md), [`LVGL_PRO_PHASE2.md`](LVGL_PRO_PHASE2.md), [`LVGL_PRO_PHASE3.md`](LVGL_PRO_PHASE3.md), [`LVGL_PRO_PHASE4.md`](LVGL_PRO_PHASE4.md) |
 | **Performance Tricks Log** | [`BLACKMAGIC.md`](../BLACKMAGIC.md) (measured ESP32-S3 + CO5300 optimization tricks and pitfalls) |
-| **Per-Board Hardware Cookbooks** | [`hw_cookbooks/README.md`](hw_cookbooks/README.md), [`hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md`](hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md), [`hw_cookbooks/TEMPLATE.md`](hw_cookbooks/TEMPLATE.md). **Refer to the target board's cookbook** before changing memory, power, radio, audio, storage, or pinout code, and keep it up to date as new constraints are learned. |
+| **Per-Board Hardware Cookbooks** | [`hw_cookbooks/README.md`](hw_cookbooks/README.md), [`hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md`](hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md), [`boards/TEMPLATE.md`](../boards/TEMPLATE.md). **Refer to the target board's cookbook** before changing memory, power, radio, audio, storage, or pinout code, and keep it up to date as new constraints are learned. |
 | **60 FPS Optimization Notes** | [`optimizations/README.md`](optimizations/README.md), [`display_co5300.md`](optimizations/display_co5300.md), [`touch_cst9217.md`](optimizations/touch_cst9217.md), [`graphics_and_ui.md`](optimizations/graphics_and_ui.md), [`audio_es8311.md`](optimizations/audio_es8311.md) |
 | **Hardware Lessons Log** | [`hardware/lessons.md`](hardware/lessons.md) |
 | **Demo Showcase** | [`DEMOS.md`](DEMOS.md) |
@@ -37,7 +37,7 @@ ws-optimi/ (optimi-embedded)
 ├── tests/              # C++20 host suites: FSM T01..T47 + T87 + T101 + T106..T110 + T119..T120, render T48..T102 + T111..T118, native T103..T105
 ├── tools/              # gen_board.py (board.yaml -> oe_board_config.h), font generator (4-bit AA), benchmark charts, serial capture
 ├── examples/oe_xml/    # oe XML example projects and committed generated C
-├── docs/               # Usage guide, per-board docs (docs/boards/), benchmark report, roadmap, state machines, cookbooks
+├── docs/               # Usage guide, benchmark report, roadmap, state machines, cookbooks (per-board READMEs live in boards/<id>/)
 └── .github/            # CI (host tests, sanitizers, firmware build) and PR policy checks
 ```
 
@@ -94,7 +94,7 @@ Follow these rules before you modify or add any stateful driver (display DMA, to
    ```
 3. **Hardware pass** for render, display, touch or power changes. Flash to `/dev/cu.usbmodem*`, then run the serial benchmark (`b` in `idf.py monitor`) and confirm `slow(>16ms)=0` for every affected demo.
 4. **Performance log**: if the change taught you a trick or a pitfall that moved a measured number, add or update its entry in [`BLACKMAGIC.md`](../BLACKMAGIC.md) (and delete entries it disproves).
-5. **Per-board Hardware Cookbook**: refer to [`hw_cookbooks/`](hw_cookbooks/README.md) before modifying radio, memory/DRAM/PSRAM, battery/deep-sleep, audio, storage, or board-specific code. **Whenever you learn a new DRAM limit, coexistence quirk, power rule, pinout constraint, or `sdkconfig.defaults` interaction, update that board's cookbook in the same PR** with measured numbers and scope tags (and add new requirement sections to [`hw_cookbooks/TEMPLATE.md`](hw_cookbooks/TEMPLATE.md) when bringing up new board capabilities).
+5. **Per-board Hardware Cookbook**: refer to [`hw_cookbooks/`](hw_cookbooks/README.md) before modifying radio, memory/DRAM/PSRAM, battery/deep-sleep, audio, storage, or board-specific code. **Whenever you learn a new DRAM limit, coexistence quirk, power rule, pinout constraint, or `sdkconfig.defaults` interaction, update that board's cookbook in the same PR** with measured numbers and scope tags (and add new requirement sections to [`boards/TEMPLATE.md`](../boards/TEMPLATE.md) when bringing up new board capabilities).
 6. **Docs**: update [`STATE_MACHINES.md`](STATE_MACHINES.md) if any state, invariant or bug status changed. Update the user-facing guide ([`USAGE_GUIDE.md`](USAGE_GUIDE.md), the component docs, [`AGENTS.md`](../AGENTS.md)) if a public API, Kconfig option or hardware behavior changed. Add a `CHANGELOG.md` entry under `[Unreleased]`.
 
 ## 6. Adding a Demo

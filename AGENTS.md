@@ -3,7 +3,7 @@
 This guide is for agents and engineers **building ESP-IDF firmware** with the multi-board `optimi_embedded` (`oe_*`) SDK. Each target board is described by a validated `boards/<id>/board.yaml` (compiled at build time into `oe_board_config.h` via `tools/gen_board.py`) and initialized with one call: `oe_board_init(&board, OE_BOARD_INIT_ALL)` (`SM-17`).
 
 * **Reference Board**: **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** (`boards/waveshare_esp32s3_touch_amoled_175/` — `ESP32-S3R8`, `466×466` round CO5300 QSPI AMOLED, CST9217 touch, AXP2101 PMIC, ES8311 DAC, 8 MB Octal PSRAM, 32 MB QIO Flash). Select boards with `idf.py -DOE_BOARD=<id> build` or out-of-tree `CONFIG_OE_BOARD_CUSTOM=y` + `CONFIG_OE_BOARD_DIR=/path/to/board`.
-* **Board Specs & Docs**: [`docs/boards/waveshare_esp32s3_touch_amoled_175/README.md`](docs/boards/waveshare_esp32s3_touch_amoled_175/README.md) · [`docs/BOARD_DRIVER_PLAN.md`](docs/BOARD_DRIVER_PLAN.md).
+* **Board Specs & Docs**: [`boards/waveshare_esp32s3_touch_amoled_175/README.md`](boards/waveshare_esp32s3_touch_amoled_175/README.md) · [`docs/BOARD_DRIVER_PLAN.md`](docs/BOARD_DRIVER_PLAN.md).
 
 > **Changing the SDK itself** (components, boards, demos, tests or docs)? Also read [`docs/DEVELOPING.md`](docs/DEVELOPING.md). It holds the per-board performance mandate, the state-machine discipline and the verification workflow that every SDK change must pass.
 
@@ -16,7 +16,7 @@ The components are standalone and bare-metal: **no LVGL, no `Arduino_GFX`, no Wa
 | You want to… | Read |
 | :--- | :--- |
 | Wire components into a project, then do a specific task (draw, touch UI, RTL input, transitions, shaders, IMU, audio, power, Wi-Fi, battery and buttons, host tests) | [`docs/USAGE_GUIDE.md`](docs/USAGE_GUIDE.md), a Goal → Minimal Implementation cookbook |
-| Choose hardware/memory/power/radio best practices for your app requirements (BLE, Wi-Fi+BLE coex, DRAM/PSRAM budgeting, battery/deep sleep, audio, storage, security, board-variant differences) | [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md) — start with [`waveshare_esp32_s3_amoled_1_75.md`](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md) (or copy [`TEMPLATE.md`](docs/hw_cookbooks/TEMPLATE.md) for a new board) |
+| Choose hardware/memory/power/radio best practices for your app requirements (BLE, Wi-Fi+BLE coex, DRAM/PSRAM budgeting, battery/deep sleep, audio, storage, security, board-variant differences) | [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md) — start with [`waveshare_esp32_s3_amoled_1_75.md`](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md) (or copy [`boards/TEMPLATE.md`](boards/TEMPLATE.md) for a new board) |
 | Build a retained-mode touch UI | [`docs/OE_UI.md`](docs/OE_UI.md) |
 | Compile existing LVGL v8/v9 screens unchanged | [`docs/LVGL_PORTING.md`](docs/LVGL_PORTING.md) |
 | Design screens and flows in a browser or over MCP, as versioned XML exported to LVGL 9 C | [`docs/OE_XML.md`](docs/OE_XML.md) (dialect), [`docs/OE_STUDIO.md`](docs/OE_STUDIO.md) (studio, API, MCP) |
@@ -82,7 +82,7 @@ The components meet the frame budget on their own. These rules keep your app cod
 5. **Spend PSRAM to save frame time.** Render static screens, long lists and backgrounds into PSRAM surfaces once, then scroll or transition between them.
 6. **Measure on the board.** Time `render + push` per frame with `esp_timer_get_time()` and log anything over 16 ms. The serial benchmark in this repo's showcase (`b` in `idf.py monitor`) shows the format.
 7. **Use the driver state machines as documented.** Call each API only from the contexts its header and [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) allow. Don't hold `oe_i2c_lock()` across a frame, and don't call blocking driver functions from an ISR.
-8. **Read and keep [`BLACKMAGIC.md`](BLACKMAGIC.md) and [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md).** `BLACKMAGIC.md` logs measured rendering/CPU tricks; `docs/hw_cookbooks/` holds per-board, requirement-driven hardware/memory/power/radio cookbooks (built from [`TEMPLATE.md`](docs/hw_cookbooks/TEMPLATE.md)). **Whenever you discover a new DRAM constraint, radio coexistence rule, power optimization, or board-specific quirk, update the board's cookbook in the same PR** with its hardware scope tag.
+8. **Read and keep [`BLACKMAGIC.md`](BLACKMAGIC.md) and [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md).** `BLACKMAGIC.md` logs measured rendering/CPU tricks; `docs/hw_cookbooks/` holds per-board, requirement-driven hardware/memory/power/radio cookbooks (built from [`boards/TEMPLATE.md`](boards/TEMPLATE.md)). **Whenever you discover a new DRAM constraint, radio coexistence rule, power optimization, or board-specific quirk, update the board's cookbook in the same PR** with its hardware scope tag.
 
 ## 5. Testing Your App Off-Board
 

@@ -210,7 +210,7 @@ idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build 
 ## Deep-Dive Documentation
 
 * 🎨 **[OE-Studio Guide (`oe_studio/README.md`)](oe_studio/README.md)** — Full walkthrough of the visual UI studio for developers, designers, and product teams (+ [API/MCP Reference](docs/OE_STUDIO.md), [XML Dialect](docs/OE_XML.md), [Native C Target](docs/OE_NATIVE_TARGET.md)).
-* 🔌 **[Multi-Board Architecture (`docs/BOARD_DRIVER_PLAN.md`)](docs/BOARD_DRIVER_PLAN.md)** & **[Reference Board Page (`waveshare_esp32s3_touch_amoled_175`)](docs/boards/waveshare_esp32s3_touch_amoled_175/README.md)** — Board metadata schema, `oe_board` / `oe_hal`, and adding new boards.
+* 🔌 **[Multi-Board Architecture (`docs/BOARD_DRIVER_PLAN.md`)](docs/BOARD_DRIVER_PLAN.md)** & **[Reference Board Page (`waveshare_esp32s3_touch_amoled_175`)](boards/waveshare_esp32s3_touch_amoled_175/README.md)** — Board metadata schema, `oe_board` / `oe_hal`, and adding new boards ([`boards/TEMPLATE.md`](boards/TEMPLATE.md)).
 * 🤖 **[AGENTS.md — Building Firmware with `optimi_embedded`](AGENTS.md)** — Integration rules for you or your coding agent.
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering `oe_board_init()`, 0-frame idle UI, RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 📘 **[Per-Board Hardware Cookbooks](docs/hw_cookbooks/README.md)** — Requirement-driven guides starting with [Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md).
