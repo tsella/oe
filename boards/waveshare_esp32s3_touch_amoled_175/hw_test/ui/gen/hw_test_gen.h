@@ -134,6 +134,7 @@ typedef struct {
     oe_ui_obj_t *io_ext;
     oe_ui_obj_t *io_sdb;
     oe_ui_obj_t *io_pwmb;
+    oe_ui_obj_t *io_adcb;
     oe_ui_obj_t *io_stat;
     oe_ui_obj_t *io_test;
     oe_ui_obj_t *io_foot;
@@ -200,6 +201,7 @@ void on_imu_fifo(const oe_ui_event_t *e);
 void on_imu_pedo(const oe_ui_event_t *e);
 void on_imu_range(const oe_ui_event_t *e);
 void on_imu_selftest(const oe_ui_event_t *e);
+void on_io_adc(const oe_ui_event_t *e);
 void on_io_pwm(const oe_ui_event_t *e);
 void on_io_sd(const oe_ui_event_t *e);
 void on_pmic_ichg(const oe_ui_event_t *e);

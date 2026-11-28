@@ -4,6 +4,9 @@
 #include "oe_i2c_bus.h"
 
 #include "driver/ledc.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -347,6 +350,71 @@ esp_err_t oe_ext_pwm_deinit(int gpio) {
 
     esp_err_t err = ledc_stop(LEDC_LOW_SPEED_MODE, slot->channel, 0);
     slot->active  = false;
+    ext_unlock();
+    return err;
+}
+
+// --- Safe Expansion Header Analog Read (ESP32-S3 ADC2: GPIO 16=CH5, 17=CH6, 18=CH7) ---
+static adc_oneshot_unit_handle_t s_adc2      = nullptr;
+static adc_cali_handle_t         s_adc2_cali = nullptr;
+static uint8_t                   s_adc2_cfg_mask = 0;
+
+static bool gpio_to_adc2_ch(int gpio, adc_channel_t *out_ch) {
+    if (gpio == (int)OE_EXT_GPIO_16) { *out_ch = ADC_CHANNEL_5; return true; }
+    if (gpio == (int)OE_EXT_GPIO_17) { *out_ch = ADC_CHANNEL_6; return true; }
+    if (gpio == (int)OE_EXT_GPIO_18) { *out_ch = ADC_CHANNEL_7; return true; }
+    return false;
+}
+
+esp_err_t oe_ext_adc_read_mv(int gpio, int *out_mv) {
+    if (!out_mv) return ESP_ERR_INVALID_ARG;
+    *out_mv = 0;
+    adc_channel_t ch = ADC_CHANNEL_6;
+    if (!oe_ext_gpio_is_safe(gpio) || !gpio_to_adc2_ch(gpio, &ch)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ext_lock()) return ESP_ERR_NO_MEM;
+    stop_pwm_slot_locked(gpio);
+
+    esp_err_t err = ESP_OK;
+    if (!s_adc2) {
+        adc_oneshot_unit_init_cfg_t ucfg = {};
+        ucfg.unit_id = ADC_UNIT_2;
+        err = adc_oneshot_new_unit(&ucfg, &s_adc2);
+        if (err == ESP_OK) {
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
+            adc_cali_curve_fitting_config_t ccfg = {};
+            ccfg.unit_id  = ADC_UNIT_2;
+            ccfg.atten    = ADC_ATTEN_DB_12;
+            ccfg.bitwidth = ADC_BITWIDTH_12;
+            if (adc_cali_create_scheme_curve_fitting(&ccfg, &s_adc2_cali) != ESP_OK) {
+                s_adc2_cali = nullptr;
+            }
+#endif
+        }
+    }
+    if (err == ESP_OK) {
+        const uint8_t bit = (uint8_t)(1u << (unsigned)ch);
+        if (!(s_adc2_cfg_mask & bit)) {
+            adc_oneshot_chan_cfg_t chcfg = {};
+            chcfg.atten    = ADC_ATTEN_DB_12;
+            chcfg.bitwidth = ADC_BITWIDTH_12;
+            err = adc_oneshot_config_channel(s_adc2, ch, &chcfg);
+            if (err == ESP_OK) s_adc2_cfg_mask |= bit;
+        }
+    }
+    int raw = 0;
+    if (err == ESP_OK) {
+        err = adc_oneshot_read(s_adc2, ch, &raw);
+    }
+    if (err == ESP_OK) {
+        int mv = 0;
+        if (s_adc2_cali && adc_cali_raw_to_voltage(s_adc2_cali, raw, &mv) == ESP_OK) {
+            *out_mv = mv;
+        } else {
+            *out_mv = (raw * 3300) / 4095;
+        }
+    }
     ext_unlock();
     return err;
 }

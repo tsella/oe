@@ -28,6 +28,7 @@
 #include "oe_sd_fsm.h"
 #include "oe_pmic_fsm.h"
 #include "oe_qmi8658_fsm.h"
+#include "oe_pcf85063_fsm.h"
 #include "oe_sec_fsm.h"
 #include "dot_burst.h"
 
@@ -2139,6 +2140,43 @@ static bool test_T128_es8311_volume_encoder() {
     return true;
 }
 
+static bool test_T129_btn_gesture_and_pcf85063_encoders() {
+    oe_btn_gesture_t g;
+    oe_btn_gesture_init(&g, 800000u, 350000u);
+    // Single click: press @ 100ms, release @ 150ms, click fires @ 500ms
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  100000u) == OE_BTN_EV_NONE, "press down");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 150000u) == OE_BTN_EV_NONE, "short release waits");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 499999u) == OE_BTN_EV_NONE, "still in dbl window");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 500000u) == OE_BTN_EV_CLICK, "single click fires");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 600000u) == OE_BTN_EV_NONE, "no repeat click");
+    // Double click: press1 @ 1000ms, rel1 @ 1050ms, press2 @ 1200ms -> DOUBLE_CLICK, rel2 -> NONE
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  1000000u) == OE_BTN_EV_NONE, "dbl press1");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 1050000u) == OE_BTN_EV_NONE, "dbl rel1");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true,  1200000u) == OE_BTN_EV_DOUBLE_CLICK, "dbl click");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 1250000u) == OE_BTN_EV_NONE, "dbl rel2 suppressed");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, 1700000u) == OE_BTN_EV_NONE, "no trailing click");
+    // Long press + release (also across uint32 wraparound)
+    const uint32_t t0 = 0xFFFF0000u;
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true, t0) == OE_BTN_EV_NONE, "lp start");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true, (uint32_t)(t0 + 799999u)) == OE_BTN_EV_NONE, "lp not yet");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true, (uint32_t)(t0 + 800000u)) == OE_BTN_EV_LONG_PRESS, "lp fires");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, true, (uint32_t)(t0 + 1200000u)) == OE_BTN_EV_NONE, "lp fires once");
+    ASSERT_TRUE(oe_btn_gesture_update(&g, false, (uint32_t)(t0 + 1300000u)) == OE_BTN_EV_RELEASE, "lp release");
+    ASSERT_TRUE(g.hold_us == 1300000u, "hold_us wraps cleanly");
+
+    // PCF85063A offset register (0x02) & Control_2 CLKOUT (0x01)
+    bool course = false;
+    uint8_t r = oe_pcf85063_offset_encode(-12, false);
+    ASSERT_TRUE(oe_pcf85063_offset_decode(r, &course) == -12 && !course, "offset -12 normal");
+    r = oe_pcf85063_offset_encode(63, true);
+    ASSERT_TRUE(oe_pcf85063_offset_decode(r, &course) == 63 && course, "offset +63 course");
+    r = oe_pcf85063_offset_encode(-100, false);
+    ASSERT_TRUE(oe_pcf85063_offset_decode(r, &course) == -64, "offset clamps to -64");
+    uint8_t c2 = oe_pcf85063_ctrl2_with_clkout(0x80u, OE_RTC_CLKOUT_1HZ);
+    ASSERT_TRUE(c2 == (uint8_t)(0x80u | 0x48u | 0x06u), "ctrl2 preserves AF/TF & sets 1Hz");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2205,6 +2243,7 @@ int main() {
     RUN_TEST("T126 oe_pmic  AXP2101 IINLIM, low-batt SOC, LDO voltage & WDT encoders", test_T126_axp2101_extended_encoders);
     RUN_TEST("T127 oe_disp  CO5300 MADCTL mirror & WRCTRLD smooth dimming encoders", test_T127_co5300_dcs_encoders);
     RUN_TEST("T128 oe_aud   ES8311 volume percent-to-register encoder", test_T128_es8311_volume_encoder);
+    RUN_TEST("T129 oe_io    button gesture FSM & PCF85063 offset/CLKOUT encoders", test_T129_btn_gesture_and_pcf85063_encoders);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

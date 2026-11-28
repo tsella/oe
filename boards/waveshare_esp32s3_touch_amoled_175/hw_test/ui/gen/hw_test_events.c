@@ -141,3 +141,8 @@ void on_aud_tone(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_io_adc(const oe_ui_event_t *e)
+{
+    (void)e;
+}

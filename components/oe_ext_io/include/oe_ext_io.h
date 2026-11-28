@@ -52,6 +52,10 @@ esp_err_t oe_ext_pwm_init(int gpio, uint32_t freq_hz);
 esp_err_t oe_ext_pwm_set_duty(int gpio, uint32_t duty_0_1023);
 esp_err_t oe_ext_pwm_deinit(int gpio);
 
+// --- Safe Expansion Header Analog Read (ESP32-S3 ADC2 on GPIO 16/17/18, 0..3300 mV) ---
+// Note: ADC2 shares hardware with Wi-Fi on ESP32-S3; may return ESP_ERR_TIMEOUT during TX.
+esp_err_t oe_ext_adc_read_mv(int gpio, int *out_mv);
+
 #ifdef __cplusplus
 }
 #endif

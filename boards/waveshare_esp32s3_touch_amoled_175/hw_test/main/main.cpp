@@ -47,6 +47,7 @@ static oe_board_t                   s_board;
 // Runtime hardware test state
 static uint32_t          s_boot_presses = 0;
 static uint32_t          s_pwr_presses  = 0;
+static const char       *s_last_btn_ev  = "none";
 static bool              s_disp_aod       = false;
 static bool              s_disp_partial   = false;
 static bool              s_disp_mirror_x  = false;
@@ -537,6 +538,21 @@ void on_io_pwm(const oe_ui_event_t *e) {
     }
 }
 
+void on_io_adc(const oe_ui_event_t *e) {
+    (void)e;
+    s_ext_pwm_on = false;
+    int mv17 = 0, mv18 = 0;
+    esp_err_t e1 = oe_ext_adc_read_mv(OE_EXT_GPIO_17, &mv17);
+    esp_err_t e2 = oe_ext_adc_read_mv(OE_EXT_GPIO_18, &mv18);
+    char buf[48];
+    if (e1 == ESP_OK && e2 == ESP_OK) {
+        snprintf(buf, sizeof(buf), "ADC 17:%dmV 18:%dmV", mv17, mv18);
+    } else {
+        snprintf(buf, sizeof(buf), "ADC err: %s", esp_err_to_name(e1 != ESP_OK ? e1 : e2));
+    }
+    set_lbl(hw_test_ui.io_stat, buf);
+}
+
 } // extern "C"
 
 // ============================================================================
@@ -554,8 +570,8 @@ static void poll_active_page(void) {
             set_lbl(hw_test_ui.sys_mem, buf);
             snprintf(buf, sizeof(buf), "Wake: %s", wake_str(oe_power_get_wake_reason()));
             set_lbl(hw_test_ui.sys_wake, buf);
-            snprintf(buf, sizeof(buf), "BOOT:%lu PWR:%lu",
-                     (unsigned long)s_boot_presses, (unsigned long)s_pwr_presses);
+            snprintf(buf, sizeof(buf), "BOOT:%lu PWR:%lu (%s)",
+                     (unsigned long)s_boot_presses, (unsigned long)s_pwr_presses, s_last_btn_ev);
             set_lbl(hw_test_ui.sys_btns, buf);
             break;
         }
@@ -755,14 +771,32 @@ extern "C" void app_main(void) {
 
         poll_serial_cli();
 
-        if (oe_btn_boot_edge()) {
+        uint32_t hold_ms = 0;
+        oe_btn_event_t bev = oe_btn_boot_poll_event(&hold_ms);
+        if (bev == OE_BTN_EV_CLICK) {
             s_boot_presses++;
+            s_last_btn_ev = "B:CLK";
             hw_test_page_t next = (hw_test_page_t)(((int)hw_test_current() + 1) % (int)HW_TEST_PAGE__COUNT);
             hw_test_go(next, OE_UI_SCR_ANIM_MOVE_LEFT, 180);
+        } else if (bev == OE_BTN_EV_DOUBLE_CLICK) {
+            s_boot_presses += 2;
+            s_last_btn_ev = "B:DBL";
+            hw_test_page_t prev = (hw_test_page_t)(((int)hw_test_current() + (int)HW_TEST_PAGE__COUNT - 1) % (int)HW_TEST_PAGE__COUNT);
+            hw_test_go(prev, OE_UI_SCR_ANIM_MOVE_RIGHT, 180);
+        } else if (bev == OE_BTN_EV_LONG_PRESS) {
+            s_last_btn_ev = "B:LONG";
+            hw_test_go(HW_TEST_PAGE_SYS, OE_UI_SCR_ANIM_NONE, 0);
         }
-        if (oe_btn_pwr_edge()) {
+        oe_btn_event_t pev = oe_btn_pwr_poll_event(&hold_ms);
+        if (pev == OE_BTN_EV_CLICK) {
             s_pwr_presses++;
+            s_last_btn_ev = "P:CLK";
             run_selftest();
+        } else if (pev == OE_BTN_EV_DOUBLE_CLICK) {
+            s_pwr_presses += 2;
+            s_last_btn_ev = "P:DBL";
+        } else if (pev == OE_BTN_EV_LONG_PRESS) {
+            s_last_btn_ev = "P:LONG";
         }
 
         oe_touch_sample_t tp = {};

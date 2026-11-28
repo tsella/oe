@@ -24,6 +24,10 @@ esp_err_t oe_btn_init(const oe_btn_cfg_t *cfg);
 
 bool oe_btn_boot_edge(void);
 bool oe_btn_pwr_edge(void);
+bool oe_btn_boot_is_down(void);
+bool oe_btn_pwr_is_down(void);
+oe_btn_event_t oe_btn_boot_poll_event(uint32_t *out_hold_ms);
+oe_btn_event_t oe_btn_pwr_poll_event(uint32_t *out_hold_ms);
 bool oe_btn_settling(void);
 
 typedef void (*oe_btn_isr_cb_t)(void *ctx);

@@ -19,6 +19,8 @@ static oe_btn_cfg_t    s_cfg        = { -1, false, -1, true, NULL };
 static bool            s_inited     = false;
 static btn_hw_t        s_boot_hw    = {};
 static btn_hw_t        s_pwr_hw     = {};
+static oe_btn_gesture_t s_boot_gest = {};
+static oe_btn_gesture_t s_pwr_gest  = {};
 static bool            s_prev_boot  = false;
 static bool            s_prev_pwr   = false;
 static portMUX_TYPE    s_btn_mux    = portMUX_INITIALIZER_UNLOCKED;
@@ -101,6 +103,8 @@ esp_err_t oe_btn_init(const oe_btn_cfg_t *cfg) {
         bool down = false;
         if (s_cfg.pwr_ext_read(&down)) s_prev_pwr = down;
     }
+    oe_btn_gesture_init(&s_boot_gest, OE_BTN_DEFAULT_LONG_PRESS_US, OE_BTN_DEFAULT_DBL_CLICK_US);
+    oe_btn_gesture_init(&s_pwr_gest,  OE_BTN_DEFAULT_LONG_PRESS_US, OE_BTN_DEFAULT_DBL_CLICK_US);
     s_inited = true;
     return ESP_OK;
 }
@@ -175,4 +179,45 @@ bool oe_btn_pwr_edge(void) {
     bool edge = (down && !s_prev_pwr);
     s_prev_pwr = down;
     return edge;
+}
+
+bool oe_btn_boot_is_down(void) {
+    if (!s_inited || s_cfg.boot_gpio < 0) return false;
+    return btn_level_down(&s_boot_hw);
+}
+
+bool oe_btn_pwr_is_down(void) {
+    if (!s_inited) return false;
+    if (s_cfg.pwr_ext_read) {
+        bool down = false;
+        return s_cfg.pwr_ext_read(&down) ? down : s_pwr_gest.down;
+    }
+    if (s_cfg.pwr_gpio < 0) return false;
+    return btn_level_down(&s_pwr_hw);
+}
+
+oe_btn_event_t oe_btn_boot_poll_event(uint32_t *out_hold_ms) {
+    if (out_hold_ms) *out_hold_ms = 0;
+    if (!s_inited || s_cfg.boot_gpio < 0) return OE_BTN_EV_NONE;
+    uint32_t now = (uint32_t)esp_timer_get_time();
+    oe_btn_event_t ev = oe_btn_gesture_update(&s_boot_gest, btn_level_down(&s_boot_hw), now);
+    if (out_hold_ms) *out_hold_ms = s_boot_gest.hold_us / 1000u;
+    return ev;
+}
+
+oe_btn_event_t oe_btn_pwr_poll_event(uint32_t *out_hold_ms) {
+    if (out_hold_ms) *out_hold_ms = 0;
+    if (!s_inited) return OE_BTN_EV_NONE;
+    bool down = false;
+    if (s_cfg.pwr_ext_read) {
+        if (!s_cfg.pwr_ext_read(&down)) return OE_BTN_EV_NONE;
+    } else if (s_cfg.pwr_gpio >= 0) {
+        down = btn_level_down(&s_pwr_hw);
+    } else {
+        return OE_BTN_EV_NONE;
+    }
+    uint32_t now = (uint32_t)esp_timer_get_time();
+    oe_btn_event_t ev = oe_btn_gesture_update(&s_pwr_gest, down, now);
+    if (out_hold_ms) *out_hold_ms = s_pwr_gest.hold_us / 1000u;
+    return ev;
 }

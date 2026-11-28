@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="6" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="7" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -262,11 +262,14 @@
       <label id="io_rtc" x="22" y="46" w="276" text="RTC: ..." text-color="$cyan" text-align="center"/>
       <label id="io_tca" x="22" y="76" w="276" text="TCA: ..." text-color="$muted" text-align="center"/>
       <label id="io_ext" x="22" y="106" w="276" text="EXT: ..." text-color="$ink" text-align="center"/>
-      <button id="io_sdb" x="24" y="150" w="130" h="42" look="pri_btn" text="SD TEST">
+      <button id="io_sdb" x="20" y="148" w="88" h="42" look="pri_btn" text="SD">
         <on tap="call:on_io_sd"/>
       </button>
-      <button id="io_pwmb" x="166" y="150" w="130" h="42" look="act_btn" text="PWM 17">
+      <button id="io_pwmb" x="116" y="148" w="88" h="42" look="act_btn" text="PWM17">
         <on tap="call:on_io_pwm"/>
+      </button>
+      <button id="io_adcb" x="212" y="148" w="88" h="42" look="act_btn" text="ADC17">
+        <on tap="call:on_io_adc"/>
       </button>
       <label id="io_stat" x="22" y="212" w="276" text="Ready" text-color="$amber" text-align="center"/>
     </box>

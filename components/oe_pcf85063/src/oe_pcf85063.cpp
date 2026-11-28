@@ -166,3 +166,51 @@ esp_err_t oe_rtc_poll_irq(bool *alarm_fired, bool *timer_fired) {
     oe_i2c_unlock();
     return err;
 }
+
+esp_err_t oe_rtc_set_offset(int8_t steps, bool course_mode) {
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = oe_i2c_write_reg(s_rtc_dev, 0x02, oe_pcf85063_offset_encode(steps, course_mode));
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_rtc_get_offset(int8_t *out_steps, bool *out_course_mode) {
+    if (!out_steps) return ESP_ERR_INVALID_ARG;
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    uint8_t reg = 0;
+    esp_err_t err = oe_i2c_read_regs(s_rtc_dev, 0x02, &reg, 1);
+    oe_i2c_unlock();
+    if (err == ESP_OK) *out_steps = oe_pcf85063_offset_decode(reg, out_course_mode);
+    return err;
+}
+
+esp_err_t oe_rtc_write_ram(uint8_t val) {
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = oe_i2c_write_reg(s_rtc_dev, 0x03, val);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_rtc_read_ram(uint8_t *out_val) {
+    if (!out_val) return ESP_ERR_INVALID_ARG;
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    esp_err_t err = oe_i2c_read_regs(s_rtc_dev, 0x03, out_val, 1);
+    oe_i2c_unlock();
+    return err;
+}
+
+esp_err_t oe_rtc_set_clkout(oe_rtc_clkout_t freq) {
+    if (!s_rtc_dev) return ESP_ERR_NOT_SUPPORTED;
+    if (!oe_i2c_lock(50)) return ESP_ERR_TIMEOUT;
+    uint8_t ctrl2 = 0;
+    esp_err_t err = oe_i2c_read_regs(s_rtc_dev, 0x01, &ctrl2, 1);
+    if (err == ESP_OK) {
+        err = oe_i2c_write_reg(s_rtc_dev, 0x01, oe_pcf85063_ctrl2_with_clkout(ctrl2, freq));
+    }
+    oe_i2c_unlock();
+    return err;
+}
