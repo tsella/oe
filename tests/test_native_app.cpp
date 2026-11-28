@@ -465,7 +465,7 @@ static bool test_T105_compose_native_ops() {
 }
 
 int main() {
-    std::printf("=== ws-optimi Host Native App Suite (T103..T105) ===\n");
+    std::printf("=== oe Host Native App Suite (T103..T105) ===\n");
     RUN_TEST("T103 oe-xml   native watch app: direct bindings, async sets, look cascades, navigation, translations, 0-frame idle", test_T103_native_watch);
     RUN_TEST("T104 oe-xml   native fitness app: menu, message box, translated cells, colour looks, part slot, chart", test_T104_native_fitness);
     RUN_TEST("T105 oe_ui    oe_ui_compose on the native path: part handlers, owner reports with targets, state released on delete", test_T105_compose_native_ops);

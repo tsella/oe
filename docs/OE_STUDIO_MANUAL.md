@@ -1,6 +1,6 @@
 # `oe-studio` User Manual
 
-> **Visual IDE, Live Simulator, Automated UI Tester, C Code Generator, and MCP Server for `ws-optimi` Embedded Displays.**
+> **Visual IDE, Live Simulator, Automated UI Tester, C Code Generator, and MCP Server for `oe` Embedded Displays.**
 
 `oe-studio` lets **Designers**, **Product Managers**, **Firmware Developers**, and **AI Agents (via MCP)** author, simulate, localize, test, and compile embedded UIs for round and rectangular ESP32-S3 displays—with **zero XML parser on the target device** and pixel-exact host previews powered by the same C renderer that runs on hardware.
 

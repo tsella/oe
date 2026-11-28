@@ -8,7 +8,7 @@
 
 | # | Your Goal | Components Needed |
 | :---: | :--- | :--- |
-| [0](#0-wire-ws-optimi-into-your-esp-idf-project) | Wire `ws-optimi` components into a new ESP-IDF project | Any subset of `components/oe_*` |
+| [0](#0-wire-oe-into-your-esp-idf-project) | Wire `oe` components into a new ESP-IDF project | Any subset of `components/oe_*` |
 | [1](#1-boot-hardware--draw-your-first-anti-aliased-frame) | Boot display & draw anti-aliased shapes/text | `oe_i2c_bus`, `oe_co5300`, `oe_gfx` |
 | [2](#2-build-a-touch-ui-with-0-frame-idle--irq-wake) | Build a retained-mode touch UI with true 0-frame idle (`<15 µs` wake) | `oe_ui`, `oe_cst9217`, `oe_power` |
 | [3](#3-add-multi-language--rtl-hebrew--arabic-keyboard-input) | Add multi-language & RTL (Hebrew / Connected Arabic / Custom) text input | `oe_ui`, `oe_gfx` (`oe_text_bidi.h`) |
@@ -21,7 +21,7 @@
 | [10](#10-enable-battery-saver-auto-dim-aod--light-sleep) | Auto-dim, 30 FPS cap, CO5300 8-color AOD, IMU gate & Light Sleep | `oe_power`, `oe_co5300`, `oe_qmi8658` |
 | [11](#11-connect-wi-fi-sync-ntp-time--sleep-radio-on-battery) | Connect WPA2/WPA3-transitional Wi-Fi, sync RTC via NTP, sleep on battery | `oe_wifi`, `oe_i2c_bus` |
 | [12](#12-read-battery-telemetry--physical-boot--pwr-buttons) | Read LiPo voltage/SoC/USB status and `BOOT`/`PWR` button presses | `oe_i2c_bus` |
-| [13](#13-add-a-new-demo-to-the-showcase-carousel) | Plug a new interactive demo into `ws-optimi`'s built-in carousel | `oe_demos/demos/` |
+| [13](#13-add-a-new-demo-to-the-showcase-carousel) | Plug a new interactive demo into `oe`'s built-in carousel | `oe_demos/demos/` |
 | [14](#14-unit-test-your-ui--state-machines-on-host-in--1-second) | Test UI/BiDi/FSM logic on macOS/Linux without flashing hardware | `tests/` |
 | [15](#15-bind-widgets-to-shared-state-lvgl-9-subjects) | Keep sliders, arcs, labels and bars in sync with one value, including updates from other tasks | `oe_lvgl_compat` (`SUBJECTS`) |
 | [16](#16-animate-properties-with-lv_anim_t--timelines) | Animate positions with easing, bezier paths, repeats and scrubbable timelines | `oe_lvgl_compat` (`ANIM`) |
@@ -34,12 +34,12 @@
 
 ---
 
-## 0. Wire `ws-optimi` Into Your ESP-IDF Project
+## 0. Wire `oe` Into Your ESP-IDF Project
 
 **Goal**: Reuse only the `oe_*` components you need in your own ESP-IDF v5.5+ project.
 
 **Minimal Setup**:
-1. Copy the desired folders from `components/oe_*` into your project's `components/` directory (or point `EXTRA_COMPONENT_DIRS` at `/path/to/ws-optimi/components` in your root `CMakeLists.txt`).
+1. Copy the desired folders from `components/oe_*` into your project's `components/` directory (or point `EXTRA_COMPONENT_DIRS` at `/path/to/oe/components` in your root `CMakeLists.txt`).
 2. Declare only the components you use in `oe_demos/CMakeLists.txt`:
 
 ```cmake
@@ -588,7 +588,7 @@ void poll_hardware_controls(void) {
 
 ## 13. Add a New Demo to the Showcase Carousel
 
-**Goal**: Plug a new 60 FPS interactive demo into `ws-optimi`'s 17-demo carousel.
+**Goal**: Plug a new 60 FPS interactive demo into `oe`'s 17-demo carousel.
 
 **Minimal Implementation**:
 1. Create `oe_demos/demos/demo_my_effect.cpp` implementing `oe_demo_t`:

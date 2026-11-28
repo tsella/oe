@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `optimi_embedded` (`ws-optimi` / `oe_*`) are documented in this file.
+All notable changes to `optimi_embedded` (`oe` / `oe_*`) are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]

@@ -1,5 +1,5 @@
 menu "Optimi Embedded LVGL Compatibility Extensions (oe_lvgl_compat)"
-    # All extensions are opt-in (0 B by default). The ws-optimi showcase enables them in
+    # All extensions are opt-in (0 B by default). The oe showcase enables them in
     # sdkconfig.defaults; external consumers turn on only what they use.
 
     config OE_LVGL_EXT_STYLES

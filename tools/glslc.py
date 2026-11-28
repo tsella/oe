@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Tom Sella (@tsella)
 # SPDX-License-Identifier: MIT
 """
-tools/glslc.py — Dual-Backend GLSL-Subset Compiler for ws-optimi (ESP32-S3)
+tools/glslc.py — Dual-Backend GLSL-Subset Compiler for oe (ESP32-S3)
 
 Compiles a Shadertoy-style GLSL fragment shader (`vec3 mainImage(vec2 uv)`) into:
   1. --target vm   : Compact row-vectorized bytecode (.oesh, <512 B) for
@@ -889,7 +889,7 @@ def emit_c_header(blob: bytes, sym: str) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="GLSL-subset compiler for ws-optimi (VM bytecode & native C++)")
+    ap = argparse.ArgumentParser(description="GLSL-subset compiler for oe (VM bytecode & native C++)")
     ap.add_argument("input", nargs="?", help="Input .glsl file")
     ap.add_argument("--target", choices=("vm", "cpp"), default="vm", help="Backend: vm (.oesh bytecode) or cpp (IRAM_ATTR C++)")
     ap.add_argument("--scale", type=int, choices=(1, 2, 3, 4), default=None, help="Pixel block scale (1=466x466 native cpp, 2=233x233, 3=156x156, 4=117x117; default: 4 for vm, 3 for cpp)")

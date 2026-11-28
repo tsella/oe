@@ -4082,7 +4082,7 @@ static bool test_T118_security_hardening_parsers() {
 }
 
 int main() {
-    std::printf("=== ws-optimi Host Render Suite (T48..T70) ===\n");
+    std::printf("=== oe Host Render Suite (T48..T70) ===\n");
     RUN_TEST("T48 oe_ui     scroll viewport clips checkbox/chevron/arc/roller (P1-1)", test_T48_scroll_viewport_clips_all_primitives);
     RUN_TEST("T49 oe_ui     max == min slider/arc/bar renders as fraction 0 (P1-8)", test_T49_degenerate_range_renders_as_zero);
     RUN_TEST("T50 oe_ui     card/canvas image blit is pixel-exact (P1-9)", test_T50_card_image_blit);

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Tom Sella (@tsella)
 # SPDX-License-Identifier: MIT
 """
-tools/record_video.py — Virtual-Clock Stepped 60 FPS Video Recorder for ws-optimi
+tools/record_video.py — Virtual-Clock Stepped 60 FPS Video Recorder for oe
 
 Drives the ESP32-S3-Touch-AMOLED-1.75C in deterministic stepped-clock capture
 mode ('Z') over native USB-Serial/JTAG, optionally injects emulated touch
@@ -319,7 +319,7 @@ def decode_circle_rle_to_rgb24(payload: bytes, spans, lut, total_expected_px: in
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Virtual-clock stepped 60 FPS video recorder for ws-optimi")
+    ap = argparse.ArgumentParser(description="Virtual-clock stepped 60 FPS video recorder for oe")
     ap.add_argument("--port", default=None, help="Serial port (default: auto /dev/cu.usbmodem*)")
     ap.add_argument("--demo", default="a", help="Demo serial shortcut key to switch to before recording (default: a = neon-fluid; pass '' to skip)")
     ap.add_argument("--frames", type=int, default=None, help="Total frames to capture (default: derived from --length * --fps, or 300)")

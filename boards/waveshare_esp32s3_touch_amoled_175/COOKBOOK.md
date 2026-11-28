@@ -89,7 +89,7 @@ CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 
 ## 3. Requirement: Conserving Internal DRAM & Using External PSRAM
 
-### Measured Boot Memory Budget (`ws-optimi` 21-demo showcase on `-1.75C`)
+### Measured Boot Memory Budget (`oe` 21-demo showcase on `-1.75C`)
 - **Dynamic internal RAM at boot**: **`163 KiB`** (`142 KiB + 21 KiB`)
 - **Free internal DRAM after QSPI DMA + Full-Duplex I2S + Wi-Fi**: **`48 KiB`** (enough for live BLE 5.0 init + advertising)
 - **External PSRAM pool**: **`6,235 KiB`** at boot (**`3,500 KiB`** free after dual framebuffers + all 21 demos)

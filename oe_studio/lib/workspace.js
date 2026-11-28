@@ -119,7 +119,7 @@ function writeIfChanged(file, text) {
 function stageFlashRunner({ genDir, projectName, target }) {
   const componentsDir = path.join(STUDIO_REPO_ROOT, 'components');
   if (!fs.existsSync(componentsDir)) {
-    throw new StudioError(`ws-optimi components directory not found at ${componentsDir}`, 503);
+    throw new StudioError(`oe components directory not found at ${componentsDir}`, 503);
   }
   const runnerDir = path.join(cacheDir(), 'flash_runner');
   const mainDir = path.join(runnerDir, 'main');

@@ -50,7 +50,7 @@ The public API lives in each component's `include/` headers. Each header documen
 | `oe_ext_io` | Expansion header safe GPIO / ADC / UART (`GPIO 17/18`, plus `GPIO 16` on `-1.75` only) | `oe_ext_io` |
 | `oe_xml_rt` | Optional on-device streaming SAX XML loader + bytecode VM (`CONFIG_OE_XML_RUNTIME`, default `n` = 0 B) | `oe_xml_rt` |
 
-**Setup** ([`USAGE_GUIDE.md` §0](docs/USAGE_GUIDE.md#0-wire-ws-optimi-into-your-esp-idf-project)): point `EXTRA_COMPONENT_DIRS` at `ws-optimi/components`, or copy just the `oe_*` folders you need. Then list them in `REQUIRES` and copy the required `sdkconfig.defaults` lines (ESP-IDF v5.5+).
+**Setup** ([`USAGE_GUIDE.md` §0](docs/USAGE_GUIDE.md#0-wire-oe-into-your-esp-idf-project)): point `EXTRA_COMPONENT_DIRS` at `oe/components`, or copy just the `oe_*` folders you need. Then list them in `REQUIRES` and copy the required `sdkconfig.defaults` lines (ESP-IDF v5.5+).
 
 ---
 

@@ -1,6 +1,6 @@
 # `oe` XML Dialect v1 — Reference
 
-`oe` XML describes `ws-optimi` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into plain LVGL 9 C. The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
+`oe` XML describes `oe` screens: pages, widgets, shared looks, state variables with bindings, events and navigation, motions and translations. The `oe-studio` toolchain ([`oe_studio/`](../oe_studio/)) checks it and turns it into plain LVGL 9 C. The device has no XML parser and pays no RAM for it. The format is our own (see [`LVGL_PRO_PLAN.md`](LVGL_PRO_PLAN.md) §0); it does not read or write LVGL Pro's XML.
 
 ```bash
 node oe_studio/bin/oe-studio.js validate examples/oe_xml/watch/watch.xml

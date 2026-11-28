@@ -1,6 +1,6 @@
-# Developing `ws-optimi` — Maintainer & Agent Guide
+# Developing `oe` — Maintainer & Agent Guide
 
-This guide is for people and agents **changing `ws-optimi` itself**: its `oe_*` components, the demo showcase, its tests, tools and docs.
+This guide is for people and agents **changing `oe` itself**: its `oe_*` components, the demo showcase, its tests, tools and docs.
 
 **Building your own firmware on top of the `oe_*` components?** Read [`AGENTS.md`](../AGENTS.md) instead. That guide covers integration, the hardware rules and how to use the APIs, and you don't need this page.
 
@@ -29,7 +29,7 @@ Read the relevant guide before touching hardware-facing code:
 ## 2. Repository Layout (`v0.7.0`)
 
 ```text
-ws-optimi/ (optimi-embedded)
+oe/ (optimi-embedded)
 ├── boards/             # Multi-board metadata (board.schema.json, boards/<id>/board.yaml, board.cpp, baseline.json, sdkconfig.board, partitions.csv)
 ├── components/         # Standalone oe_* libraries incl. oe_hal, oe_board (SM-17), oe_gfx (oe_gfx_geom.h), oe_ui, oe_lvgl_compat, oe_xml_rt
 ├── oe_demos/           # 20-demo 60 FPS showcase, shared 32 KB L1 SRAM demo arena, automated serial benchmark ('b')

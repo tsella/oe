@@ -1,6 +1,6 @@
 # State Machines, Invariants, Reachable Bugs & Regression Matrix
 
-Single source of truth for all **explicit and implicit state machines** in `ws-optimi` (ported and hardened from `ws-millim`). Every driver state machine is formally specified below with its states, invariants, valid transitions, audited invalid/reachable failure modes from the baseline code, prioritized issues, and automated regression test coverage.
+Single source of truth for all **explicit and implicit state machines** in `oe` (ported and hardened from `ws-millim`). Every driver state machine is formally specified below with its states, invariants, valid transitions, audited invalid/reachable failure modes from the baseline code, prioritized issues, and automated regression test coverage.
 
 ---
 
@@ -386,7 +386,7 @@ Run locally with `./tests/run_tests.sh` (compiles and executes the real state-ma
 ### 1. Host State-Machine & Render Regression Suite (`./tests/run_tests.sh`)
 Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (+ all 7 opt-in extensions), `oe_shader_math`, `oe_power_fsm`, and `oe_gfx_simd` with `clang++ -std=c++20 -O2 -Wall -Wextra -Werror` (and clean under `OE_SANITIZE=1 ./tests/run_tests.sh` → ASan + UBSan):
 ```text
-=== ws-optimi State Machine Regression Suite (T01..T47, T87, T101) ===
+=== oe State Machine Regression Suite (T01..T47, T87, T101) ===
 [PASS] T01..T24 (oe_wifi, oe_co5300, oe_cst9217, oe_es8311, oe_gfx, oe_ui)
 [PASS] T25..T26 (oe_lvgl_compat drop-in LVGL v8/v9 shim)
 [PASS] T27..T28 (oe_shader fixed-point math & cosine palettes)
@@ -398,7 +398,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T87 (SM-15 button debounce)
 [PASS] T101 (dot-cube BURST SPHERE engine: strip sort, pipeline, band clipping)
 === Summary: 49 PASSED, 0 FAILED ===
-=== ws-optimi Host Render Suite (T48..T86, T88..T100, T102) ===
+=== oe Host Render Suite (T48..T86, T88..T100, T102) ===
 [PASS] T48..T52 (real oe_gfx / oe_ui render code on a host surface + stub panel)
 [PASS] T53 (Phase 1 M1 anim engine, frame hook, lv_timer_handler)
 [PASS] T54 (frame-budgeted banded full repaint)
@@ -422,7 +422,7 @@ Compiled directly against production FSM headers and `oe_ui`, `oe_lvgl_compat` (
 [PASS] T98..T100 (Phase 2 M7 lv_buttonmatrix, lv_spinbox, lv_table)
 [PASS] T102 (Phase 3 M2 oe-studio generated C: bindings, motion, navigation, page lifetime)
 === Summary: 53 PASSED, 0 FAILED ===
-=== ws-optimi Host Native App Suite (T103..T105) ===
+=== oe Host Native App Suite (T103..T105) ===
 [PASS] T103 (oe-studio native target: direct bindings, async sets, look cascades, navigation, translations, 0-frame idle)
 [PASS] T104 (native fitness app: menu, message box, translated cells, colour looks, part slot, chart)
 [PASS] T105 (oe_ui_compose on the native path: part handlers, owner reports with targets, state released on delete)

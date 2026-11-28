@@ -1,6 +1,6 @@
 # `tools/` — Host Utilities & Asset Generators
 
-Host-side scripts and utilities for capturing live hardware output, generating bundled fonts/images/charts, and validating translation packs. Run all commands from the repository root (`/Users/tsella/Develop/ws-optimi` or your clone root).
+Host-side scripts and utilities for capturing live hardware output, generating bundled fonts/images/charts, and validating translation packs. Run all commands from the repository root (`/Users/tsella/Develop/oe` or your clone root).
 
 ## Index
 

@@ -1999,7 +1999,7 @@ static bool test_T122_symbols_phosphor_fill_and_lv_aliases() {
 }
 
 int main() {
-    std::printf("=== ws-optimi State Machine Regression Suite (T01..T47) ===\n");
+    std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
     RUN_TEST("T02 oe_wifi   sleep vs late GOT_IP race (INV-W2)", test_T02_wifi_sleep_vs_got_ip_race);
     RUN_TEST("T03 oe_wifi   failed wake rollback + 30s retry (INV-W3)", test_T03_wifi_failed_wake_recovery);

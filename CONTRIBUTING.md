@@ -1,6 +1,6 @@
-# Contributing to `ws-optimi`
+# Contributing to `oe`
 
-Thanks for helping. `ws-optimi` is a bare-metal ESP-IDF driver SDK for the Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C, with a hard performance contract. Its rules are stricter than most projects', so please read this page before opening a pull request.
+Thanks for helping. `oe` is a bare-metal ESP-IDF driver SDK for the Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C, with a hard performance contract. Its rules are stricter than most projects', so please read this page before opening a pull request.
 
 By contributing you agree that your work is released under the project's [MIT License](LICENSE).
 
@@ -22,7 +22,7 @@ By contributing you agree that your work is released under the project's [MIT Li
 
 ```bash
 git clone https://github.com/tsella/oe.git
-cd ws-optimi
+cd oe
 ./tests/run_tests.sh                       # host suites (< 10 s)
 source ~/esp/esp-idf/export.sh
 idf.py set-target esp32s3
