@@ -18,8 +18,9 @@ This document describes how **`optimi_embedded`** separates board hardware defin
 
 ```text
 boards/
+├── README.md                            # Board index & per-board Hardware Cookbook guide
 ├── board.schema.json                    # JSON Schema validating every board.yaml
-├── TEMPLATE.md                          # Template for new board READMEs & cookbooks
+├── TEMPLATE.md                          # Template for new board cookbooks (boards/<id>/COOKBOOK.md)
 ├── waveshare_esp32s3_touch_amoled_175/  # Reference board (466×466 round CO5300)
 │   ├── board.yaml                       # Single source of truth: SoC, display, buses, quirks
 │   ├── board.cpp                        # SM-17 bring-up & variant detection (-1.75 / -1.75C)
@@ -27,6 +28,7 @@ boards/
 │   ├── partitions.csv                   # Flash partition layout
 │   ├── baseline.json                    # Machine-readable silicon benchmark baseline
 │   ├── BLACKMAGIC.md                    # Board- & panel-specific measured performance tricks
+│   ├── COOKBOOK.md                      # Requirement-driven hardware/memory/radio/power cookbook
 │   └── README.md                        # Generated hardware spec & quirks table
 ├── ci_probe_rect/                       # Rectangular 410×502 compile/test probe board
 │   ├── board.yaml

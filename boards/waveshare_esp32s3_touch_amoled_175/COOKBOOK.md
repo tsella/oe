@@ -1,6 +1,6 @@
 # Hardware Cookbook — Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C
 
-Built from [`boards/TEMPLATE.md`](../../boards/TEMPLATE.md). Requirement-driven best practices, exact `sdkconfig.defaults`, measured silicon budgets, and variant gotchas for the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (bare) and **-1.75C** (cased badge).
+Built from [`boards/TEMPLATE.md`](../TEMPLATE.md). Requirement-driven best practices, exact `sdkconfig.defaults`, measured silicon budgets, and variant gotchas for the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (bare) and **-1.75C** (cased badge).
 
 > **Maintenance Rule:** Update this file in the same PR whenever development discovers a new DRAM limit, power optimization, radio coexistence rule, pinout constraint, or silicon measurement on this board.
 

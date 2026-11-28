@@ -6,6 +6,7 @@
 * **Display**: 466×466 round (`rgb565_be`, col offset 6, align 2 px)
 * **Frame Budget**: 16000 µs
 * **Board Performance Tricks**: [`BLACKMAGIC.md`](BLACKMAGIC.md) (cross-board tricks: [`../../BLACKMAGIC.md`](../../BLACKMAGIC.md))
+* **Hardware Cookbook**: [`COOKBOOK.md`](COOKBOOK.md) (BLE, Wi-Fi+BLE coex, DRAM/PSRAM, battery, audio, storage, security)
 
 ## Components
 

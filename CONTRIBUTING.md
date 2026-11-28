@@ -9,7 +9,7 @@ By contributing you agree that your work is released under the project's [MIT Li
 ## 1. Before You Start
 
 * **Open an issue first** for anything bigger than a small fix (a new driver, widget, demo, or public API change). It saves you rework if the design needs to change.
-* **Read the guide for the area you touch.** [`AGENTS.md`](AGENTS.md) holds the hardware rules, [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md) holds the per-board requirement cookbooks (BLE, Wi-Fi+BLE coex, DRAM/PSRAM, battery, audio, storage, security), and [`docs/DEVELOPING.md`](docs/DEVELOPING.md) holds the performance laws, state-machine discipline and verification workflow for SDK changes. [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) is required reading before changing any stateful driver.
+* **Read the guide for the area you touch.** [`AGENTS.md`](AGENTS.md) holds the hardware rules, [`boards/README.md`](boards/README.md) indexes per-board requirement cookbooks (`boards/<id>/COOKBOOK.md`: BLE, Wi-Fi+BLE coex, DRAM/PSRAM, battery, audio, storage, security), and [`docs/DEVELOPING.md`](docs/DEVELOPING.md) holds the performance laws, state-machine discipline and verification workflow for SDK changes. [`docs/STATE_MACHINES.md`](docs/STATE_MACHINES.md) is required reading before changing any stateful driver.
 * **One concern per pull request.** A bug fix, a feature, and a refactor are three PRs.
 
 ## 2. Development Setup
@@ -70,7 +70,7 @@ In addition:
 ## 6. Documentation & Changelog
 
 * Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) (`Added` / `Changed` / `Fixed` / `Removed`) for every user-visible change. CI enforces this for code changes. Pure docs, CI, or test-only PRs can carry the `skip-changelog` label.
-* Update the relevant guide in `docs/` (including the target board's cookbook in [`docs/hw_cookbooks/`](docs/hw_cookbooks/README.md)) whenever you change a public API, a Kconfig option, or discover a new hardware, DRAM, power, or radio constraint.
+* Update the relevant guide in `docs/` (including the target board's `boards/<id>/COOKBOOK.md` — see [`boards/README.md`](boards/README.md)) whenever you change a public API, a Kconfig option, or discover a new hardware, DRAM, power, or radio constraint.
 * Public headers document every new function: what it does, which task or ISR context may call it, and its ownership rules.
 
 ## 7. Submitting a Pull Request

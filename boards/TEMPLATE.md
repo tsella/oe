@@ -1,6 +1,6 @@
 # Hardware Cookbook — `<Vendor> <Board Name>`
 
-> **Template Notice:** Copy `boards/TEMPLATE.md` to `docs/hw_cookbooks/<vendor>_<board>.md` (or `boards/<id>/README.md`) when bringing up a new board. Replace all `<placeholders>` with verified hardware facts and measured numbers. Keep this document updated in the same PR whenever development discovers a new DRAM, power, radio, pinout, or silicon constraint.
+> **Template Notice:** Copy `boards/TEMPLATE.md` to `boards/<id>/COOKBOOK.md` when bringing up a new board. Replace all `<placeholders>` with verified hardware facts and measured numbers. Keep this document updated in the same PR whenever development discovers a new DRAM, power, radio, pinout, or silicon constraint.
 
 ---
 
