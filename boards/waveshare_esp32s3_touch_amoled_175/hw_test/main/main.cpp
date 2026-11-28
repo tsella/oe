@@ -38,12 +38,10 @@
 
 static const char *TAG = "hw_test";
 
-// Front + back framebuffers & UI context in PSRAM (supports animated OE-Studio page transitions)
-static EXT_RAM_BSS_ATTR uint16_t    s_fb_front[OE_DISP_W * OE_DISP_H];
-static EXT_RAM_BSS_ATTR uint16_t    s_fb_back[OE_DISP_W * OE_DISP_H];
+// UI context in PSRAM; front + back surfaces allocated via oe_gfx_surface_alloc()
 static EXT_RAM_BSS_ATTR oe_ui_ctx_t s_ctx;
-static oe_gfx_surface_t             s_surf_front;
-static oe_gfx_surface_t             s_surf_back;
+static oe_gfx_surface_t             s_surf_front = {};
+static oe_gfx_surface_t             s_surf_back  = {};
 static oe_board_t                   s_board;
 
 // Runtime hardware test state
@@ -587,18 +585,15 @@ extern "C" void app_main(void) {
     oe_board_init(&s_board, OE_BOARD_INIT_ALL);
     oe_qmi8658_set_active(true);
 
-    memset(&s_surf_front, 0, sizeof(s_surf_front));
-    memset(&s_surf_back,  0, sizeof(s_surf_back));
-    s_surf_front.px     = s_fb_front;
-    s_surf_front.height = OE_DISP_H;
-    s_surf_back.px      = s_fb_back;
-    s_surf_back.height  = OE_DISP_H;
-    oe_gfx_clear_dirty(&s_surf_front);
-    oe_gfx_clear_dirty(&s_surf_back);
+    if (!oe_gfx_surface_alloc(&s_surf_front) || !oe_gfx_surface_alloc(&s_surf_back)) {
+        ESP_LOGE(TAG, "Failed to allocate PSRAM surfaces");
+        return;
+    }
 
     oe_ui_ctx_init(&s_ctx, OE_DISP_W, OE_DISP_H);
     hw_test_init(&s_ctx, &s_surf_front, &s_surf_back);
     poll_active_page();
+    oe_ui_invalidate_all(&s_ctx);
     hw_test_frame(NULL, esp_timer_get_time());
 
     run_selftest();
