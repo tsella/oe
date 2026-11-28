@@ -3907,7 +3907,7 @@ static bool test_T113_qrcode_widget() {
     lv_qrcode_set_dark_color(qr, lv_color_hex(0x000000));
     lv_qrcode_set_light_color(qr, lv_color_hex(0xFFFFFF));
     lv_obj_set_pos(qr, 143, 143);
-    const char *url = "https://github.com/tsella/ws-optimi";
+    const char *url = "https://github.com/tsella/oe";
     ASSERT_TRUE(lv_qrcode_update(qr, url, (uint32_t)strlen(url)) == LV_RESULT_OK, "QR V2/V3 encode OK");
     d.settle();
     int dark_px = 0, light_px = 0;

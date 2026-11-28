@@ -21,7 +21,7 @@ By contributing you agree that your work is released under the project's [MIT Li
 | Board (optional but recommended) | Waveshare ESP32-S3-Touch-AMOLED-1.75 or -1.75C | Frame-time and hardware verification |
 
 ```bash
-git clone https://github.com/tsella/ws-optimi.git
+git clone https://github.com/tsella/oe.git
 cd ws-optimi
 ./tests/run_tests.sh                       # host suites (< 10 s)
 source ~/esp/esp-idf/export.sh
