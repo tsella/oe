@@ -27,7 +27,7 @@ const NODE = {
 
 export const TOOLS = [
   { name: 'list_projects', description: 'List the oe XML projects in the workspace with their saved version and whether they have unsaved changes.', inputSchema: S({}) },
-  { name: 'create_project', description: 'Create a project from a minimal template (one page) and save it as version 1.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'C identifier for the generated code (default: from the file name)' } }, ['path']) },
+  { name: 'create_project', description: 'Create a project from a minimal template (one page) and save it as version 1.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'C identifier for the generated code (default: from the file name)' }, target: { type: 'string', enum: ['native', 'lvgl'], description: 'Codegen target (default: native)' }, board: { type: 'string', description: 'Optional board id from boards() to prefill <panel w h shape>' } }, ['path']) },
   { name: 'delete_project', description: 'Delete an existing oe XML project file from the workspace.', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'get_project', description: 'Read a project: its XML text, revision, saved version, pages, state vars, languages and diagnostics. Read this before editing.', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'inspect_tree', description: 'Compact design-system summary (tokens, looks, parts, motions, strings, vars, pages, diagnostics) and element outline without raw XML.', inputSchema: S({ path: PATH }, ['path']) },
@@ -51,7 +51,7 @@ export const TOOLS = [
   { name: 'list_tests', description: 'List UI check files (tests/*.check.xml) for a project with their XML source.', inputSchema: S({ path: PATH }, ['path']) },
   { name: 'write_test', description: 'Validate and write a UI check file to tests/<name>.check.xml next to the project.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Check filename stem (1–60 chars: letters, digits, _ or -)' }, xml: { type: 'string', description: 'Complete <oe-check> XML document' } }, ['path', 'name', 'xml']) },
   { name: 'run_tests', description: 'Run the project\'s UI checks (tests/*.check.xml: taps, drags, expected vars / text / values / pages, golden snapshots) against the working copy. update rewrites golden images. Returns each step that failed with its line:col and what was found.', inputSchema: S({ path: PATH, name: { type: 'string', description: 'Only the check with this name' }, update: { type: 'boolean' } }, ['path']) },
-  { name: 'generate', description: 'Write the generated C (<name>_gen.c/.h and _events.c stubs; defaults to native oe_ui target, or LVGL 9 when target="lvgl") to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' } }, ['path']) },
+  { name: 'generate', description: 'Write the generated C (<name>_gen.c/.h and _events.c stubs; defaults to native oe_ui target, or LVGL 9 when target="lvgl") to gen/ next to the project, or to out (inside the workspace).', inputSchema: S({ path: PATH, out: { type: 'string' }, target: { type: 'string', enum: ['native', 'lvgl'], description: 'Optional target override (native or lvgl)' } }, ['path']) },
   { name: 'export_code', description: 'Return the generated C/H files and stats in memory without writing to disk.', inputSchema: S({ path: PATH }, ['path']) },
   {
     name: 'preview',
@@ -80,7 +80,7 @@ function localBackend(ws) {
   return {
     kind: 'local',
     list_projects: () => ({ projects: ws.list() }),
-    create_project: (a) => ws.create(a.path, { name: a.name }),
+    create_project: (a) => ws.create(a.path, { name: a.name, target: a.target, board: a.board }),
     delete_project: (a) => ws.deleteProject(a.path),
     get_project: (a) => ws.get(a.path),
     inspect_tree: (a) => {
@@ -97,7 +97,7 @@ function localBackend(ws) {
     diff: (a) => ({ diff: ws.diff(a.path, a.a, a.b ?? 'working') }),
     restore: (a) => ws.restore(a.path, a.n),
     validate: (a) => ({ diags: ws.validate(a.path) }),
-    generate: (a) => ws.generate(a.path, { out: a.out }),
+    generate: (a) => ws.generate(a.path, { out: a.out, target: a.target }),
     export_code: (a) => ws.exportFiles(a.path),
     list_tests: (a) => ws.listTests(a.path),
     write_test: (a) => ws.writeTest(a.path, { name: a.name, xml: a.xml }),

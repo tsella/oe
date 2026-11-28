@@ -31,3 +31,4 @@ recordings/
 
 # UI check golden images are part of the tests (overrides *.png above)
 !examples/oe_xml/**/tests/golden/**/*.png
+!boards/**/hw_test/ui/tests/golden/**/*.png

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OE-Studio native UI smoke test for Waveshare 1.75 hw_test -->
+<oe-check project="../hw_test.xml" name="smoke">
+  <expect page="sys"/>
+  <snapshot name="sys"/>
+  <tap on="sys_next"/>
+  <wait ms="250"/>
+  <expect page="disp"/>
+  <put var="disp_bri" value="128"/>
+  <expect on="disp_bri_lbl" text="Brightness: 128/255"/>
+  <snapshot name="disp"/>
+  <tap on="disp_next"/>
+  <wait ms="250"/>
+  <expect page="touch"/>
+  <tap on="tp_next"/>
+  <wait ms="250"/>
+  <expect page="imu"/>
+  <put var="imu_ax" value="75"/>
+  <put var="imu_ay" value="-40"/>
+  <put var="imu_az" value="100"/>
+  <snapshot name="imu"/>
+  <tap on="imu_next"/>
+  <wait ms="250"/>
+  <expect page="pmic"/>
+  <tap on="pmic_next"/>
+  <wait ms="250"/>
+  <expect page="audio"/>
+  <put var="mic_rms" value="64"/>
+  <snapshot name="audio"/>
+  <tap on="aud_next"/>
+  <wait ms="250"/>
+  <expect page="radio"/>
+  <snapshot name="radio"/>
+  <tap on="rad_next"/>
+  <wait ms="250"/>
+  <expect page="io"/>
+  <snapshot name="io"/>
+</oe-check>

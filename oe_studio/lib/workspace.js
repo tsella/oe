@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { cacheDir } from './preview.js';
+import { BOARDS } from './boards.js';
 
 const STUDIO_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -316,9 +317,14 @@ const FORBIDDEN_OUT_DIRS = new Set(['.git', '.oe-studio', '.oe-history', 'node_m
 const MAX_FILE = 4 * 1024 * 1024;
 const UNDO_DEPTH = 100;
 
-const TEMPLATE = (name) => `<?xml version="1.0" encoding="UTF-8"?>
-<oe-project name="${name}" version="0" studio-version="${STUDIO_VERSION}">
-  <panel w="466" h="466" shape="round"/>
+const TEMPLATE = (name, { target, board } = {}) => {
+  const tgtAttr = target ? ` target="${escXmlAttrVal(target)}"` : '';
+  const panelAttr = board
+    ? `board="${escXmlAttrVal(board.id)}" w="${board.w}" h="${board.h}" shape="${escXmlAttrVal(board.shape)}"`
+    : 'w="466" h="466" shape="round"';
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<oe-project name="${name}" version="0" studio-version="${STUDIO_VERSION}"${tgtAttr}>
+  <panel ${panelAttr}/>
   <theme>
     <value name="accent" type="color" v="#36D1DC"/>
   </theme>
@@ -327,6 +333,7 @@ const TEMPLATE = (name) => `<?xml version="1.0" encoding="UTF-8"?>
   </page>
 </oe-project>
 `;
+};
 
 function atomicWrite(file, text) {
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
@@ -429,7 +436,7 @@ export class Workspace extends EventEmitter {
       for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.name.startsWith('.') && e.name !== '.') continue;
         const f = path.join(dir, e.name);
-        if (e.isDirectory()) { if (depth < 3 && !SKIP_DIRS.has(e.name)) walk(f, depth + 1); continue; }
+        if (e.isDirectory()) { if (depth < 5 && !SKIP_DIRS.has(e.name)) walk(f, depth + 1); continue; }
         if (!e.isFile() || !e.name.endsWith('.xml')) continue;
         let head = '';
         try { const fd = fs.openSync(f, 'r'); const b = Buffer.alloc(4096); const n = fs.readSync(fd, b, 0, 4096, 0); fs.closeSync(fd); head = b.toString('utf8', 0, n); } catch { continue; }
@@ -981,13 +988,19 @@ export class Workspace extends EventEmitter {
     return this.state(d);
   }
 
-  create(rel, { name } = {}) {
+  create(rel, { name, target, board } = {}) {
     const f = this.file(rel, { mustExist: false });
     if (fs.existsSync(f.abs)) throw new StudioError(`'${f.rel}' already exists`, 409);
     const nm = name || path.basename(f.abs, '.xml').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1');
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nm)) throw new StudioError('name must be a C identifier');
+    if (target && target !== 'native' && target !== 'lvgl') throw new StudioError('target must be "native" or "lvgl"');
+    let boardObj = null;
+    if (board) {
+      boardObj = BOARDS.find((b) => b.id === board) || null;
+      if (!boardObj) throw new StudioError(`unknown board '${board}'`);
+    }
     fs.mkdirSync(path.dirname(f.abs), { recursive: true });
-    fs.writeFileSync(f.abs, TEMPLATE(nm), { flag: 'wx' });
+    fs.writeFileSync(f.abs, TEMPLATE(nm, { target, board: boardObj }), { flag: 'wx' });
     return this.save(f.rel, { message: 'created', baseVersion: 0 });
   }
 
@@ -1060,8 +1073,9 @@ export class Workspace extends EventEmitter {
   }
 
   /** Write the generated C next to the project (or to out, inside the workspace). */
-  generate(rel, { out } = {}) {
+  generate(rel, { out, target } = {}) {
     const { d, model } = this._model(rel);
+    if (target && target !== 'native' && target !== 'lvgl') throw new StudioError('target must be "native" or "lvgl"');
     let dir = path.join(path.dirname(d.abs), 'gen');
     if (out) {
       if (typeof out !== 'string' || out.includes('\0') || path.isAbsolute(out)) throw new StudioError('out is a relative directory inside the workspace');
@@ -1074,7 +1088,7 @@ export class Workspace extends EventEmitter {
     fs.mkdirSync(safeDir, { recursive: true });
     const real = fs.realpathSync(safeDir);
     if (real !== this.root && !real.startsWith(this.root + path.sep)) throw new StudioError('out is outside the workspace', 403);
-    const g = generate(model);
+    const g = generate(model, target ? { target } : {});
     const written = [];
     for (const [name, text] of Object.entries(g.files)) { atomicWrite(path.join(real, name), text); written.push(name); }
     const ev = path.join(real, `${model.name}_events.c`);

@@ -1,6 +1,8 @@
 idf_component_register(
-    SRCS "main.cpp"
-    INCLUDE_DIRS "."
+    SRCS
+        "main.cpp"
+        "../ui/gen/hw_test_gen.c"
+    INCLUDE_DIRS "." "../ui/gen"
     REQUIRES
         nvs_flash esp_timer
         oe_hal oe_board oe_i2c_bus
