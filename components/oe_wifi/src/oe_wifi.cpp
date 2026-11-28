@@ -846,6 +846,13 @@ esp_err_t oe_wifi_softap_stop(void) {
 
 bool oe_wifi_softap_is_active(void) { return s_ap_active; }
 
+int oe_wifi_softap_client_count(void) {
+    if (!s_ap_active) return 0;
+    wifi_sta_list_t list = {};
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK) return 0;
+    return list.num;
+}
+
 static void espnow_recv_trampoline(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
     if (!info || !data || len <= 0) return;
     oe_wifi_espnow_rx_cb_t cb = s_espnow_cb;

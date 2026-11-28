@@ -79,6 +79,7 @@ esp_err_t oe_wifi_sleep_now(void);
 esp_err_t oe_wifi_softap_start(const char *ssid, const char *pass, uint8_t channel);
 esp_err_t oe_wifi_softap_stop(void);
 bool      oe_wifi_softap_is_active(void);
+int       oe_wifi_softap_client_count(void);
 
 // ESP-NOW peer-to-peer (peer_mac == NULL broadcasts to FF:FF:FF:FF:FF:FF; max 250 B).
 typedef void (*oe_wifi_espnow_rx_cb_t)(const uint8_t src_mac[6], const uint8_t *data, size_t len, void *ctx);

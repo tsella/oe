@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -575,19 +576,85 @@ void on_wifi_scan(const oe_ui_event_t *e) {
     }
 }
 
+static httpd_handle_t s_httpd = NULL;
+
+static esp_err_t http_root_handler(httpd_req_t *req) {
+    oe_pmic_status_t ps = {};
+    oe_pmic_read_status(&ps);
+    float tc = 0.0f;
+    oe_qmi8658_read_temp_c(&tc);
+    char body[512];
+    int n = snprintf(body, sizeof(body),
+                     "<!doctype html><html><head><meta name=viewport content='width=device-width'>"
+                     "<title>OE HW Test</title></head>"
+                     "<body style='font-family:sans-serif;background:#060a10;color:#f8fafc;padding:20px'>"
+                     "<h2 style='color:#36d1dc'>Waveshare 1.75 (%s)</h2>"
+                     "<p>SoftAP: <b>OE-HW-TEST</b> | Clients: <b>%d</b></p>"
+                     "<p>Battery: <b>%d%%</b> (%umV) | IMU Temp: <b>%.1f C</b></p>"
+                     "<p>Free DRAM: <b>%u KB</b> | PSRAM: <b>%u KB</b></p>"
+                     "<p><a style='color:#4ade80' href='/api/status'>/api/status (JSON)</a></p>"
+                     "</body></html>",
+                     oe_board_variant(), oe_wifi_softap_client_count(),
+                     ps.batt_percent, (unsigned)ps.batt_mv, (double)tc,
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, body, n > 0 ? n : 0);
+}
+
+static esp_err_t http_status_handler(httpd_req_t *req) {
+    oe_pmic_status_t ps = {};
+    oe_pmic_read_status(&ps);
+    float tc = 0.0f;
+    oe_qmi8658_read_temp_c(&tc);
+    char body[256];
+    int n = snprintf(body, sizeof(body),
+                     "{\"board\":\"%s\",\"variant\":\"%s\",\"clients\":%d,"
+                     "\"batt_pct\":%d,\"vbat_mv\":%u,\"imu_temp_c\":%.1f,"
+                     "\"dram_kb\":%u,\"psram_kb\":%u}",
+                     s_board.board_id, oe_board_variant(), oe_wifi_softap_client_count(),
+                     ps.batt_percent, (unsigned)ps.batt_mv, (double)tc,
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, body, n > 0 ? n : 0);
+}
+
+static void ap_httpd_start(void) {
+    if (s_httpd) return;
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.lru_purge_enable = true;
+    if (httpd_start(&s_httpd, &cfg) == ESP_OK) {
+        static const httpd_uri_t u_root = { "/", HTTP_GET, http_root_handler, NULL };
+        static const httpd_uri_t u_stat = { "/api/status", HTTP_GET, http_status_handler, NULL };
+        httpd_register_uri_handler(s_httpd, &u_root);
+        httpd_register_uri_handler(s_httpd, &u_stat);
+        ESP_LOGI(TAG, "HTTP responder started at http://192.168.4.1/");
+    }
+}
+
+static void ap_httpd_stop(void) {
+    if (!s_httpd) return;
+    httpd_stop(s_httpd);
+    s_httpd = NULL;
+}
+
 void on_wifi_ap(const oe_ui_event_t *e) {
     (void)e;
     ensure_wifi_inited();
     if (!s_wifi_inited) { set_lbl(hw_test_ui.rad_stat, "Wi-Fi init failed"); return; }
     if (oe_wifi_softap_is_active()) {
+        ap_httpd_stop();
         esp_err_t err = oe_wifi_softap_stop();
         char buf[48];
         snprintf(buf, sizeof(buf), "SoftAP OFF (%s)", esp_err_to_name(err));
         set_lbl(hw_test_ui.rad_stat, buf);
     } else {
         esp_err_t err = oe_wifi_softap_start("OE-HW-TEST", "12345678", 6);
+        if (err == ESP_OK) ap_httpd_start();
         char buf[48];
-        snprintf(buf, sizeof(buf), "AP OE-HW-TEST (%s)", esp_err_to_name(err));
+        snprintf(buf, sizeof(buf), "192.168.4.1 pw:12345678");
+        if (err != ESP_OK) snprintf(buf, sizeof(buf), "AP err: %s", esp_err_to_name(err));
         set_lbl(hw_test_ui.rad_stat, buf);
     }
 }
@@ -747,7 +814,8 @@ static void poll_active_page(void) {
             oe_wifi_status_t ws = {};
             if (s_wifi_inited) oe_wifi_get_status(&ws);
             if (oe_wifi_softap_is_active()) {
-                snprintf(buf, sizeof(buf), "WiFi: AP OE-HW-TEST");
+                int n_sta = oe_wifi_softap_client_count();
+                snprintf(buf, sizeof(buf), "AP: OE-HW-TEST | Sta:%d", n_sta);
             } else {
                 snprintf(buf, sizeof(buf), "WiFi: %s %s",
                          ws.connected ? "UP" : "IDLE", ws.connected ? ws.ip_str : "");
@@ -756,6 +824,9 @@ static void poll_active_page(void) {
             if (s_wifi_scan_dirty) {
                 s_wifi_scan_dirty = false;
                 set_lbl(hw_test_ui.rad_stat, s_wifi_scan_msg);
+            } else if (oe_wifi_softap_is_active()) {
+                snprintf(buf, sizeof(buf), "192.168.4.1 pw:12345678");
+                set_lbl(hw_test_ui.rad_stat, buf);
             }
             break;
         }
