@@ -8,7 +8,7 @@
 // Both screens are snapshots while RUN pushes, so a frame costs one composite push (~10.4 ms
 // for slides) regardless of how complex the screens are.
 #include "oe_ui.h"
-#include "oe_co5300.h"
+#include "oe_disp.h"
 
 #include <string.h>
 
@@ -178,11 +178,11 @@ oe_ui_scr_step_t oe_ui_screen_trans_step(oe_ui_ctx_t *ctx, oe_gfx_surface_t *fro
             if (oe_ui_screen_trans_layers((oe_ui_scr_anim_t)tr->anim, front->px, back->px, t, &l, &alpha)) {
                 // A full-screen blend reads both PSRAM surfaces (~27 ms): interlace it, half the
                 // bands per frame (each refreshed at 30 Hz); the last frame is a single-read copy.
-                uint32_t mask = (t >= Q15_ONE) ? OE_CO5300_BANDS_ALL
-                                               : ((tr->fade_phase ^= 1) ? OE_CO5300_BANDS_ODD : OE_CO5300_BANDS_EVEN);
-                oe_co5300_push_circle_crossfade(front->px, back->px, alpha, mask);
+                uint32_t mask = (t >= Q15_ONE) ? OE_DISP_BANDS_ALL
+                                               : ((tr->fade_phase ^= 1) ? OE_DISP_BANDS_ODD : OE_DISP_BANDS_EVEN);
+                oe_disp_push_frame_crossfade(front->px, back->px, alpha, mask);
             } else {
-                oe_co5300_push_circle_compose(&l);
+                oe_disp_push_frame_compose(&l);
             }
             if (t < Q15_ONE) return OE_UI_SCR_STEP_BUSY;
             oe_ui_obj_t *from = tr->from, *to = tr->to;

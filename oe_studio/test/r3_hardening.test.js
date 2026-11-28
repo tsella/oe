@@ -28,6 +28,7 @@ function compileGenerated(files, target) {
       ...(target === 'lvgl' ? ['-I', path.join(ROOT, 'components/oe_lvgl_compat/include')] : []),
       '-I', path.join(ROOT, 'components/oe_ui/include'),
       '-I', path.join(ROOT, 'components/oe_gfx/include'),
+      '-I', path.join(ROOT, 'components/oe_hal/include'),
       '-I', path.join(ROOT, 'components/oe_co5300/include'),
       '-I', path.join(ROOT, 'components/oe_cst9217/include'),
       '-I', path.join(ROOT, 'tools/oe_preview'),

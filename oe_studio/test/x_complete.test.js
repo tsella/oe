@@ -107,7 +107,7 @@ test('S68 generated C for charts, menus, message boxes and translated cells comp
   for (const [n, t] of Object.entries(r.files)) fs.writeFileSync(path.join(dir, n), t);
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
   const flags = ['-Wall', '-Wextra', '-Werror', '-DOE_LVGL_EXT_SUBJECTS=1', '-DOE_LVGL_EXT_ANIM=1', '-DOE_LVGL_EXT_TRANSLATION=1', '-DOE_LVGL_EXT_STYLES=1', '-DOE_UI_GRADIENTS=1',
-    ...['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include', 'components/oe_ui/include', 'components/oe_lvgl_compat/include'].map((d) => `-I${path.join(root, d)}`), `-I${dir}`];
+    ...['tests/host_stubs', 'components/oe_hal/include', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include', 'components/oe_ui/include', 'components/oe_lvgl_compat/include'].map((d) => `-I${path.join(root, d)}`), `-I${dir}`];
   const out = spawnSync('clang', ['-std=c99', '-fsyntax-only', ...flags, path.join(dir, 't_gen.c')], { encoding: 'utf8' });
   fs.rmSync(dir, { recursive: true });
   assert.equal(out.status, 0, out.stderr);

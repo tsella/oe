@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "oe_shader.h"
-#include "oe_co5300.h"
+#include "oe_disp.h"
 #include "oe_gfx_simd.h"
 
 #include <string.h>
@@ -172,7 +172,7 @@ uint32_t oe_shader_render_stream_ex(const oe_shader_t *sh,
                                     int chrome_top_rows, int chrome_bottom_y) {
     if (!sh || !sh->eval_row || !u) return 0;
     stream_wrap_t wctx = { sh, u, chrome_overlay_fb, chrome_top_rows, chrome_bottom_y };
-    return oe_co5300_push_circle_stream(shader_fill_band, &wctx);
+    return oe_disp_push_frame_stream(shader_fill_band, &wctx);
 }
 
 uint32_t oe_shader_render_stream(const oe_shader_t *sh,

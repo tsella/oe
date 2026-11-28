@@ -55,6 +55,12 @@ uint32_t oe_co5300_push_circle_crossfade(const uint16_t *a, const uint16_t *b, u
     }
     return (uint32_t)(OE_DISP_W * OE_DISP_H);
 }
+uint32_t oe_disp_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int y1) { return oe_co5300_push_rect(fb_be, x0, y0, x1, y1); }
+uint32_t oe_disp_push_frame_full(const uint16_t *fb_be) { return oe_co5300_push_circle_full(fb_be); }
+uint32_t oe_disp_push_frame_compose(const oe_disp_layers_t *l) { return oe_co5300_push_circle_compose(l); }
+uint32_t oe_disp_push_rect_stream(int x0, int y0, int x1, int y1, oe_disp_stream_cb_t cb, void *user) { return oe_co5300_push_rect_stream(x0, y0, x1, y1, cb, user); }
+uint32_t oe_disp_push_frame_stream(oe_disp_stream_cb_t cb, void *user) { return oe_co5300_push_circle_stream(cb, user); }
+uint32_t oe_disp_push_frame_crossfade(const uint16_t *a, const uint16_t *b, uint32_t alpha, uint32_t mask) { return oe_co5300_push_circle_crossfade(a, b, alpha, mask); }
 
 // ---------------------------------------------------------------------------
 // Harness

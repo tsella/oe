@@ -10,6 +10,7 @@
 #include "oe_gfx.h"
 #include "oe_cst9217_fsm.h"
 #include "oe_i2c_bus.h"
+#include "oe_axp2101.h"
 #include "oe_qmi8658.h"
 #include "oe_wifi.h"
 

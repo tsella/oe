@@ -41,6 +41,8 @@ FSM_FONTS_OBJ="${OUT_BIN}_fsm_fonts.o"
   -I"$ROOT_DIR/components/oe_shader/include" \
   -I"$ROOT_DIR/components/oe_power/include" \
   -I"$ROOT_DIR/components/oe_i2c_bus/include" \
+  -I"$ROOT_DIR/components/oe_axp2101/include" \
+  -I"$ROOT_DIR/components/oe_btn/include" \
   -I"$ROOT_DIR/components/oe_ble/include" \
   -I"$ROOT_DIR/components/oe_es7210/include" \
   -I"$ROOT_DIR/components/oe_sd/include" \
@@ -80,7 +82,7 @@ for img_c in "$ROOT_DIR/tests/assets/lvgl_v8_images.c" "$ROOT_DIR/tests/assets/l
   "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c \
     -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
     -DOE_LVGL_EXT_STYLES=1 -DOE_UI_GRADIENTS=1 \
-    -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_co5300/include" \
+    -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_hal/include" -I"$ROOT_DIR/components/oe_co5300/include" \
     -I"$ROOT_DIR/components/oe_cst9217/include" -I"$ROOT_DIR/components/oe_gfx/include" \
     -I"$ROOT_DIR/components/oe_ui/include" -I"$ROOT_DIR/components/oe_lvgl_compat/include" \
     "$img_c" -o "$img_o"
@@ -90,6 +92,7 @@ done
   -DOE_LVGL_EXT_SUBJECTS=1 -DOE_LVGL_EXT_ANIM=1 -DOE_LVGL_EXT_TRANSLATION=1 \
   -DOE_LVGL_EXT_STYLES=1 -DOE_LVGL_EXT_MEDIA=1 -DOE_UI_GRADIENTS=1 -DOE_XML_RUNTIME=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
+  -I"$ROOT_DIR/components/oe_hal/include" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
   -I"$ROOT_DIR/components/oe_gfx/include" \
@@ -144,7 +147,7 @@ NATIVE_GEN_OBJS=()
 for gen_c in "$ROOT_DIR/examples/oe_xml/watch/gen_native/watch_gen.c" "$ROOT_DIR/examples/oe_xml/fitness/gen_native/fitness_gen.c"; do
   gen_o="${OUT_BIN}_native_$(basename "$gen_c" .c).o"
   "$CC" -std=c11 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -c -DOE_UI_GRADIENTS=1 \
-    -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_co5300/include" \
+    -I"$ROOT_DIR/tests/host_stubs" -I"$ROOT_DIR/components/oe_hal/include" -I"$ROOT_DIR/components/oe_co5300/include" \
     -I"$ROOT_DIR/components/oe_cst9217/include" -I"$ROOT_DIR/components/oe_gfx/include" \
     -I"$ROOT_DIR/components/oe_ui/include" \
     "$gen_c" -o "$gen_o"
@@ -152,6 +155,7 @@ for gen_c in "$ROOT_DIR/examples/oe_xml/watch/gen_native/watch_gen.c" "$ROOT_DIR
 done
 "$CXX" -std=c++20 "${SAN_FLAGS[@]}" -Wall -Wextra -Werror -DOE_UI_GRADIENTS=1 \
   -I"$ROOT_DIR/tests/host_stubs" \
+  -I"$ROOT_DIR/components/oe_hal/include" \
   -I"$ROOT_DIR/components/oe_co5300/include" \
   -I"$ROOT_DIR/components/oe_cst9217/include" \
   -I"$ROOT_DIR/components/oe_gfx/include" \

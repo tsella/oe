@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "oe_power.h"
-#include "oe_co5300.h"
-#include "oe_qmi8658.h"
-#include "oe_i2c_bus.h"
-#include "oe_es7210.h"
-#include "oe_ble.h"
+#include "oe_disp.h"
 
 #include "driver/gpio.h"
 #include "driver/rtc_io.h"
@@ -17,18 +13,38 @@
 
 static const char *TAG = "oe_power";
 
-static oe_pwr_fsm_t s_fsm             = {};
-static bool         s_inited          = false;
-static bool         s_lsleep_warned   = false;
+static oe_pwr_fsm_t   s_fsm           = {};
+static bool           s_inited        = false;
+static bool           s_lsleep_warned = false;
+static oe_power_ops_t s_ops           = {
+    .set_imu_active       = NULL,
+    .is_imu_active        = NULL,
+    .rearm_btn_isr        = NULL,
+    .prepare_deep_sleep   = NULL,
+    .wake_tp_int_gpio     = -1,
+    .wake_boot_gpio       = -1,
+    .wake_pwr_gpio        = -1,
+    .wake_pwr_active_high = true,
+};
 #ifdef CONFIG_PM_ENABLE
 static esp_pm_lock_handle_t s_cpu_lock = NULL;
 static bool                 s_cpu_hi   = false;
 #endif
 
-// Hardware wake GPIOs on Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C
-static constexpr gpio_num_t WAKE_TP_INT_GPIO = GPIO_NUM_11; // Active Low (RTC GPIO 11)
-static constexpr gpio_num_t WAKE_BOOT_GPIO   = GPIO_NUM_0;  // Active Low (RTC GPIO 0)
-static constexpr gpio_num_t WAKE_PWR_GPIO    = GPIO_NUM_3;  // Active High on -1.75C (RTC GPIO 3)
+static void (*s_sleep_hooks[4])(void) = {};
+
+void oe_power_set_ops(const oe_power_ops_t *ops) {
+    if (ops) s_ops = *ops;
+}
+
+bool oe_power_add_sleep_hook(void (*fn)(void)) {
+    if (!fn) return false;
+    for (int i = 0; i < 4; i++) {
+        if (s_sleep_hooks[i] == fn) return true;
+        if (!s_sleep_hooks[i]) { s_sleep_hooks[i] = fn; return true; }
+    }
+    return false;
+}
 
 static oe_pwr_cfg_t default_kconfig_cfg(void) {
     oe_pwr_cfg_t c = {};
@@ -103,7 +119,7 @@ esp_err_t oe_power_init(void) {
     }
 #endif
 
-    oe_co5300_set_brightness(s_fsm.target_brightness);
+    oe_disp_set_brightness(s_fsm.target_brightness);
     ESP_LOGI(TAG, "Power Manager ready: profile=%s active_br=%u saver_br=%u dim=%lus sleep=%lus cap=%uHz imu_gate=%d dfs=%d",
              oe_pwr_profile_name(s_fsm.profile),
              cfg.active_brightness, cfg.saver_brightness,
@@ -137,7 +153,7 @@ void oe_power_set_user_brightness(uint8_t level) {
     oe_pwr_fsm_set_user_brightness(&s_fsm, level);
     if (s_fsm.state == OE_PWR_ST_ACTIVE && s_fsm.target_brightness != level) {
         s_fsm.target_brightness = level;
-        oe_co5300_set_brightness(level);
+        oe_disp_set_brightness(level);
     }
 }
 
@@ -187,10 +203,10 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
 
     if (out_frame_budget_us) *out_frame_budget_us = s_fsm.target_frame_us;
 
-    // Re-assert the IMU gate until the chip actually acknowledges it (a failed CTRL7 write under
-    // I2C contention leaves oe_qmi8658's state unchanged, so this retries on the next tick).
-    if (act.imu_gate_changed || oe_qmi8658_is_active() != s_fsm.want_imu_active) {
-        oe_qmi8658_set_active(s_fsm.want_imu_active);
+    // Re-assert the IMU gate until the chip actually acknowledges it
+    if (s_ops.set_imu_active &&
+        (act.imu_gate_changed || (s_ops.is_imu_active && s_ops.is_imu_active() != s_fsm.want_imu_active))) {
+        s_ops.set_imu_active(s_fsm.want_imu_active);
     }
 
     if (act.display_sleep_changed) {
@@ -199,54 +215,68 @@ bool oe_power_tick(bool usb_plugged, bool demo_needs_imu, uint32_t *out_frame_bu
             ESP_LOGI(TAG, "Entering %s (usb=%d, cpu_light_sleep=%d)",
                      oe_pwr_state_name(s_fsm.state), (int)usb_plugged,
                      (int)s_fsm.allow_cpu_light_sleep);
-            oe_co5300_set_sleep(true);
+            oe_disp_set_sleep(true);
         } else {
-            oe_co5300_set_sleep(false);
-            oe_co5300_set_brightness(s_fsm.target_brightness);
+            oe_disp_set_sleep(false);
+            oe_disp_set_brightness(s_fsm.target_brightness);
             ESP_LOGI(TAG, "Woke display -> %s (brightness=%u)",
                      oe_pwr_state_name(s_fsm.state), s_fsm.target_brightness);
         }
     } else if (act.brightness_changed && !s_fsm.want_display_sleep) {
-        oe_co5300_set_brightness(s_fsm.target_brightness);
+        oe_disp_set_brightness(s_fsm.target_brightness);
     }
 
     if (act.state_changed) {
+        const oe_disp_info_t *di = oe_disp_get_info();
+        const bool has_aod = di ? di->has_aod_idle : false;
         if (s_fsm.state == OE_PWR_ST_DIMMED) {
-            if (s_fsm.profile == OE_PWR_PROFILE_SAVER) {
-                oe_co5300_set_idle_mode(true); // Roadmap 2.4: CO5300 0x39 IDMON low-power AOD
+            if (s_fsm.profile == OE_PWR_PROFILE_SAVER && has_aod) {
+                oe_disp_set_idle_mode(true);
             }
             ESP_LOGI(TAG, "Inactivity -> DIMMED (brightness=%u, 20 Hz, aod=%d)",
-                     s_fsm.target_brightness, (int)(s_fsm.profile == OE_PWR_PROFILE_SAVER));
-        } else if (s_fsm.state == OE_PWR_ST_ACTIVE) {
-            oe_co5300_set_idle_mode(false); // Restore full 16.7M color immediately on wake
+                     s_fsm.target_brightness, (int)(s_fsm.profile == OE_PWR_PROFILE_SAVER && has_aod));
+        } else if (s_fsm.state == OE_PWR_ST_ACTIVE && has_aod) {
+            oe_disp_set_idle_mode(false);
         }
     }
 
-    // Battery-only ESP32-S3 Light Sleep (~1.5-3 mA) with instant Touch/BOOT wake (INV-P3 + Code Review P0-2)
+    // Battery-only ESP32-S3 Light Sleep (~1.5-3 mA) with board-configured wake GPIOs (INV-P3)
     if (s_fsm.state == OE_PWR_ST_SLEEPING && s_fsm.allow_cpu_light_sleep) {
-        gpio_wakeup_enable(WAKE_TP_INT_GPIO, GPIO_INTR_LOW_LEVEL);
-        gpio_wakeup_enable(WAKE_BOOT_GPIO, GPIO_INTR_LOW_LEVEL);
-        esp_sleep_enable_gpio_wakeup();
-        esp_err_t slp_err = esp_light_sleep_start();
-        // Always disable GPIO wakeup and restore TP_INT NEGEDGE ISR before continuing!
-        gpio_wakeup_disable(WAKE_TP_INT_GPIO);
-        gpio_wakeup_disable(WAKE_BOOT_GPIO);
-        gpio_set_intr_type(WAKE_TP_INT_GPIO, GPIO_INTR_NEGEDGE);
-        oe_btn_rearm_isr(); // BOOT/PWR edge ISRs (P2-5) were overridden by GPIO wake levels
-
-        if (slp_err == ESP_OK) {
-            oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());
-            oe_pwr_fsm_step(&s_fsm, esp_timer_get_time(), usb_plugged, demo_needs_imu);
-            if (s_fsm.want_imu_active) oe_qmi8658_set_active(true);
-            oe_co5300_set_sleep(false);
-            oe_co5300_set_brightness(s_fsm.target_brightness);
-            ESP_LOGI(TAG, "Woke from Light Sleep via GPIO!");
-            return true;
+        bool any_wake = false;
+        if (s_ops.wake_tp_int_gpio >= 0) {
+            gpio_wakeup_enable((gpio_num_t)s_ops.wake_tp_int_gpio, GPIO_INTR_LOW_LEVEL);
+            any_wake = true;
         }
-        if (!s_lsleep_warned) {
-            ESP_LOGW(TAG, "esp_light_sleep_start skipped (%s); staying in 80MHz tickless sleep",
-                     esp_err_to_name(slp_err));
-            s_lsleep_warned = true;
+        if (s_ops.wake_boot_gpio >= 0) {
+            gpio_wakeup_enable((gpio_num_t)s_ops.wake_boot_gpio, GPIO_INTR_LOW_LEVEL);
+            any_wake = true;
+        }
+        if (any_wake) {
+            esp_sleep_enable_gpio_wakeup();
+            esp_err_t slp_err = esp_light_sleep_start();
+            if (s_ops.wake_tp_int_gpio >= 0) {
+                gpio_wakeup_disable((gpio_num_t)s_ops.wake_tp_int_gpio);
+                gpio_set_intr_type((gpio_num_t)s_ops.wake_tp_int_gpio, GPIO_INTR_NEGEDGE);
+            }
+            if (s_ops.wake_boot_gpio >= 0) {
+                gpio_wakeup_disable((gpio_num_t)s_ops.wake_boot_gpio);
+            }
+            if (s_ops.rearm_btn_isr) s_ops.rearm_btn_isr();
+
+            if (slp_err == ESP_OK) {
+                oe_pwr_fsm_activity(&s_fsm, esp_timer_get_time());
+                oe_pwr_fsm_step(&s_fsm, esp_timer_get_time(), usb_plugged, demo_needs_imu);
+                if (s_fsm.want_imu_active && s_ops.set_imu_active) s_ops.set_imu_active(true);
+                oe_disp_set_sleep(false);
+                oe_disp_set_brightness(s_fsm.target_brightness);
+                ESP_LOGI(TAG, "Woke from Light Sleep via GPIO!");
+                return true;
+            }
+            if (!s_lsleep_warned) {
+                ESP_LOGW(TAG, "esp_light_sleep_start skipped (%s); staying in 80MHz tickless sleep",
+                         esp_err_to_name(slp_err));
+                s_lsleep_warned = true;
+            }
         }
     }
 
@@ -261,12 +291,12 @@ oe_wake_reason_t oe_power_get_wake_reason(void) {
         case ESP_SLEEP_WAKEUP_TIMER:
             return OE_WAKE_TIMER;
         case ESP_SLEEP_WAKEUP_EXT0:
-            return OE_WAKE_BUTTON; // PWR (GPIO 3 on -1.75C)
+            return OE_WAKE_BUTTON;
         case ESP_SLEEP_WAKEUP_EXT1: {
             uint64_t mask = esp_sleep_get_ext1_wakeup_status();
-            if (mask & (1ULL << WAKE_TP_INT_GPIO)) return OE_WAKE_TOUCH;
-            if (mask & (1ULL << WAKE_BOOT_GPIO))   return OE_WAKE_BUTTON;
-            if (mask & (1ULL << WAKE_PWR_GPIO))    return OE_WAKE_BUTTON;
+            if (s_ops.wake_tp_int_gpio >= 0 && (mask & (1ULL << s_ops.wake_tp_int_gpio))) return OE_WAKE_TOUCH;
+            if (s_ops.wake_boot_gpio >= 0   && (mask & (1ULL << s_ops.wake_boot_gpio)))   return OE_WAKE_BUTTON;
+            if (s_ops.wake_pwr_gpio >= 0    && (mask & (1ULL << s_ops.wake_pwr_gpio)))    return OE_WAKE_BUTTON;
             return OE_WAKE_OTHER;
         }
         default:
@@ -283,68 +313,59 @@ void oe_power_enter_deep_sleep(const oe_deep_sleep_cfg_t *cfg) {
     }
 
     // Put display to sleep first
-    oe_co5300_set_sleep(true);
+    oe_disp_set_sleep(true);
 
-    // Stop active audio capture and BLE radio before deep sleep (P0-8)
-    if (oe_es7210_get_state() != OE_MIC_ST_UNINIT) {
-        (void)oe_es7210_set_standby(true);
+    // Stop board-registered peripherals (audio, BLE, etc.) before deep sleep
+    if (s_ops.prepare_deep_sleep) s_ops.prepare_deep_sleep();
+    for (int i = 0; i < 4; i++) {
+        if (s_sleep_hooks[i]) s_sleep_hooks[i]();
     }
-    if (oe_ble_get_state() != OE_BLE_ST_UNINIT) {
-        (void)oe_ble_sleep(true);
-    }
+    if (s_ops.set_imu_active) s_ops.set_imu_active(false);
 
-    // QMI_INT1 has no RTC GPIO wake path on Waveshare 1.75 / 1.75C; always enter <15uA standby
-    if (c.enable_imu_wom) {
-        ESP_LOGW(TAG, "QMI8658 WoM ignored for deep sleep (no RTC GPIO path for QMI_INT1); entering IMU standby");
-    }
-    oe_qmi8658_set_active(false);
-
-    // Clear any prior wake configuration and arm requested ESP32-S3 RTC wake sources
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
 
-    const oe_board_info_t *bi = oe_board_get_info();
-    const bool pwr_gpio_valid = (bi && !bi->has_tca9554);
-
     uint64_t ext1_low_mask = 0;
-    if (c.wake_on_boot)  ext1_low_mask |= (1ULL << WAKE_BOOT_GPIO);
-    if (c.wake_on_touch) ext1_low_mask |= (1ULL << WAKE_TP_INT_GPIO);
+    if (c.wake_on_boot  && s_ops.wake_boot_gpio >= 0)   ext1_low_mask |= (1ULL << s_ops.wake_boot_gpio);
+    if (c.wake_on_touch && s_ops.wake_tp_int_gpio >= 0) ext1_low_mask |= (1ULL << s_ops.wake_tp_int_gpio);
 
-    const bool arm_pwr   = c.wake_on_pwr && pwr_gpio_valid;
+    const bool arm_pwr   = c.wake_on_pwr && (s_ops.wake_pwr_gpio >= 0);
     const bool arm_timer = (c.timer_wake_s > 0u);
 
-    // Guarantee at least one valid wake source on this board variant (fallback to BOOT button)
-    if (ext1_low_mask == 0 && !arm_pwr && !arm_timer) {
-        ESP_LOGW(TAG, "No valid deep-sleep wake source armed for this board; falling back to BOOT (GPIO 0)");
-        c.wake_on_boot = true;
-        ext1_low_mask |= (1ULL << WAKE_BOOT_GPIO);
+    if (ext1_low_mask == 0 && !arm_pwr && !arm_timer && s_ops.wake_boot_gpio >= 0) {
+        ESP_LOGW(TAG, "No valid deep-sleep wake source armed; falling back to BOOT GPIO %d", s_ops.wake_boot_gpio);
+        ext1_low_mask |= (1ULL << s_ops.wake_boot_gpio);
     }
 
     if (ext1_low_mask != 0) {
-        if (ext1_low_mask & (1ULL << WAKE_BOOT_GPIO)) {
-            rtc_gpio_pullup_en(WAKE_BOOT_GPIO);
-            rtc_gpio_pulldown_dis(WAKE_BOOT_GPIO);
+        if (s_ops.wake_boot_gpio >= 0 && (ext1_low_mask & (1ULL << s_ops.wake_boot_gpio))) {
+            rtc_gpio_pullup_en((gpio_num_t)s_ops.wake_boot_gpio);
+            rtc_gpio_pulldown_dis((gpio_num_t)s_ops.wake_boot_gpio);
         }
-        if (ext1_low_mask & (1ULL << WAKE_TP_INT_GPIO)) {
-            rtc_gpio_pullup_en(WAKE_TP_INT_GPIO);
-            rtc_gpio_pulldown_dis(WAKE_TP_INT_GPIO);
+        if (s_ops.wake_tp_int_gpio >= 0 && (ext1_low_mask & (1ULL << s_ops.wake_tp_int_gpio))) {
+            rtc_gpio_pullup_en((gpio_num_t)s_ops.wake_tp_int_gpio);
+            rtc_gpio_pulldown_dis((gpio_num_t)s_ops.wake_tp_int_gpio);
         }
         esp_sleep_enable_ext1_wakeup_io(ext1_low_mask, ESP_EXT1_WAKEUP_ANY_LOW);
     }
 
-    // On -1.75C, PWR button is direct Active-High on RTC GPIO 3 (arm via EXT0 alongside EXT1)
     if (arm_pwr) {
-        rtc_gpio_pulldown_en(WAKE_PWR_GPIO);
-        rtc_gpio_pullup_dis(WAKE_PWR_GPIO);
-        esp_sleep_enable_ext0_wakeup(WAKE_PWR_GPIO, 1);
+        gpio_num_t pwr = (gpio_num_t)s_ops.wake_pwr_gpio;
+        if (s_ops.wake_pwr_active_high) {
+            rtc_gpio_pulldown_en(pwr);
+            rtc_gpio_pullup_dis(pwr);
+            esp_sleep_enable_ext0_wakeup(pwr, 1);
+        } else {
+            rtc_gpio_pullup_en(pwr);
+            rtc_gpio_pulldown_dis(pwr);
+            esp_sleep_enable_ext0_wakeup(pwr, 0);
+        }
     }
 
     if (arm_timer) {
         esp_sleep_enable_timer_wakeup((uint64_t)c.timer_wake_s * 1000000ULL);
     }
 
-    ESP_LOGI(TAG, "Entering Deep Sleep (boot=%d touch=%d pwr=%d timer=%lus)",
-             (int)((ext1_low_mask & (1ULL << WAKE_BOOT_GPIO)) != 0),
-             (int)((ext1_low_mask & (1ULL << WAKE_TP_INT_GPIO)) != 0),
-             (int)arm_pwr, (unsigned long)c.timer_wake_s);
+    ESP_LOGI(TAG, "Entering Deep Sleep (ext1=0x%llx pwr=%d timer=%lus)",
+             (unsigned long long)ext1_low_mask, (int)arm_pwr, (unsigned long)c.timer_wake_s);
     esp_deep_sleep_start();
 }

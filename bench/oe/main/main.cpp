@@ -6,6 +6,8 @@
 #include "oe_ui.h"
 #include "oe_co5300.h"
 #include "oe_i2c_bus.h"
+#include "oe_axp2101.h"
+#include "oe_tca9554.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -79,9 +81,10 @@ static void bench_task(void *) {
 }
 
 extern "C" void app_main(void) {
-    oe_board_info_t binfo = {};
-    ESP_ERROR_CHECK(oe_i2c_bus_init(&binfo));
-    ESP_ERROR_CHECK(oe_co5300_init(binfo.lcd_rst_gpio, 80));
+    ESP_ERROR_CHECK(oe_i2c_bus_open(GPIO_NUM_15, GPIO_NUM_14));
+    ESP_ERROR_CHECK(oe_axp2101_init(0x34));
+    gpio_num_t lcd_rst = (oe_tca9554_init(0x20, 0x78) == ESP_OK) ? GPIO_NUM_39 : GPIO_NUM_1;
+    ESP_ERROR_CHECK(oe_co5300_init(lcd_rst, 80));
     oe_co5300_set_brightness(200);
     if (!oe_gfx_surface_alloc(&s_front) || !oe_gfx_surface_alloc(&s_back)) abort();
 

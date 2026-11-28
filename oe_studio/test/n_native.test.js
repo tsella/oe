@@ -27,7 +27,7 @@ const load = (src, dir) => {
 const native = (src, dir) => generate(load(src, dir), { target: 'native' });
 
 // The native output needs oe_ui only: no oe_lvgl_compat include directory here
-const CC_FLAGS = ['-Wall', '-Wextra', '-Werror', '-DOE_UI_GRADIENTS=1', ...['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include',
+const CC_FLAGS = ['-Wall', '-Wextra', '-Werror', '-DOE_UI_GRADIENTS=1', ...['tests/host_stubs', 'components/oe_hal/include', 'components/oe_co5300/include', 'components/oe_cst9217/include',
   'components/oe_gfx/include', 'components/oe_ui/include'].map((d) => `-I${path.join(ROOT, d)}`)];
 function compile(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-nat-'));

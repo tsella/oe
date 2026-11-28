@@ -13,7 +13,7 @@ idf_component_register(
         "src/oe_ui_list.cpp" "src/oe_ui_msgbox.cpp" "src/oe_ui_menu.cpp" "src/oe_ui_tabview.cpp"
         "src/oe_ui_p3.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES oe_gfx oe_co5300 oe_cst9217
+    REQUIRES oe_hal oe_gfx oe_cst9217
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -fno-math-errno -fno-trapping-math)

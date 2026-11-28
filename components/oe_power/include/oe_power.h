@@ -9,6 +9,23 @@
 extern "C" {
 #endif
 
+// Board-supplied peripheral callbacks & wake GPIOs (keeps oe_power chip-agnostic)
+typedef struct {
+    void (*set_imu_active)(bool active);
+    bool (*is_imu_active)(void);
+    void (*rearm_btn_isr)(void);
+    void (*prepare_deep_sleep)(void); // Optional: stop audio/BLE/radios before deep sleep
+    int  wake_tp_int_gpio;            // -1 if board has no touch INT wake pin
+    int  wake_boot_gpio;              // -1 if board has no BOOT wake pin
+    int  wake_pwr_gpio;               // -1 if PWR button has no direct RTC GPIO
+    bool wake_pwr_active_high;        // true = EXT0 high, false = EXT0 low
+} oe_power_ops_t;
+
+// Register board callbacks & wake GPIOs (call from board.cpp before/after oe_power_init)
+void oe_power_set_ops(const oe_power_ops_t *ops);
+// Register an additional deep-sleep pre-hook (e.g. BLE radio sleep) without coupling oe_power (up to 4)
+bool oe_power_add_sleep_hook(void (*fn)(void));
+
 // Initialize oe_power manager from Kconfig project flags (CONFIG_OE_POWER_*)
 esp_err_t oe_power_init(void);
 

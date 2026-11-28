@@ -9,6 +9,22 @@
 extern "C" {
 #endif
 
+#ifndef OE_DISP_W
+#define OE_DISP_W 466
+#endif
+#ifndef OE_DISP_H
+#define OE_DISP_H 466
+#endif
+#ifndef OE_DISP_X_GAP
+#define OE_DISP_X_GAP 6
+#endif
+#ifndef OE_DISP_COL_OFFSET
+#define OE_DISP_COL_OFFSET OE_DISP_X_GAP
+#endif
+#ifndef OE_DISP_ROW_OFFSET
+#define OE_DISP_ROW_OFFSET 0
+#endif
+
 typedef enum {
     OE_SHAPE_RECT  = 0,
     OE_SHAPE_ROUND = 1,
@@ -54,6 +70,41 @@ typedef struct {
 
 // Board-provided .rodata display descriptor (0 B internal DRAM)
 const oe_disp_info_t *oe_disp_get_info(void);
+
+// ============================================================================
+// Link-Time Display HAL Dispatch (0 B DRAM, 0 runtime vtable overhead)
+// Implemented by the active board's display driver (e.g. oe_co5300).
+// ============================================================================
+typedef struct {
+    const uint16_t *bot; // NULL = black
+    int16_t         bdx, bdy;
+    const uint16_t *top; // NULL = nothing on top
+    int16_t         tdx, tdy;
+} oe_disp_layers_t;
+typedef oe_disp_layers_t oe_co5300_layers_t; // Backwards-compatible alias
+
+typedef void (*oe_disp_stream_cb_t)(uint16_t *dst_be, int x0, int y0, int w, int h, void *user_ctx);
+
+#define OE_DISP_BANDS_ALL  0xFFFFu
+#define OE_DISP_BANDS_EVEN 0x5555u
+#define OE_DISP_BANDS_ODD  0xAAAAu
+
+void     oe_disp_set_brightness(uint8_t level);
+void     oe_disp_set_sleep(bool sleep);
+void     oe_disp_set_idle_mode(bool enabled);
+void     oe_disp_set_partial_rows(int y0, int y1);
+void     oe_disp_set_normal_mode(void);
+
+uint32_t oe_disp_push_rect(const uint16_t *fb_be, int x0, int y0, int x1, int y1);
+uint32_t oe_disp_push_frame_full(const uint16_t *fb_be);
+uint32_t oe_disp_push_frame_stream(oe_disp_stream_cb_t cb, void *user_ctx);
+uint32_t oe_disp_push_rect_stream(int x0, int y0, int x1, int y1, oe_disp_stream_cb_t cb, void *user_ctx);
+uint32_t oe_disp_push_frame_swipe(const uint16_t *screen_l_be, const uint16_t *screen_r_be,
+                                  int scroll_px, int bottom_bar_y, const uint16_t *overlay_bar_be);
+uint32_t oe_disp_push_frame_vslide(const uint16_t *top_be, const uint16_t *bot_be, int slide_y);
+uint32_t oe_disp_push_frame_compose(const oe_disp_layers_t *layers);
+uint32_t oe_disp_push_frame_crossfade(const uint16_t *a_be, const uint16_t *b_be,
+                                      uint32_t alpha, uint32_t band_mask);
 
 // Composed touch coordinate transform for panel rotation (0/90/180/270) + glass rotate_180
 static inline void oe_touch_map_rotation(int raw_x, int raw_y, int panel_w, int panel_h,

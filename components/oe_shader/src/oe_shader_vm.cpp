@@ -1,22 +1,21 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "oe_shader_vm.h"
+#include "oe_mem.h"
 
 #include <string.h>
 
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #define SHVM_IRAM IRAM_ATTR
-#define SHVM_EXT_BSS EXT_RAM_BSS_ATTR
 #else
 #define SHVM_IRAM
-#define SHVM_EXT_BSS
 #endif
 
-// Row-vector register file: 16 regs x 234 cells x 2 B = 7,488 B.
-// Placed in EXT_RAM_BSS_ATTR (0 bytes internal DRAM!) — stays 100% resident in
+// Row-vector register file: 16 regs x OE_SHVM_MAX_ROW_W cells x 2 B.
+// Placed in OE_EXT_BSS (0 bytes internal DRAM on PSRAM boards) — stays 100% resident in
 // ESP32-S3's 64 KB L1 DCache across all scanlines of a frame!
-static SHVM_EXT_BSS int16_t s_regs[OE_SHVM_MAX_REGS][OE_SHVM_MAX_ROW_W];
+static OE_EXT_BSS int16_t s_regs[OE_SHVM_MAX_REGS][OE_SHVM_MAX_ROW_W];
 
 static inline int16_t clamp_i16(int32_t v) {
     if (v > 32767) return 32767;

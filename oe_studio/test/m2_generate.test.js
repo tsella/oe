@@ -25,7 +25,7 @@ const gen = (src, dir) => {
 const wrap = (body, theme = '') => `<oe-project name="t"><theme>${theme}</theme><page name="p">${body}</page></oe-project>`;
 
 const CC_FLAGS = ['-Wall', '-Wextra', '-Werror', '-DOE_LVGL_EXT_SUBJECTS=1', '-DOE_LVGL_EXT_ANIM=1', '-DOE_LVGL_EXT_TRANSLATION=1',
-  '-DOE_LVGL_EXT_STYLES=1', '-DOE_UI_GRADIENTS=1', ...['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include',
+  '-DOE_LVGL_EXT_STYLES=1', '-DOE_UI_GRADIENTS=1', ...['tests/host_stubs', 'components/oe_hal/include', 'components/oe_co5300/include', 'components/oe_cst9217/include',
     'components/oe_gfx/include', 'components/oe_ui/include', 'components/oe_lvgl_compat/include'].map((d) => `-I${path.join(ROOT, d)}`)];
 const haveClang = spawnSync('clang', ['--version']).status === 0;
 /** Compile generated files against the shim headers; returns compiler output ('' = clean). */

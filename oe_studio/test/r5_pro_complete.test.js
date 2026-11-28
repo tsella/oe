@@ -24,7 +24,7 @@ const ROOT = path.join(here, '../..');
 const haveClang = spawnSync('clang', ['--version']).status === 0;
 
 const INC_NATIVE = [
-  'tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include',
+  'tests/host_stubs', 'components/oe_hal/include', 'components/oe_co5300/include', 'components/oe_cst9217/include',
   'components/oe_gfx/include', 'components/oe_ui/include',
 ].map((d) => `-I${path.join(ROOT, d)}`);
 

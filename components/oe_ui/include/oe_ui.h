@@ -4,7 +4,7 @@
 
 #include "oe_ui_core.h"
 #include "oe_gfx.h"
-#include "oe_co5300_compose.h" // oe_co5300_layers_t (screen-load composites)
+#include "oe_disp.h" // oe_disp_layers_t (screen-load composites)
 
 #ifdef __cplusplus
 extern "C" {

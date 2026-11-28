@@ -19,7 +19,7 @@
 //     are. Dirt inside the tileview while swiping waits; dirt outside is painted as usual. When
 //     the motion ends the last composite is pushed and the front repaints the new tile (DONE).
 #include "oe_ui.h"
-#include "oe_co5300.h"
+#include "oe_disp.h"
 
 #include <math.h>
 #include <string.h>
@@ -329,8 +329,8 @@ void push_composite(oe_ui_ctx_t *ctx, oe_gfx_surface_t *front, float d) {
     c.dir   = sw.dir ? sw.dir : 1;
     c.axis  = sw.axis ? sw.axis : 1;
     const bool full = sw.r.x0 == 0 && sw.r.y0 == 0 && sw.r.x1 == OE_DISP_W - 1 && sw.r.y1 == OE_DISP_H - 1;
-    if (full) oe_co5300_push_circle_stream(compose_cb, &c);   // Skips the round panel's corners
-    else      oe_co5300_push_rect_stream(sw.r.x0, sw.r.y0, sw.r.x1, sw.r.y1, compose_cb, &c);
+    if (full) oe_disp_push_frame_stream(compose_cb, &c);   // Skips the round panel's corners
+    else      oe_disp_push_rect_stream(sw.r.x0, sw.r.y0, sw.r.x1, sw.r.y1, compose_cb, &c);
 }
 
 bool rects_meet(const oe_gfx_rect_t &a, const oe_gfx_rect_t &b) {

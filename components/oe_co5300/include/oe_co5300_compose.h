@@ -9,18 +9,12 @@
 // one such pair of offsets; a fade is a per-pixel blend of the two surfaces.
 #include <stdint.h>
 #include <string.h>
+#include "oe_disp.h"
 #include "oe_co5300_fsm.h" // OE_DISP_W / OE_DISP_H
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef struct {
-    const uint16_t *bot; // NULL = black
-    int16_t         bdx, bdy;
-    const uint16_t *top; // NULL = nothing on top
-    int16_t         tdx, tdy;
-} oe_co5300_layers_t;
 
 // dst[0 .. xb - xa] = screen pixels xa..xb of row y from `src` placed at (dx, dy); black where
 // the layer does not cover them.

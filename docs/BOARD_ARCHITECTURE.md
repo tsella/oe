@@ -38,16 +38,23 @@ boards/
     └── board.yaml
 
 components/
-├── oe_hal/                              # Chip-agnostic HAL types & inline transforms
+├── oe_hal/                              # Chip-agnostic HAL types, link-time display API & memory
 │   └── include/
-│       ├── oe_disp.h                    # oe_disp_info_t, oe_pixfmt_t, oe_px_t, rotation
-│       └── oe_hal.h                     # oe_imu_mount_t, oe_radio_rf_cfg_t
+│       ├── oe_disp.h                    # oe_disp_info_t, oe_disp_push_*(), oe_pixfmt_t, rotation
+│       ├── oe_hal.h                     # oe_imu_mount_t, oe_radio_rf_cfg_t
+│       └── oe_mem.h                     # OE_EXT_BSS, oe_alloc_ext/oe_calloc_ext PSRAM fallback
 ├── oe_board/                            # Build-time board wiring & SM-17 bring-up
-│   ├── CMakeLists.txt                   # Runs tools/gen_board.py, injects oe_board_config.h
-│   ├── Kconfig                          # CONFIG_OE_BOARD, rotation, custom board dir
+│   ├── CMakeLists.txt                   # Runs tools/gen_board.py, injects oe_board_config.h & board_reqs.cmake
+│   ├── Kconfig                          # CONFIG_OE_BOARD_ID, rotation, custom board dir
 │   └── include/
 │       ├── oe_board.h                   # oe_board_t, oe_board_init(), oe_board_get()
 │       └── oe_board_fsm.h               # SM-17 portable header-only bring-up FSM
+├── oe_i2c_bus/                          # Pure shared I2C_NUM_0 master + mutex + reg helpers
+├── oe_axp2101/                          # AXP2101 PMIC driver + oe_pmic_fsm.h
+├── oe_pcf85063/                         # PCF85063 RTC driver
+├── oe_tca9554/                          # TCA9554 8-bit I/O expander driver
+├── oe_btn/                              # Debounced physical buttons (SM-15)
+├── oe_power/                            # Chip-agnostic power manager (configured via oe_power_ops_t)
 └── oe_gfx/
     └── include/
         └── oe_gfx_geom.h                # Compile-time geometry helpers (dg::CX, dg::SAFE_*, dg::px())

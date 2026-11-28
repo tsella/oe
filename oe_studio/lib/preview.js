@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(here, '../..');
 const P = (...x) => path.join(ROOT, ...x);
 
-const INCLUDES = ['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include',
+const INCLUDES = ['tests/host_stubs', 'components/oe_hal/include', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include',
   'components/oe_ui/include', 'components/oe_lvgl_compat/include', 'tools/oe_preview'].map((d) => `-I${P(d)}`);
 // The showcase's pool size (sdkconfig.defaults CONFIG_OE_UI_MAX_OBJECTS); the preview reports use against it
 export const POOL_MAX = 256;
@@ -53,7 +53,7 @@ function run(cmd, args, opts = {}) {
 function hashRuntime(size) {
   const h = crypto.createHash('sha256');
   h.update(JSON.stringify([cc(), cxx(), OPT, DEFINES, CXX_SOURCES, size, process.platform, process.arch]));
-  const dirs = ['tests/host_stubs', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include', 'components/oe_gfx/src',
+  const dirs = ['tests/host_stubs', 'components/oe_hal/include', 'components/oe_co5300/include', 'components/oe_cst9217/include', 'components/oe_gfx/include', 'components/oe_gfx/src',
     'components/oe_ui/include', 'components/oe_ui/src', 'components/oe_lvgl_compat/include', 'components/oe_lvgl_compat/src', 'tools/oe_preview'];
   for (const d of dirs) {
     const walk = (dir) => {

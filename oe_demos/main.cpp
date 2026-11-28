@@ -14,12 +14,16 @@
 #include "oe_board.h"
 #include "oe_gfx_geom.h"
 #include "oe_i2c_bus.h"
+#include "oe_axp2101.h"
+#include "oe_pcf85063.h"
+#include "oe_btn.h"
 #include "oe_co5300.h"
 #include "oe_cst9217.h"
 #include "oe_qmi8658.h"
 #include "oe_power.h"
 #include "oe_gfx.h"
 #include "oe_es8311.h"
+#include "oe_ble.h"
 #include "oe_wifi.h"
 
 #include "demos/demo_registry.h"
@@ -271,6 +275,9 @@ extern "C" void app_main(void) {
     // 2. Multi-board bring-up via SM-17 (oe_board_init: bus -> rails -> variant -> drivers)
     oe_board_t board = {};
     ESP_ERROR_CHECK(oe_board_init(&board, OE_BOARD_INIT_ALL));
+    oe_power_add_sleep_hook([]() {
+        if (oe_ble_get_state() != OE_BLE_ST_UNINIT) (void)oe_ble_sleep(true);
+    });
     oe_cst9217_set_notify_task(xTaskGetCurrentTaskHandle());
     // BOOT / PWR presses wake the idle/sleep loop instantly (no missed short taps)
     if (oe_btn_enable_wake_isr(btn_wake_isr, (void *)xTaskGetCurrentTaskHandle()) != ESP_OK) {

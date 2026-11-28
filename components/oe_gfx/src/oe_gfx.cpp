@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #include "oe_gfx.h"
-#include "oe_co5300.h"
+#include "oe_disp.h"
+#include "oe_mem.h"
 
 #include <string.h>
 #include <math.h>
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 static const char *TAG = "oe_gfx";
@@ -57,8 +57,7 @@ bool oe_gfx_surface_alloc_h(oe_gfx_surface_t *s, int height) {
     memset(s, 0, sizeof(*s));
     s->height = (int16_t)height;
     oe_dirty_init(&s->dirty, OE_DISP_W, (int16_t)height);
-    s->px = (uint16_t *)heap_caps_calloc((size_t)OE_DISP_W * (size_t)height,
-                                         sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    s->px = (uint16_t *)oe_calloc_ext((size_t)OE_DISP_W * (size_t)height, sizeof(uint16_t));
     return s->px != NULL;
 }
 
@@ -69,7 +68,7 @@ bool oe_gfx_surface_alloc(oe_gfx_surface_t *s) {
 void oe_gfx_surface_free(oe_gfx_surface_t *s) {
     if (!s) return;
     if (s->px) {
-        heap_caps_free(s->px);
+        oe_free_ext(s->px);
         s->px = NULL;
     }
     s->height = 0;
@@ -112,7 +111,7 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
     // Code Review P1-6: only clear dirty state when the display actually accepted pixels
     // (push returns 0 while SLEEPING / on s_disp_mutex timeout -> retry on next flush).
     if (st == OE_DIRTY_FULL) {
-        uint32_t px = oe_co5300_push_circle_full(s->px);
+        uint32_t px = oe_disp_push_frame_full(s->px);
         if (px > 0) oe_dirty_clear(&s->dirty);
         if (out_rects) *out_rects = 16;
         return px;
@@ -126,7 +125,7 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
     }
     const uint32_t full_thresh = ((uint32_t)OE_DISP_W * (uint32_t)OE_DISP_H * 65U) / 100U;
     if (est_px > full_thresh) {
-        uint32_t px = oe_co5300_push_circle_full(s->px);
+        uint32_t px = oe_disp_push_frame_full(s->px);
         if (px > 0) oe_dirty_clear(&s->dirty);
         if (out_rects) *out_rects = 16;
         return px;
@@ -136,7 +135,7 @@ uint32_t oe_gfx_flush(oe_gfx_surface_t *s, int *out_rects) {
     int n = s->dirty.count;
     for (int i = 0; i < n; i++) {
         const oe_gfx_rect_t *r = &s->dirty.rects[i];
-        total_px += oe_co5300_push_rect(s->px, r->x0, r->y0, r->x1, r->y1);
+        total_px += oe_disp_push_rect(s->px, r->x0, r->y0, r->x1, r->y1);
     }
     if (total_px > 0) oe_dirty_clear(&s->dirty);
     if (out_rects) *out_rects = n;
@@ -148,7 +147,7 @@ uint32_t oe_gfx_flush_viewport(oe_gfx_surface_t *s, int scroll_y) {
     int max_scroll = s->height - OE_DISP_H;
     if (scroll_y < 0) scroll_y = 0;
     if (scroll_y > max_scroll) scroll_y = max_scroll;
-    uint32_t px = oe_co5300_push_circle_full(s->px + (size_t)scroll_y * OE_DISP_W);
+    uint32_t px = oe_disp_push_frame_full(s->px + (size_t)scroll_y * OE_DISP_W);
     oe_dirty_clear(&s->dirty);
     return px;
 }
