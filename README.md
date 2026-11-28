@@ -187,6 +187,8 @@ See exact per-extension ELF byte costs in [docs/LVGL_PORTING.md](docs/LVGL_PORTI
 
 ## 60-Second Quick Start
 
+> **New here?** Follow **[`GETTING_STARTED.md`](GETTING_STARTED.md)** for the complete zero-to-flashing walkthrough (hardware links, OS setup, running OE-Studio with or without AI MCP, and one-click USB flashing) — or jump straight into **[`docs/OE_STUDIO_MCP.md`](docs/OE_STUDIO_MCP.md)** to connect Claude Code, Cursor, VS Code, Antigravity, Windsurf, or Codex CLI.
+
 ```bash
 # 1. Launch OE-Studio in your browser (zero npm install!)
 node oe_studio/bin/oe-studio.js serve examples/oe_xml
@@ -209,7 +211,8 @@ idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build 
 
 ## Deep-Dive Documentation
 
-* 🎨 **[OE-Studio Guide (`oe_studio/README.md`)](oe_studio/README.md)** — Full walkthrough of the visual UI studio for developers, designers, and product teams (+ [API/MCP Reference](docs/OE_STUDIO.md), [XML Dialect](docs/OE_XML.md), [Native C Target](docs/OE_NATIVE_TARGET.md)).
+* 🚀 **[Getting Started (`GETTING_STARTED.md`)](GETTING_STARTED.md)** — Fastest path from zero to flashing (where to buy boards, 5-minute setup, Studio with or without AI MCP).
+* 🎨 **[OE-Studio Guide (`oe_studio/README.md`)](oe_studio/README.md)** — Full walkthrough of the visual UI studio (+ [MCP Harness Setup](docs/OE_STUDIO_MCP.md), [API/MCP Reference](docs/OE_STUDIO.md), [XML Dialect](docs/OE_XML.md), [Native C Target](docs/OE_NATIVE_TARGET.md)).
 * 🔌 **[Multi-Board Architecture (`docs/BOARD_ARCHITECTURE.md`)](docs/BOARD_ARCHITECTURE.md)** & **[Reference Board Page (`waveshare_esp32s3_touch_amoled_175`)](boards/waveshare_esp32s3_touch_amoled_175/README.md)** — Board metadata schema, `oe_board` / `oe_hal`, and adding new boards ([`boards/TEMPLATE.md`](boards/TEMPLATE.md)).
 * 🤖 **[AGENTS.md — Building Firmware with `optimi_embedded`](AGENTS.md)** — Integration rules for you or your coding agent.
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering `oe_board_init()`, 0-frame idle UI, RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.

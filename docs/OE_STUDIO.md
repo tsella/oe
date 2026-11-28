@@ -2,7 +2,7 @@
 
 `oe-studio` is the authoring side of the [`oe` XML dialect](OE_XML.md). It serves a local web studio for designing screens and the flows between them, and saves versioned XML. It exports C for either target, native `oe_ui` calls or LVGL 9 calls ([`OE_NATIVE_TARGET.md`](OE_NATIVE_TARGET.md)), previews pages with the real renderer, and lets agents drive all of this over an HTTP API or an MCP server. The XML file is the source of truth; the studio, the API and the MCP tools all edit it the same way. Node ≥ 20, no npm packages: [`oe_studio/`](../oe_studio/).
 
-> **New to `oe-studio`?** Start with the goal-driven **[`oe-studio` User Manual](OE_STUDIO_MANUAL.md)** covering the Web IDE, interactive Play mode, Design System tokens, Motion scrubber, RTL Split view, and MCP workflows.
+> **New to `oe-studio`?** Start with **[`GETTING_STARTED.md`](../GETTING_STARTED.md)** (zero-to-flashing), **[`OE_STUDIO_MCP.md`](OE_STUDIO_MCP.md)** (adding the MCP server to Claude Code, Cursor, VS Code, Windsurf, Antigravity, or Codex CLI), or the **[`oe-studio` User Manual](OE_STUDIO_MANUAL.md)**.
 
 ```bash
 node oe_studio/bin/oe-studio.js serve examples/oe_xml     # prints http://127.0.0.1:4466/?token=…

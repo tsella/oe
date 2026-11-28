@@ -118,6 +118,8 @@ cd oe_studio && npm test
 | `web/` | Zero-framework web studio (`index.html`, `studio.js`, `studio.css`) |
 
 ### Further Reading
+* [`GETTING_STARTED.md`](../GETTING_STARTED.md) — Fastest zero-to-flashing walkthrough (hardware, setup, Studio with or without AI)
+* [`docs/OE_STUDIO_MCP.md`](../docs/OE_STUDIO_MCP.md) — Adding OE-Studio MCP to Claude Code, Cursor, VS Code, Windsurf, Antigravity, Claude Desktop & Codex CLI
 * [`docs/OE_XML.md`](../docs/OE_XML.md) — Complete `oe` XML dialect specification & generated schema reference
 * [`docs/OE_STUDIO.md`](../docs/OE_STUDIO.md) — HTTP API, SSE events, MCP tools, and UI check format
 * [`docs/OE_STUDIO_MANUAL.md`](../docs/OE_STUDIO_MANUAL.md) — Step-by-step operator manual
