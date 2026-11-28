@@ -459,16 +459,31 @@ void on_aud_loop(const oe_ui_event_t *e) {
     free(mo);
 }
 
+static void on_ble_find_me_alert(uint8_t alert_level, void *user_ctx) {
+    (void)user_ctx;
+    if (alert_level > 0) {
+        oe_es8311_play_tone_hz(alert_level >= 2 ? 2000 : 1000, 200, 75);
+    }
+}
+
+static void ensure_ble_inited(void) {
+    if (s_ble_inited) return;
+    oe_ble_cfg_t cfg = OE_BLE_CFG_DEFAULT();
+    cfg.appearance = OE_BLE_APPEARANCE_HEADSET;
+    if (oe_ble_init(&cfg) == ESP_OK) {
+        s_ble_inited = true;
+        oe_ble_ext_cbs_t ext = {};
+        ext.alert_cb = on_ble_find_me_alert;
+        oe_ble_set_ext_callbacks(&ext);
+    }
+}
+
 void on_ble_toggle(const oe_ui_event_t *e) {
     (void)e;
+    ensure_ble_inited();
     if (!s_ble_inited) {
-        oe_ble_cfg_t cfg = OE_BLE_CFG_DEFAULT();
-        cfg.appearance = OE_BLE_APPEARANCE_HEADSET;
-        if (oe_ble_init(&cfg) != ESP_OK) {
-            set_lbl(hw_test_ui.rad_stat, "BLE init failed");
-            return;
-        }
-        s_ble_inited = true;
+        set_lbl(hw_test_ui.rad_stat, "BLE init failed");
+        return;
     }
     oe_ble_state_t st = oe_ble_get_state();
     if (st == OE_BLE_ST_ADVERTISING) {
@@ -484,6 +499,29 @@ void on_ble_toggle(const oe_ui_event_t *e) {
         snprintf(buf, sizeof(buf), "ADV %s (%s)", bname, esp_err_to_name(err));
         set_lbl(hw_test_ui.rad_stat, buf);
     }
+}
+
+void on_ble_beacon(const oe_ui_event_t *e) {
+    (void)e;
+    ensure_ble_inited();
+    if (!s_ble_inited) {
+        set_lbl(hw_test_ui.rad_stat, "BLE init failed");
+        return;
+    }
+    char buf[48];
+    if (oe_ble_get_state() == OE_BLE_ST_CONNECTED) {
+        esp_err_t err = oe_ble_hid_send_media(OE_BLE_HID_MEDIA_PLAY_PAUSE);
+        snprintf(buf, sizeof(buf), "HID Play/Pause (%s)", esp_err_to_name(err));
+    } else {
+        oe_pmic_status_t ps = {};
+        oe_pmic_read_status(&ps);
+        float tc = 25.0f;
+        oe_qmi8658_read_temp_c(&tc);
+        int16_t t_x100 = (int16_t)(tc * 100.0f);
+        esp_err_t err = oe_ble_beacon_start_bthome((uint8_t)ps.batt_percent, t_x100, 1);
+        snprintf(buf, sizeof(buf), "BTHome %d%% (%s)", ps.batt_percent, esp_err_to_name(err));
+    }
+    set_lbl(hw_test_ui.rad_stat, buf);
 }
 
 void on_ble_rename(const oe_ui_event_t *e) {

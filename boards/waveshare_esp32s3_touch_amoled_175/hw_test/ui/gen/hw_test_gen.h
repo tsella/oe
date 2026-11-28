@@ -120,6 +120,7 @@ typedef struct {
     oe_ui_obj_t *rad_wifi;
     oe_ui_obj_t *rad_adv;
     oe_ui_obj_t *rad_rename;
+    oe_ui_obj_t *rad_bcn;
     oe_ui_obj_t *rad_scan;
     oe_ui_obj_t *rad_ap;
     oe_ui_obj_t *rad_now;
@@ -191,6 +192,7 @@ void on_aud_gain(const oe_ui_event_t *e);
 void on_aud_loop(const oe_ui_event_t *e);
 void on_aud_mic(const oe_ui_event_t *e);
 void on_aud_tone(const oe_ui_event_t *e);
+void on_ble_beacon(const oe_ui_event_t *e);
 void on_ble_rename(const oe_ui_event_t *e);
 void on_ble_toggle(const oe_ui_event_t *e);
 void on_disp_aod(const oe_ui_event_t *e);

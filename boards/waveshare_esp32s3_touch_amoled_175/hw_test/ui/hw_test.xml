@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="8" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="9" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -232,11 +232,14 @@
     <box id="rad_card" x="73" y="92" w="320" h="278" look="panel">
       <label id="rad_ble" x="22" y="18" w="276" text="BLE: IDLE" text-color="$violet" text-align="center"/>
       <label id="rad_wifi" x="22" y="52" w="276" text="WiFi: IDLE" text-color="$cyan" text-align="center"/>
-      <button id="rad_adv" x="24" y="102" w="130" h="40" look="ble_btn" text="BLE ADV">
+      <button id="rad_adv" x="20" y="100" w="88" h="40" look="ble_btn" text="BLE ADV">
         <on tap="call:on_ble_toggle"/>
       </button>
-      <button id="rad_rename" x="166" y="102" w="130" h="40" look="act_btn" text="RENAME">
+      <button id="rad_rename" x="116" y="100" w="88" h="40" look="act_btn" text="RENAME">
         <on tap="call:on_ble_rename"/>
+      </button>
+      <button id="rad_bcn" x="212" y="100" w="88" h="40" look="ble_btn" text="BEACON">
+        <on tap="call:on_ble_beacon"/>
       </button>
       <button id="rad_scan" x="20" y="152" w="88" h="40" look="pri_btn" text="SCAN">
         <on tap="call:on_wifi_scan"/>

@@ -156,3 +156,8 @@ void on_wifi_espnow(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_ble_beacon(const oe_ui_event_t *e)
+{
+    (void)e;
+}

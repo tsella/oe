@@ -780,6 +780,8 @@ esp_err_t oe_wifi_disconnect(void) {
 
 esp_err_t oe_wifi_sleep_now(void) {
     if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    if (s_espnow_init) (void)oe_wifi_espnow_deinit();
+    s_ap_active = false;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     oe_wifi_ev_params_t p = {};
     p.ext_power = false; // Force sleep transition
@@ -796,7 +798,9 @@ esp_err_t oe_wifi_sleep_now(void) {
 
 esp_err_t oe_wifi_softap_start(const char *ssid, const char *pass, uint8_t channel) {
     if (!oe_wifi_validate_softap(ssid, pass, channel)) return ESP_ERR_INVALID_ARG;
-    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT || oe_wifi_fsm_is_sleeping(&s_fsm)) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!s_ap_netif) {
         s_ap_netif = esp_netif_create_default_wifi_ap();
         if (!s_ap_netif) return ESP_ERR_NO_MEM;
@@ -840,18 +844,18 @@ static void espnow_recv_trampoline(const esp_now_recv_info_t *info, const uint8_
 }
 
 esp_err_t oe_wifi_espnow_init(oe_wifi_espnow_rx_cb_t rx_cb, void *ctx) {
-    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT || oe_wifi_fsm_is_sleeping(&s_fsm)) {
+        return ESP_ERR_INVALID_STATE;
+    }
     s_espnow_cb  = rx_cb;
     s_espnow_ctx = ctx;
     if (s_espnow_init) return ESP_OK;
     esp_err_t err = esp_now_init();
     if (err != ESP_OK) return err;
-    if (rx_cb) {
-        err = esp_now_register_recv_cb(espnow_recv_trampoline);
-        if (err != ESP_OK) {
-            esp_now_deinit();
-            return err;
-        }
+    err = esp_now_register_recv_cb(espnow_recv_trampoline);
+    if (err != ESP_OK) {
+        esp_now_deinit();
+        return err;
     }
     // Pre-register broadcast peer so oe_wifi_espnow_send(NULL, ...) works out of the box
     static const uint8_t k_bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
