@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Board canvases for the studio: a board sets the <panel> a project is designed for.
 // `firmware: true` marks boards this repository builds for today; the others are previewed with
-// the same renderer at their size and shape (see docs/BOARD_DRIVER_PLAN.md for bringing one up).
+// the same renderer at their size and shape (see docs/BOARD_ARCHITECTURE.md for bringing one up).
 
 export const BOARDS = [
   { id: 'waveshare-esp32-s3-touch-amoled-1.75', vendor: 'Waveshare', name: 'ESP32-S3-Touch-AMOLED-1.75 / 1.75C', w: 466, h: 466, shape: 'round', firmware: true, url: 'https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm' },

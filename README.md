@@ -8,7 +8,7 @@
 
 [![Version](https://img.shields.io/badge/Release-v0.7.0-0EA5E9?style=for-the-badge)](CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
-[![Architecture](https://img.shields.io/badge/Architecture-Multi--Board%20HAL-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](docs/BOARD_DRIVER_PLAN.md)
+[![Architecture](https://img.shields.io/badge/Architecture-Multi--Board%20HAL-0F172A?style=for-the-badge&logo=espressif&logoColor=38BDF8)](docs/BOARD_ARCHITECTURE.md)
 [![OE-Studio](https://img.shields.io/badge/OE--Studio-Visual%20UI%20IDE%20%2B%20MCP-8B5CF6?style=for-the-badge)](oe_studio/README.md)
 [![60 FPS Verified](https://img.shields.io/badge/60%20FPS%20Silicon-2%2C078%2F2%2C078%20PASS%20(Waveshare%201.75C)-10B981?style=for-the-badge)](docs/benchmarks/BENCHMARK_REPORT.md)
 [![Host Tests](https://img.shields.io/badge/Host%20%2B%20Studio%20Tests-228%2F228%20PASS-22C55E?style=for-the-badge)](docs/STATE_MACHINES.md)
@@ -210,7 +210,7 @@ idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build 
 ## Deep-Dive Documentation
 
 * 🎨 **[OE-Studio Guide (`oe_studio/README.md`)](oe_studio/README.md)** — Full walkthrough of the visual UI studio for developers, designers, and product teams (+ [API/MCP Reference](docs/OE_STUDIO.md), [XML Dialect](docs/OE_XML.md), [Native C Target](docs/OE_NATIVE_TARGET.md)).
-* 🔌 **[Multi-Board Architecture (`docs/BOARD_DRIVER_PLAN.md`)](docs/BOARD_DRIVER_PLAN.md)** & **[Reference Board Page (`waveshare_esp32s3_touch_amoled_175`)](boards/waveshare_esp32s3_touch_amoled_175/README.md)** — Board metadata schema, `oe_board` / `oe_hal`, and adding new boards ([`boards/TEMPLATE.md`](boards/TEMPLATE.md)).
+* 🔌 **[Multi-Board Architecture (`docs/BOARD_ARCHITECTURE.md`)](docs/BOARD_ARCHITECTURE.md)** & **[Reference Board Page (`waveshare_esp32s3_touch_amoled_175`)](boards/waveshare_esp32s3_touch_amoled_175/README.md)** — Board metadata schema, `oe_board` / `oe_hal`, and adding new boards ([`boards/TEMPLATE.md`](boards/TEMPLATE.md)).
 * 🤖 **[AGENTS.md — Building Firmware with `optimi_embedded`](AGENTS.md)** — Integration rules for you or your coding agent.
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering `oe_board_init()`, 0-frame idle UI, RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 📘 **[Per-Board Hardware Cookbooks](docs/hw_cookbooks/README.md)** — Requirement-driven guides starting with [Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md).

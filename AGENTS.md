@@ -3,7 +3,7 @@
 This guide is for agents and engineers **building ESP-IDF firmware** with the multi-board `optimi_embedded` (`oe_*`) SDK. Each target board is described by a validated `boards/<id>/board.yaml` (compiled at build time into `oe_board_config.h` via `tools/gen_board.py`) and initialized with one call: `oe_board_init(&board, OE_BOARD_INIT_ALL)` (`SM-17`).
 
 * **Reference Board**: **Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C** (`boards/waveshare_esp32s3_touch_amoled_175/` — `ESP32-S3R8`, `466×466` round CO5300 QSPI AMOLED, CST9217 touch, AXP2101 PMIC, ES8311 DAC, 8 MB Octal PSRAM, 32 MB QIO Flash). Select boards with `idf.py -DOE_BOARD=<id> build` or out-of-tree `CONFIG_OE_BOARD_CUSTOM=y` + `CONFIG_OE_BOARD_DIR=/path/to/board`.
-* **Board Specs & Docs**: [`boards/waveshare_esp32s3_touch_amoled_175/README.md`](boards/waveshare_esp32s3_touch_amoled_175/README.md) · [`docs/BOARD_DRIVER_PLAN.md`](docs/BOARD_DRIVER_PLAN.md).
+* **Board Specs & Docs**: [`boards/waveshare_esp32s3_touch_amoled_175/README.md`](boards/waveshare_esp32s3_touch_amoled_175/README.md) · [`docs/BOARD_ARCHITECTURE.md`](docs/BOARD_ARCHITECTURE.md).
 
 > **Changing the SDK itself** (components, boards, demos, tests or docs)? Also read [`docs/DEVELOPING.md`](docs/DEVELOPING.md). It holds the per-board performance mandate, the state-machine discipline and the verification workflow that every SDK change must pass.
 
