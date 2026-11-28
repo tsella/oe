@@ -246,7 +246,9 @@ void on_disp_mirror(const oe_ui_event_t *e) {
     s_disp_mirror_x = !s_disp_mirror_x;
     oe_co5300_set_mirror(s_disp_mirror_x, false);
     set_lbl(hw_test_ui.disp_stat, s_disp_mirror_x ? "Mirror X: ON" : "Mirror X: OFF");
-    oe_ui_invalidate_all(&s_ctx); // Repaint full GRAM under new MADCTL scan direction
+    // MADCTL (0x36) only rewrites GRAM scan direction on subsequent writes; push the full
+    // front surface in one frame so the entire screen flips atomically without band tearing.
+    oe_gfx_mark_full(hw_test_front());
 }
 
 void on_disp_smooth(const oe_ui_event_t *e) {

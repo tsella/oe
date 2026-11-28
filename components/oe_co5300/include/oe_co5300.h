@@ -45,6 +45,8 @@ void oe_co5300_set_normal_mode(void);
 
 // Hardware MIPI-DCS display controls: invert (0x21/0x20), mirror (0x36 MADCTL),
 // smooth dimming (0x53 WRCTRLD DD bit), all-pixels diagnostic (0x23/0x22), and TE scanline (0x35/0x44).
+// Note: MADCTL (0x36) affects subsequent GRAM writes — trigger a full-frame flush
+// (e.g. oe_gfx_mark_full() or oe_ui_invalidate_all()) after oe_co5300_set_mirror().
 void oe_co5300_set_invert(bool invert);
 bool oe_co5300_get_invert(void);
 void oe_co5300_set_mirror(bool mirror_x, bool mirror_y);
