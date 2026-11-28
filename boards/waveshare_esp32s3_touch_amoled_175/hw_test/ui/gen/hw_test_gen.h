@@ -164,6 +164,12 @@ void hw_test_set_mic_rms_async(int32_t v);
 void hw_test_set_disp_bri(int32_t v);
 int32_t hw_test_get_disp_bri(void);
 void hw_test_set_disp_bri_async(int32_t v);
+void hw_test_set_mic_gain_db(int32_t v);
+int32_t hw_test_get_mic_gain_db(void);
+void hw_test_set_mic_gain_db_async(int32_t v);
+void hw_test_set_mic_on(bool v);
+bool hw_test_get_mic_on(void);
+void hw_test_set_mic_on_async(bool v);
 
 /* Event callbacks named by call: actions. Define them in your code (oe-studio writes stubs once). */
 void on_aud_chime(const oe_ui_event_t *e);

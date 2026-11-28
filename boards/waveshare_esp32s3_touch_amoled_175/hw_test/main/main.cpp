@@ -321,13 +321,13 @@ void on_aud_mic(const oe_ui_event_t *e) {
     if (!s_mic_running) {
         if (oe_es7210_start_capture(NULL, NULL) == ESP_OK) {
             s_mic_running = true;
-            set_lbl(hw_test_ui.aud_mic, "MIC OFF");
+            hw_test_set_mic_on(true);
             set_lbl(hw_test_ui.aud_stat, "Capturing 16kHz 2ch");
         }
     } else {
         oe_es7210_stop_capture();
         s_mic_running = false;
-        set_lbl(hw_test_ui.aud_mic, "MIC ON");
+        hw_test_set_mic_on(false);
         set_lbl(hw_test_ui.aud_stat, "Mic stopped");
     }
 }
@@ -337,9 +337,7 @@ void on_aud_gain(const oe_ui_event_t *e) {
     s_gain_idx = (s_gain_idx + 1) % 4;
     float db = k_gains_db[s_gain_idx];
     if (s_mic_inited) oe_es7210_set_gain_db(OE_MIC_CH1_MASK | OE_MIC_CH2_MASK, db);
-    char b[16];
-    snprintf(b, sizeof(b), "%.0f dB", (double)db);
-    set_lbl(hw_test_ui.aud_gain, b);
+    hw_test_set_mic_gain_db((int32_t)db);
 }
 
 void on_ble_toggle(const oe_ui_event_t *e) {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="1" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="2" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -25,6 +25,8 @@
     <state-var name="imu_az" type="int" v="100" min="-200" max="200"/>
     <state-var name="mic_rms" type="int" v="0" min="0" max="100"/>
     <state-var name="disp_bri" type="int" v="220" min="16" max="255"/>
+    <state-var name="mic_gain_db" type="int" v="24" min="0" max="38"/>
+    <state-var name="mic_on" type="bool" v="false"/>
   </theme>
   <!-- ==================== Page 0: SYS ==================== -->
   <page name="sys" bg="$bg_scr" keep="true">
@@ -174,10 +176,10 @@
       <label id="aud_info" x="22" y="16" w="276" text="ES8311 + ES7210" text-color="$cyan" text-align="center"/>
       <bar id="aud_bar" x="22" y="54" w="276" h="20" min="0" max="100" value="{mic_rms}" indicator.bg="$green"/>
       <label id="aud_vad" x="22" y="90" w="276" text="VAD: quiet" text-color="$ink" text-align="center"/>
-      <button id="aud_mic" x="22" y="140" w="86" h="42" look="pri_btn" text="MIC ON">
+      <button id="aud_mic" x="22" y="140" w="86" h="42" look="pri_btn" text="{mic_on ? 'MIC OFF' : 'MIC ON'}">
         <on tap="call:on_aud_mic"/>
       </button>
-      <button id="aud_gain" x="117" y="140" w="86" h="42" look="act_btn" text="24 dB">
+      <button id="aud_gain" x="117" y="140" w="86" h="42" look="act_btn" text="{fmt('%d dB', mic_gain_db)}">
         <on tap="call:on_aud_gain"/>
       </button>
       <button id="aud_chime" x="212" y="140" w="86" h="42" look="ble_btn" text="CHIME">
