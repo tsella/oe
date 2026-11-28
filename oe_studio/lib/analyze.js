@@ -15,7 +15,7 @@ import { parseXml, XmlError, attr, elements } from './xml.js';
 import { boardById, PANEL_MIN, PANEL_MAX } from './boards.js';
 import { parseExpr, typeOf, exprOf, ExprError, isConst, evalExpr } from './expr.js';
 import {
-  STUDIO_VERSION, WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, parseLookAttr,
+  STUDIO_VERSION, WIDGETS, SUB, COMMON, LOOK_PROPS, PROJECT, EVENTS, SCREEN_ANIMS, EASES, VAR_TYPES, FONT_GLYPHS, MAX_CHILDREN, SYMBOLS, parseLookAttr,
 } from './schema.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -916,6 +916,9 @@ function lintGlyphs(model, warn) {
     }
     if (w.kind === 'symbol' && f && (f === 12 || Object.hasOwn(FONT_GLYPHS, f))) {
       warn(w, 'font-glyphs', `the ${f} px font has no symbol glyphs; use font 14–28 for <symbol>`);
+    }
+    if (w.kind === 'symbol' && model.target === 'lvgl' && w.attrs.name && Object.hasOwn(SYMBOLS, w.attrs.name) && !SYMBOLS[w.attrs.name].lv) {
+      warn(w, 'symbol-oe-only', `symbol '${w.attrs.name}' (${SYMBOLS[w.attrs.name].oe}) has no standard LV_SYMBOL_* equivalent; works on oe_lvgl_compat, not portable to upstream LVGL`);
     }
     w.children.forEach(visit);
     w.subs.forEach((s) => s.children.forEach(visit));

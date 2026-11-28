@@ -23,17 +23,22 @@ test('S109 symbol: 75 Phosphor Fill icons validate, lint bad fonts, and emit OE/
   </page>
 </oe-project>`;
 
-  // Native target emits OE_SYMBOL_*
+  // Native target emits OE_SYMBOL_* with zero warnings
   const natRes = analyze(xml('native'), 'symtest.xml');
   assert.equal(natRes.diags.filter((d) => d.level === 'error').length, 0);
+  assert.equal(natRes.diags.filter((d) => d.code === 'symbol-oe-only').length, 0);
   const natGen = generate(natRes.model);
   const natC = natGen.files['symtest_gen.c'];
   assert.match(natC, /oe_ui_label_set_text\(ctx, [^,]+, OE_SYMBOL_WIFI\);/);
   assert.match(natC, /oe_ui_label_set_text\(ctx, [^,]+, OE_SYMBOL_SPARKLES\);/);
 
-  // LVGL target emits LV_SYMBOL_* for compat icons and OE_SYMBOL_* for extended icons
+  // LVGL target emits LV_SYMBOL_* for compat icons, OE_SYMBOL_* for extended icons,
+  // and warns (symbol-oe-only) on OE-only icons (sparkles) but not on standard LV icons (wifi)
   const lvRes = analyze(xml('lvgl'), 'symtest.xml');
   assert.equal(lvRes.diags.filter((d) => d.level === 'error').length, 0);
+  const oeOnlyWarns = lvRes.diags.filter((d) => d.code === 'symbol-oe-only');
+  assert.equal(oeOnlyWarns.length, 1);
+  assert.match(oeOnlyWarns[0].msg, /sparkles/);
   const lvGen = generate(lvRes.model);
   const lvC = lvGen.files['symtest_gen.c'];
   assert.match(lvC, /lv_label_set_text\([^,]+, LV_SYMBOL_WIFI\);/);
