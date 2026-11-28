@@ -146,3 +146,13 @@ void on_io_adc(const oe_ui_event_t *e)
 {
     (void)e;
 }
+
+void on_wifi_ap(const oe_ui_event_t *e)
+{
+    (void)e;
+}
+
+void on_wifi_espnow(const oe_ui_event_t *e)
+{
+    (void)e;
+}

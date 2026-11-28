@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C — Round 466x466 Hardware Testbed UI (OE-Studio Native Target) -->
-<oe-project name="hw_test" version="7" studio-version="0.7.0" target="native" start="sys">
+<oe-project name="hw_test" version="8" studio-version="0.7.0" target="native" start="sys">
   <panel board="waveshare_esp32s3_touch_amoled_175"/>
   <theme>
     <value name="bg_scr" type="color" v="#060A10"/>
@@ -238,8 +238,14 @@
       <button id="rad_rename" x="166" y="102" w="130" h="40" look="act_btn" text="RENAME">
         <on tap="call:on_ble_rename"/>
       </button>
-      <button id="rad_scan" x="40" y="154" w="240" h="40" look="pri_btn" text="WIFI SCAN">
+      <button id="rad_scan" x="20" y="152" w="88" h="40" look="pri_btn" text="SCAN">
         <on tap="call:on_wifi_scan"/>
+      </button>
+      <button id="rad_ap" x="116" y="152" w="88" h="40" look="act_btn" text="AP">
+        <on tap="call:on_wifi_ap"/>
+      </button>
+      <button id="rad_now" x="212" y="152" w="88" h="40" look="act_btn" text="ESPNOW">
+        <on tap="call:on_wifi_espnow"/>
       </button>
       <label id="rad_stat" x="22" y="214" w="276" text="Ready" text-color="$amber" text-align="center"/>
     </box>

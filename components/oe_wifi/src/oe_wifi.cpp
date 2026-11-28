@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_idf_version.h"
 #include "esp_wifi.h"
+#include "esp_now.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_sntp.h"
@@ -742,3 +743,151 @@ void oe_wifi_get_status(oe_wifi_status_t *out) {
     strlcpy(out->active_ssid, s_active_cred.ssid, sizeof(out->active_ssid));
     xSemaphoreGive(s_wifi_mutex);
 }
+
+// ============================================================================
+// Power-Save, Explicit Sleep/Disconnect, SoftAP & ESP-NOW
+// ============================================================================
+static oe_wifi_ps_mode_t       s_ps_mode     = OE_WIFI_PS_MIN_MODEM;
+static esp_netif_t            *s_ap_netif    = NULL;
+static bool                    s_ap_active   = false;
+static bool                    s_espnow_init = false;
+static oe_wifi_espnow_rx_cb_t  s_espnow_cb   = NULL;
+static void                   *s_espnow_ctx  = NULL;
+
+esp_err_t oe_wifi_set_ps_mode(oe_wifi_ps_mode_t mode) {
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+#if CONFIG_ESP_COEX_SW_COEXIST_ENABLE
+    if (mode == OE_WIFI_PS_NONE) {
+        ESP_LOGW(TAG, "WIFI_PS_NONE disallowed when SW BLE/Wi-Fi coexistence is enabled");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+    wifi_ps_type_t ps = WIFI_PS_MIN_MODEM;
+    if (mode == OE_WIFI_PS_NONE)           ps = WIFI_PS_NONE;
+    else if (mode == OE_WIFI_PS_MAX_MODEM) ps = WIFI_PS_MAX_MODEM;
+    else if (mode != OE_WIFI_PS_MIN_MODEM) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = esp_wifi_set_ps(ps);
+    if (err == ESP_OK) s_ps_mode = mode;
+    return err;
+}
+
+oe_wifi_ps_mode_t oe_wifi_get_ps_mode(void) { return s_ps_mode; }
+
+esp_err_t oe_wifi_disconnect(void) {
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    return esp_wifi_disconnect();
+}
+
+esp_err_t oe_wifi_sleep_now(void) {
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    oe_wifi_ev_params_t p = {};
+    p.ext_power = false; // Force sleep transition
+    oe_wifi_step_result_t res = oe_wifi_fsm_handle(&s_fsm, OE_WIFI_EV_SLEEP_TIMER, &p);
+    if (res.actions & OE_WIFI_ACT_STOP_RADIO) {
+        strlcpy(s_ip_str, "Sleeping", sizeof(s_ip_str));
+        s_rssi = -100;
+    }
+    xSemaphoreGive(s_wifi_mutex);
+    execute_actions(res);
+    notify_status_unlocked();
+    return ESP_OK;
+}
+
+esp_err_t oe_wifi_softap_start(const char *ssid, const char *pass, uint8_t channel) {
+    if (!oe_wifi_validate_softap(ssid, pass, channel)) return ESP_ERR_INVALID_ARG;
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    if (!s_ap_netif) {
+        s_ap_netif = esp_netif_create_default_wifi_ap();
+        if (!s_ap_netif) return ESP_ERR_NO_MEM;
+    }
+    wifi_config_t ap = {};
+    strlcpy((char *)ap.ap.ssid, ssid, sizeof(ap.ap.ssid));
+    ap.ap.ssid_len       = (uint8_t)strlen(ssid);
+    ap.ap.channel        = channel;
+    ap.ap.max_connection = 4;
+    if (pass && pass[0] != '\0') {
+        strlcpy((char *)ap.ap.password, pass, sizeof(ap.ap.password));
+        ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    } else {
+        ap.ap.authmode = WIFI_AUTH_OPEN;
+    }
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &ap);
+    memset(&ap, 0, sizeof(ap));
+    if (err == ESP_OK) {
+        s_ap_active = true;
+        ESP_LOGI(TAG, "SoftAP active: '%s' ch=%u", ssid, (unsigned)channel);
+    }
+    return err;
+}
+
+esp_err_t oe_wifi_softap_stop(void) {
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    if (!s_ap_active) return ESP_OK;
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK) s_ap_active = false;
+    return err;
+}
+
+bool oe_wifi_softap_is_active(void) { return s_ap_active; }
+
+static void espnow_recv_trampoline(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+    if (!info || !data || len <= 0) return;
+    oe_wifi_espnow_rx_cb_t cb = s_espnow_cb;
+    void *ctx = s_espnow_ctx;
+    if (cb) cb(info->src_addr, data, (size_t)len, ctx);
+}
+
+esp_err_t oe_wifi_espnow_init(oe_wifi_espnow_rx_cb_t rx_cb, void *ctx) {
+    if (!s_wifi_mutex || s_fsm.state == OE_WIFI_ST_UNINIT) return ESP_ERR_INVALID_STATE;
+    s_espnow_cb  = rx_cb;
+    s_espnow_ctx = ctx;
+    if (s_espnow_init) return ESP_OK;
+    esp_err_t err = esp_now_init();
+    if (err != ESP_OK) return err;
+    if (rx_cb) {
+        err = esp_now_register_recv_cb(espnow_recv_trampoline);
+        if (err != ESP_OK) {
+            esp_now_deinit();
+            return err;
+        }
+    }
+    // Pre-register broadcast peer so oe_wifi_espnow_send(NULL, ...) works out of the box
+    static const uint8_t k_bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    esp_now_peer_info_t peer = {};
+    memcpy(peer.peer_addr, k_bcast, 6);
+    peer.ifidx = WIFI_IF_STA;
+    if (!esp_now_is_peer_exist(k_bcast)) {
+        (void)esp_now_add_peer(&peer);
+    }
+    s_espnow_init = true;
+    return ESP_OK;
+}
+
+esp_err_t oe_wifi_espnow_send(const uint8_t *peer_mac_or_null, const void *data, size_t len) {
+    if (!data || !oe_wifi_espnow_payload_ok(len)) return ESP_ERR_INVALID_ARG;
+    if (!s_espnow_init) return ESP_ERR_INVALID_STATE;
+    static const uint8_t k_bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    const uint8_t *dst = peer_mac_or_null ? peer_mac_or_null : k_bcast;
+    if (!esp_now_is_peer_exist(dst)) {
+        esp_now_peer_info_t peer = {};
+        memcpy(peer.peer_addr, dst, 6);
+        peer.ifidx = WIFI_IF_STA;
+        esp_err_t err = esp_now_add_peer(&peer);
+        if (err != ESP_OK) return err;
+    }
+    return esp_now_send(dst, (const uint8_t *)data, len);
+}
+
+esp_err_t oe_wifi_espnow_deinit(void) {
+    if (!s_espnow_init) return ESP_OK;
+    esp_now_unregister_recv_cb();
+    esp_err_t err = esp_now_deinit();
+    s_espnow_init = false;
+    s_espnow_cb   = NULL;
+    s_espnow_ctx  = NULL;
+    return err;
+}
+
+bool oe_wifi_espnow_is_active(void) { return s_espnow_init; }

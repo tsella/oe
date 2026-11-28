@@ -96,6 +96,31 @@ static inline bool oe_wifi_fsm_is_scanning(const oe_wifi_fsm_t *fsm) {
                    fsm->state == OE_WIFI_ST_SCANNING_ROAM);
 }
 
+// Wi-Fi modem power-save selector
+typedef enum {
+    OE_WIFI_PS_NONE      = 0, // Lowest latency (disallowed when BLE/Wi-Fi SW coex is enabled)
+    OE_WIFI_PS_MIN_MODEM = 1, // Balanced DTIM modem sleep (required for Wi-Fi+BLE coex)
+    OE_WIFI_PS_MAX_MODEM = 2, // Deepest modem sleep between beacons
+} oe_wifi_ps_mode_t;
+
+// Pure SoftAP parameter validator (SSID 1..32, pass 0 or 8..63, channel 1..13).
+static inline bool oe_wifi_validate_softap(const char *ssid, const char *pass, uint8_t ch) {
+    if (!ssid || ssid[0] == '\0') return false;
+    size_t slen = strlen(ssid);
+    if (slen > 32u) return false;
+    if (pass && pass[0] != '\0') {
+        size_t plen = strlen(pass);
+        if (plen < 8u || plen > 63u) return false;
+    }
+    if (ch < 1u || ch > 13u) return false;
+    return true;
+}
+
+// Pure ESP-NOW v1 payload bounds validator (1..250 bytes).
+static inline bool oe_wifi_espnow_payload_ok(size_t len) {
+    return len >= 1u && len <= 250u;
+}
+
 // INV-W5: Exponential backoff schedule capped at 60 s
 static inline uint32_t oe_wifi_fsm_next_backoff_ms(oe_wifi_fsm_t *fsm) {
     static const uint32_t k_schedule[6] = { 1500, 3000, 6000, 12000, 30000, 60000 };

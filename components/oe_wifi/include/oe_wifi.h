@@ -67,6 +67,26 @@ void oe_wifi_poll_power_and_rssi(bool ext_power_active);
 // Thread-safe snapshot of current Wi-Fi state.
 void oe_wifi_get_status(oe_wifi_status_t *out);
 
+// Modem power-save mode (returns ESP_ERR_NOT_SUPPORTED for PS_NONE when SW coex is enabled).
+esp_err_t         oe_wifi_set_ps_mode(oe_wifi_ps_mode_t mode);
+oe_wifi_ps_mode_t oe_wifi_get_ps_mode(void);
+
+// Explicit STA disconnect / immediate radio sleep.
+esp_err_t oe_wifi_disconnect(void);
+esp_err_t oe_wifi_sleep_now(void);
+
+// SoftAP mode (runs in APSTA alongside STA; pass == NULL/"" creates an open AP).
+esp_err_t oe_wifi_softap_start(const char *ssid, const char *pass, uint8_t channel);
+esp_err_t oe_wifi_softap_stop(void);
+bool      oe_wifi_softap_is_active(void);
+
+// ESP-NOW peer-to-peer (peer_mac == NULL broadcasts to FF:FF:FF:FF:FF:FF; max 250 B).
+typedef void (*oe_wifi_espnow_rx_cb_t)(const uint8_t src_mac[6], const uint8_t *data, size_t len, void *ctx);
+esp_err_t oe_wifi_espnow_init(oe_wifi_espnow_rx_cb_t rx_cb, void *ctx);
+esp_err_t oe_wifi_espnow_send(const uint8_t *peer_mac_or_null, const void *data, size_t len);
+esp_err_t oe_wifi_espnow_deinit(void);
+bool      oe_wifi_espnow_is_active(void);
+
 #ifdef __cplusplus
 }
 #endif

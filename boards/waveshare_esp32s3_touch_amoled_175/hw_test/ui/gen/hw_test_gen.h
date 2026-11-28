@@ -121,6 +121,8 @@ typedef struct {
     oe_ui_obj_t *rad_adv;
     oe_ui_obj_t *rad_rename;
     oe_ui_obj_t *rad_scan;
+    oe_ui_obj_t *rad_ap;
+    oe_ui_obj_t *rad_now;
     oe_ui_obj_t *rad_stat;
     oe_ui_obj_t *rad_test;
     oe_ui_obj_t *rad_foot;
@@ -210,6 +212,8 @@ void on_pmic_irq(const oe_ui_event_t *e);
 void on_pmic_led(const oe_ui_event_t *e);
 void on_run_selftest(const oe_ui_event_t *e);
 void on_tp_lp(const oe_ui_event_t *e);
+void on_wifi_ap(const oe_ui_event_t *e);
+void on_wifi_espnow(const oe_ui_event_t *e);
 void on_wifi_scan(const oe_ui_event_t *e);
 
 #ifdef __cplusplus

@@ -2179,6 +2179,19 @@ static bool test_T129_btn_gesture_and_pcf85063_encoders() {
     return true;
 }
 
+static bool test_T130_wifi_softap_and_espnow_validators() {
+    ASSERT_TRUE(oe_wifi_validate_softap("OE-AP", nullptr, 6), "open AP valid");
+    ASSERT_TRUE(oe_wifi_validate_softap("OE-AP", "12345678", 1), "WPA2 8-char pass valid");
+    ASSERT_TRUE(!oe_wifi_validate_softap("", "12345678", 1), "empty SSID rejected");
+    ASSERT_TRUE(!oe_wifi_validate_softap("OE-AP", "short", 1), "pass < 8 rejected");
+    ASSERT_TRUE(!oe_wifi_validate_softap("OE-AP", "12345678", 0), "ch 0 rejected");
+    ASSERT_TRUE(!oe_wifi_validate_softap("OE-AP", "12345678", 14), "ch 14 rejected");
+    ASSERT_TRUE(!oe_wifi_espnow_payload_ok(0), "0B ESP-NOW rejected");
+    ASSERT_TRUE(oe_wifi_espnow_payload_ok(1) && oe_wifi_espnow_payload_ok(250), "1..250B valid");
+    ASSERT_TRUE(!oe_wifi_espnow_payload_ok(251), "251B ESP-NOW rejected");
+    return true;
+}
+
 int main() {
     std::printf("=== oe State Machine Regression Suite (T01..T47) ===\n");
     RUN_TEST("T01 oe_wifi   concurrent scan guard (INV-W1)", test_T01_wifi_concurrent_scan_guard);
@@ -2246,6 +2259,7 @@ int main() {
     RUN_TEST("T127 oe_disp  CO5300 MADCTL mirror & WRCTRLD smooth dimming encoders", test_T127_co5300_dcs_encoders);
     RUN_TEST("T128 oe_aud   ES8311 volume percent-to-register encoder", test_T128_es8311_volume_encoder);
     RUN_TEST("T129 oe_io    button gesture FSM & PCF85063 offset/CLKOUT encoders", test_T129_btn_gesture_and_pcf85063_encoders);
+    RUN_TEST("T130 oe_wifi  SoftAP config & ESP-NOW payload validators", test_T130_wifi_softap_and_espnow_validators);
     std::printf("=== Summary: %d PASSED, %d FAILED ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

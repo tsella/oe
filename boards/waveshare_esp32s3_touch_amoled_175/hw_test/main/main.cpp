@@ -511,6 +511,44 @@ void on_wifi_scan(const oe_ui_event_t *e) {
     }
 }
 
+static void ensure_wifi_inited(void) {
+    if (s_wifi_inited) return;
+    oe_wifi_init_cfg_t wcfg = {};
+    wcfg.rf = s_board.rf;
+    if (oe_wifi_init(&wcfg) == ESP_OK) s_wifi_inited = true;
+}
+
+void on_wifi_ap(const oe_ui_event_t *e) {
+    (void)e;
+    ensure_wifi_inited();
+    if (!s_wifi_inited) { set_lbl(hw_test_ui.rad_stat, "Wi-Fi init failed"); return; }
+    if (oe_wifi_softap_is_active()) {
+        esp_err_t err = oe_wifi_softap_stop();
+        char buf[48];
+        snprintf(buf, sizeof(buf), "SoftAP OFF (%s)", esp_err_to_name(err));
+        set_lbl(hw_test_ui.rad_stat, buf);
+    } else {
+        esp_err_t err = oe_wifi_softap_start("OE-HW-TEST", "12345678", 6);
+        char buf[48];
+        snprintf(buf, sizeof(buf), "AP OE-HW-TEST (%s)", esp_err_to_name(err));
+        set_lbl(hw_test_ui.rad_stat, buf);
+    }
+}
+
+void on_wifi_espnow(const oe_ui_event_t *e) {
+    (void)e;
+    ensure_wifi_inited();
+    if (!s_wifi_inited) { set_lbl(hw_test_ui.rad_stat, "Wi-Fi init failed"); return; }
+    esp_err_t err = oe_wifi_espnow_is_active() ? ESP_OK : oe_wifi_espnow_init(NULL, NULL);
+    if (err == ESP_OK) {
+        const char *ping = "OE_PING";
+        err = oe_wifi_espnow_send(NULL, ping, strlen(ping));
+    }
+    char buf[48];
+    snprintf(buf, sizeof(buf), "ESP-NOW tx: %s", esp_err_to_name(err));
+    set_lbl(hw_test_ui.rad_stat, buf);
+}
+
 void on_io_sd(const oe_ui_event_t *e) {
     (void)e;
     esp_err_t err = oe_sd_is_mounted() ? ESP_OK : oe_sd_mount();
