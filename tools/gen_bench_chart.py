@@ -134,8 +134,10 @@ def render(mode):
     body += p
     body.append(text(32, y - 4, "† OE Compat & OE Native spread full-screen updates over 3 frames to stay under 16 ms "
                      "(each frame paints a third of the screen).", 11, t["ink2"]))
-    body.append(text(32, y + 13, "Method, every scene and all counters: bench/README.md", 11, t["muted"]))
-    H = y + 32
+    body.append(text(32, y + 13, "Dropping the LVGL compat layer (OE Native) saves 6.3 KB of flash (384 KB vs 390 KB) "
+                     "with identical free internal RAM (231 KB).", 11, t["ink2"]))
+    body.append(text(32, y + 30, "Method, every scene and all counters: bench/README.md", 11, t["muted"]))
+    H = y + 48
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" '
             f'aria-label="Frame time per scene for stock BSP plus LVGL, LVGL on oe drivers, OE Compat, and OE Native">'
             f'<rect width="{W}" height="{H}" rx="14" fill="{t["bg"]}"/>' + "".join(body) + "</svg>\n")
