@@ -1,0 +1,3 @@
+# oe_native build: pure native oe_ui (no oe_lvgl_compat) on the oe_* drivers
+CONFIG_OE_UI_MAX_OBJECTS=128
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y

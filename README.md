@@ -100,28 +100,28 @@ extern "C" void app_main(void) {
 > * **Display**: `466×466` round AMOLED, Chipone **CO5300** QSPI @ **80 MHz**, `RGB565-BE`
 > * **Baseline Record**: [`boards/waveshare_esp32s3_touch_amoled_175/baseline.json`](boards/waveshare_esp32s3_touch_amoled_175/baseline.json)
 
-### Head-to-Head: Same LVGL Screens on Three Stacks *(Waveshare ESP32-S3-Touch-AMOLED-1.75C)*
+### Head-to-Head: Same UI Screens on Four Stacks *(Waveshare ESP32-S3-Touch-AMOLED-1.75C)*
 
-One LVGL source file ([`bench/common/bench_scenes.cpp`](bench/common/bench_scenes.cpp)), built three ways and timed on the same **Waveshare ESP32-S3-Touch-AMOLED-1.75C** board (render + push until the last pixel leaves DMA):
+The same 7 benchmark scenes built four ways — `stock`, `lvgl_oe`, and `oe` compat sharing [`bench/common/bench_scenes.cpp`](bench/common/bench_scenes.cpp), plus pure native `oe_ui` ([`bench/oe_native/main/main.cpp`](bench/oe_native/main/main.cpp)) — timed on the same **Waveshare ESP32-S3-Touch-AMOLED-1.75C** board (render + push until the last pixel leaves DMA):
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/charts/ui_stack_benchmark_dark.svg">
-    <img src="docs/benchmarks/charts/ui_stack_benchmark_light.svg" alt="Frame time per scene on Waveshare ESP32-S3-Touch-AMOLED-1.75C: stock BSP + LVGL vs LVGL on oe drivers vs optimi_embedded" width="100%">
+    <img src="docs/benchmarks/charts/ui_stack_benchmark_light.svg" alt="Frame time per scene on Waveshare ESP32-S3-Touch-AMOLED-1.75C: stock BSP + LVGL vs LVGL on oe drivers vs optimi_embedded compat vs optimi_embedded native" width="100%">
   </picture>
 </p>
 
-| Scene (ms/frame avg · *Waveshare AMOLED 1.75C*, `v0.7.0`) | Stock BSP + LVGL 8.4 | LVGL 8.4 on `oe` drivers | **`optimi_embedded`** |
-| :--- | :---: | :---: | :---: |
-| Idle (nothing changes) | 0 frames | 0 frames | **0 frames** |
-| Label (one text update) | 2.01 | 1.72 | **0.64** |
-| Widgets (slider + arc + bar) | 7.75 | 6.41 | **2.17** |
-| Full-screen redraw | 39.60 (107 slow) | 30.18 (161 slow) | **9.34** † (0 slow) |
-| Scroll (20-row list) | 34.77 (119 slow) | 25.82 (185 slow) | **8.34** † (0 slow) |
-| Slide screen load | 38.25 (74 slow) | 28.27 (123 slow) | **9.98** (0 slow) |
-| Fade screen load | 99.61 (38 slow) | 89.95 (42 slow) | **14.41** (0 slow) |
+| Scene (ms/frame avg · *Waveshare AMOLED 1.75C*, `v0.7.0`) | Stock BSP + LVGL 8.4 | LVGL 8.4 on `oe` drivers | **`oe` (LVGL compat)** | **`oe_native` (pure `oe_ui`)** |
+| :--- | :---: | :---: | :---: | :---: |
+| Idle (nothing changes) | 0 frames | 0 frames | **0 frames** | **0 frames** |
+| Label (one text update) | 2.01 | 1.72 | **0.64** | **0.64** |
+| Widgets (slider + arc + bar) | 7.75 | 6.41 | **2.17** | **2.17** |
+| Full-screen redraw | 39.60 (107 slow) | 30.18 (161 slow) | **9.34** † (0 slow) | **9.34** † (0 slow) |
+| Scroll (20-row list) | 34.77 (119 slow) | 25.82 (185 slow) | **8.34** † (0 slow) | **8.30** † (0 slow) |
+| Slide screen load | 38.25 (74 slow) | 28.27 (123 slow) | **9.98** (0 slow) | **9.98** (0 slow) |
+| Fade screen load | 99.61 (38 slow) | 89.95 (42 slow) | **14.41** (0 slow) | **14.41** (0 slow) |
 
-† Spread over 3 frames to stay under 16 ms (`~21/s` full screens vs `32/s` for LVGL on `oe_co5300`). Full method & build projects: [`bench/README.md`](bench/README.md).
+† Spread over 3 frames to stay under 16 ms (`~21/s` full screens vs `32/s` for LVGL on `oe_co5300`). `oe_lvgl_compat` adds **0.00–0.04 ms/frame** and **6.3 KB** flash over pure native `oe_ui` (`399,664 B` vs `393,184 B`). Full method & build projects: [`bench/README.md`](bench/README.md).
 
 ### Real Silicon Highlights *(Waveshare ESP32-S3-Touch-AMOLED-1.75C)*
 
@@ -214,7 +214,7 @@ idf.py -DOE_BOARD=waveshare_esp32s3_touch_amoled_175 -p /dev/cu.usbmodem* build 
 * 🤖 **[AGENTS.md — Building Firmware with `optimi_embedded`](AGENTS.md)** — Integration rules for you or your coding agent.
 * 🚀 **[Usage Guide & Cookbook (Goal → Minimal Implementation)](docs/USAGE_GUIDE.md)** — Copy-paste recipes covering `oe_board_init()`, 0-frame idle UI, RTL keyboard, LVGL porting, shaders, IMU, audio, power, and Wi-Fi.
 * 📘 **[Per-Board Hardware Cookbooks](docs/hw_cookbooks/README.md)** — Requirement-driven guides starting with [Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75C](docs/hw_cookbooks/waveshare_esp32_s3_amoled_1_75.md).
-* 📊 **[Three-Way UI Stack Benchmark](bench/README.md)**, **[Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** & **[Optimization Roadmap](docs/OPTIMIZATION_ROADMAP.md)** — All silicon numbers attributed by board.
+* 📊 **[Four-Way UI Stack Benchmark](bench/README.md)**, **[Baseline Benchmark Report](docs/benchmarks/BENCHMARK_REPORT.md)** & **[Optimization Roadmap](docs/OPTIMIZATION_ROADMAP.md)** — All silicon numbers attributed by board.
 * 🧙 **[BLACKMAGIC.md — Measured Performance Tricks & Pitfalls](BLACKMAGIC.md)** — Living log of ESP32-S3 optimizations and honest negative results.
 * 🛡️ **[Formal State Machines (`SM-1`–`SM-17`)](docs/STATE_MACHINES.md)** & **[Developing `optimi_embedded`](docs/DEVELOPING.md)** — Invariants, regression matrix (`T01`–`T120`), and maintainer workflow.
 

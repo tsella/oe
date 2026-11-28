@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Tom Sella (@tsella)
 // SPDX-License-Identifier: MIT
 #pragma once
-// Three-way UI benchmark (see bench/README.md). The same LVGL v8-API scenes are built against:
-//   stock   - Waveshare BSP + esp_lvgl_port + LVGL 8.4 (40 MHz QSPI)
-//   lvgl_oe - LVGL 8.4 flushing through oe_co5300 (80 MHz QSPI ping-pong DMA)
-//   oe      - oe_lvgl_compat + oe_ui on the oe_* drivers
+// Four-way UI benchmark (see bench/README.md). The same 7 scenes are built against:
+//   stock     - Waveshare BSP + esp_lvgl_port + LVGL 8.4 (40 MHz QSPI)
+//   lvgl_oe   - LVGL 8.4 flushing through oe_co5300 (80 MHz QSPI ping-pong DMA)
+//   oe        - oe_lvgl_compat + oe_ui on the oe_* drivers
+//   oe_native - pure native oe_ui (no oe_lvgl_compat) on the oe_* drivers
 // Each port owns its LVGL loop and calls bench_frame() once per frame that reached the panel.
 #include <stdbool.h>
 #include <stdint.h>
